@@ -1,0 +1,244 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import type { NodeSpec } from '../nodespec/schema.ts';
+import type { Registry } from '../nodespec/registry.ts';
+import { rangeMatches, type GraphDoc, type GraphEdge } from './schema.ts';
+
+/**
+ * 加载时静态验证（roadmap T1.4，design §6.2「第零道验证」）：
+ * 检查一张图比运行一张图便宜几个数量级，坏图在消耗一个 token 之前就该被拒。
+ * 全量收集错误（非 fail-fast），每条带节点/边定位——「错误可读」是 M1 验收项。
+ */
+
+export interface ValidationOutcome {
+  ok: boolean;
+  errors: readonly string[];
+}
+
+/** 环境要求检查器（可注入便于测试）；默认实现 = PATH 可执行存在性，daemon 存活等深度检查属 v4 */
+export type EnvChecker = (exe: string) => boolean;
+
+export function pathEnvChecker(exe: string): boolean {
+  const pathVar = process.env.PATH ?? '';
+  for (const dir of pathVar.split(':')) {
+    if (dir.length === 0) continue;
+    if (existsSync(join(dir, exe))) return true;
+  }
+  return false;
+}
+
+function edgeLabel(e: GraphEdge): string {
+  return `edge [${e.from.join(', ')}] -> ${e.to}`;
+}
+
+/** DAG + 孤儿检测：v1 无条件边，数据流环一律拒绝（design §6.2，D-7 随拍板定稿） */
+function checkTopology(doc: GraphDoc, errors: string[]): void {
+  const nodeNames = new Set(Object.keys(doc.nodes));
+  const adj = new Map<string, string[]>([...nodeNames].map((n) => [n, []]));
+  const radj = new Map<string, string[]>([...nodeNames].map((n) => [n, []]));
+  let edgesValid = true;
+  for (const e of doc.edges) {
+    if (!nodeNames.has(e.to) || e.from.some((f) => !nodeNames.has(f))) {
+      edgesValid = false;
+      continue;
+    }
+    for (const f of e.from) {
+      adj.get(f)!.push(e.to);
+      radj.get(e.to)!.push(f);
+    }
+  }
+  if (!edgesValid) return; // 引用错误已另行报告，拓扑结论无意义
+
+  // 环检测：DFS 三色，灰色回边即环
+  const color = new Map<string, number>([...nodeNames].map((n) => [n, 0]));
+  const stack: string[] = [];
+  const reported = new Set<string>();
+  const dfs = (n: string): void => {
+    color.set(n, 1);
+    stack.push(n);
+    for (const m of adj.get(n) ?? []) {
+      const c = color.get(m) ?? 0;
+      if (c === 1) {
+        const cyc = `${stack.slice(stack.indexOf(m)).join(' -> ')} -> ${m}`;
+        if (!reported.has(cyc)) {
+          reported.add(cyc);
+          errors.push(`cycle in edges: ${cyc} (v1 graphs must be a DAG; explicit feedback loops arrive with v2 conditional edges)`);
+        }
+      } else if (c === 0) {
+        dfs(m);
+      }
+    }
+    stack.pop();
+    color.set(n, 2);
+  };
+  for (const n of nodeNames) {
+    if ((color.get(n) ?? 0) === 0) dfs(n);
+  }
+
+  // 孤儿：entry = 入度 0，exit = 出度 0；每个节点须 entry 可达、且能走到 exit
+  const inDeg = new Map<string, number>([...nodeNames].map((n) => [n, 0]));
+  const outDeg = new Map<string, number>([...nodeNames].map((n) => [n, 0]));
+  for (const e of doc.edges) {
+    for (const f of e.from) outDeg.set(f, (outDeg.get(f) ?? 0) + 1);
+    inDeg.set(e.to, (inDeg.get(e.to) ?? 0) + 1);
+  }
+  const closure = (starts: string[], next: (n: string) => readonly string[]): Set<string> => {
+    const seen = new Set<string>(starts);
+    const work = [...starts];
+    while (work.length > 0) {
+      const n = work.pop()!;
+      for (const m of next(n)) {
+        if (!seen.has(m)) {
+          seen.add(m);
+          work.push(m);
+        }
+      }
+    }
+    return seen;
+  };
+  const entries = [...nodeNames].filter((n) => (inDeg.get(n) ?? 0) === 0);
+  const exits = [...nodeNames].filter((n) => (outDeg.get(n) ?? 0) === 0);
+  const reachable = closure(entries, (n) => adj.get(n) ?? []);
+  const coReachable = closure(exits, (n) => radj.get(n) ?? []);
+  for (const n of nodeNames) {
+    if (!reachable.has(n)) errors.push(`node '${n}': unreachable orphan (no entry node reaches it)`);
+    if (!coReachable.has(n)) errors.push(`node '${n}': dead-end orphan (no path to any exit node)`);
+  }
+}
+
+export function validateGraph(
+  doc: GraphDoc,
+  registry: Registry,
+  opts: { checkEnv?: EnvChecker } = {},
+): ValidationOutcome {
+  const errors: string[] = [];
+  const checkEnv = opts.checkEnv ?? pathEnvChecker;
+  const nodeNames = new Set(Object.keys(doc.nodes));
+
+  // ① preset 解析：注册表命中 + 版本落 range（D-6）
+  const resolved = new Map<string, NodeSpec>();
+  for (const [name, decl] of Object.entries(doc.nodes)) {
+    const ref = decl.preset;
+    const spec = registry.specs.get(ref.id);
+    if (!spec) {
+      errors.push(`node '${name}': preset '${ref.id}' not installed (looked in ${registry.dir})`);
+      continue;
+    }
+    if (ref.range !== null && !rangeMatches(ref.range, spec.version)) {
+      errors.push(`node '${name}': preset '${ref.raw}' does not match installed ${spec.id}@${spec.version}`);
+      continue;
+    }
+    resolved.set(name, spec);
+  }
+
+  // ② 对账（D-8）：图内联声明是断言，preset 漂移在加载时暴露
+  for (const [name, decl] of Object.entries(doc.nodes)) {
+    const spec = resolved.get(name);
+    if (!spec) continue;
+    const pairs: readonly (readonly [string, readonly string[], readonly string[]])[] = [
+      ['consumes', decl.consumes, spec.consumes],
+      ['produces', decl.produces, spec.produces],
+    ];
+    for (const [field, graphList, specList] of pairs) {
+      const missing = specList.filter((t) => !graphList.includes(t));
+      const extra = graphList.filter((t) => !specList.includes(t));
+      if (missing.length > 0 || extra.length > 0) {
+        errors.push(
+          `node '${name}': ${field} mismatch with ${spec.id}@${spec.version} ` +
+          `(graph: [${graphList.join(', ')}], spec: [${specList.join(', ')}]` +
+          `${missing.length > 0 ? `, missing: ${missing.join(', ')}` : ''}` +
+          `${extra.length > 0 ? `, extra: ${extra.join(', ')}` : ''})`,
+        );
+      }
+    }
+  }
+
+  const producesOf = (n: string): readonly string[] => doc.nodes[n]?.produces ?? [];
+  const consumesOf = (n: string): readonly string[] => doc.nodes[n]?.consumes ?? [];
+
+  // ③ 边类型兼容（D-7 字面 per-edge ⊇，fan-in 取 from 并集）+ 同集合同类型歧义
+  for (const e of doc.edges) {
+    const label = edgeLabel(e);
+    const fromBad = e.from.some((f) => !nodeNames.has(f));
+    if (fromBad || !nodeNames.has(e.to)) {
+      errors.push(fromBad
+        ? `${label}: from [${e.from.filter((f) => !nodeNames.has(f)).join(', ')}] not a node`
+        : `${label}: to '${e.to}' is not a node`);
+      continue;
+    }
+    const union: string[] = [];
+    for (const f of e.from) {
+      for (const t of producesOf(f)) {
+        if (!union.includes(t)) union.push(t);
+      }
+    }
+    const missing = consumesOf(e.to).filter((t) => !union.includes(t));
+    if (missing.length > 0) {
+      errors.push(
+        `${label}: type break — '${e.to}' consumes [${consumesOf(e.to).join(', ')}] ` +
+        `but from-union provides [${union.join(', ')}] (missing: ${missing.join(', ')})`,
+      );
+    }
+    for (const t of union) {
+      const providers = e.from.filter((f) => producesOf(f).includes(t));
+      if (providers.length > 1) {
+        errors.push(`${label}: ambiguous input — type '${t}' produced by multiple from members (${providers.join(', ')})`);
+      }
+    }
+  }
+
+  // ④⑤ 拓扑：DAG + 孤儿
+  checkTopology(doc, errors);
+
+  // with 类型全集：引用到的 preset 的 produces + outputs 键（证据伴随产物可作 with 载荷）
+  const typeUniverse = new Set<string>();
+  for (const spec of resolved.values()) {
+    for (const t of spec.produces) typeUniverse.add(t);
+    for (const k of Object.keys(spec.outputs)) typeUniverse.add(k);
+  }
+  const hasEdgeLeg = (from: string, to: string): boolean =>
+    doc.edges.some((e) => e.to === to && e.from.includes(from));
+
+  // ⑥ failure_routes 悬空检查
+  doc.failureRoutes.forEach((r, i) => {
+    const base = `failure_routes[${i}]`;
+    if (r.scope.kind === 'edge') {
+      if (!hasEdgeLeg(r.scope.from, r.scope.to)) {
+        errors.push(`${base} (edge ${r.scope.from}->${r.scope.to}): no such edge leg`);
+      }
+    } else if (!nodeNames.has(r.scope.node)) {
+      errors.push(`${base} (node ${r.scope.node}): no such node`);
+    }
+    if (!nodeNames.has(r.goto)) {
+      errors.push(`${base}: goto '${r.goto}' is not a node`);
+    }
+    for (const t of r.with) {
+      if (!typeUniverse.has(t)) {
+        errors.push(`${base}: with type '${t}' unknown (not produced by any referenced preset)`);
+      }
+    }
+  });
+
+  // ⑦ interrupts 边引用（语义 v4 预留）
+  doc.interrupts.forEach((r, i) => {
+    if (!hasEdgeLeg(r.edge.from, r.edge.to)) {
+      errors.push(`interrupts[${i}] (edge ${r.edge.from}->${r.edge.to}): no such edge leg`);
+    }
+  });
+
+  // ⑧ retry 节点引用（max/on 形态在 parse 层校验）
+  for (const node of Object.keys(doc.retry)) {
+    if (!nodeNames.has(node)) errors.push(`retry: unknown node '${node}'`);
+  }
+
+  // ⑨ 环境要求本机检查（design §6.2 第五条）
+  for (const [name, spec] of resolved) {
+    for (const exe of spec.environment.requires) {
+      if (!checkEnv(exe)) {
+        errors.push(`node '${name}' (${spec.id}@${spec.version}): environment requires '${exe}' not found on PATH`);
+      }
+    }
+  }
+
+  return { ok: errors.length === 0, errors };
+}

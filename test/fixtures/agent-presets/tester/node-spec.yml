@@ -1,0 +1,9 @@
+id: tester
+version: 1.0.0
+consumes: [spec, patch]
+produces: [test-report]
+outputs:
+  test-report: { channel: file, path: .dsh-outputs/test-report.json }
+completion: "测试执行完毕，报告写入约定位置"
+environment: {}
+budget: { wall_clock_s: 1800 }

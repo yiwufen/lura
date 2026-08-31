@@ -1,0 +1,12 @@
+id: coder
+version: 1.0.0
+consumes: [spec]
+produces: [patch]
+outputs:
+  patch: { channel: git }
+  test-report: { channel: file, path: .dsh-outputs/test-report.json }
+completion: "全量测试绿且全部工作已提交到实例分支"
+evidence:
+  patch: { requires: test-report }
+environment: {}
+budget: { wall_clock_s: 1800, max_attempts: 2 }

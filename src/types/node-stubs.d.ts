@@ -1,6 +1,10 @@
 // 手写最小 Node API 声明：仓库纪律是零 npm 依赖（roadmap §2「dev 依赖零」），
 // 不引 @types/node。只声明本项目实际用到的 API；用到新 API 时在此补签签名。
 declare const process: { env: Record<string, string | undefined> };
+interface ImportMeta {
+  /** Node ≥20.11：模块文件所在目录（内置图/夹具定位用，不依赖 cwd） */
+  readonly dirname: string;
+}
 declare module 'node:child_process' {
   export interface ExecFileOptions {
     cwd?: string;

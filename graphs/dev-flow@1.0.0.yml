@@ -1,0 +1,23 @@
+# v1 内置交付流（roadmap D-1：requirement → coding → testing 三节点线性图）
+# fan-in 边按 D-7 规则：from 集合产出并集须覆盖 to 的 consumes
+graph: dev-flow@1.0.0
+nodes:
+  requirement:
+    preset: req-analyst@1.x
+    produces: [spec]
+  coding:
+    preset: coder@1.x
+    consumes: [spec]
+    produces: [patch]
+  testing:
+    preset: tester@1.x
+    consumes: [spec, patch]
+    produces: [test-report]
+edges:
+  - { from: requirement, to: coding }
+  - { from: [requirement, coding], to: testing }
+failure_routes:
+  # verdict 回路由（design §10.4：路由事实 ≠ 节点失败）——v2 执行语义，M1 schema 预留
+  - { edge: coding->testing, on: fail, goto: coding, with: [test-report] }
+retry:
+  coding: { max: 2, on: [crash, contract] }

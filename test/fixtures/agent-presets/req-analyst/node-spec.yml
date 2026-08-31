@@ -1,0 +1,8 @@
+id: req-analyst
+version: 1.0.0
+produces: [spec]
+outputs:
+  spec: { channel: file, path: .dsh-outputs/spec.md }
+completion: "需求规格完成并写入约定位置"
+environment: {}
+budget: { wall_clock_s: 1800 }

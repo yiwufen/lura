@@ -1,0 +1,222 @@
+import { parse as parseYaml } from 'yaml';
+import { assertTreePath } from '../repo/artifacts/registry.ts';
+
+/**
+ * Node Spec sidecar 的 schema 与解析（roadmap T1.2，design §13.1，D-6 定稿）。
+ * 字段校验全量收集后一次性抛出（错误可读 = 每条带字段定位）。
+ */
+
+/** preset id / 图节点名 / 制品类型名的统一词法（implementation §2.2：id = 目录名） */
+export const NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
+const SEMVER_RE = /^\d+\.\d+\.\d+$/;
+
+export interface OutputConvention {
+  channel: 'git' | 'file';
+  /** file 信道必填：工作区内相对路径（过安全校验）；git 信道无路径（实例分支提交即制品） */
+  path?: string;
+}
+
+/** 证据伴随（design §8.3）：键 ∈ produces，目标 ∈ outputs 键集 */
+export interface EvidenceRule {
+  requires: string;
+}
+
+export interface NodeSpec {
+  id: string;
+  version: string;
+  consumes: readonly string[];
+  produces: readonly string[];
+  outputs: Readonly<Record<string, OutputConvention>>;
+  completion: string;
+  evidence: Readonly<Record<string, EvidenceRule>>;
+  environment: { requires: readonly string[] };
+  /** v1 中图 retry 声明是重试权威（design §10.5 诚实地板），max_attempts 仅解析不决策 */
+  budget: { wall_clock_s: number; max_attempts?: number };
+}
+
+const ROOT_FIELDS = [
+  'id', 'version', 'consumes', 'produces', 'outputs',
+  'completion', 'evidence', 'environment', 'budget',
+] as const;
+
+const BUDGET_FIELDS = ['wall_clock_s', 'max_attempts'] as const;
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function checkNameArray(
+  v: unknown,
+  field: string,
+  errors: string[],
+  opts: { required: boolean; allowEmpty: boolean },
+): readonly string[] | undefined {
+  if (v === undefined) {
+    if (opts.required) {
+      errors.push(`${field}: required`);
+      return undefined;
+    }
+    return [];
+  }
+  if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) {
+    errors.push(`${field}: must be an array of strings`);
+    return undefined;
+  }
+  const arr = v as readonly string[];
+  if (arr.length === 0 && !opts.allowEmpty) {
+    errors.push(`${field}: must not be empty`);
+    return undefined;
+  }
+  const seen = new Set<string>();
+  for (const x of arr) {
+    if (!NAME_RE.test(x)) errors.push(`${field}: invalid name '${x}' (must match ${NAME_RE.source})`);
+    if (seen.has(x)) errors.push(`${field}: duplicate '${x}'`);
+    seen.add(x);
+  }
+  return arr;
+}
+
+export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
+  const at = ctx ?? 'input';
+  let doc: unknown;
+  try {
+    doc = parseYaml(text);
+  } catch (e) {
+    throw new Error(`invalid node-spec ${at}: YAML parse failed: ${(e as Error).message}`);
+  }
+  if (!isRecord(doc)) {
+    throw new Error(`invalid node-spec ${at}: root must be a mapping`);
+  }
+
+  const errors: string[] = [];
+  for (const key of Object.keys(doc)) {
+    if (!(ROOT_FIELDS as readonly string[]).includes(key)) {
+      errors.push(`${key}: unknown field (allowed: ${ROOT_FIELDS.join(', ')})`);
+    }
+  }
+
+  if (typeof doc.id !== 'string' || !NAME_RE.test(doc.id)) {
+    errors.push(`id: must match ${NAME_RE.source}`);
+  }
+  if (typeof doc.version !== 'string' || !SEMVER_RE.test(doc.version)) {
+    errors.push('version: must be semver X.Y.Z (e.g. 1.0.0)');
+  }
+
+  const consumes = checkNameArray(doc.consumes, 'consumes', errors, { required: false, allowEmpty: true });
+  const produces = checkNameArray(doc.produces, 'produces', errors, { required: true, allowEmpty: false });
+
+  const outputs: Record<string, OutputConvention> = {};
+  const rawOutputs = doc.outputs;
+  if (rawOutputs === undefined) {
+    errors.push('outputs: required (collection convention, design §8.4 step ②)');
+  } else if (!isRecord(rawOutputs)) {
+    errors.push('outputs: must be a mapping');
+  } else {
+    for (const [name, raw] of Object.entries(rawOutputs)) {
+      if (!isRecord(raw)) {
+        errors.push(`outputs.${name}: must be a mapping with 'channel'`);
+        continue;
+      }
+      if (raw.channel === 'git') {
+        if (raw.path !== undefined) errors.push(`outputs.${name}: git channel takes no path (instance branch commits are the artifact)`);
+        outputs[name] = { channel: 'git' };
+      } else if (raw.channel === 'file') {
+        if (typeof raw.path !== 'string' || raw.path.length === 0) {
+          errors.push(`outputs.${name}: file channel requires a workspace-relative 'path'`);
+        } else {
+          try {
+            assertTreePath(raw.path);
+          } catch {
+            errors.push(`outputs.${name}: unsafe path '${raw.path}' (workspace-relative, no '..'/absolute/backslash)`);
+          }
+        }
+        outputs[name] = { channel: 'file', path: typeof raw.path === 'string' ? raw.path : undefined };
+      } else {
+        errors.push(`outputs.${name}: channel must be 'git' or 'file'`);
+      }
+    }
+    if (produces) {
+      for (const t of produces) {
+        if (!(t in rawOutputs)) errors.push(`outputs: produced type '${t}' has no output convention`);
+      }
+    }
+  }
+
+  const completion = typeof doc.completion === 'string' ? doc.completion : '';
+  if (completion.trim().length === 0) {
+    errors.push('completion: required non-empty free text (verbatim into job text, implementation §6.2)');
+  }
+
+  const evidence: Record<string, EvidenceRule> = {};
+  if (doc.evidence !== undefined) {
+    if (!isRecord(doc.evidence)) {
+      errors.push('evidence: must be a mapping { <produced type>: { requires: <outputs key> } }');
+    } else {
+      for (const [k, v] of Object.entries(doc.evidence)) {
+        if (produces && !produces.includes(k)) errors.push(`evidence.${k}: key must be a produced type`);
+        if (!isRecord(v) || typeof v.requires !== 'string') {
+          errors.push(`evidence.${k}: must be { requires: <outputs key> }`);
+        } else if (isRecord(rawOutputs) && !(v.requires in rawOutputs)) {
+          errors.push(`evidence.${k}: requires '${v.requires}' is not an outputs key`);
+        } else {
+          evidence[k] = { requires: v.requires };
+        }
+      }
+    }
+  }
+
+  let environment: { requires: readonly string[] } = { requires: [] };
+  if (doc.environment !== undefined) {
+    if (!isRecord(doc.environment)) {
+      errors.push('environment: must be a mapping');
+    } else {
+      for (const key of Object.keys(doc.environment)) {
+        if (key !== 'requires') errors.push(`environment.${key}: unknown field (allowed: requires)`);
+      }
+      const req = doc.environment.requires;
+      if (req !== undefined) {
+        if (!Array.isArray(req) || req.some((x) => typeof x !== 'string' || x.length === 0 || x.includes('/'))) {
+          errors.push('environment.requires: must be an array of executable names (no path separators)');
+        } else {
+          environment = { requires: [...req] };
+        }
+      }
+    }
+  }
+
+  let budget: { wall_clock_s: number; max_attempts?: number } = { wall_clock_s: 0 };
+  if (!isRecord(doc.budget)) {
+    errors.push('budget: required mapping');
+  } else {
+    for (const key of Object.keys(doc.budget)) {
+      if (!(BUDGET_FIELDS as readonly string[]).includes(key)) {
+        errors.push(`budget.${key}: unknown field (allowed: ${BUDGET_FIELDS.join(', ')})`);
+      }
+    }
+    const wcs = doc.budget.wall_clock_s;
+    if (typeof wcs !== 'number' || !Number.isInteger(wcs) || wcs <= 0) {
+      errors.push('budget.wall_clock_s: must be a positive integer (seconds)');
+    }
+    const ma = doc.budget.max_attempts;
+    if (ma !== undefined && (typeof ma !== 'number' || !Number.isInteger(ma) || ma < 1)) {
+      errors.push('budget.max_attempts: must be an integer >= 1');
+    }
+    budget = { wall_clock_s: typeof wcs === 'number' ? wcs : 0, max_attempts: typeof ma === 'number' ? ma : undefined };
+  }
+
+  if (errors.length > 0) {
+    throw new Error(`invalid node-spec ${at}:\n- ${errors.join('\n- ')}`);
+  }
+
+  return {
+    id: doc.id as string,
+    version: doc.version as string,
+    consumes: consumes ?? [],
+    produces: produces ?? [],
+    outputs,
+    completion,
+    evidence,
+    environment,
+    budget,
+  };
+}

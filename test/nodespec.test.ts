@@ -1,0 +1,120 @@
+import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { deepStrictEqual, ok, strictEqual, throws } from 'node:assert';
+import { parseNodeSpec, type NodeSpec } from '../src/nodespec/schema.ts';
+import { defaultPresetsDir, loadRegistry } from '../src/nodespec/registry.ts';
+import { tmpRoot } from './helpers.ts';
+import type { TestContext } from 'node:test';
+
+const FIXTURES = join(import.meta.dirname, 'fixtures', 'agent-presets');
+
+function fixture(name: string): NodeSpec {
+  return parseNodeSpec(readFileSync(join(FIXTURES, name, 'node-spec.yml'), 'utf8'));
+}
+
+test('node-spec: 三个夹具解析通过且字段齐整', () => {
+  const req = fixture('req-analyst');
+  strictEqual(req.id, 'req-analyst');
+  strictEqual(req.version, '1.0.0');
+  deepStrictEqual(req.consumes, []);
+  deepStrictEqual(req.produces, ['spec']);
+  strictEqual(req.outputs['spec']?.channel, 'file');
+  strictEqual(req.outputs['spec']?.path, '.dsh-outputs/spec.md');
+
+  const coder = fixture('coder');
+  deepStrictEqual(Object.keys(coder.evidence), ['patch']);
+  strictEqual(coder.evidence['patch']?.requires, 'test-report');
+  strictEqual(coder.budget.wall_clock_s, 1800);
+  strictEqual(coder.budget.max_attempts, 2);
+
+  const tester = fixture('tester');
+  deepStrictEqual(tester.consumes, ['spec', 'patch']);
+  deepStrictEqual(tester.environment, { requires: [] });
+});
+
+test('node-spec: 未知字段与必填缺失被拒且错误带字段定位', () => {
+  throws(
+    () => parseNodeSpec('id: a\nversion: 1.0.0\nunknown: 1\n', 'x.yml'),
+    /unknown: unknown field/,
+  );
+  const err = (() => {
+    try {
+      parseNodeSpec('version: 1.0.0\n', 'x.yml');
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  })();
+  ok(err);
+  ok(err!.includes('id: must match'), err!);
+  ok(err!.includes('produces: required'), err!);
+  ok(err!.includes('outputs: required'), err!);
+  ok(err!.includes('completion: required'), err!);
+  ok(err!.includes('budget: required'), err!);
+});
+
+test('node-spec: id/version/produces/budget 形态校验', () => {
+  throws(() => parseNodeSpec('id: Bad_ID\nversion: 1.0\nproduces: [spec]\noutputs: {spec: {channel: file, path: a.md}}\ncompletion: c\nbudget: {wall_clock_s: 10}\n'), /id: must match/);
+  throws(() => parseNodeSpec('id: a\nversion: 1.0\nproduces: [spec]\noutputs: {spec: {channel: file, path: a.md}}\ncompletion: c\nbudget: {wall_clock_s: 10}\n'), /version: must be semver/);
+  throws(() => parseNodeSpec('id: a\nversion: 1.0.0\nproduces: []\noutputs: {}\ncompletion: c\nbudget: {wall_clock_s: 10}\n'), /produces: must not be empty/);
+  throws(() => parseNodeSpec('id: a\nversion: 1.0.0\nproduces: [spec]\noutputs: {spec: {channel: file, path: a.md}}\ncompletion: c\nbudget: {wall_clock_s: 0}\n'), /wall_clock_s/);
+  throws(() => parseNodeSpec('id: a\nversion: 1.0.0\nproduces: [spec]\noutputs: {spec: {channel: file, path: a.md}}\ncompletion: c\nbudget: {wall_clock_s: 10, max_attempts: 0}\n'), /max_attempts/);
+});
+
+test('node-spec: outputs 信道约定校验', () => {
+  const head = 'id: a\nversion: 1.0.0\ncompletion: c\nbudget: {wall_clock_s: 10}\n';
+  // git 信道带 path / file 信道缺 path / 未知信道 / 产出类型无约定 / 越界路径
+  throws(() => parseNodeSpec(`${head}produces: [patch]\noutputs: {patch: {channel: git, path: x}}\n`), /git channel takes no path/);
+  throws(() => parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file}}\n`), /file channel requires/);
+  throws(() => parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: smtp}}\n`), /channel must be 'git' or 'file'/);
+  throws(() => parseNodeSpec(`${head}produces: [spec, patch]\noutputs: {spec: {channel: git}}\n`), /'patch' has no output convention/);
+  throws(() => parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: ../escape.md}}\n`), /unsafe path/);
+  throws(() => parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: /abs.md}}\n`), /unsafe path/);
+});
+
+test('node-spec: evidence 与 environment 校验', () => {
+  const head = 'id: a\nversion: 1.0.0\nproduces: [patch]\ncompletion: c\nbudget: {wall_clock_s: 10}\n';
+  const outs = 'outputs: {patch: {channel: git}, test-report: {channel: file, path: .dsh-outputs/tr.json}}\n';
+  throws(() => parseNodeSpec(`${head}${outs}evidence: {nope: {requires: test-report}}\n`), /key must be a produced type/);
+  throws(() => parseNodeSpec(`${head}${outs}evidence: {patch: {requires: missing}}\n`), /not an outputs key/);
+  throws(() => parseNodeSpec(`${head}${outs}environment: {requires: [/bin/docker]}\n`), /no path separators/);
+  throws(() => parseNodeSpec(`${head}${outs}environment: {docker: true}\n`), /environment\.docker: unknown field/);
+});
+
+test('registry: 扫描夹具目录，容忍其他 sidecar', () => {
+  const reg = loadRegistry(FIXTURES);
+  ok(reg.specs.has('req-analyst') && reg.specs.has('coder') && reg.specs.has('tester'));
+  strictEqual(reg.specs.size, 3);
+});
+
+test('registry: 目录缺 node-spec.yml / id 与目录名不符 / 坏 YAML 均被拒', (t: TestContext) => {
+  const root = tmpRoot(t);
+  const mk = (name: string): string => {
+    const dir = join(root, name, 'agent-presets', 'p');
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+
+  mkdirSync(join(root, 'bare', 'agent-presets', 'p'), { recursive: true });
+  throws(() => loadRegistry(join(root, 'bare', 'agent-presets')), /'p': missing node-spec\.yml/);
+
+  const valid = 'id: p\nversion: 1.0.0\nproduces: [spec]\noutputs: {spec: {channel: git}}\ncompletion: c\nbudget: {wall_clock_s: 10}\n';
+  writeFileSync(join(mk('mismatch'), 'node-spec.yml'), valid.replace('id: p', 'id: other'));
+  throws(() => loadRegistry(join(root, 'mismatch', 'agent-presets')), /must equal directory name/);
+
+  writeFileSync(join(mk('broken'), 'node-spec.yml'), 'id: [unclosed\n');
+  throws(() => loadRegistry(join(root, 'broken', 'agent-presets')), /YAML parse failed/);
+});
+
+test('registry: 不存在的目录与散落文件返回空表；默认目录指向 ~/.dsh/.agent-presets', (t: TestContext) => {
+  const dir = join(tmpRoot(t), 'nope');
+  strictEqual(loadRegistry(dir).specs.size, 0);
+
+  const dir2 = join(tmpRoot(t), 'agent-presets');
+  mkdirSync(dir2, { recursive: true });
+  writeFileSync(join(dir2, 'README.md'), 'not a preset');
+  strictEqual(loadRegistry(dir2).specs.size, 0);
+
+  ok(defaultPresetsDir().endsWith(join('.dsh', '.agent-presets')));
+});
