@@ -234,7 +234,7 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。
 |---|---|
 | `preset` / `node` / `attempt` | 身份与第几次尝试 |
 | `outputs` | 该 node-spec 的输出约定（写什么、写在哪） |
-| `mode` | `ok` \| `crash`（非零退出）\| `timeout`（睡过墙钟）\| `contract-missing`（少写一个文件输出）\| `red-first`（verdict 类产物 attempt 1 红、之后绿） |
+| `mode` | `ok` \| `crash`（非零退出）\| `crash-first`（attempt 1 崩、之后正常）\| `timeout`（睡过墙钟）\| `contract-missing`（少写一个文件输出）\| `red-first`（verdict 类产物 attempt 1 红、之后绿） |
 
 桩行为：按 outputs 约定写文件（verdict 类输出写 `{verdict, summary}` JSON）+ git 信道输出在 cwd 提交一个变更（execFile git）。测试经 runGraph 的 `behaviors` 参数按节点注入 mode。
 
@@ -246,10 +246,14 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。
 
 ### 6.9 就绪判定（seq 比较规则，fold 推导）
 
-节点 N 可派发 ⇔ 每个入边生产者 P 的最近 `registered` 事件 seq > N 的最近 `node_ready` 事件 seq（默认 0）。
+节点 N 可派发 ⇔ 对**每条**入边 e（fan-in 的 from 集合）：
+
+- **完备性**：e 的全体生产者都已有成功登记（`min(lastRegSeq) > 0`）；
+- **新鲜度**：e 中至少一个生产者的最近 `registered` seq > N 的最近 `node_ready` seq（`max(lastRegSeq) > lastReadySeq`，默认 0）。
 
 - `routed{to}` 事件把 to 的最近尝试标记清零——goto 节点输入未变也重新 eligible；
-- 下游自动重跑：生产者重新登记（seq 更大）后，其消费者的判定自然重新满足（新 inst、新分支）；
+- 下游自动重跑：反馈环中**只需重跑的生产者**重新登记即满足新鲜度，静态生产者（如 requirement）不重新登记不算欠账——单生产者 seq 全量比较会把回环卡死，此规则是实测修正（§8.3-3）；
+- 根节点（无入边）：`lastReadySeq === 0` 才派发（首轮或 routed 重置后恰好一次）；
 - 每轮循环从磁盘全量重放 fold（日志小、确定性；崩溃恢复零额外机制）。
 
 ---
@@ -306,6 +310,20 @@ M1 已收口：64 个离线测试全绿（M0 30 + M1 34）。schema 决策 D-6~D
 7. **环境检查**：`environment.requires` = PATH 可执行存在性（existsSync 扫描），checker 可注入（测试覆盖 PATH 注入与缺失两向）；daemon 存活等深度检查属 v4 部署 preset。
 8. **图语言闸门**：`fanout` 字段 v1 拒绝（错误信息注明 v3 特性）；`interrupts` schema 与边引用校验生效、执行语义 v4 预留；未知字段一律拒绝（防拼写静默）。
 9. **budget 语义澄清**：`budget.max_attempts` 仅解析不参与重试决策——图 retry 声明是唯一权威，未声明即不重试（design §10.5 诚实地板），避免双源歧义。
+
+### 8.3 M2 收口实测结论（2026-08-31）
+
+M2 已收口：79 个离线测试全绿（M1 64 + M2 15）。交付 `scheduler/`（loop 派发循环 + process 进程管理）、`fake/`（plan 类型 + node 桩）、`contract/validate.ts`、`job/compose.ts`、`cli.ts`（run/status 最小面）。实测固化的结论：
+
+1. **事件 schema 零新增够用**：M0 十种事件正好覆盖 FAKE 流水线全部状态迁移，只给 run_started 增了可选 `task`（re-compose 需要）。状态推导扩展在 fold 侧（nodeFacts：lastReadySeq/lastRegSeq/attempts）。
+2. **events 按 run 分文件落地**（R8）：`<project>/events/<run>.jsonl`，design §7.2 布局已同步；多 run 并发天然互不阻塞，resume 时单文件重放。
+3. **就绪规则的实测修正**：单生产者全量比较（每生产者 reg > 消费者 ready）会把反馈环卡死——回路由后 requirement 不重登、testing 永不重新就绪。最终规则按边取 `min(lastRegSeq)>0`（完备）∧ `max(lastRegSeq)>lastReady`（新鲜），已回写 §6.9。
+4. **六资产对照（gate 自检）**：依赖调度=就绪判定+fold 重放（每轮全量 fold，崩溃恢复零机制）；条件边=verdict 路由（routed 事件 + fold 重置）；fan-out=并发槽（jobs=2 双根并行由 spawned/exited seq 关系证明）；幂等重试=attempt 计数 + 全新 inst/分支/worktree（两次 attempt 分支不同已测）；事件溯源=79 测试里全部断言经 fold。**interrupt 诚实标注**：仅 M1 schema+引用校验有代码与测试，执行语义 v4（M2 gate 条文的弱满足，记录在案）。
+5. **FAKE 桩按 plan 驱动**：桩不知道图，只按 `FAKE_NODE_PLAN`（outputs 约定+mode+attempt）行动——换任何 node-spec 无需改桩；真节点接线点在 loop 的 exe 三元处（T3.4）。
+6. **worktree 回收必须 force**：inputs/ 物化副本与文件信道未跟踪产物会让 `worktree remove` 拒绝；已交付产出在制品树/分支上，工作区残留无价值——终态统一 `--force` 回收，分支保留。
+7. **制品树 basename 撞名**：coder 与 tester 都登记 `test-report.json`，后登覆盖树的最新视图（历史 commit 完整、.meta 按节点分离、v1 无人消费该类型故无害）——若 v2 出现跨节点同名被消费的类型，再引入节点前缀路径（开放项，暂不预设）。
+8. **进程组超时实测**：detached + `kill(-pid, SIGTERM)` + 2s 宽限 SIGKILL；1s 墙钟注入的 timeout 用例 ~1s 结束，kind=timeout 且不在 retry.on 内即不重试（失败矩阵第四行）。
+9. **mainline 前进**：v1 线性 = update-ref 快进到唯一 git 信道生产者分支 tip（delivered 与回路由后均指向最新 coding attempt）。
 
 ---
 
