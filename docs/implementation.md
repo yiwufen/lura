@@ -267,6 +267,20 @@ M0 已收口：30 个离线测试全绿，mini 流水线（本地入口脏文件
 7. **事件日志崩溃安全**：append 即 fsync（新文件同步父目录）；重开日志时发现截断尾行则重写为有效尾部——否则下一次 append 会拼进坏行永久污染该条事件。
 8. **ref 物理布局**：代码信道分支在 `refs/heads/run/<id>/…`（worktree add -b 的天然位置，rev-parse 短名可达）；文件信道制品树在 `refs/run/<id>/artifacts`（update-ref 需全名）。
 
+### 8.2 M1 收口实测结论（2026-08-31）
+
+M1 已收口：64 个离线测试全绿（M0 30 + M1 34）。schema 决策 D-6~D-8（roadmap §8）落地为 `src/graph/`（schema/validate/loader/builtin）+ `src/nodespec/`（schema/registry）+ `graphs/dev-flow@1.0.0.yml` + `test/fixtures/agent-presets/` 固定夹具。实测固化的结论：
+
+1. **yaml@2.9.0 落地**（npmmirror 源，唯一许可运行时依赖）：自带 TS 类型声明（`dist/index.d.ts`），无需手写 stub；`parse()` 返回 any，严格性全部由自研字段校验承担。
+2. **校验形态两层分离**：parse 层（字段级，单文件内全量收集后 throw，错误带 `字段: 问题` 定位）与 validate 层（语义级，`{ok, errors[]}` 跨规则全量收集，错误带节点/边/preset 定位）；loader 聚合为编号清单抛出。「错误可读」验收 = 逐条定位 + 编号 + 非 fail-fast。
+3. **fan-in 并集规则实测**（D-7）：design §6.1 原示例三条边均不满足字面 per-edge ⊇（不止 coding→testing 一条——architecture→coding、testing→deploy 同样缺类型），已全部修正为集合形态。多输入消费者的正确写法 = 一条 fan-in 边列出全部生产者（该边同时就是 M2 的输入组装依据，`resolveInputs` 据此把 consumes 类型解析到唯一生产者与信道）。
+4. **「孤儿环」的真实形态**：DAG 校验下，孤立节点不可能不带环存在（有限 DAG 反向追溯必达入度 0 的入口）——孤儿只会以「环 + 不可达 + 无出口」三重错误出现，验收用例按此构造。
+5. **failure_routes 形态绑定**：edge⇒`on: fail`、node⇒`on: exhausted` 在解析层强制（语义上 verdict 挂边、重试耗尽挂节点）；`with` 载荷类型须落在引用 preset 的 produces ∪ outputs 键集内。
+6. **版本区间（D-6）**：注册表物理布局（一目录一 id 一版本）下，`@1.x` 区间匹配等价于「装错版本即拒」；裸名引用 = 任意版本。区间语法仅 `1.x`/`1.2.x`/`1.2.3` 三种，手写 ~20 行匹配器，未引 semver 依赖。
+7. **环境检查**：`environment.requires` = PATH 可执行存在性（existsSync 扫描），checker 可注入（测试覆盖 PATH 注入与缺失两向）；daemon 存活等深度检查属 v4 部署 preset。
+8. **图语言闸门**：`fanout` 字段 v1 拒绝（错误信息注明 v3 特性）；`interrupts` schema 与边引用校验生效、执行语义 v4 预留；未知字段一律拒绝（防拼写静默）。
+9. **budget 语义澄清**：`budget.max_attempts` 仅解析不参与重试决策——图 retry 声明是唯一权威，未声明即不重试（design §10.5 诚实地板），避免双源歧义。
+
 ---
 
 ## 9. 风险清单
