@@ -201,7 +201,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 ### 6.5 事件 schema（v1 草案）
 
 ```jsonc
-{"seq":0,"t":"...","type":"run_started","run":"r1","graph":"dev-flow@1.2.0","base":"<sha>"}
+{"seq":0,"t":"...","type":"run_started","run":"r1","graph":"dev-flow@1.2.0","base":"<sha>","task":"<run 任务原文>"}
 {"type":"node_ready","node":"coding","inst":"code-1","attempt":1}
 {"type":"worktree_added","inst":"code-1","path":"...","branch":"run/r1/code-1"}
 {"type":"spawned","inst":"code-1","pid":4321,"job_sha":"..."}
@@ -225,6 +225,32 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。
 | 重试耗尽 | 查 failure_routes；无路 → run 终态失败 |
 
 "内环不收敛"在 v1 无法与 crash 区分（headless 无中途可观测性）——统一按"未交付即失败"处置，归因细分读会话日志事后分析（§2.3）。token 级预算同因后置。
+
+### 6.7 FAKE_NODE 桩协议（M2）
+
+`FAKE_NODE=1` 时 scheduler 经同一条 spawn 路径启动桩脚本（T3.4 真节点只换可执行体）。桩不读图、不做决策，只按环境变量 `FAKE_NODE_PLAN`（JSON）行动：
+
+| 字段 | 内容 |
+|---|---|
+| `preset` / `node` / `attempt` | 身份与第几次尝试 |
+| `outputs` | 该 node-spec 的输出约定（写什么、写在哪） |
+| `mode` | `ok` \| `crash`（非零退出）\| `timeout`（睡过墙钟）\| `contract-missing`（少写一个文件输出）\| `red-first`（verdict 类产物 attempt 1 红、之后绿） |
+
+桩行为：按 outputs 约定写文件（verdict 类输出写 `{verdict, summary}` JSON）+ git 信道输出在 cwd 提交一个变更（execFile git）。测试经 runGraph 的 `behaviors` 参数按节点注入 mode。
+
+### 6.8 verdict 事实与路由触发（design §10.4 落地）
+
+- **判定载体**：节点若有 `on: fail` 的 failure_route 指入（作为 edge 的 to），其文件信道输出中必须存在可解析 JSON 且含 `verdict ∈ {green, red}` 的产物——缺失或不合法 = contract 失败（验证错误即证据）。
+- **触发**：verdict=red ⇒ 沿声明的边路由发 `routed` 事件（`on: fail`，with 载荷类型），goto 节点回 ready——**这不是节点失败**，不消耗 retry 额度。
+- **回环收敛**：测试图 red-first 模式（attempt 1 红、之后绿）验证一轮反馈闭环。
+
+### 6.9 就绪判定（seq 比较规则，fold 推导）
+
+节点 N 可派发 ⇔ 每个入边生产者 P 的最近 `registered` 事件 seq > N 的最近 `node_ready` 事件 seq（默认 0）。
+
+- `routed{to}` 事件把 to 的最近尝试标记清零——goto 节点输入未变也重新 eligible；
+- 下游自动重跑：生产者重新登记（seq 更大）后，其消费者的判定自然重新满足（新 inst、新分支）；
+- 每轮循环从磁盘全量重放 fold（日志小、确定性；崩溃恢复零额外机制）。
 
 ---
 

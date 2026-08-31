@@ -224,7 +224,7 @@ retry:
   worktrees/<id>-code-1/           ← 节点工作区：按需物化、用完回收
   worktrees/<id>-test-1/
   worktrees/<id>-deploy-1/
-  events.jsonl                     ← 事件溯源日志（运行期普通文件）
+  events/<run>.jsonl               ← 事件溯源日志（按 run 分文件：多 run 并发同项目互不阻塞，R8）
   checkpoints/                     ← 运行期；run 终态归档进 artifacts ref
 ~/.dsh-orchestra/caches/           ← 共享构建缓存（pnpm/cargo store、docker layer），限额 LRU
 本机 docker daemon                  ← 二进制原生仓（镜像带 run label）
