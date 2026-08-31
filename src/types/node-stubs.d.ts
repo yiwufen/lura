@@ -1,6 +1,16 @@
 // 手写最小 Node API 声明：仓库纪律是零 npm 依赖（roadmap §2「dev 依赖零」），
 // 不引 @types/node。只声明本项目实际用到的 API；用到新 API 时在此补签签名。
-declare const process: { env: Record<string, string | undefined> };
+declare const process: {
+  env: Record<string, string | undefined>;
+  execPath: string;
+  argv: string[];
+  stdout: { write(s: string): boolean };
+  /** 负 pid = 进程组 kill（implementation §4：带走 dsh 的 bash 子孙） */
+  kill(pid: number, signal?: string | number): boolean;
+  exit(code?: number): never;
+};
+declare function setTimeout(callback: () => void, ms: number): object;
+declare function clearTimeout(handle: object): void;
 interface ImportMeta {
   /** Node ≥20.11：模块文件所在目录（内置图/夹具定位用，不依赖 cwd） */
   readonly dirname: string;
@@ -31,6 +41,18 @@ declare module 'node:child_process' {
       stderr: string | Uint8Array,
     ) => void,
   ): void;
+  export interface SpawnOptions {
+    cwd?: string;
+    env?: Record<string, string | undefined>;
+    detached?: boolean;
+    stdio?: string | string[];
+  }
+  export interface ChildProcess {
+    pid: number;
+    on(event: 'exit', listener: (code: number | null, signal: string | null) => void): ChildProcess;
+    kill(signal?: string): boolean;
+  }
+  export function spawn(file: string, args: readonly string[], options?: SpawnOptions): ChildProcess;
 }
 
 declare module 'node:fs' {
@@ -46,6 +68,7 @@ declare module 'node:fs' {
   export function existsSync(path: string): boolean;
   export function readdirSync(path: string): string[];
   export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
+  export function cpSync(src: string, dest: string, options: { recursive: true }): void;
   export function mkdtempSync(prefix: string): string;
   export function statSync(path: string): {
     isDirectory(): boolean;
@@ -66,6 +89,15 @@ declare module 'node:path' {
 declare module 'node:os' {
   export function tmpdir(): string;
   export function homedir(): string;
+  export function cpus(): unknown[];
+}
+
+declare module 'node:crypto' {
+  export interface Hash {
+    update(data: string): Hash;
+    digest(encoding: 'hex'): string;
+  }
+  export function createHash(algorithm: string): Hash;
 }
 
 declare module 'node:test' {

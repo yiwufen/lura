@@ -1,0 +1,361 @@
+import { mkdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { cpus } from 'node:os';
+import type { FrozenGraph, FrozenGraphNode } from '../graph/loader.ts';
+import { resolveInputs } from '../graph/loader.ts';
+import { fold, type FoldState } from '../events/fold.ts';
+import { EventLog } from '../events/log.ts';
+import { addWorktree, removeWorktree } from '../repo/worktree.ts';
+import { git } from '../repo/git.ts';
+import { artifactsRef, instBranch, mainlineBranch, revParse } from '../repo/refs.ts';
+import { materialize } from '../repo/artifacts/materialize.ts';
+import { registerArtifacts } from '../repo/artifacts/registry.ts';
+import { launchNode, type Launched, type NodeExecutable } from './process.ts';
+import type { SpawnResult } from './process.ts';
+import { validateContract } from '../contract/validate.ts';
+import { composeJob } from '../job/compose.ts';
+import type { FakeMode, FakePlan } from '../fake/plan.ts';
+
+/**
+ * 派发循环（roadmap T2.2，design §10.3）——运行时的心脏。
+ * 每轮从磁盘全量重放 fold（日志小、确定性，崩溃恢复零额外机制）；
+ * 就绪判定 = seq 比较规则（implementation §6.9）；失败处置 = 查表路由，零智能（design §10.5）。
+ */
+
+const FAKE_SCRIPT = join(import.meta.dirname, '..', 'fake', 'node.ts');
+
+export interface RunGraphOptions {
+  root: string;
+  repoDir: string;
+  base: string | null;
+  graph: FrozenGraph;
+  task: string;
+  jobs?: number;
+  runId?: string;
+  fake?: { behaviors?: Record<string, FakeMode> } | null;
+  /** 每次物化后、spawn 前回调（测试断言 inputs/检出内容用） */
+  onSpawned?: (info: { inst: string; node: string; worktree: string }) => void;
+}
+
+export interface RunResult {
+  runId: string;
+  status: 'delivered' | 'failed';
+  why: string;
+  mainline?: string;
+}
+
+export function genRunId(): string {
+  return `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+interface Inflight {
+  inst: string;
+  node: string;
+  attempt: number;
+  wt: string;
+  branch: string;
+  base: string;
+  launched: Launched;
+  job: ReturnType<typeof composeJob>;
+}
+
+function latestSucceededBranch(state: FoldState, node: string): string | null {
+  let best: { attempt: number; branch: string } | null = null;
+  for (const s of state.insts.values()) {
+    if (s.node !== node || s.phase !== 'succeeded' || !s.worktree) continue;
+    if (!best || s.attempt > best.attempt) best = { attempt: s.attempt, branch: s.worktree.branch };
+  }
+  return best?.branch ?? null;
+}
+
+/** 该节点是否被 on:fail 路由指向（edge 形态的 to 端）；verdict 载体 = with 里最后一个属于其 outputs 的类型 */
+function verdictRouteOf(g: FrozenGraph, node: FrozenGraphNode) {
+  return g.failureRoutes.find(
+    (r) => r.scope.kind === 'edge' && r.scope.to === node.name && r.on === 'fail',
+  ) ?? null;
+}
+
+function verdictOutputOf(g: FrozenGraph, node: FrozenGraphNode): string | null {
+  const route = verdictRouteOf(g, node);
+  if (!route) return null;
+  for (const t of [...route.with].reverse()) {
+    if (t in node.spec.outputs) return t;
+  }
+  return route.with[route.with.length - 1] ?? '';
+}
+
+export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
+  const run = opts.runId ?? genRunId();
+  const g = opts.graph;
+  if (opts.base === null) {
+    throw new Error(`runGraph: project has no base commit (empty entry); graph ${g.id} requires one`);
+  }
+  const base = opts.base;
+  const jobs = opts.jobs ?? Math.max(1, Math.min(2, cpus().length - 1));
+  const eventsDir = join(opts.root, 'events');
+  mkdirSync(eventsDir, { recursive: true });
+  const log = new EventLog(join(eventsDir, `${run}.jsonl`));
+
+  log.append({ type: 'run_started', run, graph: g.id, base, task: opts.task });
+
+  const inflight = new Map<string, Inflight>();
+
+  const cleanupWorktrees = async (): Promise<void> => {
+    const state = fold(log.readAll());
+    for (const s of state.insts.values()) {
+      if (s.worktree) {
+        // force：inputs/ 物化副本与未跟踪产物留在工作区会让 remove 拒绝；
+        // 已交付产出在制品树/分支上，工作区残留无保留价值（分支 ref 保留）
+        // 回收失败不阻断终态（gc 兜底）
+        await removeWorktree(opts.repoDir, s.worktree.path, { force: true }).catch(() => undefined);
+      }
+    }
+  };
+
+  const failRun = async (why: string): Promise<RunResult> => {
+    await Promise.all([...inflight.values()].map((f) => f.launched.done.catch(() => undefined)));
+    inflight.clear();
+    log.append({ type: 'run_terminal', status: 'failed', why });
+    await cleanupWorktrees();
+    return { runId: run, status: 'failed', why };
+  };
+
+  const failAttempt = async (
+    f: Inflight,
+    kind: 'crash' | 'timeout' | 'contract',
+    detail: string,
+  ): Promise<RunResult | null> => {
+    const node = g.nodes.find((n) => n.name === f.node)!;
+    const failedCount =
+      [...fold(log.readAll()).insts.values()].filter((s) => s.node === f.node && s.phase === 'failed').length + 1;
+    const decl = node.retry;
+    const willRetry = decl !== undefined && failedCount <= decl.max && decl.on.includes(kind);
+    log.append({ type: 'attempt_failed', inst: f.inst, kind, retry: willRetry });
+    if (willRetry) {
+      const facts = fold(log.readAll()).nodeFacts.get(f.node);
+      const attempt = (facts?.attempts ?? 0) + 1;
+      log.append({ type: 'node_ready', node: f.node, inst: `${f.node}-${attempt}`, attempt });
+      return null;
+    }
+    const esc = g.failureRoutes.find(
+      (r) => r.scope.kind === 'node' && r.scope.node === f.node && r.on === 'exhausted',
+    );
+    if (esc) {
+      log.append({ type: 'routed', from: f.node, to: esc.goto, on: 'exhausted', with: [...esc.with] });
+      return null;
+    }
+    return failRun(
+      `节点 '${f.node}' 第 ${f.attempt} 次尝试失败（${kind}）：${detail}。` +
+      `重试耗尽且图未声明升级路由——按诚实地板判 run 终态失败（design §10.5）`,
+    );
+  };
+
+  const handleExit = async (f: Inflight, res: SpawnResult): Promise<RunResult | null> => {
+    log.append({
+      type: 'exited',
+      inst: f.inst,
+      code: res.code ?? -1,
+      wall_s: Math.round(res.wallS * 1000) / 1000,
+    });
+    if (res.timedOut || res.code !== 0) {
+      const kind = res.timedOut ? 'timeout' as const : 'crash' as const;
+      return failAttempt(f, kind, `exit=${res.code} signal=${res.signal ?? '-'}`);
+    }
+
+    const node = g.nodes.find((n) => n.name === f.node)!;
+    const contract = await validateContract(opts.repoDir, {
+      spec: node.spec,
+      worktree: f.wt,
+      branch: f.branch,
+      baseCommit: f.base,
+      verdictOutput: verdictOutputOf(g, node),
+    });
+    log.append({ type: 'contract_checked', inst: f.inst, ok: contract.ok, missing: contract.problems });
+    if (!contract.ok) {
+      return failAttempt(f, 'contract', contract.problems.join('; '));
+    }
+
+    const entries = Object.entries(node.spec.outputs)
+      .filter(([, o]) => o.channel === 'file' && o.path)
+      .map(([, o]) => ({ path: basename(o.path as string), file: join(f.wt, o.path as string) }));
+    const metaInputs = Object.entries(f.job.inputs).map(([type, i]) => `${type}:${i.producer}`);
+    let commit = '';
+    let blobs: { p: string; sha: string }[] = [];
+    if (entries.length > 0) {
+      const reg = await registerArtifacts(opts.repoDir, run, entries, {
+        run,
+        node: f.node,
+        attempt: f.attempt,
+        preset: `${node.spec.id}@${node.spec.version}`,
+        inputs: metaInputs,
+      });
+      commit = reg.commit;
+      blobs = reg.blobs.filter((b) => !b.p.startsWith('.meta/'));
+    } else {
+      // 纯 git 信道节点：无文件制品可入树，登记事件记录分支 tip，保证下游就绪判定统一
+      commit = (await revParse(opts.repoDir, f.branch)) ?? '';
+    }
+    log.append({ type: 'registered', inst: f.inst, commit, blobs });
+
+    // verdict = red 是路由事实不是失败（design §10.4）
+    if (contract.verdict === 'red') {
+      const route = verdictRouteOf(g, node);
+      if (route) {
+        log.append({ type: 'routed', from: f.node, to: route.goto, on: 'fail', with: [...route.with] });
+      }
+    }
+    return null;
+  };
+
+  const dispatch = async (state: FoldState, instName: string): Promise<void> => {
+    const s = state.insts.get(instName)!;
+    const node = g.nodes.find((n) => n.name === s.node)!;
+    const wtPath = join(opts.root, 'worktrees', `${run}-${instName}`);
+    const branch = instBranch(run, instName);
+
+    const inputs = resolveInputs(g, node.name);
+    let sproutBase = base;
+    for (const input of Object.values(inputs)) {
+      if (input.channel === 'git') {
+        const producerBranch = latestSucceededBranch(state, input.producer);
+        if (!producerBranch) {
+          throw new Error(`dispatch: git producer '${input.producer}' of '${node.name}' has no succeeded instance`);
+        }
+        sproutBase = producerBranch;
+        break;
+      }
+    }
+
+    await addWorktree(opts.repoDir, { path: wtPath, branch, base: sproutBase });
+    log.append({ type: 'worktree_added', inst: instName, path: wtPath, branch });
+
+    const filePaths = Object.values(inputs)
+      .filter((i) => i.channel === 'file' && i.path)
+      .map((i) => basename(i.path as string));
+    if (filePaths.length > 0) {
+      await materialize(opts.repoDir, artifactsRef(run), join(wtPath, 'inputs'), { paths: filePaths });
+    }
+
+    const job = composeJob({ graph: g, node: node.name, inst: instName, branch, base: sproutBase, task: opts.task });
+
+    let exe: NodeExecutable;
+    let env: Record<string, string | undefined> | undefined;
+    if (opts.fake) {
+      const plan: FakePlan = {
+        preset: `${node.spec.id}@${node.spec.version}`,
+        node: node.name,
+        attempt: s.attempt,
+        outputs: node.spec.outputs as Record<string, { channel: 'git' | 'file'; path?: string }>,
+        mode: opts.fake.behaviors?.[node.name] ?? 'ok',
+        verdictOutput: verdictOutputOf(g, node) ?? undefined,
+      };
+      exe = { file: process.execPath, args: [FAKE_SCRIPT] };
+      env = { FAKE_NODE_PLAN: JSON.stringify(plan) };
+    } else {
+      // T3.4 真节点接线点：dsh headless，job 文本是单个 argv 元素（implementation §4）
+      exe = { file: 'dsh', args: ['--profile', 'headless', job.text] };
+    }
+
+    const launched = launchNode(exe, {
+      cwd: wtPath,
+      env,
+      wallClockS: node.spec.budget.wall_clock_s,
+    });
+    log.append({ type: 'spawned', inst: instName, pid: launched.pid, job_sha: job.sha });
+    inflight.set(instName, { inst: instName, node: s.node, attempt: s.attempt, wt: wtPath, branch, base: sproutBase, launched, job });
+    opts.onSpawned?.({ inst: instName, node: node.name, worktree: wtPath });
+  };
+
+  while (true) {
+    let state = fold(log.readAll());
+    if (state.terminal?.status) {
+      // 已终态（resume 场景防御）：直接按既有终态返回
+      return {
+        runId: run,
+        status: state.terminal.status,
+        why: state.terminal.why,
+        mainline: state.terminal.mainline,
+      };
+    }
+
+    // ① 就绪扫描：为满足 seq 规则且无在途尝试的节点发 node_ready（implementation §6.9）
+    for (const node of g.nodes) {
+      const fact = state.nodeFacts.get(node.name);
+      const hasActive = [...state.insts.values()].some(
+        (s) => s.node === node.name && (s.phase === 'ready' || s.phase === 'running'),
+      );
+      if (hasActive) continue;
+      const lastReady = fact?.lastReadySeq ?? 0;
+      // 每条入边：全体生产者都已有产出（完备性）且至少一个晚于本节点上次尝试（新鲜度）——
+      // 后者保证 verdict 回路由后只需重跑的生产者重新登记，静态生产者不算欠账
+      const eligible =
+        node.inEdges.length === 0
+          ? lastReady === 0
+          : node.inEdges.every((e) => {
+              const regs = e.from.map((p) => state.nodeFacts.get(p)?.lastRegSeq ?? 0);
+              return Math.min(...regs) > 0 && Math.max(...regs) > lastReady;
+            });
+      if (eligible) {
+        const attempt = (fact?.attempts ?? 0) + 1;
+        log.append({ type: 'node_ready', node: node.name, inst: `${node.name}-${attempt}`, attempt });
+      }
+    }
+    state = fold(log.readAll());
+
+    // ② 派发：每个节点取最高 attempt 的 ready inst，占满并发槽为止
+    const readyByNode = new Map<string, string>();
+    for (const [instName, s] of state.insts) {
+      if (s.phase !== 'ready' || inflight.has(instName)) continue;
+      const cur = readyByNode.get(s.node);
+      if (!cur || s.attempt > (state.insts.get(cur)?.attempt ?? 0)) readyByNode.set(s.node, instName);
+    }
+    for (const instName of readyByNode.values()) {
+      if (inflight.size >= jobs) break;
+      if ([...inflight.values()].some((f) => f.inst === instName || f.node === state.insts.get(instName)?.node)) continue;
+      await dispatch(state, instName);
+    }
+
+    if (inflight.size === 0) {
+      const allSucceeded = g.nodes.every((n) => (state.nodeFacts.get(n.name)?.lastRegSeq ?? 0) > 0);
+      if (allSucceeded) {
+        const mainline = await advanceMainline(opts.repoDir, run, base, g, state);
+        const why = `图 ${g.id} 全部 ${g.nodes.length} 个节点成功交付`;
+        log.append({ type: 'run_terminal', status: 'delivered', mainline, why });
+        await cleanupWorktrees();
+        return { runId: run, status: 'delivered', why, mainline };
+      }
+      throw new Error(`scheduler deadlock in run ${run}: no inflight, no ready, not all nodes succeeded`);
+    }
+
+    // ③ 等最早退出的进程，处理后再评估（失败终态由处理器经 failRun 直接返回）
+    const doneInst = await Promise.race(
+      [...inflight.keys()].map(async (name) => {
+        const f = inflight.get(name)!;
+        await f.launched.done.catch(() => undefined);
+        return name;
+      }),
+    );
+    const f = inflight.get(doneInst)!;
+    inflight.delete(doneInst);
+    const result = await handleExit(f, await f.launched.done);
+    if (result) return result;
+  }
+}
+
+/** mainline 前进（design §7.5）：v1 线性图 = 快进到唯一 git 信道生产者分支 tip */
+async function advanceMainline(
+  repoDir: string,
+  run: string,
+  base: string,
+  g: FrozenGraph,
+  state: FoldState,
+): Promise<string | undefined> {
+  const gitProducers = g.nodes.filter((n) =>
+    Object.entries(n.spec.outputs).some(([name, o]) => o.channel === 'git' && n.spec.produces.includes(name)),
+  );
+  const target = gitProducers.length === 1 ? latestSucceededBranch(state, gitProducers[0]!.name) : null;
+  const sha = target !== null ? await revParse(repoDir, target) : null;
+  const tip = sha ?? base;
+  await git(['update-ref', mainlineBranch(run), tip], { gitDir: repoDir });
+  return target !== null ? `${mainlineBranch(run)}@${tip}` : undefined;
+}

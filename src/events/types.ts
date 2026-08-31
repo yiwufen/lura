@@ -11,6 +11,8 @@ export interface RunStartedEvent {
   run: string;
   graph: string;
   base: string;
+  /** run 任务原文：resume 时 re-compose job 文本需要（M2 增补，implementation §6.5） */
+  task?: string;
 }
 export interface NodeReadyEvent {
   type: 'node_ready';

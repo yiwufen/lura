@@ -20,12 +20,23 @@ export interface Registration {
   blobs: { p: string; sha: string }[];
 }
 
+/** 节点级推导事实：就绪判定与重试额度的依据（implementation §6.9 seq 比较规则） */
+export interface NodeFact {
+  /** 最近 node_ready 的 seq；routed{to} 重置为 0——goto 节点重新 eligible */
+  lastReadySeq: number;
+  /** 最近 registered 的 seq：该节点最新产出对下游可见的时刻 */
+  lastRegSeq: number;
+  /** 派发过的尝试数（node_ready 计数，含初次） */
+  attempts: number;
+}
+
 export interface FoldState {
   run: {
     id: string;
     status: 'running' | 'delivered' | 'failed';
     graph: string;
     base: string;
+    task?: string;
   } | null;
   insts: Map<string, InstState>;
   /** spawned 但无 exited：重放时按未完成 attempt 处理（design §10.6） */
@@ -33,6 +44,7 @@ export interface FoldState {
   /** 以 (run, node, attempt) 为键；重复登记幂等跳过 */
   registrations: Map<string, Registration>;
   routes: { from: string; to: string; on: string; with: string[] }[];
+  nodeFacts: Map<string, NodeFact>;
   terminal: { status: 'delivered' | 'failed'; mainline?: string; why: string } | null;
 }
 
@@ -48,7 +60,16 @@ export function fold(events: Envelope[]): FoldState {
     orphans: [],
     registrations: new Map(),
     routes: [],
+    nodeFacts: new Map(),
     terminal: null,
+  };
+  const facts = (node: string): NodeFact => {
+    let f = state.nodeFacts.get(node);
+    if (!f) {
+      f = { lastReadySeq: 0, lastRegSeq: 0, attempts: 0 };
+      state.nodeFacts.set(node, f);
+    }
+    return f;
   };
 
   for (const ev of events) {
@@ -60,10 +81,13 @@ export function fold(events: Envelope[]): FoldState {
           status: 'running',
           graph: ev.graph,
           base: ev.base,
+          task: ev.task,
         };
         break;
       case 'node_ready':
         state.insts.set(ev.inst, { node: ev.node, attempt: ev.attempt, phase: 'ready' });
+        facts(ev.node).lastReadySeq = ev.seq;
+        facts(ev.node).attempts += 1;
         break;
       case 'worktree_added':
         if (inst) inst.worktree = { path: ev.path, branch: ev.branch };
@@ -90,10 +114,13 @@ export function fold(events: Envelope[]): FoldState {
             });
           }
           inst.phase = 'succeeded';
+          facts(inst.node).lastRegSeq = ev.seq;
         }
         break;
       case 'routed':
         state.routes.push({ from: ev.from, to: ev.to, on: ev.on, with: ev.with });
+        // verdict 回路由不是失败：goto 节点的尝试标记清零，输入满足即重新派发（design §10.4）
+        facts(ev.to).lastReadySeq = 0;
         break;
       case 'attempt_failed':
         if (inst) inst.phase = 'failed';
