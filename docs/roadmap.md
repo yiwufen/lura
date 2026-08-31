@@ -1,0 +1,181 @@
+# dsh-orchestra 总体实现规划
+
+> 本文是实现前的总定稿：全版本路线、代码库结构、阶段任务分解、风险关卡、待拍板决策。实现开始后按本规划推进，重大偏差回本文修订。
+> 输入：[design.md](./design.md)（设计定稿）、[implementation.md](./implementation.md)（技术选型与模块）、[node-plugin.md](./node-plugin.md)（插件必要功能 N1–N3）。
+
+---
+
+## 0. 规划原则
+
+1. **每阶段交付一个可验收的能力增量**——阶段末系统处于"可演示、可测试"状态，不留半成品跨阶段；
+2. **先地基后装饰**：存储与契约（确定性、可离线测）先于调度，调度先于智能（preset 质量），智能先于元智能（组合节点）；
+3. **每阶段一个风险关卡（gate）**：验收不通过不进下一阶段；关卡同时检查该阶段风险项的实测结果；
+4. **离线优先**：能用桩（FAKE_NODE）离线验证的绝不烧模型；真模型只出现在每阶段的冒烟点；
+5. **文档-代码同步**：每阶段收口时把实测结论回写 implementation.md 对应章节。
+
+---
+
+## 1. 总路线（六段，每段一个主题）
+
+| 段 | 主题 | 核心交付 | 验收（demo 形态） | 前置 |
+|---|---|---|---|---|
+| **v1** | 图执行器 + 线性流水线 | 通用图执行器、双信道交付协议、事件溯源、五个节点 preset、CLI | `dsh-orchestra run "任务"` 在玩具仓库端到端产出 mainline + 制品树 + 证据报告 | 无（起点） |
+| **v1.5** | 节点插件（增强层） | `@dsh-orchestra/node-runner`：N2 实时用量 + N3 终态分类（M5），N1 注入（M6） | 黑盒/增强双模式握手降级实测；预算软着陆演示 | v1 M4 |
+| **v2** | 反馈闭环 | 条件边求值器、verdict 路由（测试红→回编码） | 注入一个必然失败的改动，图自动回路由收敛 | v1 |
+| **v3** | 并行与拓扑经济 | `fanout: auto` 实例数动态、fan-in git 合并（含冲突条件边）、并发槽与资源档位 | 3 实例并行编码 → 合并 → 验证；冲突走解决路由演示 | v2 |
+| **v4** | 生产化 | interrupt 边、resume 硬化、GC（worktree/ref/镜像/缓存）、预算执行、C端报告文案 | 断电重放恢复演示；磁盘回收演示 | v3（N1 已在 v1.5 就绪） |
+| **v5** | 组合节点 + 评估 | loop-还是图经济路由器、现场构图（过静态验证）、图重版本对账、可靠性统计 | 同一任务在路由器下分别选择 loop / dev-flow 并解释理由 | v4 |
+
+**顺序理由**：v1 立契约与状态（一切的地基，design.md D2/D3 的兑现）；v1.5 插入插件因它是纯增强层，赶在 v2 反馈闭环之前使预算语义就绪；v2 是第一种非平凡拓扑（条件边），v3 在其上加基数，v4 收生产化债务，v5 才允许智能构图——严守"复杂性只花在契约与验证"。
+
+---
+
+## 2. 代码库结构（单包起步，插件出现时演进）
+
+```
+dsh-orchestra/
+  docs/                     # design / implementation / node-plugin / roadmap（本文件）
+  package.json              # 单包：CLI + 内嵌 preset 模板（v1 起步形态）
+  src/
+    cli.ts                  # init / presets-install / run / status / resume / report / gc
+    graph/                  # schema + loader + 静态验证
+    nodespec/               # node-spec.yml 发现与校验
+    repo/                   # project / worktree / artifacts / refs（git 基座）
+    contract/               # 收集时契约验证
+    job/                    # job 文本组装（指针纪律）
+    events/                 # JSONL 日志 + fold
+    scheduler/              # 派发循环 + 进程管理
+    report/  gc.ts
+  presets/                  # 五个节点 preset 模板（agent.cordis.yml + preset.yml + node-spec.yml）
+  test/                     # node:test 离线测试（含 FAKE_NODE 端到端）
+packages/                   # （v1.5 引入）monorepo 拆分：
+  node-plugin/              #   @dsh-orchestra/node-runner
+```
+
+- 起步单包的理由：运行时 2~3k 行、preset 是数据不是代码，拆包无收益；v1.5 插件有独立发布单元（npm 包给 profile 装），届时转 monorepo（pnpm workspace）；
+- 运行时依赖保持：仅 YAML 解析器；dev 依赖零（Node ≥24 直跑 TS、内置 test runner）。
+
+---
+
+## 3. v1 阶段分解（M0–M4，任务级）
+
+### M0 · 存储基座（离线，规模 S–M）
+
+| 任务 | 依赖 |
+|---|---|
+| T0.1 git 包装（execFile、错误带 stderr、rev-parse 探测） | — |
+| T0.2 project：bare init / 本地与 URL 入口、脏文件警告清单 | T0.1 |
+| T0.3 worktree：出芽（worktree add -b）、回收（remove+prune）、commitAll 辅助 | T0.1 |
+| T0.4 artifacts：plumbing 登记序列（hash-object→read-tree→update-index→write-tree→commit-tree→update-ref，临时 index）、文件物化（show/ls-tree） | T0.1 |
+| T0.5 events：append+fsync、fold 状态机（控制/观测事件分离、attempt 键） | — |
+| T0.6 测试：入口排除脏文件、worktree 提交落共享对象库、制品树 append-only/parent 链/不可变/round-trip、fold 重放确定性 | 全部 |
+
+**验收**：全部离线测试绿；mini 流水线测试跑通一次完整交接（生产者登记→消费者物化+检出）。
+**gate**：git 2.34 全序列实测通过（已预验证，见 §6）。
+
+### M1 · 图语言与契约（离线，规模 M）
+
+| 任务 | 依赖 |
+|---|---|
+| T1.1 图 schema（nodes/edges/failure_routes/interrupts/retry）+ 解析 | — |
+| T1.2 Node Spec schema（consumes/produces/outputs/completion/evidence/environment/budget）| — |
+| T1.3 preset 注册表：扫描 `~/.dsh/.agent-presets/*/node-spec.yml` | T1.2 |
+| T1.4 静态验证器：边类型兼容、可达性、failure_routes 悬空、环出口、环境要求本机检查 | T1.1–T1.3 |
+| T1.5 内置图 `dev-flow@1.0` 数据 + 校验通过的固定测试夹具 | T1.4 |
+
+**验收**：非法图（类型断链/悬空路由/孤儿环）全部在加载时被拒且错误可读；dev-flow 通过。
+**gate**：R4（preset 目录容忍 sidecar）待 M3 验证，M1 先按目录内约定实现。
+
+### M2 · 假节点流水线（离线，规模 M–L）
+
+| 任务 | 依赖 |
+|---|---|
+| T2.1 FAKE_NODE 桩：按 node-spec 约定写产物/提交/可注入失败的替代执行器 | M0 |
+| T2.2 scheduler 派发循环：就绪判定、并发槽、spawn、退出处理、路由评估 | M0+M1 |
+| T2.3 收集与契约验证：输出存在性/schema/证据伴随/分支非空 diff | M0+M1 |
+| T2.5 事件接线：控制事件全落日志，status = 纯 fold 展示 | M0 |
+| T2.6 失败矩阵：crash/timeout/contract 分类处置 + 重试额度 + failure_routes | T2.2/T2.3 |
+| T2.7 run 主命令：`run --graph dev-flow --fake` 端到端 | 全部 |
+
+**验收**：离线跑通线性 dev-flow（含一次 verdict 回路由 M3 语义预留）；人为注入超时/契约失败各一例，路由与归因正确；worktree 全回收。
+**gate**：此阶段结束时"六项资产"全部有代码与测试对应。
+
+### M3 · 真节点接入（冒烟 + 实测，规模 M）
+
+| 任务 | 依赖 |
+|---|---|
+| T3.1 **前置冒烟**：裸 `dsh --profile headless` 单任务真跑——验证退出码/stdout/会话落盘/内存足迹（R2/R3 实测） | 无 |
+| T3.2 R4 验证：preset 目录含 node-spec.yml 是否正常装配（否 → sidecar 移 `~/.dsh-orchestra/nodespecs/`） | T3.1 |
+| T3.3 五个 preset 模板制作（persona + 完成标准 + 工具裁剪）+ presets install（复制入 `.agent-presets`） | T3.2 |
+| T3.4 spawn 接线：真节点替换 FAKE_NODE，worktree 为 cwd、env 注入、进程组超时 | M2+T3.1 |
+| T3.5 单节点真跑：req-analyst 对玩具仓库产出 spec 并登记 | 全部 |
+
+**验收**：单节点真跑成功且收集登记完整；并发 2 实例足迹实测值写入 implementation.md。
+
+### M4 · v1 收口（规模 M）
+
+| 任务 | 依赖 |
+|---|---|
+| T4.1 CLI 全命令：init/presets-install/run/status/resume/report/gc | M2/M3 |
+| T4.2 resume：kill supervisor → 重放 fold → 孤儿 attempt 处理 → 续跑 | M2 |
+| T4.3 report：交付报告与失败归因的 C端可读文案 | M2 |
+| T4.4 优雅关闭 + 崩溃安全审计（事件 fsync、git 原子性复核） | M2 |
+| T4.5 端到端验收：真模型 dev-flow 全绿一轮 + 注入失败两例归因正确 | 全部 |
+
+**验收**：即 §1 v1 行的验收。
+
+---
+
+## 4. v1.5–v5 实现要点（到段即扩排任务）
+
+- **v1.5（M5/M6）**：按 node-plugin.md §5——M5 = N2+N3（NDJSON 文件上行，纯增量）；M6 = N1（socket 注入 + cancel，前置降级实测 P5）；插件与运行时同仓 monorepo 化；
+- **v2**：verdict 语义进事件（`routed on=verdict:fail`）；条件边求值器（声明式谓词：exit/verdict/conflict/kind）；反馈环静态验证规则；测试节点的"需求制品来源"接线纪律落到 preset 模板；
+- **v3**：分解步骤产 N（图同构、基数动态）；fan-in 消费者检出试合并（git 2.34 试合并+abort）；冲突条件边 → 解决任务 preset；并发槽按内存档位；`PORT_OFFSET` 等命名空间注入；
+- **v4**：interrupt 边（等用户确认/环境变更）；GC 全量（ref 保留策略、镜像 label prune、缓存 LRU）；预算双轨（墙钟 + N2 token）；报告文案打磨；
+- **v5**：composer preset（读 Node Spec 清单 → 产图制品 → 过静态验证）；图重版本对账（已完成节点制品按类型复用）；可靠性统计与演化层数据面。
+
+---
+
+## 5. 测试策略（贯穿）
+
+- **三层**：单元（模块级，M0/M1 起）→ 离线端到端（FAKE_NODE 图执行，M2 起）→ 冒烟（真模型，每阶段一次定点）；
+- FAKE_NODE 是常驻测试设施而非临时脚手架——它是六项资产的回归载体；
+- 每阶段的注入失败用例（超时/契约缺/verdict 红/合并冲突）与成功用例同等一等公民。
+
+---
+
+## 6. 已验证的环境事实（预 spike 保留结论）
+
+1. **Node ≥ 24 直跑 TS**（strip-only 模式）：可运行，但禁参数属性、枚举等非可擦除语法——代码风格须遵守；测试跑法 `node --test 'test/*.test.ts'`；
+2. **git 2.34 序列全通过**：bare 本地 clone（自动硬链、天然排除未提交变更）、`--git-dir worktree add -b`、`read-tree --empty`、plumbing 登记——M0 的全部原语零障碍；
+3. **dsh 侧**：headless spawn 协议、preset 复制创作、会话落盘布局均已按文档核实；**真跑冒烟（T3.1）是 v1 期内第一个真模型消耗点**。
+
+---
+
+## 7. 风险关卡映射
+
+| 风险（implementation.md §9） | 关卡 |
+|---|---|
+| R1 git 老版本 | M0 已预验证 ✓（试合并兜底在 v3 实测） |
+| R2 headless 无中途可观测 | T3.1 冒烟实测；v1.5 N2/N3 根治 |
+| R3 内存足迹未知 | T3.1/T3.5 实测后定并发默认值 |
+| R4 preset 目录容忍 sidecar | T3.2 首个验证项 |
+| R5 worktree .env 语义 | 文档已明示；T3.4 env 注入走进程环境 |
+| R6 Windows | v1 不做；v4 前评估 |
+| R8 多 run 并发 | M2 命名空间实现即测 |
+
+---
+
+## 8. 待拍板决策（实现开始前）
+
+| # | 决策 | 选项与推荐 |
+|---|---|---|
+| D-1 | **v1 preset 范围** | A. 五个全做（req/arch/coder/tester/deployer，推荐——线性闭环完整）；B. 先三（req/coder/tester，deploy 后置） |
+| D-2 | **载体仓库** | A. 新建玩具仓库（推荐——可控、可重置）；B. 用 fin-trace 真仓库（真实但重） |
+| D-3 | **包名与 CLI 名** | `dsh-orchestra`（默认，与目录一致） |
+| D-4 | **分支策略** | 代码实现从 `docs/design` 拉 `feat/v1-m0` 起步、按阶段开分支（推荐）；或单长分支 |
+| D-5 | **冒烟消耗授权** | T3.1 起的真模型冒烟使用本机已配凭据（默认允许；单次任务级消耗） |
+
+---
+
+*文档版本：v1 · 分支 `docs/design` · 本文取代"直接进入编码"的路径：实现按 §3/§4 顺序推进，阶段 gate 与 §8 决策由用户拍板后生效。*
