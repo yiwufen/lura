@@ -123,9 +123,9 @@ src/
     project.ts           项目注册：bare init / URL clone / 本地 file:// clone（脏状态警告）
     worktree.ts          物化（worktree add -b run/<id>/<inst>）/ 回收（remove + prune）
     refs.ts              ref 命名空间管理、mainline 前进、合并（试合并+abort 冲突检测）
-  artifacts/
-    registry.ts          登记：hash-object → read-tree/update-index → write-tree → commit-tree → update-ref（append-only）
-    materialize.ts       物化：git show / git archive 到 inputs/
+    artifacts/
+      registry.ts        登记：hash-object → read-tree/update-index → write-tree → commit-tree → update-ref（append-only）
+      materialize.ts     物化：git show / git archive 到 inputs/
   contract/
     validate.ts          收集时验证：输出路径存在、schema、证据伴随、（代码信道）分支非空 diff
   job/
@@ -253,6 +253,19 @@ dsh-orchestra gc [--dry-run]                          # worktree prune / ref 保
 
 M0–M2 **零模型调用、零网络**，可全程离线开发——这是把"薄运行时"做对的主战场。
 
+### 8.1 M0 收口实测结论（2026-08-31）
+
+M0 已收口：30 个离线测试全绿，mini 流水线（本地入口脏文件排除 → 生产者出芽/提交/登记 → 消费者物化 inputs/ + 从分支出芽检出 → fold 推导 → worktree 全回收）跑通。实测固化的结论：
+
+1. **update-ref compare-and-swap 语法**（git 2.34.1）：首登 `git update-ref <ref> <new> ""`（空串旧值 = ref 必须不存在）；追加 `git update-ref <ref> <new> <prev>`。旧值不匹配即拒绝——append-only 单写者的强制实现，测试固化。
+2. **临时 index 机制**：`GIT_INDEX_FILE` 指向一次性临时文件（每登记新建、finally 清理），read-tree/update-index/write-tree 全在该 env 下执行——文档 §6.3 序列的"临时 index"落地方式。
+3. **Node 24.19.0 直跑 TS**：`node --test 'test/*.test.ts'` 通过；tsconfig 用 `erasableSyntaxOnly` 在编辑器层强制可擦除语法（禁参数属性/enum/namespace）。
+4. **零依赖落地**：不装 `@types/node`（维持"dev 依赖零"），手写最小 Node API ambient 声明于 `src/types/node-stubs.d.ts`，用到新 API 时补签名。
+5. **结构统一**：artifacts 归入 `src/repo/artifacts/`（本文 §5 原顶层 `src/artifacts/` 与 roadmap §2 冲突，按 roadmap 收敛，两文档已同步）。
+6. **events 粒度待定**：`EventLog` 路径参数化；项目级单文件（design §7.2）vs 按 run 分文件（R8）在 M2 run 命令接线时定。
+7. **事件日志崩溃安全**：append 即 fsync（新文件同步父目录）；重开日志时发现截断尾行则重写为有效尾部——否则下一次 append 会拼进坏行永久污染该条事件。
+8. **ref 物理布局**：代码信道分支在 `refs/heads/run/<id>/…`（worktree add -b 的天然位置，rev-parse 短名可达）；文件信道制品树在 `refs/run/<id>/artifacts`（update-ref 需全名）。
+
 ---
 
 ## 9. 风险清单
@@ -303,11 +316,11 @@ M0–M2 **零模型调用、零网络**，可全程离线开发——这是把"�
 |---|---|
 | §6 图模型 | graph/loader、nodespec/registry |
 | §7 存储基座 | repo/project、repo/worktree、gc |
-| §8 交付协议 | artifacts/registry、artifacts/materialize、job/compose、contract/validate |
+| §8 交付协议 | repo/artifacts/registry、repo/artifacts/materialize、job/compose、contract/validate |
 | §10 调度与失败 | scheduler/loop、scheduler/process、events/log |
 | §11 验证模型 | contract/validate（登记时）+ tester preset 设计（presets/） |
 | §12 状态设计 | events/log（fold）+ repo/refs |
-| §13 契约规范 | nodespec（schema）+ artifacts（四元组物理化） |
+| §13 契约规范 | nodespec（schema）+ repo/artifacts（四元组物理化） |
 | §15 里程碑 v1 | 本文 §8 切片 M0–M4 |
 
 ---

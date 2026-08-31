@@ -1,0 +1,89 @@
+// 手写最小 Node API 声明：仓库纪律是零 npm 依赖（roadmap §2「dev 依赖零」），
+// 不引 @types/node。只声明本项目实际用到的 API；用到新 API 时在此补签签名。
+declare const process: { env: Record<string, string | undefined> };
+declare module 'node:child_process' {
+  export interface ExecFileOptions {
+    cwd?: string;
+    env?: Record<string, string | undefined>;
+    encoding?: string;
+    maxBuffer?: number;
+    timeout?: number;
+    killSignal?: string;
+    windowsHide?: boolean;
+  }
+  export interface ExecFileError extends Error {
+    code?: number | string;
+    killed?: boolean;
+    stdout?: string | Uint8Array;
+    stderr?: string | Uint8Array;
+  }
+  export function execFile(
+    file: string,
+    args: readonly string[],
+    options: ExecFileOptions,
+    callback: (
+      err: ExecFileError | null,
+      stdout: string | Uint8Array,
+      stderr: string | Uint8Array,
+    ) => void,
+  ): void;
+}
+
+declare module 'node:fs' {
+  export function openSync(path: string, flags: string): number;
+  export function writeSync(fd: number, data: string | Uint8Array): number;
+  export function fsyncSync(fd: number): void;
+  export function closeSync(fd: number): void;
+  export function readFileSync(path: string, encoding: 'utf8'): string;
+  export function readFileSync(path: string): Uint8Array;
+  export function writeFileSync(path: string, data: string | Uint8Array): void;
+  export function appendFileSync(path: string, data: string | Uint8Array): void;
+  export function mkdirSync(path: string, options: { recursive: true }): string | undefined;
+  export function existsSync(path: string): boolean;
+  export function readdirSync(path: string): string[];
+  export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
+  export function mkdtempSync(prefix: string): string;
+  export function statSync(path: string): {
+    isDirectory(): boolean;
+    isFile(): boolean;
+    size: number;
+  };
+}
+
+declare module 'node:path' {
+  export function join(...parts: string[]): string;
+  export function resolve(...parts: string[]): string;
+  export function dirname(p: string): string;
+  export function basename(p: string, ext?: string): string;
+  export function isAbsolute(p: string): boolean;
+  export function relative(from: string, to: string): string;
+}
+
+declare module 'node:os' {
+  export function tmpdir(): string;
+  export function homedir(): string;
+}
+
+declare module 'node:test' {
+  export interface TestContext {
+    after(fn: () => void): void;
+    skip(msg?: string): void;
+  }
+  export function test(
+    name: string,
+    fn: (t: TestContext) => void | Promise<void>,
+  ): void;
+}
+
+declare module 'node:assert' {
+  export function ok(v: unknown, msg?: string): void;
+  export function equal(a: unknown, b: unknown, msg?: string): void;
+  export function strictEqual<T>(a: unknown, b: T, msg?: string): void;
+  export function deepStrictEqual(a: unknown, b: unknown, msg?: string): void;
+  export function throws(fn: () => unknown, matcher?: unknown, msg?: string): void;
+  export function rejects(
+    fn: () => Promise<unknown>,
+    matcher?: unknown,
+    msg?: string,
+  ): Promise<void>;
+}

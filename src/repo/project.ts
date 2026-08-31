@@ -1,0 +1,85 @@
+import { existsSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { git, gitOk, gitRaw } from './git.ts';
+
+export type ProjectSource =
+  | { kind: 'empty' }
+  | { kind: 'local'; path: string }
+  | { kind: 'url'; url: string };
+
+export interface DirtyEntry {
+  /** porcelain 两字母状态码，如 ' M'、'??' */
+  status: string;
+  path: string;
+}
+
+export interface ProjectInitResult {
+  /** <home>/projects/<slug> */
+  root: string;
+  repoDir: string;
+  /** 源仓库 HEAD；empty 入口为 null */
+  base: string | null;
+  /** 未提交变更清单（design §7.3：默认不参与本次 run，仅警告） */
+  dirty: DirtyEntry[];
+}
+
+export function defaultHome(): string {
+  return join(homedir(), '.dsh-orchestra');
+}
+
+export function slugFromSource(source: ProjectSource, explicit?: string): string {
+  if (explicit) return explicit;
+  if (source.kind === 'local') {
+    return source.path.split('/').filter(Boolean).pop() ?? 'project';
+  }
+  if (source.kind === 'url') {
+    const tail = source.url.split('/').filter(Boolean).pop() ?? 'project';
+    return tail.replace(/\.git$/, '');
+  }
+  return 'project';
+}
+
+function parsePorcelain(out: string): DirtyEntry[] {
+  // porcelain 行首的空格是状态码一部分，不能走 trim 过的输出
+  return out
+    .split('\n')
+    .filter((line) => line.length >= 4)
+    .map((line) => ({ status: line.slice(0, 2), path: line.slice(3) }));
+}
+
+/** 项目注册：bare init / 本地 file:// 入口 / URL 入口（design §7.1、§7.3） */
+export async function initProject(opts: {
+  home?: string;
+  slug?: string;
+  source: ProjectSource;
+}): Promise<ProjectInitResult> {
+  const home = opts.home ?? defaultHome();
+  const slug = slugFromSource(opts.source, opts.slug);
+  const root = join(home, 'projects', slug);
+  const repoDir = join(root, 'repo.git');
+  if (existsSync(repoDir)) {
+    throw new Error(`project already exists: ${repoDir}`);
+  }
+  mkdirSync(root, { recursive: true });
+
+  let base: string | null = null;
+  let dirty: DirtyEntry[] = [];
+  if (opts.source.kind === 'empty') {
+    await git(['init', '--bare', repoDir]);
+  } else {
+    const src = opts.source.kind === 'local' ? opts.source.path : opts.source.url;
+    if (opts.source.kind === 'local') {
+      const isRepo = await gitOk(['rev-parse', '--git-dir'], { cwd: src });
+      if (!isRepo) {
+        throw new Error(`source is not a git repository: ${src}`);
+      }
+      dirty = parsePorcelain(
+        String((await gitRaw(['status', '--porcelain'], { cwd: src })).stdout),
+      );
+    }
+    await git(['clone', '--bare', src, repoDir]);
+    base = await git(['rev-parse', 'HEAD'], { gitDir: repoDir });
+  }
+  return { root, repoDir, base, dirty };
+}

@@ -1,0 +1,103 @@
+/**
+ * 事件 schema（implementation §6.5 v1 草案）。
+ * 字段保持文档原样；fold 需要的 node/attempt 通过 inst 关联推导，
+ * 不在事件里冗余——状态是推导的（design §10.1）。
+ */
+
+export type EventKind = 'control' | 'observe';
+
+export interface RunStartedEvent {
+  type: 'run_started';
+  run: string;
+  graph: string;
+  base: string;
+}
+export interface NodeReadyEvent {
+  type: 'node_ready';
+  node: string;
+  inst: string;
+  attempt: number;
+}
+export interface WorktreeAddedEvent {
+  type: 'worktree_added';
+  inst: string;
+  path: string;
+  branch: string;
+}
+export interface SpawnedEvent {
+  type: 'spawned';
+  inst: string;
+  pid: number;
+  job_sha: string;
+}
+export interface ExitedEvent {
+  type: 'exited';
+  inst: string;
+  code: number;
+  wall_s: number;
+}
+export interface ContractCheckedEvent {
+  type: 'contract_checked';
+  inst: string;
+  ok: boolean;
+  missing: string[];
+}
+export interface RegisteredEvent {
+  type: 'registered';
+  inst: string;
+  commit: string;
+  blobs: { p: string; sha: string }[];
+}
+export interface RoutedEvent {
+  type: 'routed';
+  from: string;
+  to: string;
+  on: string;
+  with: string[];
+}
+export interface AttemptFailedEvent {
+  type: 'attempt_failed';
+  inst: string;
+  kind: 'crash' | 'timeout' | 'contract';
+  retry: boolean;
+}
+export interface RunTerminalEvent {
+  type: 'run_terminal';
+  status: 'delivered' | 'failed';
+  mainline?: string;
+  why: string;
+}
+
+export type Event =
+  | RunStartedEvent
+  | NodeReadyEvent
+  | WorktreeAddedEvent
+  | SpawnedEvent
+  | ExitedEvent
+  | ContractCheckedEvent
+  | RegisteredEvent
+  | RoutedEvent
+  | AttemptFailedEvent
+  | RunTerminalEvent;
+
+/**
+ * 控制/观测分离（T0.5 实现级决定）：
+ * control = 运行时决策（调度、路由、登记、终态判定）；
+ * observe = 观测到的外部事实（进程/工作区/验证结果）。
+ * fold 消费全部事件；kind 供 status 过滤与审计。
+ */
+export const EVENT_KIND: Record<Event['type'], EventKind> = {
+  run_started: 'control',
+  node_ready: 'control',
+  routed: 'control',
+  registered: 'control',
+  attempt_failed: 'control',
+  run_terminal: 'control',
+  worktree_added: 'observe',
+  spawned: 'observe',
+  exited: 'observe',
+  contract_checked: 'observe',
+};
+
+/** JSONL 行：事件负载 + 信封字段（seq 单调递增、t ISO 时间戳） */
+export type Envelope = Event & { seq: number; t: string };

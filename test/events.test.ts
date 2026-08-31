@@ -1,0 +1,161 @@
+import { test } from 'node:test';
+import { deepStrictEqual, strictEqual, throws } from 'node:assert';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { EventLog } from '../src/events/log.ts';
+import { fold } from '../src/events/fold.ts';
+import type { Envelope, Event } from '../src/events/types.ts';
+import { tmpRoot } from './helpers.ts';
+import type { TestContext } from 'node:test';
+
+function logFile(t: TestContext): { dir: string; file: string } {
+  const dir = tmpRoot(t);
+  return { dir, file: join(dir, 'events.jsonl') };
+}
+
+const BASE_EVENTS: Event[] = [
+  { type: 'run_started', run: 'r1', graph: 'dev-flow@1.0', base: 'a1b2c3' },
+  { type: 'node_ready', node: 'coder', inst: 'code-1', attempt: 1 },
+  { type: 'worktree_added', inst: 'code-1', path: '/wt/code-1', branch: 'run/r1/code-1' },
+  { type: 'spawned', inst: 'code-1', pid: 4321, job_sha: 'deadbeef' },
+  { type: 'exited', inst: 'code-1', code: 0, wall_s: 812 },
+  { type: 'contract_checked', inst: 'code-1', ok: true, missing: [] },
+  { type: 'registered', inst: 'code-1', commit: 'c0ffee', blobs: [{ p: 'test-report.json', sha: 'b1' }] },
+  { type: 'run_terminal', status: 'delivered', mainline: 'run/r1/mainline@fff', why: 'all green' },
+];
+
+test('append assigns monotonic seq; readAll returns everything appended', (t) => {
+  const { file } = logFile(t);
+  const log = new EventLog(file);
+  const out: Envelope[] = [];
+  for (const ev of BASE_EVENTS) out.push(log.append(ev));
+  deepStrictEqual(out.map((e) => e.seq), [0, 1, 2, 3, 4, 5, 6, 7]);
+  const all = log.readAll();
+  strictEqual(all.length, BASE_EVENTS.length);
+  for (const [i, ev] of all.entries()) {
+    strictEqual(ev.type, BASE_EVENTS[i].type);
+    strictEqual(ev.seq, i);
+    strictEqual(typeof ev.t, 'string');
+  }
+});
+
+test('reopened log continues seq; truncated tail line is dropped', (t) => {
+  const { file } = logFile(t);
+  const log = new EventLog(file);
+  log.append({ type: 'run_started', run: 'r1', graph: 'dev-flow@1.0', base: 'a1' });
+  // 模拟崩溃截断：半行 JSON 直接写文件尾部
+  appendFileSync(file, '{"type":"spawned","inst":"code-1","pi');
+  const reopened = new EventLog(file);
+  strictEqual(reopened.readAll().length, 1);
+  const next = reopened.append({ type: 'node_ready', node: 'coder', inst: 'code-1', attempt: 1 });
+  strictEqual(next.seq, 1);
+  strictEqual(reopened.readAll().length, 2);
+});
+
+test('fold walks the happy path to delivered', (t) => {
+  const { file } = logFile(t);
+  const log = new EventLog(file);
+  for (const ev of BASE_EVENTS) log.append(ev);
+  const state = fold(log.readAll());
+  strictEqual(state.run?.id, 'r1');
+  strictEqual(state.run?.status, 'delivered');
+  strictEqual(state.run?.base, 'a1b2c3');
+  const inst = state.insts.get('code-1');
+  strictEqual(inst?.node, 'coder');
+  strictEqual(inst?.attempt, 1);
+  strictEqual(inst?.phase, 'succeeded');
+  strictEqual(inst?.exitedCode, 0);
+  deepStrictEqual(inst?.worktree, { path: '/wt/code-1', branch: 'run/r1/code-1' });
+  const reg = state.registrations.get('r1/coder#1');
+  strictEqual(reg?.commit, 'c0ffee');
+  strictEqual(state.orphans.length, 0);
+  strictEqual(state.terminal?.status, 'delivered');
+  strictEqual(state.terminal?.mainline, 'run/r1/mainline@fff');
+});
+
+test('fold models failure → retry → next attempt', (t) => {
+  const { file } = logFile(t);
+  const log = new EventLog(file);
+  const seq: Event[] = [
+    { type: 'run_started', run: 'r1', graph: 'g@1', base: 'b' },
+    { type: 'node_ready', node: 'coder', inst: 'code-1', attempt: 1 },
+    { type: 'worktree_added', inst: 'code-1', path: '/wt/1', branch: 'run/r1/code-1' },
+    { type: 'spawned', inst: 'code-1', pid: 1, job_sha: 'x' },
+    { type: 'attempt_failed', inst: 'code-1', kind: 'timeout', retry: true },
+    // 全新 attempt：新实例名、新分支（零共享状态）
+    { type: 'node_ready', node: 'coder', inst: 'code-2', attempt: 2 },
+    { type: 'worktree_added', inst: 'code-2', path: '/wt/2', branch: 'run/r1/code-2' },
+    { type: 'spawned', inst: 'code-2', pid: 2, job_sha: 'y' },
+    { type: 'exited', inst: 'code-2', code: 0, wall_s: 5 },
+    { type: 'registered', inst: 'code-2', commit: 'abc', blobs: [] },
+  ];
+  for (const ev of seq) log.append(ev);
+  const state = fold(log.readAll());
+  strictEqual(state.insts.get('code-1')?.phase, 'failed');
+  strictEqual(state.insts.get('code-2')?.phase, 'succeeded');
+  strictEqual(state.registrations.size, 1);
+  strictEqual(state.registrations.has('r1/coder#1'), false);
+  strictEqual(state.registrations.has('r1/coder#2'), true);
+});
+
+test('orphan attempts: spawned without exited', (t) => {
+  const { file } = logFile(t);
+  const log = new EventLog(file);
+  for (const ev of [
+    { type: 'run_started', run: 'r1', graph: 'g', base: 'b' },
+    { type: 'node_ready', node: 'coder', inst: 'code-1', attempt: 1 },
+    { type: 'spawned', inst: 'code-1', pid: 9, job_sha: 'x' },
+  ] as Event[]) {
+    log.append(ev);
+  }
+  const state = fold(log.readAll());
+  deepStrictEqual(state.orphans, ['code-1']);
+});
+
+test('duplicate registered events for same attempt are idempotent', (t) => {
+  const { file } = logFile(t);
+  const log = new EventLog(file);
+  for (const ev of [
+    { type: 'run_started', run: 'r1', graph: 'g', base: 'b' },
+    { type: 'node_ready', node: 'coder', inst: 'code-1', attempt: 1 },
+    { type: 'registered', inst: 'code-1', commit: 'aaa', blobs: [{ p: 'x', sha: '1' }] },
+    // 崩溃重放后误补发的重复登记
+    { type: 'registered', inst: 'code-1', commit: 'aaa', blobs: [{ p: 'x', sha: '1' }] },
+  ] as Event[]) {
+    log.append(ev);
+  }
+  const state = fold(log.readAll());
+  strictEqual(state.registrations.size, 1);
+});
+
+test('fold is deterministic across replays and instances', (t) => {
+  const { file } = logFile(t);
+  const log = new EventLog(file);
+  for (const ev of BASE_EVENTS) log.append(ev);
+  const events = new EventLog(file).readAll();
+  deepStrictEqual(fold(events), fold(log.readAll()));
+  deepStrictEqual(fold(events.slice(0, 4)), fold(events.slice(0, 4)));
+});
+
+test('unknown event types are ignored without crashing', (t) => {
+  const unknown = {
+    seq: 0,
+    t: '2026-08-31T00:00:00Z',
+    type: 'usage_reported',
+    inst: 'code-1',
+    tokens: 42,
+  } as unknown as Envelope;
+  const state = fold([
+    { type: 'run_started', run: 'r1', graph: 'g', base: 'b', seq: 0, t: 'x' },
+    unknown,
+  ]);
+  strictEqual(state.run?.id, 'r1');
+});
+
+test('append rejects events missing the type discriminator', (t) => {
+  const { dir, file } = logFile(t);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(file, '');
+  const log = new EventLog(file);
+  throws(() => log.append({} as Event));
+});

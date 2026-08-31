@@ -1,0 +1,57 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { git, gitBuffer } from '../git.ts';
+import { assertTreePath } from './registry.ts';
+
+export interface ArtifactItem {
+  mode: string;
+  type: string;
+  sha: string;
+  path: string;
+}
+
+/** 列出制品树全部条目（implementation §6.3：文件物化用 show/ls-tree） */
+export async function lsArtifacts(
+  repoDir: string,
+  ref: string,
+): Promise<ArtifactItem[]> {
+  const out = await git(['ls-tree', '-r', '--full-name', ref], { gitDir: repoDir });
+  return out
+    .split('\n')
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const tab = line.indexOf('\t');
+      const [mode, type, sha] = line.slice(0, tab).split(' ');
+      return { mode, type, sha, path: line.slice(tab + 1) };
+    });
+}
+
+/**
+ * 把制品树内容物化到消费者工作区（如 <worktree>/inputs/）。
+ * paths 省略 = 全部 blob。返回写入清单（供事件记录）。
+ */
+export async function materialize(
+  repoDir: string,
+  ref: string,
+  destDir: string,
+  opts: { paths?: string[] } = {},
+): Promise<{ p: string; sha: string }[]> {
+  const all = await lsArtifacts(repoDir, ref);
+  const blobs = all.filter((i) => i.type === 'blob');
+  const wanted = opts.paths
+    ? blobs.filter((b) => opts.paths?.includes(b.path))
+    : blobs;
+  const written: { p: string; sha: string }[] = [];
+  for (const item of wanted) {
+    // 双侧校验：树内容也可能携带越界路径
+    assertTreePath(item.path);
+    const content = await gitBuffer(['cat-file', 'blob', `${item.sha}`], {
+      gitDir: repoDir,
+    });
+    const target = join(destDir, item.path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content);
+    written.push({ p: item.path, sha: item.sha });
+  }
+  return written;
+}
