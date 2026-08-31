@@ -146,9 +146,9 @@ nodes:
   deploy:      { preset: deployer@1.x, consumes: [patch, test-report], produces: [deploy-record] }
 edges:
   - { from: requirement, to: architecture }
-  - { from: architecture, to: coding }
-  - { from: [coding], to: testing }          # fan-in = git 原生合并
-  - { from: testing, to: deploy }
+  - { from: [requirement, architecture], to: coding }
+  - { from: [requirement, coding], to: testing }   # fan-in：from 集合并集须覆盖 to 所需；git 信道在消费者检出合并
+  - { from: [coding, testing], to: deploy }
 failure_routes:
   - { edge: coding->testing, on: fail, goto: coding, with: [test-report] }
   - { node: coding, on: exhausted, goto: architecture, with: [failure-evidence] }
@@ -164,10 +164,10 @@ retry:
 
 跑图之前做纯确定性检查，**检查一张图比运行一张图便宜几个数量级**，坏图在消耗一个 token 之前就该被拒：
 
-- 每条边的类型兼容（生产者 produces ⊇ 消费者 consumes 所需）；
+- 每条边的类型兼容（fan-in 边取 from 集合各生产者 produces 的**并集** ⊇ 消费者 consumes 所需；同一 from 集合内两个生产者产出同类型 = 输入来源歧义，拒绝）；
 - 无孤儿节点（不可达 / 无出口）；
 - 每条 failure_route 指向存在的节点；
-- 环只允许是带出口条件的显式反馈环；
+- 环只允许是带出口条件的显式反馈环（v1 无条件边，实例化为：数据流边不得成环；"带出口的环"随 v2 条件边引入）；
 - 节点声明的环境要求（如须有 docker daemon）在本机检查。
 
 ### 6.3 可编排的安全性从契约来，不从机制来
@@ -504,14 +504,15 @@ while run 未终态:
 
 | 字段 | 内容 | 状态 |
 |---|---|---|
-| `consumes` / `produces` | 接受/产出的制品类型（含 schema 版本） | 已定 |
-| `outputs` 约定 | 各产出制品在工作区中的物化路径（运行时按此收集） | 已定 |
-| `completion_standard` | 内环完成标准（如"全量测试绿"） | 已定（语法 ⏳） |
-| `evidence_requirements` | 产出制品必须伴随的证据类型（如 patch 必须带 test-report） | 已定 |
+| `version` | preset 版本（semver 三段）；图中以 `preset@range` 引用（`1.x` / `1.2.3` / 裸名 = 任意） | 已定（2026-08-31，D-6） |
+| `consumes` / `produces` | 接受/产出的制品类型；v1 用裸类型名，`name@schema版本` 规则开放至 v2/市场（§8.5） | 已定 |
+| `outputs` 约定 | 各产出制品在工作区中的物化路径（运行时按此收集）；键集 ⊇ produces，可含证据伴随产物 | 已定 |
+| `completion_standard` | 内环完成标准——非空自由文本，逐字进 job 文本 | 已定（2026-08-31，D-6） |
+| `evidence_requirements` | 产出制品必须伴随的证据类型——`evidence: {patch: {requires: test-report}}`，键 ∈ produces、目标 ∈ outputs | 已定（2026-08-31，D-6） |
 | 模型与工具配置 | 模型路由、工具集、技能 | 已定（复用 dsh preset 机制） |
-| `environment` | 环境要求（如须有 docker daemon），图加载时检查 | 已定 |
+| `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性，daemon 存活检查属 v4 | 已定 |
 | 权限边界 | 节点允许触碰的边界（网络、目录、部署目标） | 已定（机制 ⏳） |
-| 成本档位 | token/时间预算档位，内环预算上限的依据 | 已定（取值 ⏳） |
+| 成本档位 | `budget: {wall_clock_s > 0 必填, max_attempts}`；v1 中图 retry 声明是重试权威，max_attempts 仅解析不决策 | 已定（取值档位 ⏳） |
 | 可靠性认证 | 验证类节点自身的可靠性背书 | 概念已定（形式 ⏳） |
 
 ### 13.2 Artifact Contract（交付四元组）
@@ -556,8 +557,8 @@ while run 未终态:
 
 1. **本地入口脏状态**：默认排除+警告（机制最少、归因干净）vs 显式快照 opt-in（用户不必先 commit 半成品）。
 2. **回收细则**：ref 保留期、成功 run 的 mainline 是否长期保留作为交付历史、镜像 label 保留、缓存限额默认值。
-3. **Node Spec / Artifact Contract 字段 schema 定稿**：完成标准语法、证据伴随声明、retry/failure_routes 声明语法、类型版本规则的具体写法。
-4. **图 schema 具体字段与静态验证规则清单**。
+3. ~~Node Spec / Artifact Contract 字段 schema 定稿~~ **已定稿（2026-08-31，M1，roadmap D-6）**：完成标准=非空自由文本；证据伴随=`{produces类型: {requires: outputs键}}`；retry 声明=图级 `{max, on∈{crash,timeout,contract}}`；failure_routes=`{edge|node, on∈{fail,exhausted}, goto, with}`；preset 版本=`preset@range` + node-spec `version`。**仍开放**：制品类型 `name@schema版本` 规则（v2/市场前不固化）。
+4. ~~图 schema 具体字段与静态验证规则清单~~ **已定稿（2026-08-31，M1，roadmap D-6~D-8）**：节点内联 consumes/produces 并加载时与 node-spec 对账（D-8）；边类型兼容 = fan-in from 集合并集 ⊇ 消费者 consumes、集内同类型双生产者拒绝（D-7）；v1 拒绝数据流环；校验错误全量收集、逐条带节点/边定位。
 5. **薄运行时模块清单与 dsh headless 消费细节**：进程监控、预算上限的实现。
 6. **组合节点经济决策模型**（v5）。
 7. **验证节点可靠性认证的形式**。

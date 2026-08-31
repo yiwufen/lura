@@ -153,16 +153,17 @@ presets/                 节点 preset 模板（复制安装源）
 
 ```yaml
 id: coder
+version: 1.0.0
 consumes: [spec, arch]
 produces: [patch]
-outputs:                      # 收集约定（工作区内路径）
+outputs:                      # 收集约定（工作区内路径）；键集 ⊇ produces
   patch: { channel: git }     # git 信道 = 本实例分支的提交
   test-report: { channel: file, path: .dsh-outputs/test-report.json }
 completion: "全量测试绿且全部工作已提交到实例分支"
-evidence:                     # 证据伴随（design §8.3）
-  patch: requires test-report
-environment: {}
-budget: { wall_clock_s: 1800, max_attempts: 2 }
+evidence:                     # 证据伴随（design §8.3）：键∈produces，目标∈outputs
+  patch: { requires: test-report }
+environment: {}               # requires: [可执行名] → 图加载时 PATH 检查
+budget: { wall_clock_s: 1800, max_attempts: 2 }   # 图 retry 是重试权威，max_attempts 仅解析
 ```
 
 安装后 `dsh-orchestra` 与 dsh 各取所需：dsh 读 `agent.cordis.yml` 组装 agent，我们读 `node-spec.yml` 做静态验证与收集。

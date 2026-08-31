@@ -73,7 +73,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 **验收**：全部离线测试绿；mini 流水线测试跑通一次完整交接（生产者登记→消费者物化+检出）。
 **gate**：git 2.34 全序列实测通过（已预验证，见 §6）。
 
-### M1 · 图语言与契约（离线，规模 M）——当前状态：未开始
+### M1 · 图语言与契约（离线，规模 M）——当前状态：进行中（2026-08-31 开工；schema 决策 D-6~D-8 已拍板）
 
 | 任务 | 依赖 |
 |---|---|
@@ -175,6 +175,9 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | D-3 | 包名与 CLI 名 | `dsh-orchestra`（默认） |
 | D-4 | 分支策略 | **从 `docs/design` 拉 `feat/v1-m0` 起步、按阶段开分支**（已执行） |
 | D-5 | 冒烟消耗授权 | **T3.1 起允许，使用本机已配凭据，模型选 flash 档**（具体模型 id 于 T3.1 在本机 dsh 配置/API 核实后写入 implementation.md） |
+| D-6 | 版本语法（design §16-3 部分） | **按 design 图例带版本**：图节点引用 `preset@range`（`1.x` / `1.2.3` / 裸名=任意），node-spec.yml 增 `version`（semver 三段，必填）。制品类型 v1 仍用裸名，`name@schema版本` 规则留 v2/市场 |
+| D-7 | 边类型兼容规则（design §16-4 部分） | **字面 per-edge ⊇（fan-in 并集语义）**：每条边 `union(from 集合各生产者 produces) ⊇ to.consumes`；同一 from 集合内两生产者产出同类型 = 输入歧义拒绝。design §6.1 示例边已同步修正为 fan-in 集合形态 |
+| D-8 | 图节点声明形态（design §16-4 部分） | **内联声明 + 对账**：图节点写 consumes/produces，加载时与注册表命中版本的 node-spec 集合比对，不一致即拒（差异明细可读） |
 
 ---
 
