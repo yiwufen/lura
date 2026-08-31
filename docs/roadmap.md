@@ -19,7 +19,7 @@
 
 | 段 | 主题 | 核心交付 | 验收（demo 形态） | 前置 |
 |---|---|---|---|---|
-| **v1** | 图执行器 + 线性流水线 | 通用图执行器、双信道交付协议、事件溯源、五个节点 preset、CLI | `dsh-orchestra run "任务"` 在玩具仓库端到端产出 mainline + 制品树 + 证据报告 | 无（起点） |
+| **v1** | 图执行器 + 线性流水线 | 通用图执行器、双信道交付协议、事件溯源、三个节点 preset（req/coder/tester，D-1）、CLI | `dsh-orchestra run "任务"` 在玩具仓库端到端产出 mainline + 制品树 + 证据报告 | 无（起点） |
 | **v1.5** | 节点插件（增强层） | `@dsh-orchestra/node-runner`：N2 实时用量 + N3 终态分类（M5），N1 注入（M6） | 黑盒/增强双模式握手降级实测；预算软着陆演示 | v1 M4 |
 | **v2** | 反馈闭环 | 条件边求值器、verdict 路由（测试红→回编码） | 注入一个必然失败的改动，图自动回路由收敛 | v1 |
 | **v3** | 并行与拓扑经济 | `fanout: auto` 实例数动态、fan-in git 合并（含冲突条件边）、并发槽与资源档位 | 3 实例并行编码 → 合并 → 验证；冲突走解决路由演示 | v2 |
@@ -46,7 +46,7 @@ dsh-orchestra/
     events/                 # JSONL 日志 + fold
     scheduler/              # 派发循环 + 进程管理
     report/  gc.ts
-  presets/                  # 五个节点 preset 模板（agent.cordis.yml + preset.yml + node-spec.yml）
+  presets/                  # 节点 preset 模板v1 三个：req-analyst/coder/tester；每个含 agent.cordis.yml + preset.yml + node-spec.yml
   test/                     # node:test 离线测试（含 FAKE_NODE 端到端）
 packages/                   # （v1.5 引入）monorepo 拆分：
   node-plugin/              #   @dsh-orchestra/node-runner
@@ -106,7 +106,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 |---|---|
 | T3.1 **前置冒烟**：裸 `dsh --profile headless` 单任务真跑——验证退出码/stdout/会话落盘/内存足迹（R2/R3 实测） | 无 |
 | T3.2 R4 验证：preset 目录含 node-spec.yml 是否正常装配（否 → sidecar 移 `~/.dsh-orchestra/nodespecs/`） | T3.1 |
-| T3.3 五个 preset 模板制作（persona + 完成标准 + 工具裁剪）+ presets install（复制入 `.agent-presets`） | T3.2 |
+| T3.3 三个 preset 模板制作（req-analyst/coder/tester，D-1）（persona + 完成标准 + 工具裁剪）+ presets install（复制入 `.agent-presets`） | T3.2 |
 | T3.4 spawn 接线：真节点替换 FAKE_NODE，worktree 为 cwd、env 注入、进程组超时 | M2+T3.1 |
 | T3.5 单节点真跑：req-analyst 对玩具仓库产出 spec 并登记 | 全部 |
 
@@ -166,16 +166,16 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
-## 8. 待拍板决策（实现开始前）
+## 8. 决策记录（已拍板，2026-08-31）
 
-| # | 决策 | 选项与推荐 |
+| # | 决策 | 结果 |
 |---|---|---|
-| D-1 | **v1 preset 范围** | A. 五个全做（req/arch/coder/tester/deployer，推荐——线性闭环完整）；B. 先三（req/coder/tester，deploy 后置） |
-| D-2 | **载体仓库** | A. 新建玩具仓库（推荐——可控、可重置）；B. 用 fin-trace 真仓库（真实但重） |
-| D-3 | **包名与 CLI 名** | `dsh-orchestra`（默认，与目录一致） |
-| D-4 | **分支策略** | 代码实现从 `docs/design` 拉 `feat/v1-m0` 起步、按阶段开分支（推荐）；或单长分支 |
-| D-5 | **冒烟消耗授权** | T3.1 起的真模型冒烟使用本机已配凭据（默认允许；单次任务级消耗） |
+| D-1 | v1 preset 范围 | **B：先做三个（requirement / coding / testing）**。architecture preset 随 v3 补入（并行编码需要接口先行），deploy preset 随 v4 补入（部署/二进制处理生产化时）。v1 线性图为 req→coding→testing |
+| D-2 | 载体仓库 | **A：新建玩具仓库**（可控、可重置；路径与形态在 M4 验收时定） |
+| D-3 | 包名与 CLI 名 | `dsh-orchestra`（默认） |
+| D-4 | 分支策略 | **从 `docs/design` 拉 `feat/v1-m0` 起步、按阶段开分支**（已执行） |
+| D-5 | 冒烟消耗授权 | **T3.1 起允许，使用本机已配凭据，模型选 flash 档**（具体模型 id 于 T3.1 在本机 dsh 配置/API 核实后写入 implementation.md） |
 
 ---
 
-*文档版本：v1 · 分支 `docs/design` · 本文取代"直接进入编码"的路径：实现按 §3/§4 顺序推进，阶段 gate 与 §8 决策由用户拍板后生效。*
+*文档版本：v1.1（§8 决策已拍板）· 实现按 §3/§4 顺序推进，阶段 gate 按 §7 执行。*
