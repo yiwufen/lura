@@ -1,0 +1,144 @@
+/**
+ * T4.3 交付报告 / 失败归因可读化（design §7.5、§10.5）：
+ * 纯读侧——事件明细 + fold 汇总 + 制品树 ls-tree，零新机制、零状态写入。
+ * 交付态给 mainline/制品/验证/路由证据；失败态给归因链（节点、第几次尝试、
+ * kind、缺失明细、重试耗尽与否、诚实地板 why）。
+ */
+import { fold } from '../events/fold.ts';
+import { artifactsRef } from '../repo/refs.ts';
+import { lsArtifacts } from '../repo/artifacts/materialize.ts';
+import { gitBuffer } from '../repo/git.ts';
+import type { Envelope } from '../events/types.ts';
+
+type ExitedEv = Extract<Envelope, { type: 'exited' }>;
+type ContractEv = Extract<Envelope, { type: 'contract_checked' }>;
+type RegisteredEv = Extract<Envelope, { type: 'registered' }>;
+type FailedEv = Extract<Envelope, { type: 'attempt_failed' }>;
+
+interface InstEvents {
+  exited?: ExitedEv;
+  contract?: ContractEv;
+  registered?: RegisteredEv;
+  failed?: FailedEv;
+}
+
+function short(sha: string | undefined): string {
+  return sha ? sha.slice(0, 10) : '';
+}
+
+async function readMeta(
+  repoDir: string,
+  ref: string,
+  path: string,
+): Promise<{ preset?: string; inputs?: string[] } | null> {
+  try {
+    const buf = await gitBuffer(['show', `${ref}:${path}`], { gitDir: repoDir });
+    return JSON.parse(new TextDecoder().decode(buf)) as { preset?: string; inputs?: string[] };
+  } catch {
+    return null;
+  }
+}
+
+export async function buildRunReport(opts: {
+  repoDir: string;
+  runId: string;
+  events: Envelope[];
+}): Promise<string> {
+  const { repoDir, runId, events } = opts;
+  const state = fold(events);
+  const out: string[] = [];
+
+  const byInst = new Map<string, InstEvents>();
+  for (const ev of events) {
+    if (!('inst' in ev) || ev.inst === undefined) continue;
+    const rec = byInst.get(ev.inst) ?? {};
+    if (ev.type === 'exited') rec.exited = ev;
+    else if (ev.type === 'contract_checked') rec.contract = ev;
+    else if (ev.type === 'registered') rec.registered = ev;
+    else if (ev.type === 'attempt_failed') rec.failed = ev;
+    byInst.set(ev.inst, rec);
+  }
+
+  // ── 头部：任务 / 图 / 状态 / mainline / 时长
+  const t0 = events.length > 0 ? new Date(events[0]!.t).getTime() : 0;
+  const t1 = events.length > 0 ? new Date(events[events.length - 1]!.t).getTime() : 0;
+  const wall = t1 - t0 > 0 ? `${Math.round((t1 - t0) / 1000)}s` : '-';
+  const status = state.terminal?.status ?? state.run?.status ?? 'unknown';
+  out.push(`交付报告 · run ${runId}`);
+  out.push(`任务：${state.run?.task ?? '(未记录)'}`);
+  out.push(`图：${state.run?.graph ?? '?'}    状态：${status}    总时长：${wall}`);
+  if (state.terminal?.mainline) out.push(`mainline：${state.terminal.mainline}`);
+  out.push('');
+
+  // ── 节点时间线：每节点逐 attempt（成功 = 制品与耗时；失败 = kind 与缺失明细）
+  out.push('── 节点时间线 ──');
+  for (const [node, fact] of state.nodeFacts) {
+    const insts = [...state.insts.entries()]
+      .filter(([, s]) => s.node === node)
+      .sort((a, b) => a[1].attempt - b[1].attempt);
+    out.push(`${node}（${fact.attempts} 次尝试）`);
+    for (const [inst, s] of insts) {
+      const rec = byInst.get(inst) ?? {};
+      if (s.phase === 'succeeded' && rec.registered) {
+        const files = rec.registered.blobs.map((b) => b.p).join('、');
+        const secs = rec.exited ? `${rec.exited.wall_s}s` : '-';
+        out.push(`  #${s.attempt} ✓ 交付 ${secs}  制品：${files || '(git 信道，分支上)'}`);
+      } else if (rec.failed) {
+        const missing = rec.contract && !rec.contract.ok ? `缺失：${rec.contract.missing.join('；')}` : '';
+        out.push(`  #${s.attempt} ✗ ${rec.failed.kind}${missing ? `（${missing}）` : ''}${rec.failed.retry ? '（已安排重试）' : ''}`);
+      } else if (s.phase === 'running') {
+        out.push(`  #${s.attempt} … 在跑（supervisor 中断后未收敛，resume 可续跑）`);
+      } else {
+        out.push(`  #${s.attempt} ${s.phase}`);
+      }
+    }
+  }
+  out.push('');
+
+  // ── 制品树 + 溯源：tip 的 ls-tree；.meta 展开生产者与输入指针（搬运工写的，非生产者自述）
+  const ref = artifactsRef(runId);
+  const items = await lsArtifacts(repoDir, ref).catch(() => []);
+  if (items.length > 0) {
+    out.push(`── 制品树（${ref}）──`);
+    for (const it of items) {
+      if (it.path.startsWith('.meta/')) continue;
+      out.push(`  ${it.path}  ${short(it.sha)}`);
+      const inst = it.path.split('/')[0];
+      const meta = await readMeta(repoDir, ref, `.meta/${inst}.json`);
+      if (meta) {
+        out.push(`    溯源：${meta.preset ?? '?'}${meta.inputs && meta.inputs.length > 0 ? ` · 输入：${meta.inputs.join('、')}` : ' · 无上游输入'}`);
+      }
+    }
+    out.push('');
+  }
+
+  // ── 验证与路由：verdict 红 = 路由事实不是失败（design §10.4）
+  if (state.routes.length > 0) {
+    out.push('── 路由记录 ──');
+    for (const r of state.routes) {
+      out.push(`  ${r.from} → ${r.to}（on: ${r.on}，携 ${r.with.join('、')}）`);
+    }
+    out.push('');
+  }
+
+  // ── 失败归因（failed）：终态 why 为纲，逐失败 attempt 列证据
+  if (state.terminal?.status === 'failed') {
+    out.push('── 失败归因 ──');
+    out.push(`  ${state.terminal.why}`);
+    for (const [inst, rec] of byInst) {
+      if (!rec.failed) continue;
+      const s = state.insts.get(inst);
+      const missing = rec.contract && !rec.contract.ok ? `；缺失：${rec.contract.missing.join('；')}` : '';
+      out.push(`  ${inst}（${s?.node ?? '?'} 第 ${s?.attempt ?? '?'} 次）：${rec.failed.kind}${missing}${rec.failed.retry ? '（已安排重试）' : ''}`);
+    }
+    out.push('');
+  }
+
+  // ── 中断态提示：孤儿未收敛
+  if (!state.terminal && state.orphans.length > 0) {
+    out.push(`run 未终态，${state.orphans.length} 个孤儿 attempt 待收敛：${state.orphans.join('、')}`);
+    out.push(`resume --run ${runId} 可续跑`);
+  }
+
+  return out.join('\n');
+}

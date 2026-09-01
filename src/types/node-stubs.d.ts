@@ -20,6 +20,9 @@ declare class AbortController {
   signal: AbortSignal;
   abort(): void;
 }
+declare class TextDecoder {
+  decode(data: Uint8Array): string;
+}
 declare function setTimeout(callback: () => void, ms: number): object;
 declare function clearTimeout(handle: object): void;
 interface ImportMeta {

@@ -14,6 +14,7 @@ import { runGraph, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
 import { EventLog } from './events/log.ts';
 import { fold } from './events/fold.ts';
+import { buildRunReport } from './report/run.ts';
 import type { FakeMode } from './fake/plan.ts';
 
 interface Args {
@@ -267,6 +268,26 @@ function cmdPresetsInstall(args: Args): number {
   return 0;
 }
 
+/** report（T4.3）：交付报告 / 失败归因的 C端可读文案（纯读侧） */
+async function cmdReport(args: Args): Promise<number> {
+  const slug = args.flags.get('project');
+  const run = args.flags.get('run');
+  if (!slug || !run) {
+    process.stdout?.write?.('usage: report --project <slug> --run <id> [--home <dir>]\n');
+    return 2;
+  }
+  const home = args.flags.get('home') ?? defaultHome();
+  const root = join(home, 'projects', slug);
+  const repoDir = join(root, 'repo.git');
+  const file = join(root, 'events', `${run}.jsonl`);
+  if (!existsSync(file)) {
+    throw new Error(`no event log for run '${run}' at ${file}`);
+  }
+  const text = await buildRunReport({ repoDir, runId: run, events: new EventLog(file).readAll() });
+  process.stdout?.write?.(`${text}\n`);
+  return 0;
+}
+
 async function main(): Promise<void> {
   const [cmd, ...rest] = process.argv.slice(2);
   const args = parseArgs(rest);
@@ -274,9 +295,10 @@ async function main(): Promise<void> {
   if (cmd === 'run') code = await cmdRun(args);
   else if (cmd === 'resume') code = await cmdResume(args);
   else if (cmd === 'status') code = cmdStatus(args);
+  else if (cmd === 'report') code = await cmdReport(args);
   else if (cmd === 'presets') code = cmdPresetsInstall(args);
   else {
-    process.stdout?.write?.('commands: run | resume | status | presets install\n');
+    process.stdout?.write?.('commands: run | resume | status | report | presets install\n');
     code = 2;
   }
   process.exit(code);
