@@ -109,7 +109,7 @@ test('cli: run --graph <路径> 单节点图 --fake 端到端；presets install 
 test('cli: 未知命令与缺参给出用法提示（退出码 2）', async () => {
   const bad = await sh(process.execPath, [CLI, 'bogus']);
   strictEqual(bad.code, 2);
-  ok(bad.stdout.includes('commands: run | resume | status | presets install'));
+  ok(bad.stdout.includes('commands: run | resume | status | report | presets install'));
   const noTask = await sh(process.execPath, [CLI, 'run', '--project', 'x']);
   strictEqual(noTask.code, 2);
   ok(noTask.stdout.includes('usage: run'));
