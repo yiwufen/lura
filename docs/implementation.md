@@ -427,6 +427,7 @@ M6 已收口：主包 108 测试绿（M5 104 + 预算矩阵 4）+ 插件 7 绿�
 4. **发现修正一：`--graph` 裸名 ENOENT**——`loadBuiltinGraph` 按 `<ref>.yml` 直拼路径，而内置图文件名带版本（`dev-flow@1.0.0.yml`），裸图名必然失败。修复 = `resolveBuiltinGraphFile` 发包 latest 语义（§7）：精确文件优先，未命中扫目录 `<id>@<semver>.yml` 数值序取最高，区间复用 `rangeMatches`，无命中错误列可用版本；CLI 默认图改裸名 `dev-flow`（latest 跟随）。测试 +2（主包 110 绿）。
 5. **发现修正二（文档漂移）**：§7 命令面自设计稿保留位置参数形态（`run "任务"`、`status [<run>]`），实测 CLI 全旗标（`run --project --task` 等）——§7 已按 usage 实测回写。
 6. 观察（备忘非问题）：status 列表态每 run 一行摘要，多 run 并存时定位需 `--run` 逐查——C 端报告/查看文案打磨属 v4。
+7. **发现修正三：mainline ref 游离在 refs/ 命名空间之外（交付最后一公里断裂，酸性任务审计时发现）**——`mainlineBranch()` 返回短名，`git update-ref` 对无 `refs/` 前缀的名字按 `$GIT_DIR/<名字>` 顶层落盘，mainline 物理上写成 `repo.git/run/<id>/mainline` 游离伪引用：fetch/for-each-ref/clone 全部不可见，design §7.5「交付 = mainline ref，用户 fetch + merge」实际走不通（用户只能退而 fetch 节点分支，恰好同 tip）。四层根因：update-ref 字面落盘（写歪）/ helper 按兄弟函数形态类比选约定（`instBranch` 短名配 `worktree add -b` 是对的，mainline 配 update-ref 是错的）/ git 子命令对 ref 名解析规则异构（rev-parse 宽松级联、update-ref 字面、for-each-ref 只认 refs/）/ 测试断言的是 rev-parse round-trip 自证性质而非通告面——读路径级联第一条恰好命中 `$GIT_DIR/<name>`，写读对称制造幻觉。修复：`mainlineBranch()` 返回 `refs/heads/run/<id>/mainline`（与 design §7.2 意图一致，属实现 bug）；refs.ts 注释升级为不变量（update-ref 消费必须全名）；pipeline e2e 增通告面三重断言（for-each-ref 在列、gitdir 顶层无游离 run/、第二仓库真 fetch mainline 到达）；events/mini-pipeline fixture 字面量同步全名形态。历史数据一次性迁移（5 个游离 ref → refs/heads，迁移后源仓库 fetch 全部可达）；fake 闭环轮验证新 run 的 mainline 生而可见（run `rmtitrauc32kx`）。主包 125 绿（v2 基线之上）。
 
 ### 8.9 M7 收口实测结论（2026-09-01）
 

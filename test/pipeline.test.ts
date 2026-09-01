@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert';
+import { git } from '../src/repo/git.ts';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadBuiltinGraph } from '../src/graph/builtin.ts';
@@ -97,10 +98,22 @@ test('e2e: 线性 dev-flow 全绿一轮——交接、登记、mainline、回收
     'testing-1/test-report.json',
   ]);
 
-  // mainline = coding 分支 tip（唯一 git 信道生产者）
+  // mainline = coding 分支 tip（唯一 git 信道生产者）；短名读回走 refs/heads/ 解析规则
   const mainline = await revParse(p.repoDir, `run/${result.runId}/mainline`);
   strictEqual(mainline, await revParse(p.repoDir, `run/${result.runId}/coding-1`));
-  strictEqual(result.mainline, `run/${result.runId}/mainline@${mainline}`);
+  strictEqual(result.mainline, `refs/heads/run/${result.runId}/mainline@${mainline}`);
+
+  // 通告面（用户级实测发现三回归）：mainline 必须落在 refs/ 树内被 for-each-ref/fetch 看见，
+  // 不得游离为 $GIT_DIR/run/<id>/mainline 伪引用（update-ref 短名字面落盘的旧 bug 形态）
+  const listed = (await git(['for-each-ref', '--format=%(refname)', 'refs/heads/'], { gitDir: p.repoDir })).split('\n');
+  ok(listed.includes(`refs/heads/run/${result.runId}/mainline`), `mainline 不在通告面: ${listed.join(' ')}`);
+  ok(!existsSync(join(p.repoDir, 'run')), 'gitdir 顶层不得存在游离 run/ 目录');
+
+  // 用户路径本体：第二个仓库真 fetch，mainline 可达且 = coding-1 tip
+  const mirror = join(p.root, 'fetch-check.git');
+  await git(['init', '--bare', mirror]);
+  await git(['fetch', p.repoDir, `refs/heads/run/${result.runId}/*:refs/remotes/t/${result.runId}/*`], { gitDir: mirror });
+  strictEqual(await revParse(mirror, `refs/remotes/t/${result.runId}/mainline`), mainline);
 
   // 重放确定性
   deepStrictEqual(fold(events), fold(events));

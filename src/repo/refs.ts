@@ -2,10 +2,13 @@ import { git, gitOk } from './git.ts';
 
 /**
  * ref 布局（design §7.2）：
- * - 代码信道分支（refs/heads/ 下，worktree add -b / rev-parse 用短名）：
- *   run/<id>/mainline、run/<id>/<inst>
- * - 文件信道制品树（独立命名空间，update-ref 用全名）：
- *   refs/run/<id>/artifacts
+ * - 代码信道分支：refs/heads/run/<id>/mainline、refs/heads/run/<id>/<inst>
+ * - 文件信道制品树（独立命名空间）：refs/run/<id>/artifacts
+ *
+ * 不变量：喂给 update-ref 的名字必须带 refs/ 全名前缀——update-ref 按字面落盘，
+ * 无前缀名字会写成 $GIT_DIR/<名字> 的游离伪引用，fetch/for-each-ref 不可见
+ * （用户级实测发现三，§8.8-7）。worktree add -b / rev-parse 消费短名（按
+ * refs/heads/ 解释），两种约定按调用点解析语义选用，禁止按函数形态类比混用。
  */
 
 /** ref 名分量防注入：run id / inst 名来自图数据，拒绝歧义与遍历字符 */
@@ -24,7 +27,7 @@ export function assertRefComponent(name: string): void {
 
 export function mainlineBranch(run: string): string {
   assertRefComponent(run);
-  return `run/${run}/mainline`;
+  return `refs/heads/run/${run}/mainline`;
 }
 
 export function instBranch(run: string, inst: string): string {

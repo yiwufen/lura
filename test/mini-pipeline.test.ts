@@ -112,7 +112,7 @@ test('full hand-off: produce, register, materialize, check out', async (t) => {
   log.append({
     type: 'run_terminal',
     status: 'delivered',
-    mainline: 'run/t1/mainline@' + coderCommit,
+    mainline: 'refs/heads/run/t1/mainline@' + coderCommit,
     why: 'mini pipeline hand-off green',
   });
   const state = fold(log.readAll());

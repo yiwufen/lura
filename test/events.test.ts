@@ -21,7 +21,7 @@ const BASE_EVENTS: Event[] = [
   { type: 'exited', inst: 'code-1', code: 0, wall_s: 812 },
   { type: 'contract_checked', inst: 'code-1', ok: true, missing: [] },
   { type: 'registered', inst: 'code-1', commit: 'c0ffee', blobs: [{ p: 'test-report.json', sha: 'b1' }] },
-  { type: 'run_terminal', status: 'delivered', mainline: 'run/r1/mainline@fff', why: 'all green' },
+  { type: 'run_terminal', status: 'delivered', mainline: 'refs/heads/run/r1/mainline@fff', why: 'all green' },
 ];
 
 test('append assigns monotonic seq; readAll returns everything appended', (t) => {
@@ -70,7 +70,7 @@ test('fold walks the happy path to delivered', (t) => {
   strictEqual(reg?.commit, 'c0ffee');
   strictEqual(state.orphans.length, 0);
   strictEqual(state.terminal?.status, 'delivered');
-  strictEqual(state.terminal?.mainline, 'run/r1/mainline@fff');
+  strictEqual(state.terminal?.mainline, 'refs/heads/run/r1/mainline@fff');
 });
 
 test('fold models failure → retry → next attempt', (t) => {
