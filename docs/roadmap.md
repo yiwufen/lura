@@ -100,7 +100,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 **验收**：离线跑通线性 dev-flow（含一次 verdict 回路由 M3 语义预留）；人为注入超时/契约失败各一例，路由与归因正确；worktree 全回收。
 **gate**：此阶段结束时"六项资产"全部有代码与测试对应。
 
-### M3 · 真节点接入（冒烟 + 实测，规模 M）——当前状态：未开始
+### M3 · 真节点接入（冒烟 + 实测，规模 M）——当前状态：已收口（2026-09-01，84 测试绿；实测结论见 implementation.md §8.4）
 
 | 任务 | 依赖 |
 |---|---|
@@ -111,6 +111,8 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | T3.5 单节点真跑：req-analyst 对玩具仓库产出 spec 并登记 | 全部 |
 
 **验收**：单节点真跑成功且收集登记完整；并发 2 实例足迹实测值写入 implementation.md。
+
+**收口备注（实测改写任务语义）**：T3.1 发现 headless 不组装 preset roster（无 `--preset` 旗标、runner 不挂载）——T3.2 的 R4 随之消解（dsh 不扫描模板目录），T3.3 的安装位置按预设回退方向落 `~/.dsh-orchestra/presets`，节点人格/工具裁剪经 dsh 原生 `--patch` 叠加送达（T3.4 spawn 形态 = `dsh --profile headless --patch <模型档> --patch <节点叠加> <job>`）。详见 implementation.md §2.2 修正与 §8.4。
 
 ### M4 · v1 收口（规模 M）——当前状态：未开始
 

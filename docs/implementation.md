@@ -7,8 +7,8 @@
 ## 1. 结论摘要
 
 - **技术栈**：TypeScript + Node ≥ 20（本机 24），零重依赖（YAML 解析器之外无运行时依赖）；git 走系统 CLI（本机 2.34.1）；以 `dsh-orchestra` npm CLI 形态分发。
-- **进程模型**：单 supervisor 进程（`dsh-orchestra run`）+ 每节点 attempt 一个 `dsh --profile headless "<job>"` 子进程，子进程 cwd = 物化的 worktree。节点即 OS 进程——不用 dsh 的 in-process subagent seam。
-- **与 dsh 的集成面只有四个**：headless spawn（执行）、`~/.dsh/.agent-presets/`（节点 preset 的安装位置）、会话 JSONL（审计）、已有的凭据/模型配置（零额外配置）。
+- **进程模型**：单 supervisor 进程（`dsh-orchestra run`）+ 每节点 attempt 一个 `dsh --profile headless --patch … --patch … "<job>"` 子进程，子进程 cwd = 物化的 worktree。节点即 OS 进程——不用 dsh 的 in-process subagent seam。
+- **与 dsh 的集成面只有四个**（M3 实测修正）：headless spawn（执行，含 `--patch` 组装叠加——headless 不消费 preset roster）、`~/.dsh-orchestra/presets/`（节点模板安装位置，契约 sidecar 与组装叠加同目录）、会话 JSONL（审计）、已有的凭据/模型配置（凭据原位；模型档经 settings 路径覆盖选定 flash）。
 - **边界确认**：dsh 自带的 `dsh-workflow` seam 是节点内动态编排，其已知限制（无恢复、无持久化、无 token 预算、无嵌套）恰好就是本产品的存在理由；两者不重叠、不互用（v1）。
 - **v1 可以完全离线开发**：`FAKE_NODE` 模式用桩脚本替代 dsh 子进程，图执行、交付协议、事件回放全部可单测；真模型只在最后一片接入。
 
@@ -34,6 +34,8 @@ dsh --profile headless "<job>"     # 在调用目录作为 workspace 根
 
 **对实现的意义**：节点输出**不走 stdout**（stdout 只是给日志的最终陈述），走**工作区文件 + git 提交**——与 design.md §8 的交付协议完全一致（收集按 Node Spec 的输出约定读文件系统，不解析模型文本）。失败检测 = 退出码 + 收集结果 + 墙钟超时。
 
+**T3.1 实测（2026-09-01，dsh 0.1.1-rc.2）**：成功契约确认——exit 0、stdout = 最后一条非空 assistant 文本、stderr 空；失败契约确认——exit 1、stdout 空、stderr `dsh: <CODE>: <message>`（无效模型 id 实测）。headless 应用层 CLI 仅 `-h`，**无 preset 选择旗标**；会话落盘为**多帧拼接 zstd JSONL**（每次 flush 追加一帧；Node 的 `zstdDecompressSync` 只解首帧，须按 magic `28 B5 2F FD` 分帧逐解）。
+
 ### 2.2 preset：节点唯一形态的物理载体
 
 来源：`dsh-agent-presets/README.zh.md`。
@@ -45,7 +47,7 @@ dsh --profile headless "<job>"     # 在调用目录作为 workspace 根
 - preset id 记录在会话持久化 header（`agentPreset` 字段）——**节点执行的审计链 dsh 已替我们记了**；
 - `trust`：`~/.dsh/.agent-presets` 下的 preset 是 user 级，权限等同 shell 访问。
 
-**对实现的意义**：节点 preset 套件的安装 = 把随包模板目录复制进 `~/.dsh/.agent-presets/`。**Node Spec 以 sidecar 文件 `node-spec.yml` 放在 preset 目录内**（dsh 只读 `agent.cordis.yml`，多余文件随目录复制/分发）——契约随 preset 走，市场分发时一体携带。此假设（preset 目录容忍额外文件）列为 v1 首个验证项（§10-R4）。
+**T3.1/T3.2 实测修正**：headless profile 的组合树**不组装 agent-presets roster**（`--dump-config` 实证：只有 web-app 组装它；headless runner 的 setup 只装模型选择、从不调用 `mount()`）——「节点 = preset」经 roster 不可达。节点人格与工具裁剪改经 **`--patch` 组装叠加**送达：`system-prompt.persona` 覆盖 + 工具行 `disabled: true`（均实测生效，见 §8.4-1）；Node Spec sidecar（`node-spec.yml`）与组装叠加（`node.patch.yml`）同放模板目录，**安装位置 = `~/.dsh-orchestra/presets/<id>/`**（orchestra 自有命名空间：进 `~/.dsh/.agent-presets` 无消费方，还会噪染用户 web UI 的 preset 列表）。R4（目录容忍 sidecar）随之消解——dsh 不扫描我们的模板目录。dsh 侧 preset 机制（本节上文）对 web 仍成立；市场分发形态留待 dsh headless 出现 roster 消费能力后再对齐。
 
 ### 2.3 会话持久化：审计层白送
 
@@ -74,7 +76,7 @@ dsh 已有一个 workflow seam：模型编写编排脚本、扇出 in-process su
 | `dsh-timeout` | 纯时序/分类库，"不负责终止"——终止机制归各能力。**对齐我们的立场**：子进程终止（SIGTERM→SIGKILL 进程组）是 supervisor 的职责 |
 | `dsh-launch-environment` | dsh 解析环境变量三层：进程环境 > `<cwd>/.env`（project-env）> `$DSH_HOME/.env`。**注意**：spawn cwd=worktree 时，仓库自带的 `.env` 会被节点会话读到——这是项目配置的既定语义，非泄漏；我们注入编排变量（并发槽 id、缓存目录等）走子进程 env |
 | `dsh-home-paths` | DSH_HOME 解析：显式配置 > `$DSH_HOME` > `~/.dsh`。supervisor 同用此约定定位 preset 根 |
-| 凭据/模型 | `~/.dsh/.credentials.yaml` + settings（本机已配 deepseek-v4-pro）。**节点执行零额外配置** |
+| 凭据/模型 | `~/.dsh/.credentials.yaml` + settings（本机默认 deepseek-v4-pro/high）。凭据原位零额外配置；**模型档每-run 覆盖**：用户 settings 层遮蔽组装基座，`--patch` 覆盖 `settings` entry（dsh-settings-file）的 `path` 指向 orchestra 自有 settings 文档（flash 档，T3.1 实测）；flash id = `deepseek-v4-flash`（provider `deepseek-official`） |
 
 ---
 
@@ -85,7 +87,7 @@ dsh 已有一个 workflow seam：模型编写编排脚本、扇出 in-process su
 | 语言/运行时 | TypeScript on Node ≥ 20 | dsh 生态同栈（未来可复用其类型/插件约定）；child_process + git CLI 调用即全部系统编程面；分发渠道与 dsh 一致（npm/npx，C端已有 Node 环境） |
 | git 访问 | 系统 `git` CLI（execFile，无 shell） | git 本身就是存储基座（design.md §7）；libgit2/nodegit 绑定是重依赖且功能滞后。本机 git 2.34.1：`worktree`/`switch` 可用；新版 `merge-tree` 不可用 → 冲突检测用"试合并 + abort"兜底（设计已预案） |
 | 依赖 | 仅 YAML 解析（如 `yaml`） | 500 行运行时的纪律；事件日志、状态 fold、调度全部手写（它们本来就是产品核心，不是"依赖来的"） |
-| 包形态 | 单包 CLI `dsh-orchestra`，bin 入口 + `presets/` 模板目录 | `dsh-orchestra presets install` 复制模板进 `~/.dsh/.agent-presets/` |
+| 包形态 | 单包 CLI `dsh-orchestra`，bin 入口 + `presets/` 模板目录 | `dsh-orchestra presets install` 复制模板进 `~/.dsh-orchestra/presets/`，并写 `~/.dsh-orchestra/dsh/` 运行资产（flash settings + 模型 patch） |
 | 存储 | `~/.dsh-orchestra/`（与 DSH_HOME 平级，不混入） | 编排状态与 harness 状态分家；目录布局即 design.md §7.2 |
 
 ---
@@ -101,11 +103,11 @@ dsh-orchestra run "任务" --graph dev-flow
       └─ events.jsonl append / fold
 ```
 
-- **spawn 细节**：`execFile('dsh', ['--profile','headless', job], { cwd: worktree, detached: true, env })`；job 是单个 argv 元素（无 shell，免注入；Linux ARG_MAX ≈2MB，job 文本按指针纪律远小于此）。
+- **spawn 细节（T3.4 实测形态）**：`dsh --profile headless --patch <home>/dsh/model.patch.yml --patch <home>/presets/<id>/node.patch.yml <job>`，spawn `{ cwd: worktree, detached: true }`、env 继承父进程零注入（R5：编排变量不走 `.env` 走进程 env）；job 仍是单个 argv 元素（无 shell，免注入；Linux ARG_MAX ≈2MB，指针纪律远小于此）。
 - **预算与终止**：每节点 attempt 墙钟上限（图里声明，默认按 preset 成本档位）；超时 `process.kill(-pid, SIGTERM)`，宽限期后 SIGKILL——进程组 kill 才能带走 dsh 的 bash 子进程。
 - **supervisor 崩溃恢复**：事件日志是唯一权威；`resume <run>` 重放 fold 重建调度态；在事件日志里是 `spawned` 但无 `exited` 的 attempt，检查进程组是否存活（dsh 会话自身持久，进程死了会话日志完整）——孤儿 attempt 按崩溃处理，可重试。
 - **优雅关闭**：SIGINT/SIGTERM → 逐个 SIGTERM 子进程组、flush 事件日志、退出；run 不终态，可 resume。
-- **并发槽**：默认 `min(2, cpus-1)`（dsh 单进程内存足迹未知，保守起步，实测后调；显式 `--jobs N` 覆盖）。
+- **并发槽**：默认 `min(2, cpus-1)`；R3 已实测（§8.4-6）：单实例进程树峰值 RSS ≈ 217MB、并发 2 合计 ≈ 438MB——默认 2 维持，显式 `--jobs N` 覆盖。
 
 ---
 
@@ -118,7 +120,8 @@ src/
     schema.ts            图制品类型（zod 手写校验亦可）
     loader.ts            解析 + 静态验证（design §6.2：类型兼容/可达性/failure_routes/环出口/环境要求）
   nodespec/
-    registry.ts          扫描 ~/.dsh/.agent-presets/*/node-spec.yml，建立 preset-id → 契约
+    registry.ts          扫描 <home>/presets/*/node-spec.yml，建立 preset-id → 契约
+    install.ts           presets install：模板复制 + dsh 运行资产（flash settings / 模型 patch）
   repo/
     project.ts           项目注册：bare init / URL clone / 本地 file:// clone（脏状态警告）
     worktree.ts          物化（worktree add -b run/<id>/<inst>）/ 回收（remove + prune）
@@ -135,12 +138,13 @@ src/
   scheduler/
     loop.ts              派发循环（design §10.3）
     process.ts           spawn/监控/预算/进程组终止
+    exec.ts              真节点执行体：dsh headless + 双 --patch 的 argv 构造（纯函数）
   report/
     run.ts               交付报告 / 失败归因可读化（C端文案）
   gc.ts                  worktree/ref/镜像label/缓存 回收
-presets/                 节点 preset 模板（复制安装源）
-  req-analyst/{agent.cordis.yml, preset.yml, node-spec.yml}
-  architect/ …  coder/ …  tester/ …  deployer/
+presets/                 节点模板（复制安装源；D-1：v1 三个）
+  req-analyst/{node-spec.yml, node.patch.yml, preset.yml}
+  coder/ …  tester/ …
 ```
 
 核心模块（scheduler/repo/artifacts/events/contract）合计目标 ≤ 1500 行——设计文档说 500 行级指调度内核；加上 CLI、报告、GC，v1 全量预计 2~3k 行，仍是"薄"的量级。
@@ -166,7 +170,7 @@ environment: {}               # requires: [可执行名] → 图加载时 PATH �
 budget: { wall_clock_s: 1800, max_attempts: 2 }   # 图 retry 是重试权威，max_attempts 仅解析
 ```
 
-安装后 `dsh-orchestra` 与 dsh 各取所需：dsh 读 `agent.cordis.yml` 组装 agent，我们读 `node-spec.yml` 做静态验证与收集。
+安装后各取所需：运行时读 `node-spec.yml` 做静态验证与收集，dsh 经 `--patch` 消费 `node.patch.yml`（persona + 工具裁剪；headless 无 roster，见 §2.2 修正）。**completion 原文进 job 文本——真实模板必须把产出路径与 JSON 形态写进 completion**（这是模型得知输出约定的唯一来源，§8.4-10）。
 
 ### 6.2 job 文本组装
 
@@ -262,8 +266,8 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。
 
 ```
 dsh-orchestra init <git-url|本地路径> [--name x]     # 注册项目（bare 建立或本地 file:// clone；脏状态警告）
-dsh-orchestra presets install|list                   # 节点 preset 套件装入 ~/.dsh/.agent-presets
-dsh-orchestra run "任务" [--graph dev-flow] [--jobs N] [--max-attempts N]
+dsh-orchestra presets install [--home] [--presets]   # 节点模板装入 <home>/presets + dsh 运行资产
+dsh-orchestra run "任务" [--graph <name|path>] [--jobs N] [--max-attempts N]
 dsh-orchestra status [<run>]                          # fold 展示：节点态、mainline、在跑进程
 dsh-orchestra resume <run>                            # 崩溃恢复
 dsh-orchestra report <run>                            # 交付报告 / 失败归因（C端可读）
@@ -279,7 +283,7 @@ dsh-orchestra gc [--dry-run]                          # worktree prune / ref 保
 | **M0 存储基座** | repo/ + events/：bare init、URL/本地入口、worktree 物化回收、事件 append+fold | 单测全绿：裸操作序列 round-trip、脏状态警告、fold 重放一致 |
 | **M1 图与契约** | graph/loader + nodespec/registry + 静态验证；node-spec.yml schema | 单测：类型不兼容的图被拒、孤儿节点被拒、failure_routes 悬空被拒 |
 | **M2 假节点流水线** | scheduler + artifacts + contract + job：`FAKE_NODE=1` 时 spawn 桩脚本（按约定写文件/提交），端到端跑通 dev-flow 线性 + 一次 verdict 回路由 | 离线端到端：artifacts ref 逐 commit 增长、inputs 物化正确、事件可重放、worktree 全回收 |
-| **M3 真节点接入** | presets/ 五个模板制作、安装、冒烟；验证 preset 目录容忍 sidecar（R4） | 单节点真跑：req-analyst 对玩具仓库产出 spec 并登记 |
+| **M3 真节点接入** | presets/ 三个模板（D-1）制作、安装、冒烟；spawn 接线真节点；R4/R3 实测落定 | 单节点真跑：req-analyst 对玩具仓库产出 spec 并登记；并发 2 足迹实测值回写 |
 | **M4 v1 收口** | run/resume/status/report/gc 全命令；优雅关闭；报告文案 | 真模型端到端 dev-flow 一轮成功 + 人为注入失败各一例（超时、契约缺证据）归因正确 |
 
 M0–M2 **零模型调用、零网络**，可全程离线开发——这是把"薄运行时"做对的主战场。
@@ -325,6 +329,23 @@ M2 已收口：79 个离线测试全绿（M1 64 + M2 15）。交付 `scheduler/`
 8. **进程组超时实测**：detached + `kill(-pid, SIGTERM)` + 2s 宽限 SIGKILL；1s 墙钟注入的 timeout 用例 ~1s 结束，kind=timeout 且不在 retry.on 内即不重试（失败矩阵第四行）。
 9. **mainline 前进**：v1 线性 = update-ref 快进到唯一 git 信道生产者分支 tip（delivered 与回路由后均指向最新 coding attempt）。
 
+### 8.4 M3 收口实测结论（2026-09-01）
+
+M3 已收口：84 个离线测试全绿（M2 79 + M3 5），单节点真跑 delivered。交付 `presets/` 三模板（req-analyst/coder/tester：node-spec + node.patch + preset.yml）、`src/nodespec/install.ts`、`src/scheduler/exec.ts`、CLI `presets install` 与 `--graph <name|path>`。实测固化的结论：
+
+1. **headless 不组装 agent-presets roster**（`--dump-config` 实证：只有 web-app 组装它；headless runner 的 setup 只装模型选择、无 mount 调用）——「节点 = preset」经 roster 不可达。节点人格/工具裁剪经 `--patch` 送达：`system-prompt.persona` 覆盖（实测回复带 `[PERSONA-OK]` 前缀生效）+ 工具行 `disabled: true`（实测 bash/web 从模型工具列表消失）。
+2. **模板安装位置 = `~/.dsh-orchestra/presets/<id>/`**（T3.2/R4 落定，roadmap 预设回退方向的加强版）：进 `~/.dsh/.agent-presets` 无消费方且噪染用户 web UI 的 preset 列表；契约 sidecar 与组装叠加同目录，dsh 不扫描我们的命名空间——共存问题消解，无需 sidecar 拆分双目录。
+3. **模型档（D-5 残留清偿）**：flash id = `deepseek-v4-flash`（provider `deepseek-official`）。用户 settings.yaml（默认 v4-pro/high）遮蔽组装基座，`--patch` 压不过 settings 层——唯一干净通道 = `--patch` 覆盖 `settings` entry（dsh-settings-file）的 `path`，指向 orchestra 自有 settings 文档（`<home>/dsh/settings.yaml`）；凭据 entry（dsh-credentials-local）独立于 settings 路径，`~/.dsh/.credentials.yaml` 原位不动。
+4. **成功/失败契约实测确认**：成功 exit 0 + stdout=最后一条非空 assistant 文本 + stderr 空；失败 exit 1 + stdout 空 + stderr `dsh: <CODE>: <message>`——与 §6.6 判定矩阵对齐，无需新机制。
+5. **会话落盘形态**：`~/.dsh/sessions/<规范化cwd>--/<会话id>/session.jsonl.zstd`，多帧拼接 zstd（§2.1）；`request/header` 事件带 model 字段可审计实际模型；从 worktree 路径反查会话成立（§2.3 假设兑现）。
+6. **内存足迹（R3 清偿）**：单实例进程树峰值 RSS ≈ 217MB（221,916KB）；并发 2 合计峰值 ≈ 438MB（448,564KB）；trivial 任务墙钟 5–6s。**并发默认 2 维持**。
+7. **真节点接线点如 M2 预留成立**：loop exe 三元处换 `realNodeExecutable`（dsh headless + 模型 patch + 节点 patch，job 单 argv），launchNode/进程组超时/收集/契约/登记全部零改动——「换执行体不换管线」兑现。
+8. **T3.5 单节点真跑**：req-analyst 对玩具仓库（`~/toy/calculator`，scratch 形态；D-2 最终路径与形态 M4 验收时定）flash 真跑 **31s delivered**：事件链 spawned→exited→contract_checked→registered→run_terminal 完整、spec.md 入制品树、`.meta/requirement.json` 溯源、worktree 全回收分支保留、status 纯 fold 正确；产物为真实差距分析 + FR 清单（会话 183 事件，flash 模型经 request/header 审计确认）。
+9. **真跑的 git 身份兜底**：initProject 落 repo 级 `user.name/email`（dsh-orchestra/orchestra@local）——真节点在 worktree 自行 commit 不依赖机器全局 git 配置。
+10. **真模板的 completion 即输出约定**：job 文本只含身份/任务/输入指针/完成标准，输出路径与 JSON 形态只能写进 completion（模型唯一可见来源）；tester 的 verdict 约定（red = 路由事实不是失败）同样言明在 completion。
+11. **--graph 接受文件路径**（T3.5 使能）：值存在为文件即走同一 loader 加载（图是数据，冒烟单节点图无需新增内置图）；registry 默认目录与 `--home` 同根（一个 home 一个布局）。
+12. **遗留观察**：用户 headless profile 自带实验插件（fin-trace）随行真跑（模型工具列表多出 fintrace_*，无害）；如需隔离可用 `DSH_HOME` 重定向（auto-init profile + 凭据符号链接），v1 不做，记录在案。
+
 ---
 
 ## 9. 风险清单
@@ -332,9 +353,9 @@ M2 已收口：79 个离线测试全绿（M1 64 + M2 15）。交付 `scheduler/`
 | # | 风险 | 缓解 |
 |---|---|---|
 | R1 | git 2.34 老版本缺新 merge-tree | 已定兜底：试合并 + abort；升级 git 属环境建议非依赖 |
-| R2 | headless 无中途可观测性（不收敛不可见） | v1 墙钟预算 + "未交付即失败"；后续可 tail 会话 JSONL（Node 24 有内置 zstd）做进度/细归因 |
-| R3 | dsh 单进程内存足迹未知 → 并发上限拍脑袋 | 默认保守（2），M3 实测 footprint 后定推荐值；`--jobs` 可调 |
-| R4 | preset 目录容忍 node-spec.yml 假设未证 | M3 第一项验证；不成立则 sidecar 移入 `~/.dsh-orchestra/nodespecs/`（注册表映射，代价是分发时两份） |
+| R2 | headless 无中途可观测性（不收敛不可见） | v1 墙钟预算 + "未交付即失败"；退出码/stderr 契约已实测（§8.4-4）；后续可 tail 会话 JSONL（多帧 zstd，分帧逐解）做进度/细归因 |
+| R3 | dsh 单进程内存足迹未知 → 并发上限拍脑袋 | **M3 已实测**：单实例 ≈217MB / 并发 2 ≈438MB（§8.4-6），默认 2 维持；`--jobs` 可调 |
+| R4 | preset 目录容忍 node-spec.yml 假设未证 | **M3 已落定**：headless 不消费 preset 目录，模板+sidecar 全落 `~/.dsh-orchestra/presets`（§8.4-2），共存问题消解 |
 | R5 | worktree `.env` 被节点会话读取（launch-environment 的 project-env 层） | 属项目配置既定语义；在文档中明示；编排自身变量不走 `.env` 走进程 env |
 | R6 | Windows C端 | v1 目标 Linux/WSL；dsh 有 pwsh 路径，跨平台改造后置（路径/进程组语义差异已知） |
 | R7 | 会话日志只增不删 | 我们的 GC 不碰 `~/.dsh/sessions`；提供 report 指引（属用户数据） |
@@ -362,8 +383,8 @@ M2 已收口：79 个离线测试全绿（M1 64 + M2 15）。交付 `scheduler/`
 
 ## 11. 待定项（转入 design.md §16 开放决策）
 
-1. 并发/预算默认值（待 R3 实测）；
-2. `node-spec.yml` 是否进 preset 目录（待 R4 验证）；
+1. ~~并发/预算默认值（待 R3 实测）~~ **M3 已定**：并发默认 2（足迹实测见 §8.4-6）；预算 v1 = 墙钟 + attempt 上限不变；
+2. ~~`node-spec.yml` 是否进 preset 目录（待 R4 验证）~~ **M3 已定**：模板（含 sidecar）落 `~/.dsh-orchestra/presets`，不经 dsh preset 发现路径（§8.4-2）；
 3. token 级预算的实现路径（会话统计事后读 vs 实时投影）；
 4. 桩模式（FAKE_NODE）是否保留为正式测试设施（建议保留：它就是"运行时六资产"的回归测试载体）。
 
