@@ -138,14 +138,20 @@ src/
   scheduler/
     loop.ts              派发循环（design §10.3）
     process.ts           spawn/监控/预算/进程组终止
-    exec.ts              真节点执行体：dsh headless + 双 --patch 的 argv 构造（纯函数）
+    exec.ts              真节点执行体：dsh + --profile（headless|orchestra-node）+ 双 --patch 的 argv 构造（纯函数）
+    nodeevents.ts        节点代理协议唯一翻译点：NDJSON tail/折叠/kind 细化（v1.5）
+    resume.ts            崩溃恢复：重放 fold → 孤儿收敛（含协议残留归因）→ 续跑
   report/
-    run.ts               交付报告 / 失败归因可读化（C端文案）
+    run.ts               交付报告 / 失败归因可读化（C端文案，含 token 成本汇总）
   gc.ts                  worktree/ref/镜像label/缓存 回收
 presets/                 节点模板（复制安装源；D-1：v1 三个）
   req-analyst/{node-spec.yml, node.patch.yml, preset.yml}
   coder/ …  tester/ …
+packages/                （v1.5 起 monorepo，pnpm workspace）
+  node-plugin/           @dsh-orchestra/node-runner：节点代理协议的 dsh 参考实现（tsup 构建、运行时依赖零）
 ```
+
+**插件与运行时的关系（v1.5 定稿）：只经协议组合，不做集成**——双向零 import、`NODE_AGENT_EVENTS_FILE` env 激活（缺失即静默）、协议词汇纯物理事实、supervisor 认协议不认包。契约独立成文 [node-protocol.md](./node-protocol.md)（含四条设计公理守门）；同仓仅为开发期物理同居，发布单元独立。
 
 核心模块（scheduler/repo/artifacts/events/contract）合计目标 ≤ 1500 行——设计文档说 500 行级指调度内核；加上 CLI、报告、GC，v1 全量预计 2~3k 行，仍是"薄"的量级。
 
@@ -261,17 +267,29 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。
 - 根节点（无入边）：`lastReadySeq === 0` 才派发（首轮或 routed 重置后恰好一次）；
 - 每轮循环从磁盘全量重放 fold（日志小、确定性；崩溃恢复零额外机制）。
 
+### 6.10 节点代理协议落地（v1.5 / M5）
+
+契约见 [node-protocol.md](./node-protocol.md)；本节是 supervisor 侧消费实现。
+
+- **激活**：dispatch 时 spawn env 注入 `NODE_AGENT_EVENTS_FILE=<worktree>/.node-agent/events.jsonl`（fake 桩与真 dsh 同一条注入路径）；`.node-agent/` 由 addWorktree 幂等写入 repo.git `info/exclude`（bare 层一份对全体 worktree 生效）。
+- **唯一翻译点** `src/scheduler/nodeevents.ts`：`NodeEventTail`（字节 offset 增量轮询，尾部半行不消费）+ 尾部折叠 `TailFacts` + `refineFailureKind` 映射 + `fmtTokens` 展示。协议消息 → 内部事件的映射收敛于此，内部 schema 演进不牵动协议。
+- **事件增补**（observe 类）：`node_hello {inst, proto, impl}`、`node_usage {inst, turn, tokens}`（tokens 数字字典原样透传）；`exited` 增可选 `detail {impl?, reason?}`（旧日志无此字段，fold 容忍）。fold 推导态增 `enhancedBy`/`usage`/`exitReason`（推导自事件，非存储）。
+- **失败 kind 扩展**：`attempt_failed.kind` 与图 `retry.on` 字面量增 **`budget-exhausted`**（design §10.5"内环不收敛"种类，v1 曾坍缩进 crash）；映射：`code≠0 且尾部 reason=max-tokens → budget-exhausted`，`timedOut → timeout`（观察权威，插件声明不覆盖），其余 crash。既有图 on 不含新 kind ⇒ 行为零变化。
+- **时序事实**：hello 到达即增强（无窗口）；usage 经 500ms 轮询实时落事件；进程退出时 `tail.flush()` 终读补落（短命节点可能在首个轮询周期前退出，M5 实测修正）后折叠归因；resume 孤儿收敛同样读残留尾部。
+- **双模式切换**：`orchestra-node` 专有 profile（bundles = dsh-base + dsh-headless + node-runner，`presets install` 顺带 pnpm link 装配，失败仅警告）；spawn 探测该 profile 即切换，`--no-plugin` 强制黑盒。
+- **安装资产**：`src/nodespec/profile.ts`——DSH_HOME 解析（$DSH_HOME > ~/.dsh）、profile 目录/探测/装配。
+
 ---
 
 ## 7. CLI 命令面
 
 ```
 dsh-orchestra init <git-url|本地路径> [--name x]     # 注册项目（bare 建立或本地 file:// clone；脏状态警告）
-dsh-orchestra presets install [--home] [--presets]   # 节点模板装入 <home>/presets + dsh 运行资产
-dsh-orchestra run "任务" [--graph <name|path>] [--jobs N] [--max-attempts N]
-dsh-orchestra status [<run>]                          # fold 展示：节点态、mainline、在跑进程
-dsh-orchestra resume <run>                            # 崩溃恢复
-dsh-orchestra report <run>                            # 交付报告 / 失败归因（C端可读）
+dsh-orchestra presets install [--home] [--presets]   # 节点模板装入 <home>/presets + dsh 运行资产 + orchestra-node profile（v1.5）
+dsh-orchestra run "任务" [--graph <name|path>] [--jobs N] [--no-plugin]   # --no-plugin 强制黑盒（v1.5 降级演示）
+dsh-orchestra status [<run>]                          # fold 展示：节点态、mainline、在跑进程、实时用量（⚡增强标记）
+dsh-orchestra resume <run>                            # 崩溃恢复（含协议残留归因）
+dsh-orchestra report <run>                            # 交付报告 / 失败归因（C端可读，含 token 成本）
 dsh-orchestra gc [--dry-run]                          # worktree prune / ref 保留策略 / 镜像 label / 缓存 LRU
 ```
 
@@ -368,6 +386,21 @@ M4 已收口：96 个离线测试全绿（M3 84 + M4 12），真模型 dev-flow 
 14. **FAKE_NODE 拍板（§11-4 清偿）**：保留为正式测试设施——M4 的优雅关闭/resume/注入失败/纯度测试均以它为载体。
 15. **D-2 定形**：玩具仓库 = `~/toy/calculator`（README + src/calc.js，单 base commit），完整链路（init→run→report）实测通过；幂等可重置（删 `~/.dsh-orchestra/projects/calculator` 即重来）。
 
+### 8.6 M5 收口实测结论（2026-09-01）
+
+M5 已收口：主包 104 测试绿（M4 96 + 协议矩阵 8）+ 插件包独立测试 5 绿；真模型增强/黑盒双轮实测（§1 v1.5 行验收前半）。交付 `packages/node-plugin`（@dsh-orchestra/node-runner）、`src/scheduler/nodeevents.ts`（唯一翻译点）、`src/nodespec/profile.ts`、`node_hello`/`node_usage` 事件、`budget-exhausted` kind、status/report 用量展示、FAKE 桩协议参考实现。实测固化的结论：
+
+1. **monorepo 零破坏**：pnpm workspace 化后主包仍零构建直跑（`node --test`，96→104 全绿）、运行时依赖仍仅 yaml。pnpm 11 的构建脚本批准面在 `pnpm-workspace.yaml`（`allowBuilds:`，package.json 的 pnpm 字段不认）——esbuild postinstall 不批准则 corepack 的 run 前依赖校验直接失败。
+2. **插件工程纪律实证**：@deepseek-ai/* 仅作 devDeps 类型引用（import type 编译即擦除），dist 无需 bundle、运行时依赖为零——规避了 fin-trace 踩过的"profile 内双实例分裂服务 symbol"坑（其根源是 import 运行时值）。
+3. **真握手实测（run `rmtiin92oxc8b`，flash 单节点增强轮）**：hello 在 spawn 后 **2.5s** 到达（dsh 启动 + 插件装配耗时，事件驱动无窗口的设计成立）；事件链 `node_hello → node_usage → exited(detail.reason=completed)` 完整；token 四桶真实读数（总 45.4k：in 5.5k / out 7.0k / cacheR 32.9k）；report 汇总段可用。
+4. **N3 落地形态修正（设计预想 → 实测演进）**：headless runner 无"退出前钩子"可拦截——终态分类实现为 **NDJSON 尾部折叠**（每次 turn/end 一行，supervisor 折叠最后完整行），非单点"最终行"。收益：崩溃后残留可读、天然事件溯源；被杀时半写行仍进 `exited.detail` 审计（离线测试覆盖）。
+5. **短命节点事件丢失（实测修复）**：fake 桩毫秒级退出早于 500ms 首个轮询周期，hello/usage 事件会丢——`tail.flush()` 终读补落（handleExit 先 flush 再落 exited）。真节点长寿命不踩此坑，但桩路径与真实路径同构，必须修在共同路径。
+6. **黑盒对照轮（`--no-plugin`，run `rmtiip00s5gwh`）**：零 `node_*` 事件、exited 无 detail、行为与 v1 完全一致——**双模式握手降级实测通过**（roadmap §1 v1.5 验收前半句）。
+7. **budget-exhausted 语义边界**：既有图 retry.on 不含新 kind ⇒ 全部既有行为零变化；图可声明 `on: [budget-exhausted]` 获得精确重试路由（离线测试两例：命中重试后成功 / 不命中走诚实地板）。`max-tokens`（dsh 的 TurnEndReason 词汇）→ `budget-exhausted`（编排词汇）的映射收敛在 nodeevents.ts 一处（协议不认识编排概念）。
+8. **profile 装配（T5.3）**：`presets install` 顺带写 profile 目录 + 手写 bundles/package.json（等价 `dsh plugin add` 的 pnpm add + reconcile 两步）+ `pnpm install --dir`；`--dump-config` 实证 node-runner 进组合树。装配失败（未构建/pnpm 缺失）仅警告保持黑盒。
+9. **交付纯度防御前移**：`.node-agent/` 写入 bare 仓库 `info/exclude`（多 worktree 共享一份），不再依赖模型 add 的自觉——比 M4 的纯措辞兜底强一层。
+10. **插件独立测试面**：apply 的宿主接口收窄为 `MinimalCtx`（on/inject 两方法），测试以 duck-typing mock 驱动全部行为——零 cordis 运行时、零 dsh、零 orchestra，"组合不集成"在测试面兑现。桩与真插件是同一协议两个实现，漂移只能靠真模型冒烟对账（本轮已对账一次）。
+
 ---
 
 ## 9. 风险清单
@@ -407,7 +440,7 @@ M4 已收口：96 个离线测试全绿（M3 84 + M4 12），真模型 dev-flow 
 
 1. ~~并发/预算默认值（待 R3 实测）~~ **M3 已定**：并发默认 2（足迹实测见 §8.4-6）；预算 v1 = 墙钟 + attempt 上限不变；
 2. ~~`node-spec.yml` 是否进 preset 目录（待 R4 验证）~~ **M3 已定**：模板（含 sidecar）落 `~/.dsh-orchestra/presets`，不经 dsh preset 发现路径（§8.4-2）；
-3. token 级预算的实现路径（会话统计事后读 vs 实时投影）；
+3. ~~token 级预算的实现路径（会话统计事后读 vs 实时投影）~~ **M5 已定**：实时投影——插件每 turn/end 上报 tokenUsage 投影（会话累计四桶），经节点代理协议 NDJSON 上行（§6.10、§8.6-3）；事后读会话统计仅作审计复核。预算**执行**（软着陆注入）留 M6/v4；
 4. ~~桩模式（FAKE_NODE）是否保留为正式测试设施~~ **M4 已定**：保留（六资产的回归载体，§8.5-14）。
 
 ---

@@ -138,11 +138,13 @@ io.exit(outcome.reason?.kind === "completed" ? 0 : 1)
 - **观测流**：turn/start、tool-call（名称+摘要）等事件实时写 NDJSON——替代 supervisor 的会话日志 tail（消除 zstd/格式耦合）。有外部替代，缺席不损正确性；
 - **hello 握手**：启动 2 秒内上报插件版本 + dsh 版本，supervisor 据此切换增强模式。
 
-### 3.3 运输层选型（派生件，从简）
+### 3.3 运输层选型（派生件，从简）——M5 已定稿，契约独立成文 [node-protocol.md](./node-protocol.md)
 
 - **下行**（supervisor→插件）：unix socket（Linux/WSL；Windows named pipe），命令 JSON 单行；
-- **上行**（插件→supervisor）：NDJSON 事件文件 append（`<worktree>/.dsh-orchestra/node-events.jsonl`）——tail 即得、崩溃后残留可读，比 socket 更符合事件溯源优先；
+- **上行**（插件→supervisor）：NDJSON 事件文件 append——tail 即得、崩溃后残留可读，比 socket 更符合事件溯源优先；
 - 文件优先于 socket：N2/N3 的上行全部走文件即可满足，socket 只为 N1 的即时性存在。
+
+**实现定稿（对上表的两处收敛）**：寻址经 env（`NODE_AGENT_EVENTS_FILE` / `NODE_AGENT_CTRL_SOCKET`）而非固定路径——插件零路径知识、env 缺席即静默（协议公理：寻址环境化、缺席无损）；N3 终态 = NDJSON 每次 turn/end 追加一行、supervisor 折叠尾部，而非"退出前写最终行"（headless runner 无退出前钩子，折叠形态崩溃后仍可归因，implementation §8.6-4）。supervisor 侧消费收敛在 `src/scheduler/nodeevents.ts` 唯一翻译点。
 
 ### 3.4 安装形态
 

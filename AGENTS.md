@@ -9,6 +9,7 @@
 | `docs/design.md` | 设计定稿 + ADR-001~006 | 改任何核心机制前 |
 | `docs/implementation.md` | 技术选型、模块边界、dsh 集成事实 | 写/改任何模块前读其对应章节 |
 | `docs/node-plugin.md` | 节点插件必要功能 N1–N3 | 涉及插件/预算/终态分类时 |
+| `docs/node-protocol.md` | 节点代理协议契约（组合不集成，v1.5 起） | 改插件或协议消费侧任何一侧前 |
 | `docs/roadmap.md` | 阶段分解、gate、当前进度 | 每次会话开始时 |
 
 规则：**代码与文档冲突 → 停下报告，不得静默按任一方改**；设计变更先改文档（含 ADR）再改代码。开放决策（design.md §16、roadmap.md §8）必须用户拍板，不得自行决定。
