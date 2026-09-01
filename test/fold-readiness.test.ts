@@ -31,14 +31,14 @@ test('fold: routed 把 goto 节点的尝试标记清零，登记与尝试计数�
     ev(0, {}),
     ev(1, { type: 'node_ready', node: 'coding', inst: 'coding-1', attempt: 1 }),
     ev(2, { type: 'registered', inst: 'coding-1', commit: 'c1', blobs: [] }),
-    ev(3, { type: 'routed', from: 'testing', to: 'coding', on: 'fail', with: ['test-report'] }),
+    ev(3, { type: 'routed', from: 'testing', to: 'coding', on: 'verdict:red', with: ['test-report'] }),
   ]);
   const f = state.nodeFacts.get('coding');
   ok(f);
   strictEqual(f!.lastReadySeq, 0, 'routed 重置后生产者 lastRegSeq(2) > 0 ⇒ 重新 eligible');
   strictEqual(f!.lastRegSeq, 2);
   strictEqual(f!.attempts, 1);
-  deepStrictEqual(state.routes, [{ from: 'testing', to: 'coding', on: 'fail', with: ['test-report'] }]);
+  deepStrictEqual(state.routes, [{ from: 'testing', to: 'coding', on: 'verdict:red', with: ['test-report'] }]);
 });
 
 test('fold: run_started.task 进推导态', () => {

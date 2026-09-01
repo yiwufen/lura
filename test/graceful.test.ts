@@ -40,7 +40,7 @@ test('优雅关闭：abort → interrupted、无终态、attempt 留孤儿、进
     root: proj.root,
     repoDir: proj.repoDir,
     base: proj.base!,
-    graph: loadBuiltinGraph('dev-flow@1.0.0', loadRegistry(FIXTURES)),
+    graph: loadBuiltinGraph('dev-flow@1.1.0', loadRegistry(FIXTURES)),
     task: '优雅关闭测试',
     fake: { behaviors: { requirement: 'timeout' } },
     signal: ac.signal,

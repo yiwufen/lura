@@ -58,7 +58,7 @@ async function run(
     root: p.root,
     repoDir: p.repoDir,
     base: p.base,
-    graph: loadBuiltinGraph('dev-flow@1.0.0', registry),
+    graph: loadBuiltinGraph('dev-flow@1.1.0', registry),
     task: '做一个玩具功能',
     fake: { behaviors: opts.behaviors ?? {}, plugins: opts.plugins },
   });
@@ -192,7 +192,7 @@ test('e2e 半写兜底：插件已报 completed 但进程挂死被杀 → timeou
     root: p.root,
     repoDir: p.repoDir,
     base: p.base,
-    graph: loadBuiltinGraph('dev-flow@1.0.0', reg),
+    graph: loadBuiltinGraph('dev-flow@1.1.0', reg),
     task: 't',
     fake: {
       behaviors: { coding: 'timeout' },

@@ -60,7 +60,7 @@ test('cli: run --fake 端到端 delivered，status 展示节点态', async (t: T
     CLI, 'status', '--project', 'smoke', '--run', runId!, '--home', home,
   ]);
   strictEqual(statusRes.code, 0, statusRes.stderr);
-  ok(statusRes.stdout.includes('dev-flow@1.0.0'), statusRes.stdout);
+  ok(statusRes.stdout.includes('dev-flow@1.1.0'), statusRes.stdout);
   ok(statusRes.stdout.includes('requirement-1: succeeded'), statusRes.stdout);
   ok(statusRes.stdout.includes('coding-1: succeeded'), statusRes.stdout);
   ok(statusRes.stdout.includes('testing-1: succeeded'), statusRes.stdout);
@@ -142,7 +142,7 @@ test('cli: init 显式注册项目 + 脏文件警告；status 无 --run 列全�
     CLI, 'status', '--project', 'inited', '--home', home,
   ]);
   ok(listRes.stdout.includes(runId!), listRes.stdout);
-  ok(listRes.stdout.includes('dev-flow@1.0.0'), listRes.stdout);
+  ok(listRes.stdout.includes('dev-flow@1.1.0'), listRes.stdout);
   ok(listRes.stdout.includes('delivered'), listRes.stdout);
   ok(listRes.stdout.includes('3/3 inst'), listRes.stdout);
 });

@@ -92,10 +92,10 @@ function latestSucceededInst(state: FoldState, node: string): { inst: string; br
   return best;
 }
 
-/** 该节点是否被 on:fail 路由指向（edge 形态的 to 端）；verdict 载体 = with 里最后一个属于其 outputs 的类型 */
+/** 该节点是否被 verdict 路由指向（edge 形态的 to 端）；verdict 载体 = with 里最后一个属于其 outputs 的类型 */
 function verdictRouteOf(g: FrozenGraph, node: FrozenGraphNode) {
   return g.failureRoutes.find(
-    (r) => r.scope.kind === 'edge' && r.scope.to === node.name && r.on === 'fail',
+    (r) => r.scope.kind === 'edge' && r.scope.to === node.name && r.on.kind === 'verdict',
   ) ?? null;
 }
 
@@ -174,10 +174,10 @@ export async function failAttemptNow(
     return null;
   }
   const esc = ctx.graph.failureRoutes.find(
-    (r) => r.scope.kind === 'node' && r.scope.node === f.node && r.on === 'exhausted',
+    (r) => r.scope.kind === 'node' && r.scope.node === f.node && r.on.kind === 'exhausted',
   );
   if (esc) {
-    ctx.log.append({ type: 'routed', from: f.node, to: esc.goto, on: 'exhausted', with: [...esc.with] });
+    ctx.log.append({ type: 'routed', from: f.node, to: esc.goto, on: esc.on.raw, with: [...esc.with] });
     return null;
   }
   return failRunNow(
@@ -302,7 +302,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     if (contract.verdict === 'red') {
       const route = verdictRouteOf(g, node);
       if (route) {
-        log.append({ type: 'routed', from: f.node, to: route.goto, on: 'fail', with: [...route.with] });
+        log.append({ type: 'routed', from: f.node, to: route.goto, on: route.on.raw, with: [...route.with] });
       }
     }
     return null;

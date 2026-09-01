@@ -1,0 +1,9 @@
+id: reviewer
+version: 1.0.0
+consumes: [test-report]
+produces: [review-report]
+outputs:
+  review-report: { channel: file, path: .dsh-outputs/review.json }
+completion: "复核执行完毕，报告写入约定位置"
+environment: {}
+budget: { wall_clock_s: 1800 }

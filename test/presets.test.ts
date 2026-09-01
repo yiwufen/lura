@@ -29,7 +29,7 @@ test('presets: install 复制模板 + 写 dsh 资产，注册表与内置图可�
   strictEqual(registry.specs.size, 3);
 
   // 模板契约经内置图整体验证（PATH 检查桩掉：离线测试不依赖本机装了 dsh）
-  const graph = loadBuiltinGraph('dev-flow@1.0.0', registry, { checkEnv: () => [] });
+  const graph = loadBuiltinGraph('dev-flow@1.1.0', registry, { checkEnv: () => [] });
   strictEqual(graph.nodes.length, 3);
 
   // 每个模板的组装叠加与 node-spec 同目录

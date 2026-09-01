@@ -62,7 +62,7 @@ function checkTopology(doc: GraphDoc, errors: string[]): void {
         const cyc = `${stack.slice(stack.indexOf(m)).join(' -> ')} -> ${m}`;
         if (!reported.has(cyc)) {
           reported.add(cyc);
-          errors.push(`cycle in edges: ${cyc} (v1 graphs must be a DAG; explicit feedback loops arrive with v2 conditional edges)`);
+          errors.push(`cycle in edges: ${cyc} (data-flow edges must form a DAG; feedback loops close only via failure_routes goto, ADR-007)`);
         }
       } else if (c === 0) {
         dfs(m);
@@ -219,19 +219,100 @@ export function validateGraph(
     }
   });
 
-  // ⑦ interrupts 边引用（语义 v4 预留）
+  // ⑦ 反馈环规则（ADR-007）：环闭合判定 / 成环路由 max 必填 / 出环边出口谓词 / when 可求值 / 触发端谓词唯一
+  const adj = new Map<string, Set<string>>([...nodeNames].map((n) => [n, new Set<string>()]));
+  const radj = new Map<string, Set<string>>([...nodeNames].map((n) => [n, new Set<string>()]));
+  for (const e of doc.edges) {
+    for (const f of e.from) {
+      if (nodeNames.has(f) && nodeNames.has(e.to)) {
+        adj.get(f)!.add(e.to);
+        radj.get(e.to)!.add(f);
+      }
+    }
+  }
+  const closureFrom = (start: string, next: Map<string, Set<string>>): Set<string> => {
+    const seen = new Set<string>([start]);
+    const work = [start];
+    while (work.length > 0) {
+      const n = work.pop()!;
+      for (const m of next.get(n) ?? []) {
+        if (!seen.has(m)) {
+          seen.add(m);
+          work.push(m);
+        }
+      }
+    }
+    return seen;
+  };
+  const triggerOf = (r: { scope: { kind: 'edge'; to: string } | { kind: 'node'; node: string } }): string =>
+    r.scope.kind === 'edge' ? r.scope.to : r.scope.node;
+  const verdictTriggers = new Set(
+    doc.failureRoutes.filter((r) => r.on.kind === 'verdict').map((r) => triggerOf(r)),
+  );
+  for (const e of doc.edges) {
+    if (e.when === undefined) continue;
+    const label = edgeLabel(e);
+    for (const f of e.from) {
+      if (nodeNames.has(f) && !verdictTriggers.has(f)) {
+        errors.push(`${label}: when '${e.when}' unevaluable — from node '${f}' is not the trigger of any verdict route`);
+      }
+    }
+  }
+  const seenTriggerPred = new Set<string>();
+  doc.failureRoutes.forEach((r) => {
+    const key = `${triggerOf(r)}::${r.on.raw}`;
+    if (seenTriggerPred.has(key)) {
+      errors.push(`failure_routes: duplicate route — trigger '${triggerOf(r)}' already routes on '${r.on.raw}'`);
+    }
+    seenTriggerPred.add(key);
+  });
+  doc.failureRoutes.forEach((r, i) => {
+    const t = triggerOf(r);
+    if (!nodeNames.has(t) || !nodeNames.has(r.goto)) return; // 悬空已在 ⑥ 报告
+    const base = `failure_routes[${i}]`;
+    if (r.on.kind === 'verdict') {
+      const spec = resolved.get(t);
+      const decl = doc.nodes[t];
+      const carrier =
+        r.with.some((w) => decl?.produces.includes(w)) ||
+        (spec ? r.with.some((w) => w in spec.outputs) : false);
+      if (!carrier) {
+        errors.push(`${base}: no verdict carrier — with [${r.with.join(', ')}] contains no output of trigger '${t}'`);
+      }
+    }
+    const fwd = closureFrom(r.goto, adj);
+    if (!fwd.has(t)) return; // 不成环：一次性偏移路由
+    if (r.max === undefined) {
+      errors.push(`${base}: closes a feedback cycle (${r.goto} →* ${t} → goto ${r.goto}) but declares no max — feedback budget required (ADR-007)`);
+      return;
+    }
+    // 环内节点 = goto 前向可达 ∩ 触发端后向可达（数据边）；出环数据边必须带 when 出口谓词
+    const back = closureFrom(t, radj);
+    const inCycle = new Set([...fwd].filter((n) => back.has(n)));
+    for (const n of inCycle) {
+      for (const m of adj.get(n) ?? []) {
+        if (inCycle.has(m)) continue;
+        const exitEdge = doc.edges.find((e) => e.to === m && e.from.includes(n));
+        if (exitEdge !== undefined && exitEdge.when === undefined) {
+          errors.push(`edge [${exitEdge.from.join(', ')}] -> ${m}: exit from feedback cycle without 'when' predicate (node '${n}' sits in the cycle closed by ${base})`);
+        }
+      }
+    }
+  });
+
+  // ⑧ interrupts 边引用（语义 v4 预留）
   doc.interrupts.forEach((r, i) => {
     if (!hasEdgeLeg(r.edge.from, r.edge.to)) {
       errors.push(`interrupts[${i}] (edge ${r.edge.from}->${r.edge.to}): no such edge leg`);
     }
   });
 
-  // ⑧ retry 节点引用（max/on 形态在 parse 层校验）
+  // ⑨ retry 节点引用（max/on 形态在 parse 层校验）
   for (const node of Object.keys(doc.retry)) {
     if (!nodeNames.has(node)) errors.push(`retry: unknown node '${node}'`);
   }
 
-  // ⑨ 环境要求本机检查（design §6.2 第五条）
+  // ⑩ 环境要求本机检查（design §6.2 第五条）
   for (const [name, spec] of resolved) {
     for (const exe of spec.environment.requires) {
       if (!checkEnv(exe)) {

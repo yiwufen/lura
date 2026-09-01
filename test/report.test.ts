@@ -36,7 +36,7 @@ async function reportOf(p: Proj, result: RunResult): Promise<string> {
 
 test('report: 交付态——mainline、逐节点尝试与制品、溯源、路由记录', async (t: TestContext) => {
   const p = await setup(t);
-  const graph = loadBuiltinGraph('dev-flow@1.0.0', registry);
+  const graph = loadBuiltinGraph('dev-flow@1.1.0', registry);
   const result = await runGraph({
     root: p.root, repoDir: p.repoDir, base: p.base, graph, task: '给玩具加乘方',
     fake: { behaviors: { testing: 'red-first' } },
@@ -59,12 +59,12 @@ test('report: 交付态——mainline、逐节点尝试与制品、溯源、路�
   ok(text.includes('输入：spec:requirement-1'), text);
 
   // verdict 红 = 路由事实
-  ok(text.includes('testing → coding（on: fail，携 test-report）'), text);
+  ok(text.includes('testing → coding（on: verdict:red，携 test-report）'), text);
 });
 
 test('report: 失败态——归因链（节点、尝试、kind、缺失明细、重试耗尽）', async (t: TestContext) => {
   const p = await setup(t);
-  const graph = loadBuiltinGraph('dev-flow@1.0.0', registry);
+  const graph = loadBuiltinGraph('dev-flow@1.1.0', registry);
   const result = await runGraph({
     root: p.root, repoDir: p.repoDir, base: p.base, graph, task: '失败归因演示',
     fake: { behaviors: { coding: 'contract-missing' } },
@@ -86,7 +86,7 @@ test('report: 失败态——归因链（节点、尝试、kind、缺失明细�
 
 test('report: 中断态——孤儿提示与 resume 指引', async (t: TestContext) => {
   const p = await setup(t);
-  const graph = loadBuiltinGraph('dev-flow@1.0.0', registry);
+  const graph = loadBuiltinGraph('dev-flow@1.1.0', registry);
   const ac = new AbortController();
   const result = await runGraph({
     root: p.root, repoDir: p.repoDir, base: p.base, graph, task: '中断报告',

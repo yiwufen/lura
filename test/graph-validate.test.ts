@@ -30,7 +30,7 @@ edges:
   - { from: requirement, to: coding }
   - { from: [requirement, coding], to: testing }
 failure_routes:
-  - { edge: coding->testing, on: fail, goto: coding, with: [test-report] }
+  - { edge: coding->testing, on: verdict:red, goto: coding, with: [test-report], max: 2 }
 retry:
   coding: { max: 2, on: [crash, contract] }
 `;
@@ -180,4 +180,87 @@ test('validate: 环境要求——PATH 命中通过、缺失被拒、注入检�
 test('validate: 边引用不存在的节点被拒', () => {
   const r = validate(BASE.replace('from: requirement, to: coding', 'from: ghost, to: coding'));
   ok(r.errors.some((e) => e.includes('from [ghost] not a node')), r.errors.join('\n'));
+});
+
+/** v2 反馈环规则矩阵（ADR-007）：BASE 的 coding→testing→(verdict:red)→coding 是环闭合路由 */
+const REVIEWER_DECL = '  reviewer: { preset: reviewer@1.x, consumes: [test-report], produces: [review-report] }';
+
+function withReviewer(edges: string): string {
+  return `
+graph: demo@1.0.0
+nodes:
+  requirement: { preset: req-analyst@1.x, produces: [spec] }
+  coding: { preset: coder@1.x, consumes: [spec], produces: [patch] }
+  testing: { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
+${REVIEWER_DECL}
+edges:
+${edges}
+failure_routes:
+  - { edge: coding->testing, on: verdict:red, goto: coding, with: [test-report], max: 2 }
+`;
+}
+
+test('validate: 成环路由缺 max 被拒（反馈预算必填，ADR-007）', () => {
+  const r = validate(BASE.replace(', max: 2', ''));
+  ok(r.errors.some((e) => e.includes('closes a feedback cycle') && e.includes('no max')), r.errors.join('\n'));
+});
+
+test('validate: 环内节点的出环边缺 when 出口谓词被拒', () => {
+  // testing 在环内（coding→testing 数据边 + testing→coding 路由边）；testing→reviewer 是出环边
+  const r = validate(withReviewer('  - { from: requirement, to: coding }\n  - { from: [requirement, coding], to: testing }\n  - { from: testing, to: reviewer }'));
+  ok(r.errors.some((e) => e.includes(`exit from feedback cycle without 'when'`) && e.includes('-> reviewer')), r.errors.join('\n'));
+});
+
+test('validate: 出环边带 when 出口谓词则环合法', () => {
+  const r = validate(withReviewer('  - { from: requirement, to: coding }\n  - { from: [requirement, coding], to: testing }\n  - { from: testing, to: reviewer, when: verdict:green }'));
+  ok(r.ok, r.errors.join('\n'));
+});
+
+test('validate: when 挂在非 verdict 触发端被拒（谓词不可求值）', () => {
+  const r = validate(BASE.replace('- { from: requirement, to: coding }', '- { from: requirement, to: coding, when: verdict:green }'));
+  ok(r.errors.some((e) => e.includes(`when 'verdict:green' unevaluable`) && e.includes("'requirement' is not the trigger")), r.errors.join('\n'));
+});
+
+test('validate: verdict 载体不可定位被拒——with 无触发端输出类型', () => {
+  const r = validate(BASE.replace('with: [test-report]', 'with: [spec]'));
+  ok(r.errors.some((e) => e.includes('no verdict carrier')), r.errors.join('\n'));
+});
+
+test('validate: 同触发端同谓词重复路由被拒', () => {
+  const dup = BASE.replace(
+    '  - { edge: coding->testing, on: verdict:red, goto: coding, with: [test-report], max: 2 }\n',
+    '  - { edge: coding->testing, on: verdict:red, goto: coding, with: [test-report], max: 2 }\n  - { edge: coding->testing, on: verdict:red, goto: requirement, with: [test-report], max: 1 }\n',
+  );
+  const r = validate(dup);
+  ok(r.errors.some((e) => e.includes(`duplicate route`) && e.includes("already routes on 'verdict:red'")), r.errors.join('\n'));
+});
+
+test('validate: 不成环的路由无须 max（一次性偏移合法）', () => {
+  // goto reviewer：reviewer 经数据边不可达 testing，路由不闭环
+  const r = validate(withReviewer('  - { from: requirement, to: coding }\n  - { from: [requirement, coding], to: testing }\n  - { from: testing, to: reviewer, when: verdict:green }')
+    .replace('goto: coding, with: [test-report], max: 2', 'goto: reviewer, with: [test-report]'));
+  ok(r.ok, r.errors.join('\n'));
+});
+
+test('validate: node 作用域 kind 路由——不成环无须 max，goto 经数据边回溯触发端则成环须 max', () => {
+  const head = `
+graph: demo@1.0.0
+nodes:
+  requirement: { preset: req-analyst@1.x, produces: [spec] }
+  coding: { preset: coder@1.x, consumes: [spec], produces: [patch] }
+  testing: { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
+${REVIEWER_DECL}
+edges:
+  - { from: requirement, to: coding }
+  - { from: [requirement, coding], to: testing }
+  - { from: testing, to: reviewer, when: verdict:green }
+failure_routes:
+`;
+  // goto reviewer：reviewer 无出边，不可达触发端 coding —— 不成环，无须 max
+  const acyclic = `${head}  - { node: coding, on: kind:contract, goto: reviewer, with: [] }\n  - { edge: coding->testing, on: verdict:red, goto: coding, with: [test-report], max: 2 }\n`;
+  ok(validate(acyclic).ok, validate(acyclic).errors.join('\n'));
+  // goto requirement：requirement → coding 数据边回溯触发端 —— 成环，缺 max 被拒
+  const cyclic = `${head}  - { node: coding, on: kind:contract, goto: requirement, with: [] }\n  - { edge: coding->testing, on: verdict:red, goto: coding, with: [test-report], max: 2 }\n`;
+  const r = validate(cyclic);
+  ok(r.errors.some((e) => e.includes('closes a feedback cycle') && e.includes('no max')), r.errors.join('\n'));
 });

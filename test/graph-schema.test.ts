@@ -10,7 +10,7 @@ nodes:
 edges:
   - { from: requirement, to: coding }
 failure_routes:
-  - { edge: coding->testing, on: fail, goto: coding, with: [test-report] }
+  - { edge: coding->testing, on: verdict:red, goto: coding, with: [test-report], max: 2 }
 retry:
   coding: { max: 2, on: [crash, contract] }
 `;
@@ -24,6 +24,8 @@ test('graph-schema: 合法图解析并归一化', () => {
   strictEqual(doc.edges.length, 1);
   deepStrictEqual(doc.edges[0]?.from, ['requirement']); // 字符串 from 归一为数组
   strictEqual(doc.failureRoutes[0]?.scope.kind, 'edge');
+  deepStrictEqual(doc.failureRoutes[0]?.on, { raw: 'verdict:red', kind: 'verdict', value: 'red' });
+  strictEqual(doc.failureRoutes[0]?.max, 2);
   deepStrictEqual(doc.retry['coding'], { max: 2, on: ['crash', 'contract'] });
 });
 
@@ -68,12 +70,30 @@ test('graph-schema: edges 形态校验（空/重复成员/重边/自环归验证
   );
 });
 
-test('graph-schema: failure_routes 两种形态与 on 绑定', () => {
+test('graph-schema: failure_routes 谓词词汇与作用域绑定（ADR-007）', () => {
   const head = 'graph: g@1.0.0\nnodes:\n  a: { preset: p, produces: [x] }\n  b: { preset: q, consumes: [x], produces: [y] }\nedges:\n  - { from: a, to: b }\n';
-  throws(() => parseGraph(`${head}failure_routes:\n  - { edge: a->b, on: exhausted, goto: a }\n`), /on: must be 'fail'/);
-  throws(() => parseGraph(`${head}failure_routes:\n  - { node: a, on: fail, goto: b }\n`), /on: must be 'exhausted'/);
-  throws(() => parseGraph(`${head}failure_routes:\n  - { on: fail, goto: a }\n`), /exactly one of 'edge' or 'node'/);
-  throws(() => parseGraph(`${head}failure_routes:\n  - { edge: a-b, on: fail, goto: a }\n`), /must look like/);
+  // 作用域由谓词决定：verdict/conflict 挂边，exhausted/kind 挂节点
+  throws(() => parseGraph(`${head}failure_routes:\n  - { edge: a->b, on: exhausted, goto: a }\n`), /belongs to the node form/);
+  throws(() => parseGraph(`${head}failure_routes:\n  - { node: a, on: verdict:red, goto: b }\n`), /belongs to the edge form/);
+  throws(() => parseGraph(`${head}failure_routes:\n  - { edge: a->b, on: kind:crash, goto: a }\n`), /belongs to the node form/);
+  // v1 词汇废除
+  throws(() => parseGraph(`${head}failure_routes:\n  - { node: a, on: fail, goto: b }\n`), /superseded by 'verdict:red'/);
+  // 封闭词汇：未知谓词 / 未知失败种类
+  throws(() => parseGraph(`${head}failure_routes:\n  - { edge: a->b, on: verdict:amber, goto: a }\n`), /unknown predicate/);
+  throws(() => parseGraph(`${head}failure_routes:\n  - { node: a, on: kind:panic, goto: b }\n`), /unknown failure kind/);
+  // 形态错误
+  throws(() => parseGraph(`${head}failure_routes:\n  - { on: verdict:red, goto: a }\n`), /exactly one of 'edge' or 'node'/);
+  throws(() => parseGraph(`${head}failure_routes:\n  - { edge: a-b, on: verdict:red, goto: a }\n`), /must look like/);
+});
+
+test('graph-schema: 路由 max 反馈预算与 when 出口谓词形态', () => {
+  const head = 'graph: g@1.0.0\nnodes:\n  a: { preset: p, produces: [x] }\n  b: { preset: q, consumes: [x], produces: [y] }\n';
+  throws(() => parseGraph(`${head}edges:\n  - { from: a, to: b }\nfailure_routes:\n  - { edge: a->b, on: verdict:red, goto: a, max: 0 }\n`), /max: must be an integer >= 1/);
+  throws(() => parseGraph(`${head}edges:\n  - { from: a, to: b }\nfailure_routes:\n  - { edge: a->b, on: verdict:red, goto: a, max: two }\n`), /max: must be an integer >= 1/);
+  throws(() => parseGraph(`${head}edges:\n  - { from: a, to: b }\nfailure_routes:\n  - { edge: a->b, on: verdict:red, goto: a, budget: 5 }\n`), /budget: unknown field/);
+  const withExit = parseGraph(`${head}edges:\n  - { from: a, to: b, when: verdict:green }\n`);
+  strictEqual(withExit.edges[0]?.when, 'verdict:green');
+  throws(() => parseGraph(`${head}edges:\n  - { from: a, to: b, when: verdict:amber }\n`), /when: must be one of/);
 });
 
 test('graph-schema: interrupts 与 retry 形态校验', () => {

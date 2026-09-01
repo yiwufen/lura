@@ -52,7 +52,7 @@ async function run(
     root: p.root,
     repoDir: p.repoDir,
     base: p.base,
-    graph: opts.graph ?? loadBuiltinGraph('dev-flow@1.0.0', registry),
+    graph: opts.graph ?? loadBuiltinGraph('dev-flow@1.1.0', registry),
     task: '做一个玩具功能',
     jobs: opts.jobs,
     fake: { behaviors: opts.behaviors ?? {} },
@@ -123,7 +123,7 @@ test('e2e: verdict 回路由一轮（red-first）——routed 恰一次，coding
   strictEqual(routed.length, 1, '验收：恰一次 verdict 回路由');
   deepStrictEqual(
     routed[0] && { from: routed[0].from, to: routed[0].to, on: routed[0].on, with: routed[0].with },
-    { from: 'testing', to: 'coding', on: 'fail', with: ['test-report'] },
+    { from: 'testing', to: 'coding', on: 'verdict:red', with: ['test-report'] },
   );
   ok(!events.some((e) => e.type === 'attempt_failed'), '红 verdict 是路由事实不是失败（design §10.4）');
 
@@ -156,7 +156,7 @@ test('e2e: 注入超时——kind=timeout、不在 retry.on 内即不重试、ru
   const coderYml = join(presets, 'coder', 'node-spec.yml');
   writeFileSync(coderYml, readFileSync(coderYml, 'utf8').replace('wall_clock_s: 1800', 'wall_clock_s: 1'));
   const reg = loadRegistry(presets);
-  const graph = loadBuiltinGraph('dev-flow@1.0.0', reg);
+  const graph = loadBuiltinGraph('dev-flow@1.1.0', reg);
 
   const result = await runGraph({
     root: p.root, repoDir: p.repoDir, base: p.base, graph, task: 't',

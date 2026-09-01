@@ -38,7 +38,7 @@ async function setup(t: TestContext): Promise<Proj> {
 
 test('resume: 根节点中断 → 收敛按 crash 重试 → 续跑 delivered、worktree 全回收', async (t: TestContext) => {
   const p = await setup(t);
-  const graph = loadBuiltinGraph('dev-flow@1.0.0', registry);
+  const graph = loadBuiltinGraph('dev-flow@1.1.0', registry);
 
   const ac = new AbortController();
   const first = await runGraph({
@@ -69,7 +69,7 @@ test('resume: 根节点中断 → 收敛按 crash 重试 → 续跑 delivered、
 
 test('resume: 中间节点中断 → 上游成功实例不重跑，仅重派失败节点', async (t: TestContext) => {
   const p = await setup(t);
-  const graph = loadBuiltinGraph('dev-flow@1.0.0', registry);
+  const graph = loadBuiltinGraph('dev-flow@1.1.0', registry);
 
   const ac = new AbortController();
   const first = await runGraph({
@@ -132,7 +132,7 @@ test('resume: 无 retry 图的孤儿 → 收敛即 failRun（诚实地板），r
 
 test('resume: 已终态 run 幂等返回既有结果，不产生新事件', async (t: TestContext) => {
   const p = await setup(t);
-  const graph = loadBuiltinGraph('dev-flow@1.0.0', registry);
+  const graph = loadBuiltinGraph('dev-flow@1.1.0', registry);
   const first = await runGraph({
     root: p.root, repoDir: p.repoDir, base: p.base, graph, task: '已完成',
     fake: { behaviors: {} },

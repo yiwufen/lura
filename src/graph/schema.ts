@@ -28,23 +28,61 @@ export interface GraphNodeDecl {
   produces: readonly string[];
 }
 
-/** fan-in 边：from 集合产出的并集 ⊇ to 的 consumes（D-7，design §6.2） */
+/**
+ * 路由谓词（ADR-007 封闭词汇）：raw 原文进 routed 事件（图数据与事件词汇统一）。
+ * 作用域由谓词决定：verdict/conflict 挂边（edge 形态），exhausted/kind 挂节点（node 形态）。
+ */
+export interface RoutePredicate {
+  raw: string;
+  kind: 'verdict' | 'conflict' | 'exhausted' | 'fail-kind';
+  /** verdict → 'red'；fail-kind → RetryKind；conflict/exhausted 无值 */
+  value?: string;
+}
+
+export const EXIT_PREDICATES: readonly string[] = ['verdict:green', 'verdict:red'];
+
+export function parseRoutePredicate(raw: unknown, field: string, errors: string[]): RoutePredicate | undefined {
+  if (typeof raw !== 'string' || raw.length === 0) {
+    errors.push(`${field}: required predicate from {verdict:red | conflict | exhausted | kind:<crash|timeout|contract|budget-exhausted>}`);
+    return undefined;
+  }
+  if (raw === 'fail') {
+    errors.push(`${field}: 'fail' was v1 vocabulary, superseded by 'verdict:red' (ADR-007)`);
+    return undefined;
+  }
+  if (raw === 'verdict:red') return { raw, kind: 'verdict', value: 'red' };
+  if (raw === 'conflict') return { raw, kind: 'conflict' };
+  if (raw === 'exhausted') return { raw, kind: 'exhausted' };
+  if (raw.startsWith('kind:')) {
+    const k = raw.slice('kind:'.length);
+    if ((RETRY_KINDS as readonly string[]).includes(k)) return { raw, kind: 'fail-kind', value: k };
+    errors.push(`${field}: unknown failure kind '${k}' (allowed: ${RETRY_KINDS.join('|')})`);
+    return undefined;
+  }
+  errors.push(`${field}: unknown predicate '${raw}' (closed vocabulary: verdict:red | conflict | exhausted | kind:<crash|timeout|contract|budget-exhausted>)`);
+  return undefined;
+}
+
+/** fan-in 边：from 集合产出的并集 ⊇ to 的 consumes（D-7，design §6.2）。
+ * when = 出口谓词（ADR-007，词汇 verdict:green|red）：求值于边生产者最新 verdict，红时不满足。 */
 export interface GraphEdge {
   from: readonly string[];
   to: string;
+  when?: string;
 }
 
 /**
- * failure_routes 两种作用域（design §6.1）：
- * - edge + on: fail——测试节点 verdict 红，沿边把证据带回生产节点（v2 语义，M3 起执行）
- * - node + on: exhausted——重试耗尽后的升级路由
- * 两种形态与 on 取值绑定，混用即解析错误。
+ * failure_routes（ADR-007）：条件路由的声明形态——谓词决定作用域绑定：
+ * - edge 形态（verdict:red / conflict）：edge 引用的 to 端是触发节点；
+ * - node 形态（exhausted / kind:<k>）：节点自身失败升级的定向处置。
+ * max = 反馈预算（正整数）：成环路由必填（validate 层强制）；超限 ⇒ goto 节点升级路由或诚实地板。
  */
 export interface FailureRouteDecl {
   scope: { kind: 'edge'; from: string; to: string } | { kind: 'node'; node: string };
-  on: 'fail' | 'exhausted';
+  on: RoutePredicate;
   goto: string;
   with: readonly string[];
+  max?: number;
 }
 
 /** v4 语义预留（roadmap §4）：v1 只做 schema 与边引用校验，不执行 */
@@ -207,7 +245,10 @@ export function parseGraph(text: string, ctx?: string): GraphDoc {
         }
         const e = rawE as Record<string, unknown>;
         for (const key of Object.keys(e)) {
-          if (!['from', 'to'].includes(key)) errors.push(`${ef}.${key}: unknown field (allowed: from, to)`);
+          if (!['from', 'to', 'when'].includes(key)) errors.push(`${ef}.${key}: unknown field (allowed: from, to, when)`);
+        }
+        if (e.when !== undefined && !EXIT_PREDICATES.includes(e.when as string)) {
+          errors.push(`${ef}.when: must be one of {verdict:green, verdict:red} (exit predicate, ADR-007)`);
         }
         let from: readonly string[] | undefined;
         if (typeof e.from === 'string') {
@@ -231,7 +272,7 @@ export function parseGraph(text: string, ctx?: string): GraphDoc {
           const key = `${[...from].sort().join(',')}->${e.to}`;
           if (seen.has(key)) errors.push(`${ef}: duplicate edge`);
           seen.add(key);
-          edges.push({ from, to: e.to });
+          edges.push({ from, to: e.to, ...(e.when !== undefined ? { when: e.when as string } : {}) });
         }
       });
     }
@@ -257,28 +298,42 @@ export function parseGraph(text: string, ctx?: string): GraphDoc {
           return;
         }
         for (const key of Object.keys(r)) {
-          if (!['edge', 'node', 'on', 'goto', 'with'].includes(key)) {
-            errors.push(`${rf}.${key}: unknown field (allowed: edge|node, on, goto, with)`);
+          if (!['edge', 'node', 'on', 'goto', 'with', 'max'].includes(key)) {
+            errors.push(`${rf}.${key}: unknown field (allowed: edge|node, on, goto, with, max)`);
           }
         }
         let scope: FailureRouteDecl['scope'] | undefined;
-        let expectedOn: 'fail' | 'exhausted';
         if (hasEdge) {
           const leg = parseEdgeRef(r.edge, `${rf}.edge`, errors);
           if (leg) scope = { kind: 'edge', from: leg.from, to: leg.to };
-          expectedOn = 'fail';
+        } else if (typeof r.node !== 'string' || !NAME_RE.test(r.node)) {
+          errors.push(`${rf}.node: must be a node name`);
         } else {
-          if (typeof r.node !== 'string' || !NAME_RE.test(r.node)) errors.push(`${rf}.node: must be a node name`);
-          else scope = { kind: 'node', node: r.node };
-          expectedOn = 'exhausted';
+          scope = { kind: 'node', node: r.node };
         }
-        if (r.on !== expectedOn) {
-          errors.push(`${rf}.on: must be '${expectedOn}' for the ${hasEdge ? 'edge' : 'node'} form (fail = verdict routing on an edge; exhausted = retry-budget escalation on a node)`);
+        const on = parseRoutePredicate(r.on, `${rf}.on`, errors);
+        if (on !== undefined && scope !== undefined) {
+          // 作用域由谓词决定（ADR-007）：verdict/conflict 挂边，exhausted/kind 挂节点
+          if (scope.kind === 'edge' && on.kind !== 'verdict' && on.kind !== 'conflict') {
+            errors.push(`${rf}.on: '${on.raw}' belongs to the node form (use 'node:' scope); edge form allows verdict:red | conflict`);
+          }
+          if (scope.kind === 'node' && on.kind !== 'exhausted' && on.kind !== 'fail-kind') {
+            errors.push(`${rf}.on: '${on.raw}' belongs to the edge form (use 'edge:' scope); node form allows exhausted | kind:<failure-kind>`);
+          }
+        }
+        if (r.max !== undefined && (typeof r.max !== 'number' || !Number.isInteger(r.max) || r.max < 1)) {
+          errors.push(`${rf}.max: must be an integer >= 1 (feedback budget, required on cycle-closing routes)`);
         }
         if (typeof r.goto !== 'string' || !NAME_RE.test(r.goto)) errors.push(`${rf}.goto: must be a node name`);
         const withs = checkNames(r.with, `${rf}.with`, errors);
-        if (scope && typeof r.goto === 'string') {
-          failureRoutes.push({ scope, on: expectedOn, goto: r.goto, with: withs ?? [] });
+        if (scope && on && typeof r.goto === 'string') {
+          failureRoutes.push({
+            scope,
+            on,
+            goto: r.goto,
+            with: withs ?? [],
+            ...(typeof r.max === 'number' && Number.isInteger(r.max) && r.max >= 1 ? { max: r.max } : {}),
+          });
         }
       });
     }
