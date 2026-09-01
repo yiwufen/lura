@@ -103,7 +103,7 @@ dsh-orchestra run "任务" --graph dev-flow
       └─ events.jsonl append / fold
 ```
 
-- **spawn 细节（T3.4 实测形态）**：`dsh --profile headless --patch <home>/dsh/model.patch.yml --patch <home>/presets/<id>/node.patch.yml <job>`，spawn `{ cwd: worktree, detached: true }`、env 继承父进程零注入（R5：编排变量不走 `.env` 走进程 env）；job 仍是单个 argv 元素（无 shell，免注入；Linux ARG_MAX ≈2MB，指针纪律远小于此）。
+- **spawn 细节（T3.4 实测形态，M4 修订 env）**：`dsh --profile headless --patch <home>/dsh/model.patch.yml --patch <home>/presets/<id>/node.patch.yml <job>`，spawn `{ cwd: worktree, detached: true }`；env 继承父进程，仅 git 信道节点注入 `DSH_PERMISSION_MODE=danger-full-access`——sandbox-policy 的 workspace-write 每会话只有一个可写根（session cwd），而 git 多 worktree 元数据在 repo.git（cwd 外），不放开则 commit 必败（§8.5-1；R5：编排变量不走 `.env` 走进程 env）；job 仍是单个 argv 元素（无 shell，免注入；Linux ARG_MAX ≈2MB，指针纪律远小于此）。
 - **预算与终止**：每节点 attempt 墙钟上限（图里声明，默认按 preset 成本档位）；超时 `process.kill(-pid, SIGTERM)`，宽限期后 SIGKILL——进程组 kill 才能带走 dsh 的 bash 子进程。
 - **supervisor 崩溃恢复**：事件日志是唯一权威；`resume <run>` 重放 fold 重建调度态；在事件日志里是 `spawned` 但无 `exited` 的 attempt，检查进程组是否存活（dsh 会话自身持久，进程死了会话日志完整）——孤儿 attempt 按崩溃处理，可重试。
 - **优雅关闭**：SIGINT/SIGTERM → 逐个 SIGTERM 子进程组、flush 事件日志、退出；run 不终态，可 resume。
@@ -348,6 +348,26 @@ M3 已收口：84 个离线测试全绿（M2 79 + M3 5），单节点真跑 deli
 12. **遗留观察**：用户 headless profile 自带实验插件（fin-trace）随行真跑（模型工具列表多出 fintrace_*，无害）；如需隔离可用 `DSH_HOME` 重定向（auto-init profile + 凭据符号链接），v1 不做，记录在案。
 13. **制品树地址修正（M3 收口后的用户级测试发现）**：平铺 `basename` 地址使 coder 的内环证据（test-report）被 tester 产物在树内同径静默覆写（`.meta` 双写者认领同一路径，溯源矛盾）。根因非模板配置——类型名共享合法，是地址函数丢弃了制品身份 `(类型, 生产实例)`。修复 = 树地址改 `<inst>/<basename>` 实例命名空间（design §7.2/§8.3 修订先行）：登记 API 强制命名空间前缀、`.meta` 键同步 `<inst>`、消费指针升级 `type:实例`、同 spec 内 file 输出 basename 唯一进静态校验。模板零改动，合法配置判定维持。
 
+### 8.5 M4 收口实测结论（2026-09-01）
+
+M4 已收口：96 个离线测试全绿（M3 84 + M4 12），真模型 dev-flow 全绿一轮 delivered。交付 `src/scheduler/resume.ts`、`src/report/run.ts`、`src/gc.ts`、CLI 七命令面（init/run/resume/status[+列表]/report/gc/presets install）、`package.json` bin、`run --inject <node>=<mode>`（fake 注入面）。实测固化的结论：
+
+1. **dsh 沙箱锁死 git 信道（本阶段最大发现）**：headless 组装的 sandbox-policy 为 `workspace-write`，且**每会话只有一个可写根 = session cwd（worktree）**（插件 README "Known Limitations" 明示无额外可写根）。git 多 worktree 的元数据（index.lock、objects、refs）必然在 `repo.git/worktrees/<inst>/`（cwd 外）→ git 信道节点 commit 必败。会话日志实证：模型正确执行了 `git add … && git commit`，推理原文自述 "index.lock creation was denied — read-only file system"。M3 单节点真跑（req 纯 file 信道）未暴露此面。修复 = dispatch 时按节点注入 `DSH_PERMISSION_MODE=danger-full-access`（进程 env，与 FAKE_NODE_PLAN 同先例；§4 spawn 细节已同步）。危险面：文件沙箱全放开（模型可写任意路径）——玩具场景接受，**v4 生产化必须收敛**（期待 dsh 支持多可写根后改为精确白名单）。
+2. **修复即验证**：同任务沙箱修复后重跑一轮全绿（对照：修复前 3 次 contract 失败全部空 diff、修复后 1 次通过且 diff 真实）。
+3. **真跑数据（flash，dev-flow 全绿轮 `rmti6gzq4162a`）**：总墙钟 173s——requirement 37.3s / coding 42.5s / testing 92.6s，各 1 次尝试。tester verdict=green 是真实独立验证（require 导入检查、自测脚本跑通、破坏性验证断言改错、四则回归）；mainline 单 commit、repo 级 git 身份兜底生效。
+4. **交付纯度（coder completion 修正）**：真跑实测 coder 把 `inputs/`（运行时物化副本）与 `.dsh-outputs/test-report.json`（file 信道输出副本）一并 commit 进 mainline——交付污染。completion 措辞修正（"提交保持纯净——inputs/ 与 .dsh-outputs/ 永不进分支"）后两节点验证轮实证：mainline 树根仅 README/scripts/src。
+5. **dsh 会话活动文件落 cwd**：会话进行中 worktree 内出现 `.<名>-session.jsonl`（明文 NDJSON），会话结束被 dsh 移走进 `~/.dsh/sessions` 归档。风险窗口：模型中途 `git add -A` 会把会话文件提交进分支——本两轮实测模型均用精确路径 add 未踩中，纯度措辞（结论 4）已覆盖 `add -A` 场景。
+6. **优雅关闭实现语义修正**：SIGINT/SIGTERM → 停派发 + SIGTERM 全部在跑进程组 → 返回 interrupted 退出（130/143），**不落任何节点事件**——被终止 attempt 保持孤儿态（spawned 无 exited），与 kill -9 同路径由 resume 统一收敛。原设想"优雅关闭走 handleExit 落 exited/attempt_failed"会让无 retry 额度的节点被直接判死 run，违背"run 不终态，可 resume"（§4 原文语义）。第二次信号立即强杀退出。
+7. **bash 后台作业的 SIG_IGN 继承**：`&` 启动的进程 SIGINT disposition 被置忽略，Node 继承后 `process.on('SIGINT')` 无法覆盖——CLI 级信号测试/演示必须前台 spawn 或独立驱动进程发信号。
+8. **resume 实测**：重放 fold → 孤儿收敛（进程组探测 `kill(-pid,0)`，存活则 SIGTERM→SIGKILL 等死透）→ 按 crash 走与在途完全相同的 failAttempt 语义（提取共享防分叉）→ 续跑。上游成功实例不重跑（regKey 幂等）、task 自日志重组（`run_started.task` 兑现）、已终态幂等返回零事件追加。**pid 复用误杀为已知残余风险**（窗口小，v1 接受）。
+9. **gc 收窄（实测纠偏）**：fold 的 orphans 判定对"在跑"与"中断孤儿"不可区分（同为 running 无 exited）——初版 gc 的孤儿回收分支会删活跃 run 的工作区（真跑期间 status 轮询当场发现）。收窄为：无事件日志引用 / 已终态残留 / 无实例对应的目录；**非终态 run 一律保留**，孤儿收敛是 resume 的职责。真实价值实证：失败 run 终态清理失败的 coding-3 残留由 `gc` 回收。
+10. **dev-flow 图数据修正**：requirement/testing 补 `retry: {max: 1, on: [crash]}`——无 retry 节点被中断收敛即判死 run，违背恢复刚需（design §1.3 休眠/重启/OOM）。contract/timeout 仍不重试（质量与预算语义不变）。
+11. **report 三态实测**：交付（mainline/逐节点尝试/制品+溯源/路由）、失败（归因链：节点×尝试×kind×缺失明细×重试耗尽×why——第一轮沙箱失败由报告直接定位根因方向）、中断（未收敛清单 + resume 指引）。
+12. **注入失败两例归因验收**（implementation §8 M4 行）：`--fake --inject` 注入 timeout（SIGTERM、不在 retry.on 不重试、诚实地板）与 contract-missing（3 次耗尽、缺失明细完整）——外加真跑意外上演的 3×contract 失败，归因链全部正确可读。
+13. **exhausted 路由语义边界（记录，留 v2）**：goto 节点完成后 run 终态判定仍要求全部节点 succeeded → deadlock 抛错；与升级路由"放弃原节点"的语义有张力，v2 条件边求值器一并定（M1 仅 schema + 悬空校验，无运行时用例）。
+14. **FAKE_NODE 拍板（§11-4 清偿）**：保留为正式测试设施——M4 的优雅关闭/resume/注入失败/纯度测试均以它为载体。
+15. **D-2 定形**：玩具仓库 = `~/toy/calculator`（README + src/calc.js，单 base commit），完整链路（init→run→report）实测通过；幂等可重置（删 `~/.dsh-orchestra/projects/calculator` 即重来）。
+
 ---
 
 ## 9. 风险清单
@@ -388,7 +408,7 @@ M3 已收口：84 个离线测试全绿（M2 79 + M3 5），单节点真跑 deli
 1. ~~并发/预算默认值（待 R3 实测）~~ **M3 已定**：并发默认 2（足迹实测见 §8.4-6）；预算 v1 = 墙钟 + attempt 上限不变；
 2. ~~`node-spec.yml` 是否进 preset 目录（待 R4 验证）~~ **M3 已定**：模板（含 sidecar）落 `~/.dsh-orchestra/presets`，不经 dsh preset 发现路径（§8.4-2）；
 3. token 级预算的实现路径（会话统计事后读 vs 实时投影）；
-4. 桩模式（FAKE_NODE）是否保留为正式测试设施（建议保留：它就是"运行时六资产"的回归测试载体）。
+4. ~~桩模式（FAKE_NODE）是否保留为正式测试设施~~ **M4 已定**：保留（六资产的回归载体，§8.5-14）。
 
 ---
 

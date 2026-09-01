@@ -114,7 +114,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 **收口备注（实测改写任务语义）**：T3.1 发现 headless 不组装 preset roster（无 `--preset` 旗标、runner 不挂载）——T3.2 的 R4 随之消解（dsh 不扫描模板目录），T3.3 的安装位置按预设回退方向落 `~/.dsh-orchestra/presets`，节点人格/工具裁剪经 dsh 原生 `--patch` 叠加送达（T3.4 spawn 形态 = `dsh --profile headless --patch <模型档> --patch <节点叠加> <job>`）。详见 implementation.md §2.2 修正与 §8.4。
 
-### M4 · v1 收口（规模 M）——当前状态：未开始
+### M4 · v1 收口（规模 M）——当前状态：已收口（2026-09-01，96 测试绿；真模型 dev-flow 全绿一轮 + 注入失败两例归因正确；实测结论见 implementation.md §8.5）
 
 | 任务 | 依赖 |
 |---|---|
@@ -125,6 +125,8 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | T4.5 端到端验收：真模型 dev-flow 全绿一轮 + 注入失败两例归因正确 | 全部 |
 
 **验收**：即 §1 v1 行的验收。
+
+**收口备注（实测改写认知）**：T4.5 真跑发现 dsh 沙箱（workspace-write 单可写根）锁死 git 信道节点的 worktree 外 commit——按节点注入 `DSH_PERMISSION_MODE` 修复（v4 生产化收敛）；coder completion 补交付纯度约束（inputs/ 与 .dsh-outputs/ 永不进分支）；dev-flow 图给 requirement/testing 补 crash 一轮重试（无 retry 节点被中断收敛即判死 run）。gc 收窄为 worktree 层（非终态 run 一律保留）。详见 implementation.md §8.5。
 
 ---
 
