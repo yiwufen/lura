@@ -325,13 +325,20 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       exe = { file: process.execPath, args: [FAKE_SCRIPT] };
       env = { FAKE_NODE_PLAN: JSON.stringify(plan) };
     } else {
-      // T3.4 真节点：dsh headless + 双 --patch；env 不注入（继承父环境，R5：编排变量不走 .env）
+      // T3.4 真节点：dsh headless + 双 --patch；env 继承父环境（R5：编排变量不走 .env 走进程 env）
       exe = realNodeExecutable({
         home: opts.home ?? defaultHome(),
         presetsDir: opts.presetsDir ?? defaultPresetsDir(),
         presetId: node.spec.id,
         jobText: job.text,
       });
+      // git 信道节点必须在 worktree 内 commit，而 worktree 的 git 元数据在 repo.git（cwd 外）；
+      // dsh sandbox-policy 的 workspace-write 每会话只有一个可写根（session cwd），
+      // 无法加第二个根——按节点注入 DSH_PERMISSION_MODE 放开文件沙箱（T4.5 真跑实测发现，
+      // 玩具场景接受；v4 生产化再收敛）
+      if (Object.values(node.spec.outputs).some((o) => o.channel === 'git')) {
+        env = { DSH_PERMISSION_MODE: 'danger-full-access' };
+      }
     }
 
     const launched = launchNode(exe, {
