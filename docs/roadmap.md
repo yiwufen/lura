@@ -130,9 +130,40 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.5 v1.5 阶段分解（M5–M6，节点插件增强层）——任务级扩排（2026-09-01）
+
+> 插件与运行时**只经 `docs/node-protocol.md` 协议约束组合，不做集成**：双向零 import、env 激活、协议词汇纯物理事实、认协议不认包（v1 节点模型哲学在增强层的延伸）。
+
+### M5 · N2+N3（离线为主 + 冒烟收口）——当前状态：进行中（2026-09-01 开工）
+
+| 任务 | 依赖 |
+|---|---|
+| T5.0 monorepo 化：pnpm workspace + `packages/node-plugin` 骨架（运行时依赖零、tsup 构建；主包零构建纪律不破） | — |
+| T5.1 插件实现：env 激活静默 + hello / N2 用量 / N3 turn 行 / 观测流；可脱离 orchestra 独立测试 | T5.0 |
+| T5.2 supervisor 消费侧：`nodeevents.ts` 唯一翻译点（tail + 尾部折叠 + kind 映射）、`node_hello`/`node_usage` 事件、`budget-exhausted` kind 扩展、status/report 展示、`.node-agent/` git exclude | T5.0 |
+| T5.3 安装与探测：orchestra-node 专有 profile（`dsh plugin` 官方装配路径）、spawn 探测切换、`--no-plugin` 黑盒强制 | T5.1+T5.2 |
+| T5.4 FAKE 桩扩展为协议参考实现 + 离线测试矩阵（增强/黑盒回归/半写兜底/归因/展示） | T5.2 |
+| T5.5 收口冒烟：真模型单节点增强轮（真握手，抓桩漂移）+ `--no-plugin` 黑盒对照轮；文档回写 | 全部 |
+
+**验收**：离线测试全绿（96 既有不回归 + 新增）；真模型 hello/usage/终态全链路落事件；黑盒模式行为与 v1 完全一致。
+
+### M6 · N1 注入（唯一控制语义，gate：P5 实测先行）——当前状态：未开始
+
+| 任务 | 依赖 |
+|---|---|
+| T6.0 P5 前置降级实测：真节点注入收尾消息的行为样本评估；不合格即停下报告，不硬上 N1 | M5 收口 |
+| T6.1 插件 socket 下行：`inject`/`cancel` 通用原语（协议词汇纯物理，收尾语义在 text） | T6.0 |
+| T6.2 supervisor 预算软着陆：design.md §13.1 `budget.max_tokens` 先行、软线注入（幂等）+ 硬限 cancel + kill 兜底 | T6.1 |
+| T6.3 桩 + 测试：软着陆成功路径 / 注入失败回退 kill / 黑盒不受注入影响 | T6.2 |
+| T6.4 验收演示 + 文档回写（node-plugin.md §3 定稿、roadmap v1.5 收口） | T6.3 |
+
+**验收**：即 §1 v1.5 行（黑盒/增强双模式握手降级实测 + 预算软着陆演示）。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
-- **v1.5（M5/M6）**：按 node-plugin.md §5——M5 = N2+N3（NDJSON 文件上行，纯增量）；M6 = N1（socket 注入 + cancel，前置降级实测 P5）；插件与运行时同仓 monorepo 化；
+- **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
 - **v2**：verdict 语义进事件（`routed on=verdict:fail`）；条件边求值器（声明式谓词：exit/verdict/conflict/kind）；反馈环静态验证规则；测试节点的"需求制品来源"接线纪律落到 preset 模板；
 - **v3**：分解步骤产 N（图同构、基数动态）；fan-in 消费者检出试合并（git 2.34 试合并+abort）；冲突条件边 → 解决任务 preset；并发槽按内存档位；`PORT_OFFSET` 等命名空间注入；
 - **v4**：interrupt 边（等用户确认/环境变更）；GC 全量（ref 保留策略、镜像 label prune、缓存 LRU）；预算双轨（墙钟 + N2 token）；报告文案打磨；
