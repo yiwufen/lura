@@ -161,10 +161,52 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.6 v2 阶段分解（M7–M9，反馈闭环）——任务级扩排（2026-09-01）
+
+> 设计依据 design §6.2/§10.4/§10.5 修订 + ADR-007（条件边谓词封闭词汇与反馈环终止性）。v1 已有窄核（verdict 红→单条声明边回路由），v2 泛化为声明式求值器并清偿三笔欠账：with 载荷断线（goto 节点盲修）、反馈迭代无预算、exhausted 升级后终态死锁（implementation §8.5-13）。
+
+### M7 · v2 图语言与静态验证（离线）——当前状态：进行中
+
+| 任务 | 依赖 |
+|---|---|
+| T7.0 design.md 条件边语义修订（§6.1/§6.2/§10.4/§10.5/§16 增补 + ADR-007）+ 本节扩排，先行 docs commit | — |
+| T7.1 schema：谓词封闭词汇解析校验（verdict:red / kind:* / exhausted / conflict 预留 / 正向边 when）、成环路由 `max`、未知谓词与 `on: fail` 拒绝；内置图升版 dev-flow@1.1.0（新词汇，语言升版随 schema 同 commit，裸名 latest 自动跟随） | T7.0 |
+| T7.2 静态验证：数据边仍 DAG；环只允许由路由边闭合；成环路由 max 必填；环内节点出环边必须带 when；谓词-作用域绑定（verdict/conflict 挂边、kind/exhausted 挂节点）；同触发端同谓词路由唯一 | T7.1 |
+| T7.3 非法图测试矩阵（无出口环/未知谓词/on:fail 拒绝/max 缺失/when 缺失/作用域错位/重复路由） | T7.2 |
+
+**验收**：非法图全部在加载时被拒且错误可读；dev-flow@1.1.0 过验证。
+
+### M8 · 求值器与调度执行（离线 + FAKE）——当前状态：未开始
+
+| 任务 | 依赖 |
+|---|---|
+| T8.1 条件边求值器（纯函数：契约 verdict + 失败 kind + fold 事实 → 命中路由）；`routed` 事件记谓词原文；verdict 进 contract_checked 事件（fold 可推导节点最新 verdict）；verdict:red 无路由认领 ⇒ 诚实地板 | M7 |
+| T8.2 路由感知输入解析：goto 节点输入 = 边 consumes ∪ 已触发路由 with 载荷（按最新登记实例物化进 inputs/——证据回带断线修复） | T8.1 |
+| T8.3 反馈预算执行：路由触发计数超 max ⇒ goto 节点升级路由或诚实地板；kind:<k> 升级时刻特异优先于 exhausted | T8.1 |
+| T8.4 exhausted 终态定界：abandoned 自 routed 事件推导（零新增持久字段），delivered = 全部节点 succeeded 或 abandoned，消除 deadlock 抛错 | T8.1 |
+| T8.5 FAKE 桩扩展：red-n-then-green 可配置轮次；预算×多轮回路观察（M6 结论「软着陆价值域是多轮任务」的实证点） | T8.2 |
+| T8.6 离线 e2e 矩阵：多轮收敛循环 / 预算超限升级 / exhausted 放弃终态 / 回路由后中断 resume / with 物化断言 | T8.2–T8.4 |
+
+**验收**：全部矩阵离线绿；既有 110 测试零回归。
+
+### M9 · preset 纪律与 v2 收口（gate + 冒烟）——当前状态：未开始
+
+| 任务 | 依赖 |
+|---|---|
+| T9.1 tester 模板落 design §11.3 纪律一（验收标准来自 spec 制品、禁止只重跑生产者测试套件）；coder completion 补「按 test-report 失败要点修复」 | M8 |
+| T9.2 CLI 裸名 latest 跟随与 status/report 路由展示核验（谓词原文呈现） | T9.1 |
+| T9.3 gate demo：FAKE 确定性收敛——注入必然失败（red×N）→ 自动回路由 → 收敛 delivered（§1 v2 行验收） | T9.2 |
+| T9.4 真模型冒烟一轮：真实红→绿反馈闭环（确定性触发：base 预置期望值错误的测试，coder 首轮正确实现必红，按 test-report 反馈修正后绿；flash 档单任务级消耗，D-5 授权内） | T9.3 |
+| T9.5 文档回写：implementation §8.9–8.11 实测结论、roadmap v2 收口标记、design 如有实测偏差修订 | T9.4 |
+
+**验收**：即 §1 v2 行（注入一个必然失败的改动，图自动回路由收敛）。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
-- **v2**：verdict 语义进事件（`routed on=verdict:fail`）；条件边求值器（声明式谓词：exit/verdict/conflict/kind）；反馈环静态验证规则；测试节点的"需求制品来源"接线纪律落到 preset 模板；
+- **v2**：已扩排任务级分解，见 §3.6（设计定稿 design ADR-007：谓词封闭词汇/反馈预算 max/when 出口谓词/with 证据回带/exhausted 终态定界）；
 - **v3**：分解步骤产 N（图同构、基数动态）；fan-in 消费者检出试合并（git 2.34 试合并+abort）；冲突条件边 → 解决任务 preset；并发槽按内存档位；`PORT_OFFSET` 等命名空间注入；
 - **v4**：interrupt 边（等用户确认/环境变更）；GC 全量（ref 保留策略、镜像 label prune、缓存 LRU）；预算双轨（墙钟 + N2 token）；报告文案打磨；
 - **v5**：composer preset（读 Node Spec 清单 → 产图制品 → 过静态验证）；图重版本对账（已完成节点制品按类型复用）；可靠性统计与演化层数据面。
@@ -216,4 +258,4 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
-*文档版本：v1.1（§8 决策已拍板）· 实现按 §3/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.2（§3.6 v2 扩排；§8 决策已拍板）· 实现按 §3/§3.5/§3.6/§4 顺序推进，阶段 gate 按 §7 执行。*

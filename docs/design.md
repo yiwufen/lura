@@ -148,10 +148,10 @@ edges:
   - { from: requirement, to: architecture }
   - { from: [requirement, architecture], to: coding }
   - { from: [requirement, coding], to: testing }   # fan-in：from 集合并集须覆盖 to 所需；git 信道在消费者检出合并
-  - { from: [coding, testing], to: deploy }
+  - { from: [coding, testing], to: deploy, when: verdict:green }   # when = 环出口谓词（v2，ADR-007）：生产者最新 verdict 非 green 则边不满足
 failure_routes:
-  - { edge: coding->testing, on: fail, goto: coding, with: [test-report] }
-  - { node: coding, on: exhausted, goto: architecture, with: [failure-evidence] }
+  - { edge: coding->testing, on: verdict:red, goto: coding, with: [test-report], max: 2 }
+  - { node: coding, on: exhausted, goto: architecture, with: [failure-evidence], max: 1 }
 interrupts:
   - { edge: testing->deploy, on: deploy-target-changed }
 retry:
@@ -167,7 +167,7 @@ retry:
 - 每条边的类型兼容（fan-in 边取 from 集合各生产者 produces 的**并集** ⊇ 消费者 consumes 所需；同一 from 集合内两个生产者产出同类型 = 输入来源歧义，拒绝）；
 - 无孤儿节点（不可达 / 无出口）；
 - 每条 failure_route 指向存在的节点；
-- 环只允许是带出口条件的显式反馈环（v1 无条件边，实例化为：数据流边不得成环；"带出口的环"随 v2 条件边引入）；
+- 反馈环规则（v2，ADR-007）：数据流边（edges）仍必须 DAG；**环只允许由路由边（goto）闭合**——路由触发节点经数据边可达 goto 目标即成环；**成环路由必须声明 `max`**（反馈预算，正整数，终止性由图数据声明）；**环内节点离开环的数据出边必须声明 `when` 出口谓词**（词汇 `verdict:green|red`，求值于边生产者的最新 verdict——红时不前进、沿路由回修，绿时出口满足）；
 - 节点声明的环境要求（如须有 docker daemon）在本机检查。
 
 ### 6.3 可编排的安全性从契约来，不从机制来
@@ -406,9 +406,17 @@ while run 未终态:
 | | 节点失败（infra） | 路由事实（verdict） |
 |---|---|---|
 | 含义 | 节点**没干完自己的活**：进程崩、超时、内环不收敛、产物缺证据、契约验证不过 | 节点**干完了活**，结论是负面的：测试节点产出合法 test-report，内容是"红" |
-| 处置 | 重试 / 升级路由（10.5） | **不是失败**——沿声明的条件边把证据带回生产节点（v2 反馈闭环） |
+| 处置 | 重试 / 升级路由（10.5） | **不是失败**——沿声明的条件边把证据带回生产节点（v2 已落地：`with` 载荷按最新登记实例物化进 goto 节点的 `inputs/`，生产节点带证据修复，不盲修） |
 
 测试节点报"代码有 bug"是它**成功交付了验证结论**。把两种混在一个"失败"里，反馈闭环和故障处理就会搅在一起不可归因。
+
+**条件边求值器（v2，ADR-007）**：声明式谓词、封闭词汇、supervisor 内纯函数求值（插件零参与）——
+
+- 路由谓词（`failure_routes[].on`，挂边或挂节点由谓词决定）：`verdict:red`（挂边，引用边 `to` 端交付红 verdict）、`kind:<crash|timeout|contract|budget-exhausted>`（挂节点，升级时刻求值）、`exhausted`（挂节点，重试耗尽）、`conflict`（挂边，v3 合并冲突生产者就位前运行时永假——词汇先行、图语言免改）；
+- 出口谓词（正向边 `when`）：`verdict:green|red`，求值于边生产者最新 verdict；
+- 词汇统一：图数据与 `routed` 事件记同一谓词原文（`routed on=verdict:red`）；v1 的 `on: fail` 词汇废除；
+- 反馈预算：成环路由必填 `max`；触发超限 ⇒ goto 节点按升级路由处置（节点作用域路由或诚实地板）；
+- 诚实地板延伸到路由事实：verdict:red 而图未声明任何路由认领 ⇒ run 终态失败（未收敛的交付不许 delivered）。
 
 ### 10.5 失败处置矩阵
 
@@ -418,6 +426,8 @@ while run 未终态:
 |---|---|---|
 | 进程崩 / dsh 非零退出 / 挂死超时 | 运行时观察 | 重试：全新 worktree、attempt+1、新分支——**两次 attempt 之间零共享状态**（脏工作区重试是假证据头号来源） |
 | 内环不收敛（token/时间预算耗尽） | 预算上限 | 同上先重试；超限后按 failure_routes 路由到别的节点（如回架构节点），路由携带失败证据 |
+| 升级时刻的失败种类定向 | 重试耗尽或不可重试后查路由表 | `kind:<k>` 路由特异优先于 `exhausted` 泛化路由（ADR-007：升级时刻单查表点，不与 retry 白名单竞争） |
+| 反馈环不收敛（路由 max 用尽） | 路由触发次数超图声明预算 | goto 节点按升级路由处置（节点作用域路由）；未声明则 run 终态失败（诚实地板） |
 | 契约验证不过（schema/证据缺失） | 收集时确定性检查 | 视为节点失败，验证错误本身作为证据回路由 |
 | fan-in 合并冲突 | 检出时试合并 | 条件边 → 冲突解决节点 → 重新验证 |
 | 重试耗尽且无路由 | — | **run 级终态失败**：下游全部 cancelled，mainline 不前进，事件日志留下完整归因（哪个节点、第几次尝试、什么证据），给用户可读的失败报告 |
@@ -558,8 +568,8 @@ while run 未终态:
 
 1. **本地入口脏状态**：默认排除+警告（机制最少、归因干净）vs 显式快照 opt-in（用户不必先 commit 半成品）。
 2. **回收细则**：ref 保留期、成功 run 的 mainline 是否长期保留作为交付历史、镜像 label 保留、缓存限额默认值。
-3. ~~Node Spec / Artifact Contract 字段 schema 定稿~~ **已定稿（2026-08-31，M1，roadmap D-6）**：完成标准=非空自由文本；证据伴随=`{produces类型: {requires: outputs键}}`；retry 声明=图级 `{max, on∈{crash,timeout,contract}}`；failure_routes=`{edge|node, on∈{fail,exhausted}, goto, with}`；preset 版本=`preset@range` + node-spec `version`。**仍开放**：制品类型 `name@schema版本` 规则（v2/市场前不固化）。
-4. ~~图 schema 具体字段与静态验证规则清单~~ **已定稿（2026-08-31，M1，roadmap D-6~D-8）**：节点内联 consumes/produces 并加载时与 node-spec 对账（D-8）；边类型兼容 = fan-in from 集合并集 ⊇ 消费者 consumes、集内同类型双生产者拒绝（D-7）；v1 拒绝数据流环；校验错误全量收集、逐条带节点/边定位。
+3. ~~Node Spec / Artifact Contract 字段 schema 定稿~~ **已定稿（2026-08-31，M1，roadmap D-6）**：完成标准=非空自由文本；证据伴随=`{produces类型: {requires: outputs键}}`；retry 声明=图级 `{max, on∈{crash,timeout,contract}}`；failure_routes=`{edge|node, on∈{fail,exhausted}, goto, with}`；preset 版本=`preset@range` + node-spec `version`。**仍开放**：制品类型 `name@schema版本` 规则（v2/市场前不固化）。**v2 增补（2026-09-01，ADR-007）**：failure_routes 谓词词汇扩充为 `verdict:red | kind:<crash|timeout|contract|budget-exhausted> | exhausted | conflict(预留)`，`on: fail` 废除；条目增 `max`（成环路由必填反馈预算）；正向边增 `when` 出口谓词。
+4. ~~图 schema 具体字段与静态验证规则清单~~ **已定稿（2026-08-31，M1，roadmap D-6~D-8）**：节点内联 consumes/produces 并加载时与 node-spec 对账（D-8）；边类型兼容 = fan-in from 集合并集 ⊇ 消费者 consumes、集内同类型双生产者拒绝（D-7）；v1 拒绝数据流环；校验错误全量收集、逐条带节点/边定位。**v2 增补（2026-09-01，ADR-007）**：数据流边仍须 DAG；环只允许由路由边闭合，成环路由必填 `max`，环内节点的出环边必须带 `when` 出口谓词。
 5. **薄运行时模块清单与 dsh headless 消费细节**：进程监控、预算上限的实现。
 6. **组合节点经济决策模型**（v5）。
 7. **验证节点可靠性认证的形式**。
@@ -629,6 +639,23 @@ while run 未终态:
 **决策**：交付管道依然不允许二进制（不变），但二进制作为过程产物有一等的设计位置——**三层分离**（契约层文本 record / 原生仓层按 digest 存储寻址 / 缓存层限额 LRU）+ 规则"二进制不过图，图上只过身份"+ digest↔ref 绑定即溯源 + run label 回收 + 环境要求进 Node Spec 加载时检查。
 
 **理由**：每个二进制生态已有自己的内容寻址仓（docker digest、包仓哈希），产品自始至终不碰 blob 本身；二进制在本机是缓存不是交付物，永远可从 ref+配方重建。
+
+### ADR-007 · 条件边谓词封闭词汇与反馈环终止性（v2）
+
+**背景**：v1 的 verdict 回路由是窄核硬编码——`on:fail` 单形态、路由触发无预算（红↔修理论上无限循环）、环一刀切拒绝、`with` 载荷只进事件不进 goto 节点输入（生产节点盲修）、exhausted 升级路由后 run 终态判定死锁（implementation §8.5-13 欠账）。
+
+**决策**：
+
+1. **谓词封闭词汇**（parse 层拒绝未知值，与全 schema"防拼写静默"纪律一致）：路由谓词 `verdict:red`（挂边）、`kind:<crash|timeout|contract|budget-exhausted>`（挂节点）、`exhausted`（挂节点，保留）、`conflict`（挂边；v3 合并冲突生产者就位前运行时永假——词汇先行，v3 加生产者时图语言零改动）；正向边出口谓词 `when: verdict:green|red`。图数据与 `routed` 事件统一记谓词原文；v1 的 `on: fail` 废除（图升版，不搞同义兼容）。
+2. **终止性由图数据声明**：成环路由（goto 目标经数据边可达路由触发节点）必填 `max`（反馈预算）；触发超限 ⇒ goto 节点按升级路由处置（节点作用域路由或诚实地板）。运行时不做环检测、不即兴发明终止条件。
+3. **kind 谓词在升级时刻求值**（重试耗尽或不可重试后），`kind:<k>` 特异路由优先于 `exhausted` 泛化路由——升级是单查表点，不与 retry 白名单竞争优先级。
+4. **with 载荷 = goto 节点的输入**：按「该类型最新登记实例」解析物化进 `inputs/`（证据回带，不盲修）；不引入新鲜度特判——旧报告就是最新验证状态，如实携带。
+5. **诚实地板延伸到路由事实**：verdict:red 而图未声明任何路由认领 ⇒ run 终态失败（未收敛的交付不许 delivered）。
+6. **exhausted 终态定界**（§8.5-13 清偿）：原节点记「已放弃」= 自 `routed{from: N, on: exhausted}` 事件推导（不新增持久字段）；run 终态判定 = 全部节点 succeeded **或** abandoned；放弃后上游重新登记可使其复活（§10.7 walkthrough 语义）。
+
+**理由**：条件边是六项运行时资产之一，本 ADR 只把它从硬编码窄核泛化为声明式求值，不加任何执行器构造；预算与终止性进图数据（执行器零智能）；谓词词汇封闭使坏图在加载时暴露（第零道验证的延伸）。
+
+**代价（已接受）**：图作者必须为反馈环声明 `max` 与出口谓词——把失败路径想清楚是构图责任（与"诚实地板"同源），运行时以此换取可判定的终止性。
 
 ---
 
