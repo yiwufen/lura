@@ -119,6 +119,14 @@ export class NodeEventTail {
     }
   }
 
+  /** 停轮询后的终读：剩余增量补翻译落事件（短命节点可能在首个轮询周期前就退出） */
+  flush(onEvents: (events: Event[]) => void): void {
+    const events = this.poll()
+      .map((l) => translateLine(this.inst, l))
+      .filter((e): e is Event => e !== null);
+    if (events.length > 0) onEvents(events);
+  }
+
   facts(): TailFacts {
     this.poll();
     return foldFacts(this.lines);

@@ -17,7 +17,7 @@ import { realNodeExecutable } from './exec.ts';
 import { enhancedProfileReady } from '../nodespec/profile.ts';
 import { validateContract } from '../contract/validate.ts';
 import { composeJob, type JobInput } from '../job/compose.ts';
-import type { FakeMode, FakePlan } from '../fake/plan.ts';
+import type { FakeMode, FakePlan, FakePluginPlan } from '../fake/plan.ts';
 import { defaultHome } from '../repo/project.ts';
 import { defaultPresetsDir } from '../nodespec/registry.ts';
 
@@ -37,7 +37,7 @@ export interface RunGraphOptions {
   task: string;
   jobs?: number;
   runId?: string;
-  fake?: { behaviors?: Record<string, FakeMode> } | null;
+  fake?: { behaviors?: Record<string, FakeMode>; plugins?: Record<string, FakePluginPlan> } | null;
   /** 真节点解析 dsh 资产与节点 patch 的根（fake 路径不消费） */
   home?: string;
   presetsDir?: string;
@@ -220,8 +220,11 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   ): Promise<RunResult | null> => failAttemptNow(ctx, f, kind, detail);
 
   const handleExit = async (f: Inflight, res: SpawnResult): Promise<RunResult | null> => {
-    // 协议终读（v1.5）：停止轮询后折叠尾部，增强归因（黑盒观察永远兜底）
+    // 协议终读（v1.5）：停止轮询、补落剩余事件后折叠尾部，增强归因（黑盒观察永远兜底）
     f.tail.stop();
+    f.tail.flush((events) => {
+      for (const ev of events) log.append(ev);
+    });
     const facts = f.tail.facts();
     log.append({
       type: 'exited',
@@ -340,6 +343,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         outputs: node.spec.outputs as Record<string, { channel: 'git' | 'file'; path?: string }>,
         mode: opts.fake.behaviors?.[node.name] ?? 'ok',
         verdictOutput: verdictOutputOf(g, node) ?? undefined,
+        plugin: opts.fake.plugins?.[node.name],
       };
       exe = { file: process.execPath, args: [FAKE_SCRIPT] };
       env = { FAKE_NODE_PLAN: JSON.stringify(plan) };

@@ -4,7 +4,7 @@
  * 与真节点走同一条 spawn 路径（cwd=worktree），T3.4 起被真 dsh 替换。
  */
 import { execFile } from 'node:child_process';
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readdirSync, writeFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { identityArgs } from '../repo/git.ts';
 import type { FakePlan } from './plan.ts';
@@ -43,8 +43,31 @@ function contentFor(plan: FakePlan, name: string): string {
   return `# fake artifact (${plan.preset})\nnode: ${plan.node} attempt: ${plan.attempt}${inputs}`;
 }
 
+/** 协议上行（v1.5）：按 plan.plugin 写 NDJSON（append+fsync）；失败不影响桩本体 */
+function writeProtocolLines(plan: FakePlan): void {
+  const file = process.env.NODE_AGENT_EVENTS_FILE;
+  if (!file || !plan.plugin) return;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    const fd = openSync(file, 'a');
+    const line = (o: Record<string, unknown>): void => {
+      writeSync(fd, `${JSON.stringify({ t: new Date().toISOString(), ...o })}\n`);
+    };
+    if (plan.plugin.hello !== false) line({ proto: 1, type: 'hello', impl: 'fake-node@1' });
+    plan.plugin.reasons.forEach((reason, i) => {
+      line({ type: 'turn', n: i + 1, reason });
+      const tokens = plan.plugin?.usage?.[i];
+      if (tokens) line({ type: 'usage', turn: i + 1, tokens });
+    });
+    closeSync(fd);
+  } catch {
+    // 协议行写失败 = 黑盒降级路径，桩继续干正事
+  }
+}
+
 async function main(): Promise<void> {
   const plan = JSON.parse(process.env.FAKE_NODE_PLAN ?? '{}') as FakePlan;
+  writeProtocolLines(plan);
   if (plan.mode === 'crash') process.exit(1);
   if (plan.mode === 'crash-first' && plan.attempt === 1) process.exit(1);
   if (plan.mode === 'timeout') {
