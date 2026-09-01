@@ -1,13 +1,15 @@
 /**
- * 命令入口（M2 最小面：run / status；T4.1 扩全命令）。
+ * 命令入口（M2 最小面：run / status；M3 增 presets install 与 --graph 路径；T4.1 扩全命令）。
  * 手写 argv 解析，零依赖；run 经 runGraph，status = 纯 fold 展示（T2.5）。
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultHome, initProject } from './repo/project.ts';
 import { revParse } from './repo/refs.ts';
-import { loadRegistry } from './nodespec/registry.ts';
+import { loadRegistry, type Registry } from './nodespec/registry.ts';
+import { installPresets, modelPatchPath, nodePatchPath } from './nodespec/install.ts';
 import { loadBuiltinGraph } from './graph/builtin.ts';
+import { loadGraph, type FrozenGraph } from './graph/loader.ts';
 import { runGraph } from './scheduler/loop.ts';
 import { EventLog } from './events/log.ts';
 import { fold } from './events/fold.ts';
@@ -38,11 +40,19 @@ function parseArgs(argv: readonly string[]): Args {
   return { flags, positional };
 }
 
+/** --graph 取内置名或文件路径（存在即按路径加载，走同一 loader——图是数据） */
+function loadGraphArg(nameOrPath: string, registry: Registry): FrozenGraph {
+  if (existsSync(nameOrPath)) {
+    return loadGraph(readFileSync(nameOrPath, 'utf8'), registry, { ctx: nameOrPath });
+  }
+  return loadBuiltinGraph(nameOrPath, registry);
+}
+
 async function cmdRun(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const task = args.flags.get('task');
   if (!slug || !task) {
-    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n');
+    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
@@ -57,8 +67,23 @@ async function cmdRun(args: Args): Promise<number> {
   }
 
   const presetsDir = args.flags.get('presets');
-  const registry = loadRegistry(presetsDir ?? undefined);
-  const graph = loadBuiltinGraph(args.flags.get('graph') ?? 'dev-flow@1.0.0', registry);
+  // 注册表默认与 --home 同根（一个 home 一个布局）；显式 --presets 仍可指到任意目录
+  const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
+  const graph = loadGraphArg(args.flags.get('graph') ?? 'dev-flow@1.0.0', registry);
+  const fake = args.flags.has('fake') ? { behaviors: {} } : null;
+
+  if (!fake) {
+    // 真跑前置检查：dsh 资产与各节点组装叠加必须已安装（fail-fast，优于派发中途失败）
+    if (!existsSync(modelPatchPath(home))) {
+      throw new Error(`model patch missing at ${modelPatchPath(home)}; run 'presets install' first`);
+    }
+    for (const n of graph.nodes) {
+      const patch = nodePatchPath(registry.dir, n.preset.id);
+      if (!existsSync(patch)) {
+        throw new Error(`preset '${n.preset.id}' missing node.patch.yml at ${patch}; run 'presets install' first`);
+      }
+    }
+  }
 
   const result = await runGraph({
     root,
@@ -67,7 +92,9 @@ async function cmdRun(args: Args): Promise<number> {
     graph,
     task,
     jobs: args.flags.get('jobs') ? Number(args.flags.get('jobs')) : undefined,
-    fake: args.flags.has('fake') ? { behaviors: {} } : null,
+    fake,
+    home,
+    presetsDir: registry.dir,
   });
   process.stdout?.write?.(`${result.status}: ${result.why}${result.mainline ? `\nmainline: ${result.mainline}` : ''}\nrun: ${result.runId}\n`);
   return result.status === 'delivered' ? 0 : 1;
@@ -103,14 +130,30 @@ function cmdStatus(args: Args): number {
   return 0;
 }
 
+function cmdPresetsInstall(args: Args): number {
+  if (args.positional[0] !== 'install') {
+    process.stdout?.write?.('usage: presets install [--home <dir>] [--presets <src-dir>]\n');
+    return 2;
+  }
+  const r = installPresets({
+    home: args.flags.get('home') ?? undefined,
+    presetsDir: args.flags.get('presets') ?? undefined,
+  });
+  process.stdout?.write?.(
+    `installed: ${r.installed.join(', ')}\npresets: ${r.presetsDir}\nmodel patch: ${modelPatchPath(r.home)}\n`,
+  );
+  return 0;
+}
+
 async function main(): Promise<void> {
   const [cmd, ...rest] = process.argv.slice(2);
   const args = parseArgs(rest);
   let code: number;
   if (cmd === 'run') code = await cmdRun(args);
   else if (cmd === 'status') code = cmdStatus(args);
+  else if (cmd === 'presets') code = cmdPresetsInstall(args);
   else {
-    process.stdout?.write?.('commands: run | status\n');
+    process.stdout?.write?.('commands: run | status | presets install\n');
     code = 2;
   }
   process.exit(code);

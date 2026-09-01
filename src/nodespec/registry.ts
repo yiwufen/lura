@@ -1,16 +1,17 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { defaultHome } from '../repo/project.ts';
 import { parseNodeSpec, type NodeSpec } from './schema.ts';
 
 /**
  * preset 注册表（roadmap T1.3）：扫描安装目录下每个 preset 子目录的 node-spec.yml，建立 preset-id → Node Spec 契约。
- * 侧车位置按「目录内约定」实现（roadmap M1 gate），R4 若在 M3 证伪则迁移 ~/.dsh-orchestra/nodespecs/。
+ * 安装位置 = <home>/presets（T3.2 落定：headless 不组装 dsh 的 preset roster，
+ * 模板与 sidecar 全部落在 orchestra 自有命名空间，不再进 ~/.dsh/.agent-presets）。
  */
 
-/** dsh 的 preset 安装位置（implementation §2.2）；每目录一 id 一版本 */
+/** 节点模板安装位置；每目录一 id 一版本，node.patch.yml 与 node-spec.yml 同目录 */
 export function defaultPresetsDir(): string {
-  return join(homedir(), '.dsh', '.agent-presets');
+  return join(defaultHome(), 'presets');
 }
 
 export interface Registry {

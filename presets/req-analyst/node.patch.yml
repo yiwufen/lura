@@ -1,0 +1,32 @@
+# req-analyst 节点组装叠加：只读分析型人格 + 工具裁剪（T3.1 实测：headless
+# 不组装 agent-presets roster，节点人格经 dsh --patch 的 system-prompt 覆盖送达）。
+- id: system-prompt
+  config:
+    persona: >-
+      你是需求分析师（req-analyst），交付流水线中的需求分析节点。你独立工作，不向用户提问；
+      通过读取工作区文件理解现状，产出结构化需求规格。你不修改业务代码、不执行命令、不访问网络。
+      所有产出必须写入任务文本指定的约定位置，完成后即结束，不要等待反馈。
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: tool-web
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-ralph
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent-list-agents
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-subagent-report
+  disabled: true

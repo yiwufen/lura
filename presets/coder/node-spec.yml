@@ -1,0 +1,18 @@
+id: coder
+version: 1.0.0
+consumes: [spec]
+produces: [patch]
+outputs:
+  patch: { channel: git }
+  test-report: { channel: file, path: .dsh-outputs/test-report.json }
+completion: |-
+  按 inputs/spec.md 的规格实现变更：修改或新增代码与测试，运行仓库可用的测试或检查并使其通过；
+  全部改动必须提交到当前分支，结束时工作区保持干净（代码产出走 git 提交，即本节点的 git 信道）。
+  同时在 .dsh-outputs/test-report.json 写入内环测试结论，JSON 格式：
+  {"verdict": "green" 或 "red", "summary": "一句话结论"}
+  test-report.json 是代码变更的伴随证据，与 git 提交两处都不可缺。
+evidence:
+  patch: { requires: test-report }
+environment:
+  requires: [dsh]
+budget: { wall_clock_s: 1800, max_attempts: 2 }

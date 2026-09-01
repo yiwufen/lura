@@ -81,5 +81,8 @@ export async function initProject(opts: {
     await git(['clone', '--bare', src, repoDir]);
     base = await git(['rev-parse', 'HEAD'], { gitDir: repoDir });
   }
+  // repo 级提交身份：真节点在 worktree 里自行 commit，不依赖机器全局 git 配置
+  await git(['config', 'user.name', 'dsh-orchestra'], { gitDir: repoDir });
+  await git(['config', 'user.email', 'orchestra@local'], { gitDir: repoDir });
   return { root, repoDir, base, dirty };
 }

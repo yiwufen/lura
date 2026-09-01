@@ -1,0 +1,12 @@
+id: req-analyst
+version: 1.0.0
+produces: [spec]
+outputs:
+  spec: { channel: file, path: .dsh-outputs/spec.md }
+completion: |-
+  需求分析完成并交付规格文档：通读工作区内的代码与文档，结合任务原文梳理需求，
+  将规格写入 .dsh-outputs/spec.md（Markdown，非空），内容至少包含：目标、功能需求清单、验收标准。
+  该文件是本节点唯一被收集的产出，必须存在于约定路径，除此之外的文件不会被收集。
+environment:
+  requires: [dsh]
+budget: { wall_clock_s: 900 }

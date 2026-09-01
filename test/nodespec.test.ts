@@ -107,7 +107,7 @@ test('registry: 目录缺 node-spec.yml / id 与目录名不符 / 坏 YAML 均�
   throws(() => loadRegistry(join(root, 'broken', 'agent-presets')), /YAML parse failed/);
 });
 
-test('registry: 不存在的目录与散落文件返回空表；默认目录指向 ~/.dsh/.agent-presets', (t: TestContext) => {
+test('registry: 不存在的目录与散落文件返回空表；默认目录指向 <home>/presets', (t: TestContext) => {
   const dir = join(tmpRoot(t), 'nope');
   strictEqual(loadRegistry(dir).specs.size, 0);
 
@@ -116,5 +116,5 @@ test('registry: 不存在的目录与散落文件返回空表；默认目录指�
   writeFileSync(join(dir2, 'README.md'), 'not a preset');
   strictEqual(loadRegistry(dir2).specs.size, 0);
 
-  ok(defaultPresetsDir().endsWith(join('.dsh', '.agent-presets')));
+  ok(defaultPresetsDir().endsWith(join('.dsh-orchestra', 'presets')));
 });

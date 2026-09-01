@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { test } from 'node:test';
 import { ok, strictEqual } from 'node:assert';
+import { writeFileSync } from 'node:fs';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
 
@@ -57,6 +58,44 @@ test('cli: run --fake 端到端 delivered，status 展示节点态', async (t: T
   ok(statusRes.stdout.includes('testing-1: succeeded'), statusRes.stdout);
   ok(statusRes.stdout.includes('terminal: delivered'), statusRes.stdout);
   ok(statusRes.stdout.includes('mainline:'), statusRes.stdout);
+});
+
+test('cli: run --graph <路径> 单节点图 --fake 端到端；presets install 落盘', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# graph path smoke\n' });
+  const home = join(root, 'home');
+
+  const installRes = await sh(process.execPath, [
+    CLI, 'presets', 'install', '--home', home,
+  ]);
+  strictEqual(installRes.code, 0, installRes.stderr);
+  ok(installRes.stdout.includes('req-analyst'), installRes.stdout);
+  ok(installRes.stdout.includes('model patch:'), installRes.stdout);
+
+  const graphFile = join(root, 'spec-only.yml');
+  writeFileSync(
+    graphFile,
+    'graph: spec-only@1.0.0\nnodes:\n  requirement: { preset: req-analyst@1.x, produces: [spec] }\nedges: []\n',
+  );
+  const runRes = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'smoke1',
+    '--task', '单节点冒烟',
+    '--source', src,
+    '--graph', graphFile,
+    '--home', home,
+    '--fake',
+  ]);
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+  ok(runRes.stdout.includes('delivered'), runRes.stdout);
+
+  const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
+  const statusRes = await sh(process.execPath, [
+    CLI, 'status', '--project', 'smoke1', '--run', runId!, '--home', home,
+  ]);
+  ok(statusRes.stdout.includes('spec-only@1.0.0'), statusRes.stdout);
+  ok(statusRes.stdout.includes('requirement-1: succeeded'), statusRes.stdout);
 });
 
 test('cli: 未知命令与缺参给出用法提示（退出码 2）', async () => {

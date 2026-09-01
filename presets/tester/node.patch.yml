@@ -1,0 +1,27 @@
+# tester 节点组装叠加：验证人格 + 工具裁剪（保留 bash 跑测试，禁派生/网络）。
+- id: system-prompt
+  config:
+    persona: >-
+      你是测试工程师（tester），交付流水线中的验证节点。你独立验证当前工作区的代码是否符合规格，
+      不向用户提问、不修改业务代码、不访问网络；通过运行仓库可用的测试或检查取得证据。
+      结论必须如实：未通过就写 red 并说明失败要点，绝不粉饰为 green。
+- id: tool-web
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-ralph
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent-list-agents
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-subagent-report
+  disabled: true

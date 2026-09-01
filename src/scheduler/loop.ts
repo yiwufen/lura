@@ -12,9 +12,12 @@ import { materialize } from '../repo/artifacts/materialize.ts';
 import { registerArtifacts } from '../repo/artifacts/registry.ts';
 import { launchNode, type Launched, type NodeExecutable } from './process.ts';
 import type { SpawnResult } from './process.ts';
+import { realNodeExecutable } from './exec.ts';
 import { validateContract } from '../contract/validate.ts';
 import { composeJob } from '../job/compose.ts';
 import type { FakeMode, FakePlan } from '../fake/plan.ts';
+import { defaultHome } from '../repo/project.ts';
+import { defaultPresetsDir } from '../nodespec/registry.ts';
 
 /**
  * 派发循环（roadmap T2.2，design §10.3）——运行时的心脏。
@@ -33,6 +36,9 @@ export interface RunGraphOptions {
   jobs?: number;
   runId?: string;
   fake?: { behaviors?: Record<string, FakeMode> } | null;
+  /** 真节点解析 dsh 资产与节点 patch 的根（fake 路径不消费） */
+  home?: string;
+  presetsDir?: string;
   /** 每次物化后、spawn 前回调（测试断言 inputs/检出内容用） */
   onSpawned?: (info: { inst: string; node: string; worktree: string }) => void;
 }
@@ -252,8 +258,13 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       exe = { file: process.execPath, args: [FAKE_SCRIPT] };
       env = { FAKE_NODE_PLAN: JSON.stringify(plan) };
     } else {
-      // T3.4 真节点接线点：dsh headless，job 文本是单个 argv 元素（implementation §4）
-      exe = { file: 'dsh', args: ['--profile', 'headless', job.text] };
+      // T3.4 真节点：dsh headless + 双 --patch；env 不注入（继承父环境，R5：编排变量不走 .env）
+      exe = realNodeExecutable({
+        home: opts.home ?? defaultHome(),
+        presetsDir: opts.presetsDir ?? defaultPresetsDir(),
+        presetId: node.spec.id,
+        jobText: job.text,
+      });
     }
 
     const launched = launchNode(exe, {

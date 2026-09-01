@@ -1,0 +1,2 @@
+name: 测试工程师
+description: 按规格验收当前代码，test-report.json 出 green/red 结论（red 是路由事实）。

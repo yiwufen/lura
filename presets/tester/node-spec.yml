@@ -1,0 +1,14 @@
+id: tester
+version: 1.0.0
+consumes: [spec, patch]
+produces: [test-report]
+outputs:
+  test-report: { channel: file, path: .dsh-outputs/test-report.json }
+completion: |-
+  按 inputs/spec.md 的验收标准验证当前工作区的代码（待验证代码已在本次检出中）：
+  运行仓库可用的测试或检查，将结论写入 .dsh-outputs/test-report.json，JSON 格式：
+  {"verdict": "green" 或 "red", "summary": "一句话结论，red 时列出失败要点"}
+  verdict=red 表示验证未通过——这是有效交付（路由事实），不是节点失败；仍必须如实写报告。
+environment:
+  requires: [dsh]
+budget: { wall_clock_s: 1200 }

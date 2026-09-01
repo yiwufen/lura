@@ -1,0 +1,2 @@
+name: 编码工程师
+description: 按规格实现变更并跑内环测试，代码走 git 提交，test-report.json 伴随。
