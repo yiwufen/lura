@@ -153,7 +153,8 @@ async function cmdRun(args: Args): Promise<number> {
   const presetsDir = args.flags.get('presets');
   // 注册表默认与 --home 同根（一个 home 一个布局）；显式 --presets 仍可指到任意目录
   const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
-  const graph = loadGraphArg(args.flags.get('graph') ?? 'dev-flow@1.0.0', registry);
+  // 默认图裸名 = latest（builtin 目录内最高版本），图 id 落事件供审计
+  const graph = loadGraphArg(args.flags.get('graph') ?? 'dev-flow', registry);
   const fake = parseFake(args);
   const noPlugin = args.flags.has('no-plugin');
   if (!fake) {

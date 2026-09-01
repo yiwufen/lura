@@ -285,14 +285,16 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。
 ## 7. CLI 命令面
 
 ```
-dsh-orchestra init <git-url|本地路径> [--name x]     # 注册项目（bare 建立或本地 file:// clone；脏状态警告）
-dsh-orchestra presets install [--home] [--presets]   # 节点模板装入 <home>/presets + dsh 运行资产 + orchestra-node profile（v1.5）
-dsh-orchestra run "任务" [--graph <name|path>] [--jobs N] [--no-plugin]   # --no-plugin 强制黑盒（v1.5 降级演示）
-dsh-orchestra status [<run>]                          # fold 展示：节点态、mainline、在跑进程、实时用量（⚡增强标记）
-dsh-orchestra resume <run>                            # 崩溃恢复（含协议残留归因）
-dsh-orchestra report <run>                            # 交付报告 / 失败归因（C端可读，含 token 成本）
-dsh-orchestra gc [--dry-run]                          # worktree prune / ref 保留策略 / 镜像 label / 缓存 LRU
+dsh-orchestra init <git-url|本地路径> [--name <slug>] [--home <dir>]        # 注册项目（bare 建立或本地 file:// clone；脏状态警告）
+dsh-orchestra presets install [--home <dir>] [--presets <src-dir>]          # 节点模板装入 <home>/presets + dsh 运行资产 + orchestra-node profile（v1.5）
+dsh-orchestra run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--jobs N] [--fake] [--inject <node>=<mode>[,...]] [--no-plugin]   # --no-plugin 强制黑盒（v1.5 降级演示）
+dsh-orchestra status --project <slug> [--run <id>]     # fold 展示：run 列表或单 run 节点态、mainline、实时用量（⚡增强标记）
+dsh-orchestra resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N]   # 崩溃恢复（含协议残留归因）
+dsh-orchestra report --project <slug> --run <id>       # 交付报告 / 失败归因（C端可读，含 token 成本）
+dsh-orchestra gc --project <slug> [--dry-run]          # worktree prune / ref 保留策略 / 镜像 label / 缓存 LRU
 ```
+
+- `--graph <name>` 内置名解析为**发包 latest 语义**：裸名（默认 `dev-flow`）= graphs 目录内最高版本、`@1.x` = 区间内最高、`@1.0.0` = 精确 pin；无命中错误列出可用版本。值存在为文件即按路径加载（同一 loader）。解析只定文件，run 事件记录的是加载后的图 id，审计不受解析影响。
 
 ---
 
@@ -414,6 +416,17 @@ M6 已收口：主包 108 测试绿（M5 104 + 预算矩阵 4）+ 插件 7 绿�
 6. **budget.max_tokens 语义**：四桶总和口径；执行仅增强模式（黑盒无读数，墙钟兜底——协议公理 3 的直接体现）；软线 80% 幂等一次；完整预算执行（run 级汇总、档位取值、按模型定价折算）留 v4。
 7. **工程细节**：socket 全句柄 unref 是**真隐患修复**而非测试便利——不 unref 会阻止依赖事件循环排空的宿主退出（headless 靠显式 io.exit 才没暴露）；`createUserMessage` 是 `@deepseek-ai/dsh-llm` 的运行时值，经 bundle 进 dist（fin-trace 纪律）；`closeAllConnections` 是 http.Server 专属 API，net.Server 没有。
 8. **协议时序总结**（对消费方的约定俗成）：hello 秒级（dsh 装配后）；usage 流式（每 assistant 消息）；turn 行轮末；终态 reason 在退出前。supervisor 侧 interval+flush 双路径消费（长命节点走 interval，短命节点靠 flush 兜底）。
+
+### 8.8 v1.5 用户级测试结论（2026-09-01，收口后）
+
+用户级全链路实测（init → presets install → run → status → report → gc，真实用户身份、玩具仓库 `~/toy/calculator`）。结论：
+
+1. **增强模式真跑 delivered**（run `rmtil3sra2lla`，flash，125s）：3/3 节点单次尝试；status 实时用量（⚡）在节点运行中到达（N2 前移上报的用户级验证）；report 时间线/制品溯源（`spec:requirement-1`、`patch:coding-1`）/token 成本（合计 373.9k）完整；交付物真实（`power(a,b)` 正/零/负整数指数 + README + 83 行 node:test）；mainline 纯度 ✓（树根仅 README/src/test）、worktree 全回收 ✓、制品树实例命名空间 ✓（coding-1 与 testing-1 的 test-report 同名不同径——M3 用户级修正的回归验证）。
+2. **黑盒对照轮 delivered**（`--no-plugin`，run `rmtil7kqoen98`）：零 `node_*` 事件（对照增强轮 39 条）、行为与 v1 一致、交付 `mod(a,b)` 正确——双模式降级在用户级复现确认。
+3. **resume 对终态 run 幂等**（重放返回 delivered、零事件追加）；gc 无残留可回收。
+4. **发现修正一：`--graph` 裸名 ENOENT**——`loadBuiltinGraph` 按 `<ref>.yml` 直拼路径，而内置图文件名带版本（`dev-flow@1.0.0.yml`），裸图名必然失败。修复 = `resolveBuiltinGraphFile` 发包 latest 语义（§7）：精确文件优先，未命中扫目录 `<id>@<semver>.yml` 数值序取最高，区间复用 `rangeMatches`，无命中错误列可用版本；CLI 默认图改裸名 `dev-flow`（latest 跟随）。测试 +2（主包 110 绿）。
+5. **发现修正二（文档漂移）**：§7 命令面自设计稿保留位置参数形态（`run "任务"`、`status [<run>]`），实测 CLI 全旗标（`run --project --task` 等）——§7 已按 usage 实测回写。
+6. 观察（备忘非问题）：status 列表态每 run 一行摘要，多 run 并存时定位需 `--run` 逐查——C 端报告/查看文案打磨属 v4。
 
 ---
 

@@ -1,9 +1,10 @@
 import { join } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { deepStrictEqual, ok, strictEqual, throws } from 'node:assert';
 import { loadRegistry } from '../src/nodespec/registry.ts';
-import { builtinGraphPath, loadBuiltinGraph } from '../src/graph/builtin.ts';
+import { builtinGraphPath, loadBuiltinGraph, resolveBuiltinGraphFile } from '../src/graph/builtin.ts';
 import { loadGraph, resolveInputs } from '../src/graph/loader.ts';
 
 /** T1.5：内置图 dev-flow@1.0 与固定夹具注册表——加载即过全部静态验证。 */
@@ -67,4 +68,22 @@ test('dev-flow: 内置图被夹具外注册表拒绝（错误信息含图身份�
       return true;
     },
   );
+});
+
+test('builtin 图引用：裸名 = latest（目录内最高 semver），区间复用 rangeMatches', () => {
+  const g = loadBuiltinGraph('dev-flow', registry);
+  strictEqual(g.id, 'dev-flow@1.0.0');
+});
+
+test('builtin 图引用解析：精确优先、数值序取高、无命中错误列可用版本', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'graphs-'));
+  for (const f of ['foo@1.0.0.yml', 'foo@1.2.0.yml', 'foo@1.10.0.yml', 'bar@2.0.0.yml']) {
+    writeFileSync(join(dir, f), '');
+  }
+  strictEqual(resolveBuiltinGraphFile('foo@1.2.0', dir), join(dir, 'foo@1.2.0.yml'));
+  strictEqual(resolveBuiltinGraphFile('foo', dir), join(dir, 'foo@1.10.0.yml'));
+  strictEqual(resolveBuiltinGraphFile('foo@1.x', dir), join(dir, 'foo@1.10.0.yml'));
+  throws(() => resolveBuiltinGraphFile('foo@2.x', dir), /no builtin graph 'foo@2\.x' \(available: 1\.0\.0, 1\.2\.0, 1\.10\.0\)/);
+  throws(() => resolveBuiltinGraphFile('nope', dir), /no builtin graph 'nope' \(no version installed for 'nope'\)/);
+  throws(() => resolveBuiltinGraphFile('x', join(dir, 'missing')), /graphs dir not found/);
 });
