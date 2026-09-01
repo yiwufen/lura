@@ -177,26 +177,26 @@ budget: { wall_clock_s: 1800, max_attempts: 2 }   # 图 retry 是重试权威，
 ```
 你是 <图节点角色>。任务：<run 任务原文>。
 输入（按需读取，不要请求更多）：
-- 规格: inputs/spec@<blob12>.md
-- 架构决策: inputs/arch@<blob34>.md
+- 规格: inputs/req-1/spec@<blob12>.md
+- 架构决策: inputs/arch-1/arch@<blob34>.md
 - 代码起点: 本目录即检出（分支 run/r1/code-1，基线 <base12>）
 完成标准：<node-spec.completion>。完成后所有产出落在约定位置并提交。
 ```
 
-指针纪律的模板化；不内联任何制品内容。
+指针纪律的模板化；不内联任何制品内容。文件输入指针 = `inputs/<生产实例>/<basename>`，与制品树地址同构（design §8.3）——生产实例由派发时就绪态解析（该生产节点最新成功登记的实例，§6.9）。
 
 ### 6.3 制品登记（无工作区的 git plumbing 序列）
 
 ```sh
 blob=$(git hash-object -w <file>)                       # 入对象库
 git read-tree  <run/r1/artifacts>                       # 上一版树（首登用空树）
-git update-index --add --cacheinfo 100644,$blob,test-report.json
+git update-index --add --cacheinfo 100644,$blob,coding-1/test-report.json
 tree=$(git write-tree)
 commit=$(git commit-tree $tree -p $prev -m "r1/coding#1: +test-report")
 git update-ref refs/run/r1/artifacts $commit            # append-only，单写者
 ```
 
-`.meta/<node>.json`（溯源：run/node/attempt/preset@版本/输入引用集）同序列入树。物化到消费者：`git show run/r1/artifacts:spec.md > <worktree>/inputs/spec.md`。
+`.meta/<inst>.json`（溯源：run/node/attempt/preset@版本/输入引用集 type:实例）同序列入树。**树地址 = `<inst>/<basename>`（design §8.3）：登记 API 强制条目落在登记实例的命名空间下，跨实例同径覆写在构造上不可表达**——每次 attempt 即新实例且只登记一次，run 内不存在任何覆写路径。物化到消费者：`git show run/r1/artifacts:req-1/spec.md > <worktree>/inputs/req-1/spec.md`。
 
 ### 6.4 代码信道收集
 
@@ -257,6 +257,7 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。
 
 - `routed{to}` 事件把 to 的最近尝试标记清零——goto 节点输入未变也重新 eligible；
 - 下游自动重跑：反馈环中**只需重跑的生产者**重新登记即满足新鲜度，静态生产者（如 requirement）不重新登记不算欠账——单生产者 seq 全量比较会把回环卡死，此规则是实测修正（§8.3-3）；
+- 文件信道消费指针解析：`(类型, 生产节点) → 最新成功登记实例`，树路径 = `<该实例>/<basename>`——与 git 信道出芽（latestSucceededBranch）同取"最新 attempt 胜出"，verdict 回路由后消费者自然取到重跑生产者的新实例制品；
 - 根节点（无入边）：`lastReadySeq === 0` 才派发（首轮或 routed 重置后恰好一次）；
 - 每轮循环从磁盘全量重放 fold（日志小、确定性；崩溃恢复零额外机制）。
 
@@ -345,6 +346,7 @@ M3 已收口：84 个离线测试全绿（M2 79 + M3 5），单节点真跑 deli
 10. **真模板的 completion 即输出约定**：job 文本只含身份/任务/输入指针/完成标准，输出路径与 JSON 形态只能写进 completion（模型唯一可见来源）；tester 的 verdict 约定（red = 路由事实不是失败）同样言明在 completion。
 11. **--graph 接受文件路径**（T3.5 使能）：值存在为文件即走同一 loader 加载（图是数据，冒烟单节点图无需新增内置图）；registry 默认目录与 `--home` 同根（一个 home 一个布局）。
 12. **遗留观察**：用户 headless profile 自带实验插件（fin-trace）随行真跑（模型工具列表多出 fintrace_*，无害）；如需隔离可用 `DSH_HOME` 重定向（auto-init profile + 凭据符号链接），v1 不做，记录在案。
+13. **制品树地址修正（M3 收口后的用户级测试发现）**：平铺 `basename` 地址使 coder 的内环证据（test-report）被 tester 产物在树内同径静默覆写（`.meta` 双写者认领同一路径，溯源矛盾）。根因非模板配置——类型名共享合法，是地址函数丢弃了制品身份 `(类型, 生产实例)`。修复 = 树地址改 `<inst>/<basename>` 实例命名空间（design §7.2/§8.3 修订先行）：登记 API 强制命名空间前缀、`.meta` 键同步 `<inst>`、消费指针升级 `type:实例`、同 spec 内 file 输出 basename 唯一进静态校验。模板零改动，合法配置判定维持。
 
 ---
 

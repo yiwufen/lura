@@ -219,8 +219,8 @@ retry:
       run/<id>/mainline            ← 代码信道：本 run 主线
       run/<id>/code-N              ← 代码信道：编码实例私有分支
       run/<id>/artifacts           ← 文件信道：append-only 制品树
-        spec.md  test-report.json  deploy-record.json
-        .meta/*.json               ← 溯源 + 证据（运行时写，非生产者自述）
+        requirement-1/spec.md  coding-1/test-report.json  …
+        .meta/requirement-1.json   ← 溯源 + 证据（运行时写，非生产者自述）
   worktrees/<id>-code-1/           ← 节点工作区：按需物化、用完回收
   worktrees/<id>-test-1/
   worktrees/<id>-deploy-1/
@@ -295,9 +295,10 @@ preset 看到的是自己 worktree 里的检出 + `inputs/` 里的物化文件�
 ### 8.3 四元组的物理化
 
 - **内容**：blob（内容寻址，git hash）或 git ref，二选一，由制品类型声明；
-- **溯源**：`.meta/*.json`——`(run, node, attempt, preset 版本, 输入引用集)`，**由搬运工写，不是生产者自述**（agent 声明自己的出身没有证据价值）；
+- **地址**：树内路径 = `<生产实例>/<文件名>`（如 `coding-1/test-report.json`）。类型名是共享词汇——多节点产出同类型是图得以组合的前提；树路径是物理坐标——git 树是 path→blob 单值映射。地址必须是制品身份 `(类型, 生产实例)` 的单射：实例名在 run 内唯一、每次 attempt 即新实例且只登记一次，故**一个树路径至多一个登记写者，run 内任何覆写在构造上不可表达**。node-spec 静态校验补充：同一 spec 内两个 file 输出不得同 basename（同 basename = 同地址）。（实例命名空间为 M3 用户级实测修正：早期平铺 basename 曾使一节点的证据被另一节点产物同径静默覆写）
+- **溯源**：`.meta/<实例>.json`——`(run, node, attempt, preset 版本, 输入引用集 type:实例)`，**由搬运工写，不是生产者自述**（agent 声明自己的出身没有证据价值）；
 - **证据**：契约里声明**伴随要求**——如 `patch` 类型必须附带 `test-report` 引用才允许登记（内环绿的证明），缺证据 = 交付不成立；
-- **版本身份**：`(类型, blob sha, 登记commit)`，写一次不可变；重试产出新版本，永不覆盖——回放、分叉、恢复全部免费。
+- **版本身份**：`(类型, blob sha, 登记commit)`，写一次不可变；重试产出新版本（新实例命名空间），永不覆盖——回放、分叉、恢复全部免费。
 
 ### 8.4 五步交接时序
 
@@ -308,7 +309,7 @@ preset 看到的是自己 worktree 里的检出 + `inputs/` 里的物化文件�
 ③ 登记：artifacts ref 追加 commit（内容=blob sha，版本身份=commit，.meta/ 写溯源证据）
 ④ 调度推进：文件信道物化到 inputs/；git 信道为消费者出芽 worktree
 ⑤ 消费者 job 文本 = 任务框架 + 输入指针清单
-     （"spec 在 inputs/spec@a1b2.md，代码起点是 run/r1/code-1"）
+     （"spec 在 inputs/requirement-1/spec@a1b2.md，代码起点是 run/r1/code-1"）
 ```
 
 第⑤步是有界信道的执行纪律：**prompt 永不内联制品内容**，大规格、长报告一律以文件形态在场，dsh 自己有 fs 工具按需读。哪部分进 prompt、哪部分留在文件里，是 preset 设计问题，不是运行时机制。
