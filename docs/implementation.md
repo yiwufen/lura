@@ -475,6 +475,15 @@ M9 已收口：主包 125 离线测试全绿；gate demo 与真模型冒烟两�
 4. **CLI 全命令面核验**：裸名 `dev-flow` 解析 1.1.0（T9.2 回归）✓；status 实时用量（⚡）轮内多次到达 ✓；report 时间线/制品溯源/路由记录（`testing → coding（on: verdict:red，携 test-report）`）/token 成本完整 ✓；mainline 纯度 ✓（仅 README/src/test，无会话文件与 `.node-agent/`）；worktree 全回收（gc 无残留）✓；resume 对已终态 run 幂等返回 ✓。
 5. 观察（备忘非问题）：轮 A testing-1 耗时 209.9s / 535.4k tok 为全链单实例之最——独立重编码验收项的彻底性（全码点扫描）是 tester 高消耗的来源，属纪律预期的成本形态；预算档位调节留 v4。
 
+### 8.13 v2 用户级测试二轮（2026-09-01，mainline 修复后）
+
+mainline ref 修复（§8.8-7）后的用户级回归轮，差异化补 §8.12 未覆盖的**C 端最后一公里**（fetch → merge 进源仓库）。新玩具仓库 `~/toy/stringkit`，增强模式真跑（run `rmtitx9so8mri`，flash，201s，513.4k tok）：
+
+1. **全链 delivered**：truncate/words 双功能 + README 示例 + 7 个 node:test，3/3 节点单次尝试；status/report 的 mainline 显示全名 `refs/heads/run/<id>/mainline@<sha>`（修复在真跑中生效）。
+2. **最后一公里走通**：源仓库 `git fetch` → `git merge orchestra/mainline` → 快进落库（3 文件 114 行）→ 用户仓内 `node --test` 7/7 + 13 项独立对抗探针全过（含省略号占满 maxLen 的锐边界、Tab/换行切词、回归兼容）。**修复前此路径物理不可达**——v1/v1.5 的历次用户级测试从未验证过 merge 这一步。
+3. **发现（体验非缺陷）**：fetch refspec 的通配捕获规则对用户不直观——`refs/heads/run/<id>/*` 捕获后映射为 `refs/remotes/<remote>/<inst>`（不带 run id，因模式内已含 id）；全量镜像用 `refs/heads/run/*` 则捕获含 run id（`<remote>/<id>/<inst>`）。两种写法都可达但心智负担在用户侧——「一条便捷命令」（design §7.5 预留）落 v4 合理，记录文案素材。
+4. 常规面全过：resume 对终态幂等（零事件追加）、gc 无残留、worktree 全回收、制品溯源完整（`spec:requirement-1`、`patch:coding-1`）、tester 独立验证声明（AC 编号陈述 + 退化场景）。
+
 ---
 
 ## 9. 风险清单
