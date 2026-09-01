@@ -1,13 +1,16 @@
 // @dsh-orchestra/node-runner：节点代理协议（docs/node-protocol.md）的 dsh 参考实现。
 // 形态：cordis 函数插件（named exports: name / inject / apply，无 default export）。
-// 纪律：插件是节点的出口器官——对上只认协议（env + NDJSON），对内才耦合 dsh；
+// 纪律：插件是节点的出口器官——对上只认协议（env + NDJSON + socket），对内才耦合 dsh；
 // 零决策（预算/路由判断在 supervisor）、不打宿主 stdout、一切副作用 try-catch 隔离
 // （缺陷 = 无 hello = 黑盒降级，绝不拖垮节点进程，node-plugin.md P2）。
-import { closeSync, fsyncSync, mkdirSync, openSync, writeSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdirSync, openSync, unlinkSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createRequire } from 'node:module';
+import { createServer, type Socket } from 'node:net';
 import type { Context } from '@deepseek-ai/cordis';
+import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session';
+import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { helloLine, toolSummary, turnLine, usageLine, type ProtocolLine, type UsageTokens } from './protocol.ts';
 
 export const name = '@dsh-orchestra/node-runner';
@@ -15,9 +18,16 @@ export const name = '@dsh-orchestra/node-runner';
 // token-meter 装载时向 sessionProjections 注册 tokenUsage 投影；两者皆 dsh-base 默认装载
 export const inject = ['tokenMeter'];
 
+interface AgentLike {
+  followup(message: unknown): unknown;
+  cancel(cause: { kind: 'hook'; reason: string }, options?: { keepInbox?: boolean }): unknown;
+}
+
+/** 宿主接触面收窄：apply 只用这四个方法（测试以 duck-typing mock 驱动，零 cordis 运行时） */
 interface MinimalCtx {
-  on(event: 'session/event', listener: (session: Session, event: SessionEvent) => void): unknown;
+  on(event: string, listener: (...args: unknown[]) => void): unknown;
   inject(deps: string[], callback: (ctx: unknown) => void): unknown;
+  effect?(cleanup: () => void): unknown;
 }
 
 interface ProjectionLike {
@@ -68,8 +78,10 @@ export function apply(ctx: Context | MinimalCtx): void {
   }
 
   try {
-    ctx.on('session/event', (session: Session, event: SessionEvent) => {
+    ctx.on('session/event', (...args: unknown[]) => {
       try {
+        const session = args[0] as Session;
+        const event = args[1] as SessionEvent;
         const data = event.data as
           | { turn?: number; reason?: { kind?: string }; name?: string; arguments?: unknown }
           | undefined;
@@ -87,6 +99,106 @@ export function apply(ctx: Context | MinimalCtx): void {
   } catch {
     // 监听注册失败（形态外宿主）：hello 已发但无后续行，消费方按尾部折叠黑盒兜底
   }
+
+  // 下行通道（M6，node-protocol.md §4）：命令集封闭的物理原语 inject/cancel，
+  // 收尾等编排语义活在 supervisor 发的 text 里，协议不认识它
+  const sockPath = process.env.NODE_AGENT_CTRL_SOCKET;
+  if (sockPath) {
+    try {
+      let agent: AgentLike | null = null;
+      try {
+        ctx.on('agent/created', (...args: unknown[]) => {
+          // dsh-agent 事件负载为 { agent }（Scoped emit）
+          const payload = args[0] as { agent?: Agent };
+          const a = payload?.agent ?? (args[0] as Agent);
+          if (a && typeof a.followup === 'function') agent = a as unknown as AgentLike;
+        });
+      } catch {
+        // 无该事件的宿主：agent 引用为空，inject/cancel 回 no-agent
+      }
+      mkdirSync(dirname(sockPath), { recursive: true });
+      try {
+        unlinkSync(sockPath);
+      } catch {
+        // 无残留
+      }
+      const server = createServer((conn: Socket) => {
+        // 下行通道不得阻止宿主退出：全部句柄 unref（dsh headless 靠 io.exit 退出，不靠事件循环排空）
+        conn.unref();
+        let buf = '';
+        conn.on('end', () => {
+          conn.end();
+        });
+        conn.on('data', (chunk: Buffer) => {
+          buf += chunk.toString('utf8');
+          const batch: string[] = [];
+          let nl: number;
+          while ((nl = buf.indexOf('\n')) !== -1) {
+            const raw = buf.slice(0, nl);
+            buf = buf.slice(nl + 1);
+            if (raw.trim() !== '') batch.push(raw);
+          }
+          // 本批命令逐条回复，末条关连接（请求-回复即完，不留长连接句柄）
+          batch.forEach((raw, i) => {
+            const payload = executeCommand(raw, () => agent);
+            try {
+              if (i === batch.length - 1) conn.end(`${JSON.stringify(payload)}\n`);
+              else conn.write(`${JSON.stringify(payload)}\n`);
+            } catch {
+              // 连接已断：命令仍已执行（fire-and-forget 语义）
+            }
+          });
+        });
+      });
+      server.listen(sockPath);
+      server.unref();
+      const cleanup = (): void => {
+        try {
+          server.closeAllConnections?.();
+          server.close();
+        } catch {
+          // 已关
+        }
+        try {
+          unlinkSync(sockPath);
+        } catch {
+          // 已清
+        }
+      };
+      if (typeof (ctx as MinimalCtx).effect === 'function') (ctx as MinimalCtx).effect?.(() => cleanup);
+    } catch {
+      // 下行通道建立失败：上行照常，supervisor 硬限走 kill 兜底
+    }
+  }
+}
+
+/** 命令执行（协议 §4）：未知命令/坏 JSON/无 agent 都以 {ok:false} 回复，永不抛出 */
+function executeCommand(raw: string, getAgent: () => AgentLike | null): { ok: boolean; error?: string } {
+  let cmd: { cmd?: unknown; text?: unknown };
+  try {
+    cmd = JSON.parse(raw) as { cmd?: unknown; text?: unknown };
+  } catch {
+    return { ok: false, error: 'bad-json' };
+  }
+  const agent = getAgent();
+  if (agent === null) return { ok: false, error: 'no-agent' };
+  if (cmd.cmd === 'inject' && typeof cmd.text === 'string') {
+    try {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: cmd.text }], source: { kind: 'user' } }));
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: `followup: ${(e as Error).message}` };
+    }
+  }
+  if (cmd.cmd === 'cancel') {
+    try {
+      agent.cancel({ kind: 'hook', reason: 'node-protocol-cancel' }, { keepInbox: true });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: `cancel: ${(e as Error).message}` };
+    }
+  }
+  return { ok: false, error: 'unknown-command' };
 }
 
 function pluginVersion(): string {
