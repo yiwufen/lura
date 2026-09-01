@@ -98,6 +98,6 @@ test('report: 中断态——孤儿提示与 resume 指引', async (t: TestConte
 
   const text = await reportOf(p, result);
   ok(text.includes('状态：running'), text);
-  ok(text.includes('run 未终态，1 个孤儿 attempt 待收敛：requirement-1'), text);
+  ok(text.includes('run 未终态，1 个 attempt 在跑未收敛：requirement-1'), text);
   ok(text.includes(`resume --run ${result.runId} 可续跑`), text);
 });

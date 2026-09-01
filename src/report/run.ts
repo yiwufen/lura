@@ -134,10 +134,10 @@ export async function buildRunReport(opts: {
     out.push('');
   }
 
-  // ── 中断态提示：孤儿未收敛
+  // ── 中断态提示：在跑或中断未收敛的 attempt（fold 不区分二者，resume 可处置中断态）
   if (!state.terminal && state.orphans.length > 0) {
-    out.push(`run 未终态，${state.orphans.length} 个孤儿 attempt 待收敛：${state.orphans.join('、')}`);
-    out.push(`resume --run ${runId} 可续跑`);
+    out.push(`run 未终态，${state.orphans.length} 个 attempt 在跑未收敛：${state.orphans.join('、')}`);
+    out.push(`若 supervisor 已退出：resume --run ${runId} 可续跑`);
   }
 
   return out.join('\n');

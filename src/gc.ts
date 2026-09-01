@@ -1,7 +1,9 @@
 /**
  * gc 最小形态（T4.1，roadmap §4 v4 才做全量）：只回收 worktree 层——
- * 无事件日志引用的目录、已终态 run 的残留、非终态 run 中孤儿/已失败 attempt 的工作区；
- * ref 一律不动（design §16-2 回收细则未拍板）；活跃 run 的成功/就绪实例跳过，防与在跑 supervisor 竞争。
+ * 无事件日志引用的目录、已终态 run 的残留、无实例对应的目录；
+ * ref 一律不动（design §16-2 回收细则未拍板）。
+ * 非终态 run 的目录一律保留：fold 无法区分"在跑"与"中断孤儿"（同为 running 无 exited），
+ * 回收会与活跃 supervisor 竞争——孤儿收敛是 resume 的职责。
  */
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -54,12 +56,7 @@ export async function gcWorktrees(opts: GcOptions): Promise<GcResult> {
       await collect(result, opts, dir, name);
       continue;
     }
-    const isOrphanOrFailed = state.orphans.includes(inst) || s.phase === 'failed';
-    if (isOrphanOrFailed) {
-      await collect(result, opts, dir, name);
-    } else {
-      result.kept.push({ name, why: `run 未终态，实例 ${s.phase}（可能 resume 中）` });
-    }
+    result.kept.push({ name, why: `run 未终态，实例 ${s.phase}（在跑或待 resume 收敛）` });
   }
 
   if (!opts.dryRun) {

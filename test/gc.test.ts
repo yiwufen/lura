@@ -70,8 +70,13 @@ test('gc: 终态残留与无引用目录回收，活跃实例保留，dry-run �
   const real = await gcWorktrees({ root: p.root, repoDir: p.repoDir });
   ok(real.removed.includes(`${r1.runId}-coding-1`));
   ok(real.removed.includes('rnope-coding-1'));
-  ok(real.removed.includes(`${r2.runId}-coding-1`), '孤儿 attempt 的 worktree 回收（resume 之外的兜底）');
-  deepStrictEqual(readdirSync(join(p.root, 'worktrees')), [`${r2.runId}-requirement-1`]);
+  // 非终态 run 一律保留：fold 分不清"在跑"与"中断孤儿"（同为 running 无 exited），
+  // 回收会与活跃 supervisor 竞争——孤儿收敛是 resume 的职责
+  deepStrictEqual(readdirSync(join(p.root, 'worktrees')).sort(), [
+    `${r2.runId}-coding-1`,
+    `${r2.runId}-requirement-1`,
+  ]);
+  ok(real.kept.some((k) => k.name === `${r2.runId}-coding-1`));
   // ref 一律不动：终态 run 的实例分支仍在
   ok(await revParse(p.repoDir, `run/${r1.runId}/coding-1`));
 });

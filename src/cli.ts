@@ -268,7 +268,7 @@ function cmdStatus(args: Args): number {
       const phases = [...state.insts.values()].map((s) => s.phase);
       const done = phases.filter((p) => p === 'succeeded' || p === 'failed').length;
       process.stdout?.write?.(
-        `${id}  ${state.run?.graph ?? '?'}  ${state.terminal?.status ?? state.run?.status ?? '?'}  ${done}/${state.insts.size} inst${state.orphans.length > 0 ? `  ⚠${state.orphans.length} 孤儿` : ''}\n`,
+        `${id}  ${state.run?.graph ?? '?'}  ${state.terminal?.status ?? state.run?.status ?? '?'}  ${done}/${state.insts.size} inst${state.orphans.length > 0 ? `  ⚠${state.orphans.length} 在跑未收敛` : ''}\n`,
       );
     }
     return 0;
