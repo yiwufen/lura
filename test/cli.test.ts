@@ -106,10 +106,51 @@ test('cli: run --graph <路径> 单节点图 --fake 端到端；presets install 
   ok(statusRes.stdout.includes('requirement-1: succeeded'), statusRes.stdout);
 });
 
+test('cli: init 显式注册项目 + 脏文件警告；status 无 --run 列全部 run 摘要', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# init smoke\n' });
+  writeFileSync(join(src, 'draft.txt'), '未提交\n');
+  const home = join(root, 'home');
+
+  const initRes = await sh(process.execPath, [
+    CLI, 'init', src, '--name', 'inited', '--home', home,
+  ]);
+  strictEqual(initRes.code, 0, initRes.stderr + initRes.stdout);
+  ok(initRes.stdout.includes('project:'), initRes.stdout);
+  ok(initRes.stdout.includes('警告：源仓库有 1 项未提交变更'), initRes.stdout);
+  ok(initRes.stdout.includes('?? draft.txt'), initRes.stdout);
+
+  const noRun = await sh(process.execPath, [
+    CLI, 'status', '--project', 'inited', '--home', home,
+  ]);
+  strictEqual(noRun.code, 0, noRun.stderr);
+  ok(noRun.stdout.includes('no runs'), noRun.stdout);
+
+  const runRes = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'inited',
+    '--task', '列表冒烟',
+    '--home', home,
+    '--presets', FIXTURES,
+    '--fake',
+  ]);
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+  const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
+
+  const listRes = await sh(process.execPath, [
+    CLI, 'status', '--project', 'inited', '--home', home,
+  ]);
+  ok(listRes.stdout.includes(runId!), listRes.stdout);
+  ok(listRes.stdout.includes('dev-flow@1.0.0'), listRes.stdout);
+  ok(listRes.stdout.includes('delivered'), listRes.stdout);
+  ok(listRes.stdout.includes('3/3 inst'), listRes.stdout);
+});
+
 test('cli: 未知命令与缺参给出用法提示（退出码 2）', async () => {
   const bad = await sh(process.execPath, [CLI, 'bogus']);
   strictEqual(bad.code, 2);
-  ok(bad.stdout.includes('commands: run | resume | status | report | presets install'));
+  ok(bad.stdout.includes('commands: init | run | resume | status | report | gc | presets install'));
   const noTask = await sh(process.execPath, [CLI, 'run', '--project', 'x']);
   strictEqual(noTask.code, 2);
   ok(noTask.stdout.includes('usage: run'));

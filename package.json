@@ -7,6 +7,9 @@
   "engines": {
     "node": ">=24"
   },
+  "bin": {
+    "dsh-orchestra": "./src/cli.ts"
+  },
   "scripts": {
     "test": "node --test 'test/*.test.ts'"
   },

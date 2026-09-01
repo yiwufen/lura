@@ -1,13 +1,16 @@
+#!/usr/bin/env node
 /**
- * 命令入口（M2 最小面：run / status；M3 增 presets install 与 --graph 路径；T4.1 扩全命令）。
- * 手写 argv 解析，零依赖；run 经 runGraph，status = 纯 fold 展示（T2.5）。
+ * 命令入口（implementation §7 七命令面：init / presets install / run / resume / status / report / gc）。
+ * 手写 argv 解析，零依赖；run 经 runGraph，status = 纯 fold 展示（T2.5），
+ * resume = 重放 + 孤儿收敛（T4.2），report = 纯读侧文案（T4.3）。
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultHome, initProject } from './repo/project.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
 import { installPresets, modelPatchPath, nodePatchPath } from './nodespec/install.ts';
+import { gcWorktrees } from './gc.ts';
 import { loadBuiltinGraph } from './graph/builtin.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
 import { runGraph, type RunResult } from './scheduler/loop.ts';
@@ -223,15 +226,54 @@ async function cmdResume(args: Args): Promise<number> {
   return printResult(result, rig);
 }
 
+/** init（T4.1）：显式注册项目——bare 建立与脏文件警告在此可见，run 不再隐式承担 */
+async function cmdInit(args: Args): Promise<number> {
+  const source = args.positional[0];
+  if (!source) {
+    process.stdout?.write?.('usage: init <git-url|本地路径> [--name <slug>] [--home <dir>]\n');
+    return 2;
+  }
+  const isUrl = /^https?:\/\/|^git@|^ssh:\/\/|^file:\/\//.test(source);
+  const r = await initProject({
+    home: args.flags.get('home') ?? undefined,
+    slug: args.flags.get('name'),
+    source: isUrl ? { kind: 'url', url: source } : { kind: 'local', path: source },
+  });
+  process.stdout?.write?.(`project: ${r.root}\nrepo: ${r.repoDir}\nbase: ${r.base ?? '(empty)'}\n`);
+  if (r.dirty.length > 0) {
+    process.stdout?.write?.(`警告：源仓库有 ${r.dirty.length} 项未提交变更，默认不参与本次交付（design §7.3）：\n`);
+    for (const d of r.dirty) process.stdout?.write?.(`  ${d.status} ${d.path}\n`);
+  }
+  return 0;
+}
+
 function cmdStatus(args: Args): number {
   const slug = args.flags.get('project');
-  const run = args.flags.get('run');
-  if (!slug || !run) {
-    process.stdout?.write?.('usage: status --project <slug> --run <id> [--home <dir>]\n');
+  if (!slug) {
+    process.stdout?.write?.('usage: status --project <slug> [--run <id>] [--home <dir>]\n');
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
-  const file = join(home, 'projects', slug, 'events', `${run}.jsonl`);
+  const eventsDir = join(home, 'projects', slug, 'events');
+  const run = args.flags.get('run');
+  if (!run) {
+    // 无 --run：列项目全部 run 摘要（T4.1）
+    if (!existsSync(eventsDir)) {
+      process.stdout?.write?.(`no runs for project '${slug}' at ${eventsDir}\n`);
+      return 0;
+    }
+    for (const f of readdirSync(eventsDir).filter((f) => f.endsWith('.jsonl')).sort()) {
+      const state = fold(new EventLog(join(eventsDir, f)).readAll());
+      const id = f.slice(0, -'.jsonl'.length);
+      const phases = [...state.insts.values()].map((s) => s.phase);
+      const done = phases.filter((p) => p === 'succeeded' || p === 'failed').length;
+      process.stdout?.write?.(
+        `${id}  ${state.run?.graph ?? '?'}  ${state.terminal?.status ?? state.run?.status ?? '?'}  ${done}/${state.insts.size} inst${state.orphans.length > 0 ? `  ⚠${state.orphans.length} 孤儿` : ''}\n`,
+      );
+    }
+    return 0;
+  }
+  const file = join(eventsDir, `${run}.jsonl`);
   if (!existsSync(file)) {
     throw new Error(`no event log for run '${run}' at ${file}`);
   }
@@ -288,17 +330,40 @@ async function cmdReport(args: Args): Promise<number> {
   return 0;
 }
 
+/** gc（T4.1 最小形态）：worktree 层回收——无引用/终态残留/孤儿与失败 attempt；ref 不动 */
+async function cmdGc(args: Args): Promise<number> {
+  const slug = args.flags.get('project');
+  if (!slug) {
+    process.stdout?.write?.('usage: gc --project <slug> [--dry-run] [--home <dir>]\n');
+    return 2;
+  }
+  const home = args.flags.get('home') ?? defaultHome();
+  const root = join(home, 'projects', slug);
+  const repoDir = join(root, 'repo.git');
+  if (!existsSync(repoDir)) {
+    throw new Error(`project '${slug}' not initialized at ${root}`);
+  }
+  const r = await gcWorktrees({ root, repoDir, dryRun: args.flags.has('dry-run') });
+  const verb = args.flags.has('dry-run') ? '将回收' : '已回收';
+  for (const name of r.removed) process.stdout?.write?.(`${verb}: ${name}\n`);
+  for (const k of r.kept) process.stdout?.write?.(`保留: ${k.name}（${k.why}）\n`);
+  if (r.removed.length === 0 && r.kept.length === 0) process.stdout?.write?.('无可回收 worktree\n');
+  return 0;
+}
+
 async function main(): Promise<void> {
   const [cmd, ...rest] = process.argv.slice(2);
   const args = parseArgs(rest);
   let code: number;
-  if (cmd === 'run') code = await cmdRun(args);
+  if (cmd === 'init') code = await cmdInit(args);
+  else if (cmd === 'run') code = await cmdRun(args);
   else if (cmd === 'resume') code = await cmdResume(args);
   else if (cmd === 'status') code = cmdStatus(args);
   else if (cmd === 'report') code = await cmdReport(args);
+  else if (cmd === 'gc') code = await cmdGc(args);
   else if (cmd === 'presets') code = cmdPresetsInstall(args);
   else {
-    process.stdout?.write?.('commands: run | resume | status | report | presets install\n');
+    process.stdout?.write?.('commands: init | run | resume | status | report | gc | presets install\n');
     code = 2;
   }
   process.exit(code);
