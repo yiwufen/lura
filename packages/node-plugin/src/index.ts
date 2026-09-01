@@ -154,7 +154,6 @@ export function apply(ctx: Context | MinimalCtx): void {
       server.unref();
       const cleanup = (): void => {
         try {
-          server.closeAllConnections?.();
           server.close();
         } catch {
           // 已关
