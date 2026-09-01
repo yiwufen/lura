@@ -10,6 +10,7 @@ import { defaultHome, initProject } from './repo/project.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
 import { installPresets, modelPatchPath, nodePatchPath } from './nodespec/install.ts';
+import { enhancedProfileReady, setupOrchestraProfile } from './nodespec/profile.ts';
 import { gcWorktrees } from './gc.ts';
 import { loadBuiltinGraph } from './graph/builtin.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
@@ -135,7 +136,7 @@ async function cmdRun(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const task = args.flags.get('task');
   if (!slug || !task) {
-    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--fake] [--inject <node>=<mode>[,...]] [--jobs N] [--home <dir>] [--presets <dir>]\n');
+    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--fake] [--inject <node>=<mode>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
@@ -154,7 +155,16 @@ async function cmdRun(args: Args): Promise<number> {
   const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
   const graph = loadGraphArg(args.flags.get('graph') ?? 'dev-flow@1.0.0', registry);
   const fake = parseFake(args);
-  if (!fake) checkRealAssets(home, registry, graph);
+  const noPlugin = args.flags.has('no-plugin');
+  if (!fake) {
+    checkRealAssets(home, registry, graph);
+    const enhanced = !noPlugin && enhancedProfileReady();
+    process.stdout?.write?.(
+      enhanced
+        ? '增强模式：orchestra-node profile（节点代理协议——hello/用量/终态归因）\n'
+        : '黑盒模式：墙钟预算 + 退出码判定（v1 语义）\n',
+    );
+  }
 
   const rig = attachSignal();
   const result = await runGraph({
@@ -167,6 +177,7 @@ async function cmdRun(args: Args): Promise<number> {
     fake,
     home,
     presetsDir: registry.dir,
+    noPlugin,
     signal: rig.signal,
   });
   rig.detach();
@@ -209,6 +220,7 @@ async function cmdResume(args: Args): Promise<number> {
     }
   }
   const fake = parseFake(args);
+  const noPlugin = args.flags.has('no-plugin');
   if (!fake) checkRealAssets(home, registry, graph);
 
   const rig = attachSignal();
@@ -221,6 +233,7 @@ async function cmdResume(args: Args): Promise<number> {
     fake,
     home,
     presetsDir: registry.dir,
+    noPlugin,
     signal: rig.signal,
   });
   rig.detach();
@@ -306,8 +319,10 @@ function cmdPresetsInstall(args: Args): number {
     home: args.flags.get('home') ?? undefined,
     presetsDir: args.flags.get('presets') ?? undefined,
   });
+  // v1.5：顺带装配 orchestra-node profile（协议实现插件）；失败仅警告，保持黑盒模式
+  const profile = setupOrchestraProfile();
   process.stdout?.write?.(
-    `installed: ${r.installed.join(', ')}\npresets: ${r.presetsDir}\nmodel patch: ${modelPatchPath(r.home)}\n`,
+    `installed: ${r.installed.join(', ')}\npresets: ${r.presetsDir}\nmodel patch: ${modelPatchPath(r.home)}\nnode profile: ${profile.message}\n`,
   );
   return 0;
 }

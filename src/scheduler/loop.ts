@@ -14,6 +14,7 @@ import { launchNode, type Launched, type NodeExecutable } from './process.ts';
 import type { SpawnResult } from './process.ts';
 import { NodeEventTail, refineFailureKind } from './nodeevents.ts';
 import { realNodeExecutable } from './exec.ts';
+import { enhancedProfileReady } from '../nodespec/profile.ts';
 import { validateContract } from '../contract/validate.ts';
 import { composeJob, type JobInput } from '../job/compose.ts';
 import type { FakeMode, FakePlan } from '../fake/plan.ts';
@@ -40,6 +41,8 @@ export interface RunGraphOptions {
   /** 真节点解析 dsh 资产与节点 patch 的根（fake 路径不消费） */
   home?: string;
   presetsDir?: string;
+  /** 强制黑盒（v1.5）：禁用 orchestra-node 增强探测——降级演示与对照用 */
+  noPlugin?: boolean;
   /** 优雅关闭（implementation §4）：abort 后停派发、SIGTERM 全部在跑进程组后返回 interrupted；
    * 不落任何节点事件——被终止的 attempt 保持孤儿态（spawned 无 exited），
    * 与 kill -9 同路径，由 resume 统一收敛，run 不终态 */
@@ -342,11 +345,13 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       env = { FAKE_NODE_PLAN: JSON.stringify(plan) };
     } else {
       // T3.4 真节点：dsh headless + 双 --patch；env 继承父环境（R5：编排变量不走 .env 走进程 env）
+      // v1.5 增强探测：协议实现已在 orchestra-node profile 装配即切换（认协议不认包，缺席即黑盒）
       exe = realNodeExecutable({
         home: opts.home ?? defaultHome(),
         presetsDir: opts.presetsDir ?? defaultPresetsDir(),
         presetId: node.spec.id,
         jobText: job.text,
+        profile: !opts.noPlugin && enhancedProfileReady() ? 'orchestra-node' : 'headless',
       });
       // git 信道节点必须在 worktree 内 commit，而 worktree 的 git 元数据在 repo.git（cwd 外）；
       // dsh sandbox-policy 的 workspace-write 每会话只有一个可写根（session cwd），

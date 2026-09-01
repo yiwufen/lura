@@ -24,6 +24,8 @@ export interface ResumeOptions {
   /** 真节点解析 dsh 资产与节点 patch 的根（fake 路径不消费） */
   home?: string;
   presetsDir?: string;
+  /** 强制黑盒（v1.5）：与 runGraph 同语义 */
+  noPlugin?: boolean;
   signal?: AbortSignal;
 }
 
@@ -124,6 +126,7 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     fake: opts.fake,
     home: opts.home,
     presetsDir: opts.presetsDir,
+    noPlugin: opts.noPlugin,
     signal: opts.signal,
   });
 }
