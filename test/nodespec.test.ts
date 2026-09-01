@@ -71,6 +71,12 @@ test('node-spec: outputs 信道约定校验', () => {
   throws(() => parseNodeSpec(`${head}produces: [spec, patch]\noutputs: {spec: {channel: git}}\n`), /'patch' has no output convention/);
   throws(() => parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: ../escape.md}}\n`), /unsafe path/);
   throws(() => parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: /abs.md}}\n`), /unsafe path/);
+  // 同 spec 内 file 输出 basename 冲突 = 制品树地址冲突（design §8.3 <inst>/<basename> 单射）
+  throws(
+    () => parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: .dsh-outputs/x.md}, e: {channel: file, path: .evidence/x.md}}\n`),
+    /basename 'x\.md' collides with outputs\.r/,
+  );
+  ok(parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: .dsh-outputs/x.md}, e: {channel: file, path: .evidence/y.md}}\n`), '不同 basename 合法');
 });
 
 test('node-spec: evidence 与 environment 校验', () => {

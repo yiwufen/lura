@@ -67,11 +67,11 @@ test('e2e: 线性 dev-flow 全绿一轮——交接、登记、mainline、回收
     onSpawned: (info) => {
       seen.push(info.inst);
       if (info.inst === 'coding-1') {
-        ok(existsSync(join(info.worktree, 'inputs', 'spec.md')), 'coding 应物化 requirement 的 spec');
-        ok(readFileSync(join(info.worktree, 'inputs', 'spec.md'), 'utf8').includes('requirement'), 'spec 内容来自 fake requirement 产物');
+        ok(existsSync(join(info.worktree, 'inputs', 'requirement-1', 'spec.md')), 'coding 应物化 requirement 的 spec');
+        ok(readFileSync(join(info.worktree, 'inputs', 'requirement-1', 'spec.md'), 'utf8').includes('requirement'), 'spec 内容来自 fake requirement 产物');
       }
       if (info.inst === 'testing-1') {
-        ok(existsSync(join(info.worktree, 'inputs', 'spec.md')), 'testing 应物化 spec');
+        ok(existsSync(join(info.worktree, 'inputs', 'requirement-1', 'spec.md')), 'testing 应物化 spec');
         ok(existsSync(join(info.worktree, '.dsh-fake-change.txt')), 'testing 检出应从 coding 分支出芽（git 信道交接）');
       }
     },
@@ -87,7 +87,15 @@ test('e2e: 线性 dev-flow 全绿一轮——交接、登记、mainline、回收
   // artifacts ref 逐 commit 增长：三次登记 = parent 链三次追加
   const items = await lsArtifacts(p.repoDir, artifactsRef(result.runId));
   const paths = items.map((i) => i.path).sort();
-  ok(paths.includes('.meta/coding.json') && paths.includes('.meta/testing.json') && paths.includes('spec.md') && paths.includes('test-report.json'), paths.join(','));
+  // 实例命名空间（design §8.3）：coder 内环证据与 tester 产物同 basename 也在 tip 共存，互不覆写
+  deepStrictEqual(paths, [
+    '.meta/coding-1.json',
+    '.meta/requirement-1.json',
+    '.meta/testing-1.json',
+    'coding-1/test-report.json',
+    'requirement-1/spec.md',
+    'testing-1/test-report.json',
+  ]);
 
   // mainline = coding 分支 tip（唯一 git 信道生产者）
   const mainline = await revParse(p.repoDir, `run/${result.runId}/mainline`);
@@ -123,6 +131,16 @@ test('e2e: verdict 回路由一轮（red-first）——routed 恰一次，coding
   ok(state.insts.has('coding-2') && state.insts.has('testing-2'));
   strictEqual(state.nodeFacts.get('coding')?.attempts, 2);
   strictEqual(state.nodeFacts.get('testing')?.attempts, 2);
+  // 回路由后 tip 保留全部实例的证据：coding-1/2 与 testing-1/2 的 test-report 并存，无覆写
+  const tipPaths = (await lsArtifacts(p.repoDir, artifactsRef(result.runId))).map((i) => i.path);
+  for (const expect of [
+    'coding-1/test-report.json',
+    'coding-2/test-report.json',
+    'testing-1/test-report.json',
+    'testing-2/test-report.json',
+  ]) {
+    ok(tipPaths.includes(expect), `tip 应含 ${expect}: ${tipPaths.join(',')}`);
+  }
   // mainline 跟到第二轮 coding
   strictEqual(
     await revParse(p.repoDir, `run/${result.runId}/mainline`),

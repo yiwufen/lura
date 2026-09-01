@@ -1,4 +1,5 @@
 import { parse as parseYaml } from 'yaml';
+import { basename } from 'node:path';
 import { assertTreePath } from '../repo/artifacts/registry.ts';
 
 /**
@@ -138,6 +139,18 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
     if (produces) {
       for (const t of produces) {
         if (!(t in rawOutputs)) errors.push(`outputs: produced type '${t}' has no output convention`);
+      }
+    }
+    // 树地址 = <inst>/<basename>（design §8.3）：同一 spec 内 file 输出同 basename 即同地址
+    const owner = new Map<string, string>();
+    for (const [name, o] of Object.entries(outputs)) {
+      if (o.channel !== 'file' || !o.path) continue;
+      const b = basename(o.path);
+      const prev = owner.get(b);
+      if (prev !== undefined) {
+        errors.push(`outputs.${name}: basename '${b}' collides with outputs.${prev} (artifact tree address must be unique per spec)`);
+      } else {
+        owner.set(b, name);
       }
     }
   }

@@ -9,13 +9,15 @@ export interface ArtifactMeta {
   run: string;
   node: string;
   attempt: number;
+  /** 生产实例（= <node>-<attempt>）：树内命名空间，登记写者的唯一身份 */
+  inst: string;
   preset?: string;
-  /** 输入引用集（消费的制品指针） */
+  /** 输入引用集（type:实例） */
   inputs?: string[];
 }
 
 export interface ArtifactEntry {
-  /** 制品树内路径，如 'test-report.json'、'.meta/coder.json' */
+  /** 制品树内路径，如 'coding-1/test-report.json'、'.meta/coding-1.json' */
   path: string;
   /** 本地源文件（内容将以 blob 入对象库） */
   file: string;
@@ -52,7 +54,11 @@ export function buildMetaJson(meta: ArtifactMeta): string {
  *
  * ref 每次 append-only 前进：update-ref 携带期望旧值做 compare-and-swap，
  * 首登旧值为空串（ref 必须不存在）——单写者不覆盖。
+ * 树地址不变量（design §8.3）：条目必须落在 <inst>/ 命名空间下——
+ * 一个树路径至多一个登记写者，跨实例同径覆写在构造上不可表达。
  */
+const INST_RE = /^[a-z0-9][a-z0-9-]*$/;
+
 export async function registerArtifacts(
   repoDir: string,
   run: string,
@@ -62,11 +68,19 @@ export async function registerArtifacts(
 ): Promise<Registration> {
   if (entries.length === 0) throw new Error('no artifacts to register');
   if (meta.run !== run) throw new Error(`meta.run (${meta.run}) does not match run (${run})`);
-  for (const e of entries) assertTreePath(e.path);
+  if (!INST_RE.test(meta.inst)) throw new Error(`meta.inst ('${meta.inst}') must match ${INST_RE.source}`);
+  for (const e of entries) {
+    assertTreePath(e.path);
+    if (!e.path.startsWith(`${meta.inst}/`)) {
+      throw new Error(
+        `artifact tree path '${e.path}' must be namespaced under '${meta.inst}/' (one writer per tree path, design §8.3)`,
+      );
+    }
+  }
 
   const ref = artifactsRef(run);
   const idArgs = identityArgs(opts.identity);
-  const metaPath = `.meta/${meta.node}.json`;
+  const metaPath = `.meta/${meta.inst}.json`;
   assertTreePath(metaPath);
 
   const staging: { path: string; file: string }[] = [

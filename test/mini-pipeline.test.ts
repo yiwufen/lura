@@ -68,14 +68,14 @@ test('full hand-off: produce, register, materialize, check out', async (t) => {
   const reg = await registerArtifacts(
     proj.repoDir,
     't1',
-    [{ path: 'test-report.json', file: report }],
-    { run: 't1', node: 'coder', attempt: 1, preset: 'coder@0.1', inputs: [] },
+    [{ path: 'code-1/test-report.json', file: report }],
+    { run: 't1', node: 'coder', inst: 'code-1', attempt: 1, preset: 'coder@0.1', inputs: [] },
   );
   log.append({
     type: 'registered',
     inst: 'code-1',
     commit: reg.commit,
-    blobs: reg.blobs.filter((b) => b.p !== '.meta/coder.json'),
+    blobs: reg.blobs.filter((b) => b.p !== '.meta/code-1.json'),
   });
 
   // ④ 消费者 tester：文件信道物化到 inputs/，git 信道从生产者分支出芽
@@ -93,14 +93,14 @@ test('full hand-off: produce, register, materialize, check out', async (t) => {
     branch: 'run/t1/test-1',
   });
   const written = await materialize(proj.repoDir, artifactsRef('t1'), join(consumerWt, 'inputs'));
-  ok(written.some((w) => w.p === 'test-report.json'));
+  ok(written.some((w) => w.p === 'code-1/test-report.json'));
 
   // 交接断言：消费者看到生产者的代码（检出即起点）与报告（物化）
   strictEqual(
     readFileSync(join(consumerWt, 'app.js'), 'utf8'),
     'function f() { return 42; }\n',
   );
-  deepStrictEqual(JSON.parse(readFileSync(join(consumerWt, 'inputs', 'test-report.json'), 'utf8')), {
+  deepStrictEqual(JSON.parse(readFileSync(join(consumerWt, 'inputs', 'code-1', 'test-report.json'), 'utf8')), {
     verdict: 'pass',
     tests: 3,
     failed: 0,

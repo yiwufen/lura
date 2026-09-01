@@ -14,7 +14,7 @@ import { launchNode, type Launched, type NodeExecutable } from './process.ts';
 import type { SpawnResult } from './process.ts';
 import { realNodeExecutable } from './exec.ts';
 import { validateContract } from '../contract/validate.ts';
-import { composeJob } from '../job/compose.ts';
+import { composeJob, type JobInput } from '../job/compose.ts';
 import type { FakeMode, FakePlan } from '../fake/plan.ts';
 import { defaultHome } from '../repo/project.ts';
 import { defaultPresetsDir } from '../nodespec/registry.ts';
@@ -66,12 +66,17 @@ interface Inflight {
 }
 
 function latestSucceededBranch(state: FoldState, node: string): string | null {
-  let best: { attempt: number; branch: string } | null = null;
-  for (const s of state.insts.values()) {
+  return latestSucceededInst(state, node)?.branch ?? null;
+}
+
+/** 生产节点最新成功实例（最新 attempt 胜出，与 mainline 快进同规则）；file 信道消费指针由此解析 */
+function latestSucceededInst(state: FoldState, node: string): { inst: string; branch: string } | null {
+  let best: { attempt: number; inst: string; branch: string } | null = null;
+  for (const [name, s] of state.insts) {
     if (s.node !== node || s.phase !== 'succeeded' || !s.worktree) continue;
-    if (!best || s.attempt > best.attempt) best = { attempt: s.attempt, branch: s.worktree.branch };
+    if (!best || s.attempt > best.attempt) best = { attempt: s.attempt, inst: name, branch: s.worktree.branch };
   }
-  return best?.branch ?? null;
+  return best;
 }
 
 /** 该节点是否被 on:fail 路由指向（edge 形态的 to 端）；verdict 载体 = with 里最后一个属于其 outputs 的类型 */
@@ -183,14 +188,15 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
 
     const entries = Object.entries(node.spec.outputs)
       .filter(([, o]) => o.channel === 'file' && o.path)
-      .map(([, o]) => ({ path: basename(o.path as string), file: join(f.wt, o.path as string) }));
-    const metaInputs = Object.entries(f.job.inputs).map(([type, i]) => `${type}:${i.producer}`);
+      .map(([, o]) => ({ path: `${f.inst}/${basename(o.path as string)}`, file: join(f.wt, o.path as string) }));
+    const metaInputs = Object.entries(f.job.inputs).map(([type, i]) => `${type}:${i.producerInst}`);
     let commit = '';
     let blobs: { p: string; sha: string }[] = [];
     if (entries.length > 0) {
       const reg = await registerArtifacts(opts.repoDir, run, entries, {
         run,
         node: f.node,
+        inst: f.inst,
         attempt: f.attempt,
         preset: `${node.spec.id}@${node.spec.version}`,
         inputs: metaInputs,
@@ -219,30 +225,39 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     const wtPath = join(opts.root, 'worktrees', `${run}-${instName}`);
     const branch = instBranch(run, instName);
 
+    // 输入指针解析（design §8.3）：git 信道 = 生产者最新成功实例的分支出芽；
+    // file 信道 = 该实例命名空间下的树路径 <inst>/<basename>
     const inputs = resolveInputs(g, node.name);
+    const jobInputs: Record<string, JobInput> = {};
     let sproutBase = base;
-    for (const input of Object.values(inputs)) {
+    for (const [type, input] of Object.entries(inputs)) {
+      const p = latestSucceededInst(state, input.producer);
+      if (!p) {
+        throw new Error(`dispatch: producer '${input.producer}' of '${node.name}' has no succeeded instance`);
+      }
       if (input.channel === 'git') {
-        const producerBranch = latestSucceededBranch(state, input.producer);
-        if (!producerBranch) {
-          throw new Error(`dispatch: git producer '${input.producer}' of '${node.name}' has no succeeded instance`);
-        }
-        sproutBase = producerBranch;
-        break;
+        if (sproutBase === base) sproutBase = p.branch;
+        jobInputs[type] = { channel: 'git', producerInst: p.inst };
+      } else {
+        jobInputs[type] = {
+          channel: 'file',
+          producerInst: p.inst,
+          treePath: `${p.inst}/${basename(input.path as string)}`,
+        };
       }
     }
 
     await addWorktree(opts.repoDir, { path: wtPath, branch, base: sproutBase });
     log.append({ type: 'worktree_added', inst: instName, path: wtPath, branch });
 
-    const filePaths = Object.values(inputs)
-      .filter((i) => i.channel === 'file' && i.path)
-      .map((i) => basename(i.path as string));
+    const filePaths = Object.values(jobInputs)
+      .filter((i): i is { channel: 'file'; producerInst: string; treePath: string } => i.channel === 'file')
+      .map((i) => i.treePath);
     if (filePaths.length > 0) {
       await materialize(opts.repoDir, artifactsRef(run), join(wtPath, 'inputs'), { paths: filePaths });
     }
 
-    const job = composeJob({ graph: g, node: node.name, inst: instName, branch, base: sproutBase, task: opts.task });
+    const job = composeJob({ graph: g, node: node.name, branch, base: sproutBase, task: opts.task, inputs: jobInputs });
 
     let exe: NodeExecutable;
     let env: Record<string, string | undefined> | undefined;
