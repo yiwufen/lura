@@ -1,0 +1,114 @@
+/**
+ * T4.2 崩溃恢复（implementation §4）：事件日志是唯一权威，重放 fold 重建调度态。
+ * 孤儿 attempt（spawned 无 exited）先确认进程组死透，再按 crash 走 failAttemptNow——
+ * 与在路径径同一图语义（retry/exhausted/failRun），收敛后交 runGraph 续跑。
+ * 已知残余风险：pid 复用可能误伤无关进程组（窗口小，v1 接受，§8.5 记录）。
+ */
+import { join } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import type { FrozenGraph } from '../graph/loader.ts';
+import { fold } from '../events/fold.ts';
+import { EventLog } from '../events/log.ts';
+import { removeWorktree } from '../repo/worktree.ts';
+import { runGraph, failAttemptNow, type RunCtx, type RunResult } from './loop.ts';
+import type { FakeMode } from '../fake/plan.ts';
+
+export interface ResumeOptions {
+  root: string;
+  repoDir: string;
+  runId: string;
+  graph: FrozenGraph;
+  jobs?: number;
+  fake?: { behaviors?: Record<string, FakeMode> } | null;
+  /** 真节点解析 dsh 资产与节点 patch 的根（fake 路径不消费） */
+  home?: string;
+  presetsDir?: string;
+  signal?: AbortSignal;
+}
+
+/** 孤儿进程组处置：SIGTERM → 等死透 → SIGKILL 兜底再等（探测 ESRCH 即已死，立即返回） */
+async function ensureGroupDead(pid: number): Promise<void> {
+  for (const [sig, budgetMs] of [
+    ['SIGTERM', 2000],
+    ['SIGKILL', 1500],
+  ] as const) {
+    const t0 = Date.now();
+    try {
+      process.kill(-pid, sig);
+    } catch {
+      return;
+    }
+    while (Date.now() - t0 < budgetMs) {
+      await new Promise((r) => setTimeout(r, 50));
+      try {
+        process.kill(-pid, 0);
+      } catch {
+        return;
+      }
+    }
+  }
+}
+
+export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
+  mkdirSync(join(opts.root, 'events'), { recursive: true });
+  const log = new EventLog(join(opts.root, 'events', `${opts.runId}.jsonl`));
+  const existing = log.readAll();
+  if (existing.length === 0) {
+    throw new Error(`resume: no event log for run '${opts.runId}'`);
+  }
+  const state = fold(existing);
+  if (state.terminal?.status) {
+    // 已终态：幂等返回既有结果（runGraph 的终态防御同款语义）
+    return {
+      runId: opts.runId,
+      status: state.terminal.status,
+      why: state.terminal.why,
+      mainline: state.terminal.mainline,
+    };
+  }
+  if (!state.run) {
+    throw new Error(`resume: event log for run '${opts.runId}' lacks run_started`);
+  }
+  const task = state.run.task;
+  if (task === undefined) {
+    throw new Error(`resume: run_started has no task on record; cannot re-compose jobs`);
+  }
+
+  // 孤儿收敛（design §10.6）：先确保进程组死透（存活即杀），再落事件走图语义
+  const ctx: RunCtx = { run: opts.runId, graph: opts.graph, repoDir: opts.repoDir, log, inflight: new Map() };
+  const spawnedPid = new Map<string, number>();
+  for (const ev of existing) {
+    if (ev.type === 'spawned') spawnedPid.set(ev.inst, ev.pid);
+  }
+  for (const inst of state.orphans) {
+    const s = state.insts.get(inst);
+    if (!s) continue;
+    const pid = spawnedPid.get(inst);
+    if (pid !== undefined) await ensureGroupDead(pid);
+    log.append({ type: 'exited', inst, code: -1, wall_s: 0 });
+    const failed = await failAttemptNow(
+      ctx,
+      { inst, node: s.node, attempt: s.attempt },
+      'crash',
+      `孤儿 attempt 收敛：supervisor 中断后重放（pid=${pid ?? '?'}，design §10.6）`,
+    );
+    if (s.worktree) {
+      await removeWorktree(opts.repoDir, s.worktree.path, { force: true }).catch(() => undefined);
+    }
+    if (failed) return failed;
+  }
+
+  return runGraph({
+    root: opts.root,
+    repoDir: opts.repoDir,
+    base: state.run.base,
+    graph: opts.graph,
+    task,
+    jobs: opts.jobs,
+    runId: opts.runId,
+    fake: opts.fake,
+    home: opts.home,
+    presetsDir: opts.presetsDir,
+    signal: opts.signal,
+  });
+}

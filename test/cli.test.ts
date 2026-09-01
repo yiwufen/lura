@@ -1,8 +1,8 @@
 import { join } from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { ok, strictEqual } from 'node:assert';
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
 
@@ -10,6 +10,14 @@ import type { TestContext } from 'node:test';
 
 const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'agent-presets');
+
+async function until(cond: () => boolean, ms = 20_000): Promise<void> {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error('cli test: condition not met in time');
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
 
 function sh(
   file: string,
@@ -101,8 +109,57 @@ test('cli: run --graph <路径> 单节点图 --fake 端到端；presets install 
 test('cli: 未知命令与缺参给出用法提示（退出码 2）', async () => {
   const bad = await sh(process.execPath, [CLI, 'bogus']);
   strictEqual(bad.code, 2);
-  ok(bad.stdout.includes('commands:'));
+  ok(bad.stdout.includes('commands: run | resume | status | presets install'));
   const noTask = await sh(process.execPath, [CLI, 'run', '--project', 'x']);
   strictEqual(noTask.code, 2);
   ok(noTask.stdout.includes('usage: run'));
+});
+
+test('cli: SIGINT 中断 → resume 命令续跑 delivered（T4.2 端到端）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# resume smoke\n' });
+  const home = join(root, 'home');
+
+  const child = spawn(process.execPath, [
+    CLI, 'run',
+    '--project', 'resume-smoke',
+    '--task', '中断恢复冒烟',
+    '--source', src,
+    '--home', home,
+    '--presets', FIXTURES,
+    '--fake',
+    '--inject', 'requirement=timeout',
+  ], { stdio: 'ignore' });
+
+  const eventsDir = join(home, 'projects', 'resume-smoke', 'events');
+  await until(() => {
+    if (!existsSync(eventsDir)) return false;
+    for (const f of readdirSync(eventsDir)) {
+      try {
+        if (readFileSync(join(eventsDir, f), 'utf8').includes('"spawned"')) return true;
+      } catch {
+        // 写入中途的半行
+      }
+    }
+    return false;
+  });
+  child.kill('SIGINT');
+  const code: number = await new Promise((resolve) => child.on('exit', (c) => resolve(c ?? -1)));
+  strictEqual(code, 130);
+
+  const runFile = readdirSync(eventsDir).find((f) => f.endsWith('.jsonl'))!;
+  const runId = runFile.slice(0, -'.jsonl'.length);
+  const resumeRes = await sh(process.execPath, [
+    CLI, 'resume', '--project', 'resume-smoke', '--run', runId,
+    '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  strictEqual(resumeRes.code, 0, resumeRes.stderr + resumeRes.stdout);
+  ok(resumeRes.stdout.includes('delivered'), resumeRes.stdout);
+
+  const statusRes = await sh(process.execPath, [
+    CLI, 'status', '--project', 'resume-smoke', '--run', runId, '--home', home,
+  ]);
+  ok(statusRes.stdout.includes('terminal: delivered'), statusRes.stdout);
+  ok(statusRes.stdout.includes('requirement-2: succeeded'), `应产生 crash 重试实例: ${statusRes.stdout}`);
 });

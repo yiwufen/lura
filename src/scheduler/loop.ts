@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { cpus } from 'node:os';
 import type { FrozenGraph, FrozenGraphNode } from '../graph/loader.ts';
@@ -110,71 +110,108 @@ function signalFired(signal: AbortSignal): Promise<void> {
   });
 }
 
+/** 失败处置的共享上下文：runGraph 在线路径与 resume 孤儿收敛走同一语义（防分叉） */
+export interface RunCtx {
+  run: string;
+  graph: FrozenGraph;
+  repoDir: string;
+  log: EventLog;
+  /** resume 收敛时无进程在途，传空 Map */
+  inflight: Map<string, Inflight>;
+}
+
+export interface AttemptRef {
+  inst: string;
+  node: string;
+  attempt: number;
+}
+
+async function cleanupWorktreesOf(ctx: RunCtx): Promise<void> {
+  const state = fold(ctx.log.readAll());
+  for (const s of state.insts.values()) {
+    if (s.worktree) {
+      // force：inputs/ 物化副本与未跟踪产物留在工作区会让 remove 拒绝；
+      // 已交付产出在制品树/分支上，工作区残留无保留价值（分支 ref 保留）
+      // 回收失败不阻断终态（gc 兜底）
+      await removeWorktree(ctx.repoDir, s.worktree.path, { force: true }).catch(() => undefined);
+    }
+  }
+}
+
+export async function failRunNow(ctx: RunCtx, why: string): Promise<RunResult> {
+  await Promise.all([...ctx.inflight.values()].map((f) => f.launched.done.catch(() => undefined)));
+  ctx.inflight.clear();
+  ctx.log.append({ type: 'run_terminal', status: 'failed', why });
+  await cleanupWorktreesOf(ctx);
+  return { runId: ctx.run, status: 'failed', why };
+}
+
+export async function failAttemptNow(
+  ctx: RunCtx,
+  f: AttemptRef,
+  kind: 'crash' | 'timeout' | 'contract',
+  detail: string,
+): Promise<RunResult | null> {
+  const node = ctx.graph.nodes.find((n) => n.name === f.node)!;
+  const failedCount =
+    [...fold(ctx.log.readAll()).insts.values()].filter((s) => s.node === f.node && s.phase === 'failed').length + 1;
+  const decl = node.retry;
+  const willRetry = decl !== undefined && failedCount <= decl.max && decl.on.includes(kind);
+  ctx.log.append({ type: 'attempt_failed', inst: f.inst, kind, retry: willRetry });
+  if (willRetry) {
+    const facts = fold(ctx.log.readAll()).nodeFacts.get(f.node);
+    const attempt = (facts?.attempts ?? 0) + 1;
+    ctx.log.append({ type: 'node_ready', node: f.node, inst: `${f.node}-${attempt}`, attempt });
+    return null;
+  }
+  const esc = ctx.graph.failureRoutes.find(
+    (r) => r.scope.kind === 'node' && r.scope.node === f.node && r.on === 'exhausted',
+  );
+  if (esc) {
+    ctx.log.append({ type: 'routed', from: f.node, to: esc.goto, on: 'exhausted', with: [...esc.with] });
+    return null;
+  }
+  return failRunNow(
+    ctx,
+    `节点 '${f.node}' 第 ${f.attempt} 次尝试失败（${kind}）：${detail}。` +
+      `重试耗尽且图未声明升级路由——按诚实地板判 run 终态失败（design §10.5）`,
+  );
+}
+
 export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   const run = opts.runId ?? genRunId();
   const g = opts.graph;
-  if (opts.base === null) {
-    throw new Error(`runGraph: project has no base commit (empty entry); graph ${g.id} requires one`);
-  }
-  const base = opts.base;
   const jobs = opts.jobs ?? Math.max(1, Math.min(2, cpus().length - 1));
   const eventsDir = join(opts.root, 'events');
   mkdirSync(eventsDir, { recursive: true });
   const log = new EventLog(join(eventsDir, `${run}.jsonl`));
 
-  log.append({ type: 'run_started', run, graph: g.id, base, task: opts.task });
+  // resume 幂等（T4.2）：日志非空 = 续跑既有 run——不重发 run_started，base 以日志为准
+  const existing = existsSync(join(eventsDir, `${run}.jsonl`)) ? log.readAll() : [];
+  const prior = existing.length > 0 ? fold(existing).run : null;
+  if (existing.length > 0 && !prior) {
+    throw new Error(`event log for run ${run} lacks run_started; cannot resume`);
+  }
+  const base = prior?.base ?? opts.base;
+  if (base === null) {
+    throw new Error(`runGraph: project has no base commit (empty entry); graph ${g.id} requires one`);
+  }
+  if (!prior) {
+    log.append({ type: 'run_started', run, graph: g.id, base, task: opts.task });
+  }
 
   const inflight = new Map<string, Inflight>();
+  const ctx: RunCtx = { run, graph: g, repoDir: opts.repoDir, log, inflight };
 
-  const cleanupWorktrees = async (): Promise<void> => {
-    const state = fold(log.readAll());
-    for (const s of state.insts.values()) {
-      if (s.worktree) {
-        // force：inputs/ 物化副本与未跟踪产物留在工作区会让 remove 拒绝；
-        // 已交付产出在制品树/分支上，工作区残留无保留价值（分支 ref 保留）
-        // 回收失败不阻断终态（gc 兜底）
-        await removeWorktree(opts.repoDir, s.worktree.path, { force: true }).catch(() => undefined);
-      }
-    }
-  };
+  const cleanupWorktrees = (): Promise<void> => cleanupWorktreesOf(ctx);
 
-  const failRun = async (why: string): Promise<RunResult> => {
-    await Promise.all([...inflight.values()].map((f) => f.launched.done.catch(() => undefined)));
-    inflight.clear();
-    log.append({ type: 'run_terminal', status: 'failed', why });
-    await cleanupWorktrees();
-    return { runId: run, status: 'failed', why };
-  };
+  const failRun = (why: string): Promise<RunResult> => failRunNow(ctx, why);
 
-  const failAttempt = async (
-    f: Inflight,
+  const failAttempt = (
+    f: AttemptRef,
     kind: 'crash' | 'timeout' | 'contract',
     detail: string,
-  ): Promise<RunResult | null> => {
-    const node = g.nodes.find((n) => n.name === f.node)!;
-    const failedCount =
-      [...fold(log.readAll()).insts.values()].filter((s) => s.node === f.node && s.phase === 'failed').length + 1;
-    const decl = node.retry;
-    const willRetry = decl !== undefined && failedCount <= decl.max && decl.on.includes(kind);
-    log.append({ type: 'attempt_failed', inst: f.inst, kind, retry: willRetry });
-    if (willRetry) {
-      const facts = fold(log.readAll()).nodeFacts.get(f.node);
-      const attempt = (facts?.attempts ?? 0) + 1;
-      log.append({ type: 'node_ready', node: f.node, inst: `${f.node}-${attempt}`, attempt });
-      return null;
-    }
-    const esc = g.failureRoutes.find(
-      (r) => r.scope.kind === 'node' && r.scope.node === f.node && r.on === 'exhausted',
-    );
-    if (esc) {
-      log.append({ type: 'routed', from: f.node, to: esc.goto, on: 'exhausted', with: [...esc.with] });
-      return null;
-    }
-    return failRun(
-      `节点 '${f.node}' 第 ${f.attempt} 次尝试失败（${kind}）：${detail}。` +
-      `重试耗尽且图未声明升级路由——按诚实地板判 run 终态失败（design §10.5）`,
-    );
-  };
+  ): Promise<RunResult | null> => failAttemptNow(ctx, f, kind, detail);
 
   const handleExit = async (f: Inflight, res: SpawnResult): Promise<RunResult | null> => {
     log.append({

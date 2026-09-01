@@ -10,7 +10,8 @@ import { loadRegistry, type Registry } from './nodespec/registry.ts';
 import { installPresets, modelPatchPath, nodePatchPath } from './nodespec/install.ts';
 import { loadBuiltinGraph } from './graph/builtin.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
-import { runGraph } from './scheduler/loop.ts';
+import { runGraph, type RunResult } from './scheduler/loop.ts';
+import { resumeRun } from './scheduler/resume.ts';
 import { EventLog } from './events/log.ts';
 import { fold } from './events/fold.ts';
 import type { FakeMode } from './fake/plan.ts';
@@ -60,6 +61,71 @@ function parseInject(spec: string): Record<string, string> {
   return out;
 }
 
+/** --fake / --inject → fake 选项；注入仅 fake 模式下有意义 */
+function parseFake(args: Args): { behaviors: Record<string, FakeMode> } | null {
+  const inject = args.flags.get('inject');
+  if (inject !== undefined && !args.flags.has('fake')) {
+    throw new Error('--inject requires --fake');
+  }
+  return args.flags.has('fake')
+    ? { behaviors: inject ? (parseInject(inject) as Record<string, FakeMode>) : {} }
+    : null;
+}
+
+/** 真跑前置检查：dsh 资产与各节点组装叠加必须已安装（fail-fast，优于派发中途失败） */
+function checkRealAssets(home: string, registry: Registry, graph: FrozenGraph): void {
+  if (!existsSync(modelPatchPath(home))) {
+    throw new Error(`model patch missing at ${modelPatchPath(home)}; run 'presets install' first`);
+  }
+  for (const n of graph.nodes) {
+    const patch = nodePatchPath(registry.dir, n.preset.id);
+    if (!existsSync(patch)) {
+      throw new Error(`preset '${n.preset.id}' missing node.patch.yml at ${patch}; run 'presets install' first`);
+    }
+  }
+}
+
+/** 优雅关闭装配（implementation §4）：信号 → abort → 停派发 + SIGTERM 全部在跑进程组；
+ * run 不终态，可 resume。第二次信号不再等优雅路径。 */
+interface SignalRig {
+  signal: AbortSignal;
+  detach(): void;
+  /** interrupted 时的退出码（SIGINT=130 / SIGTERM=143） */
+  exitCode(): number;
+}
+
+function attachSignal(): SignalRig {
+  const ac = new AbortController();
+  let signalName: string | null = null;
+  const onSignal = (name: 'SIGINT' | 'SIGTERM'): void => {
+    if (signalName !== null) process.exit(130);
+    signalName = name;
+    ac.abort();
+  };
+  const onInt = (): void => onSignal('SIGINT');
+  const onTerm = (): void => onSignal('SIGTERM');
+  process.on('SIGINT', onInt);
+  process.on('SIGTERM', onTerm);
+  return {
+    signal: ac.signal,
+    detach: () => {
+      process.off('SIGINT', onInt);
+      process.off('SIGTERM', onTerm);
+    },
+    exitCode: () => (signalName === 'SIGTERM' ? 143 : 130),
+  };
+}
+
+/** run/resume 共用的结果输出；返回进程退出码 */
+function printResult(result: RunResult, rig: SignalRig): number {
+  if (result.status === 'interrupted') {
+    process.stdout?.write?.(`interrupted: ${result.why}\nrun: ${result.runId}\n`);
+    return rig.exitCode();
+  }
+  process.stdout?.write?.(`${result.status}: ${result.why}${result.mainline ? `\nmainline: ${result.mainline}` : ''}\nrun: ${result.runId}\n`);
+  return result.status === 'delivered' ? 0 : 1;
+}
+
 async function cmdRun(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const task = args.flags.get('task');
@@ -82,41 +148,10 @@ async function cmdRun(args: Args): Promise<number> {
   // 注册表默认与 --home 同根（一个 home 一个布局）；显式 --presets 仍可指到任意目录
   const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
   const graph = loadGraphArg(args.flags.get('graph') ?? 'dev-flow@1.0.0', registry);
-  const inject = args.flags.get('inject');
-  if (inject !== undefined && !args.flags.has('fake')) {
-    throw new Error('--inject requires --fake');
-  }
-  const fake = args.flags.has('fake')
-    ? { behaviors: inject ? (parseInject(inject) as Record<string, FakeMode>) : {} }
-    : null;
+  const fake = parseFake(args);
+  if (!fake) checkRealAssets(home, registry, graph);
 
-  if (!fake) {
-    // 真跑前置检查：dsh 资产与各节点组装叠加必须已安装（fail-fast，优于派发中途失败）
-    if (!existsSync(modelPatchPath(home))) {
-      throw new Error(`model patch missing at ${modelPatchPath(home)}; run 'presets install' first`);
-    }
-    for (const n of graph.nodes) {
-      const patch = nodePatchPath(registry.dir, n.preset.id);
-      if (!existsSync(patch)) {
-        throw new Error(`preset '${n.preset.id}' missing node.patch.yml at ${patch}; run 'presets install' first`);
-      }
-    }
-  }
-
-  // 优雅关闭（implementation §4）：信号 → abort → supervisor 停派发并 SIGTERM 全部在跑进程组；
-  // run 不终态，可 resume。第二次信号不再等优雅路径。
-  const ac = new AbortController();
-  let signalName: string | null = null;
-  const onSignal = (name: 'SIGINT' | 'SIGTERM'): void => {
-    if (signalName !== null) process.exit(130);
-    signalName = name;
-    ac.abort();
-  };
-  const onInt = (): void => onSignal('SIGINT');
-  const onTerm = (): void => onSignal('SIGTERM');
-  process.on('SIGINT', onInt);
-  process.on('SIGTERM', onTerm);
-
+  const rig = attachSignal();
   const result = await runGraph({
     root,
     repoDir,
@@ -127,16 +162,64 @@ async function cmdRun(args: Args): Promise<number> {
     fake,
     home,
     presetsDir: registry.dir,
-    signal: ac.signal,
+    signal: rig.signal,
   });
-  process.off('SIGINT', onInt);
-  process.off('SIGTERM', onTerm);
-  if (result.status === 'interrupted') {
-    process.stdout?.write?.(`interrupted: ${result.why}\nrun: ${result.runId}\n`);
-    return signalName === 'SIGTERM' ? 143 : 130;
+  rig.detach();
+  return printResult(result, rig);
+}
+
+/** resume（T4.2）：重放 fold → 孤儿收敛 → 续跑；图优先按日志里的 graph id 回查内置，查不到要求 --graph 重传 */
+async function cmdResume(args: Args): Promise<number> {
+  const slug = args.flags.get('project');
+  const runId = args.flags.get('run');
+  if (!slug || !runId) {
+    process.stdout?.write?.('usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n');
+    return 2;
   }
-  process.stdout?.write?.(`${result.status}: ${result.why}${result.mainline ? `\nmainline: ${result.mainline}` : ''}\nrun: ${result.runId}\n`);
-  return result.status === 'delivered' ? 0 : 1;
+  const home = args.flags.get('home') ?? defaultHome();
+  const root = join(home, 'projects', slug);
+  const repoDir = join(root, 'repo.git');
+  const eventsFile = join(root, 'events', `${runId}.jsonl`);
+  if (!existsSync(repoDir) || !existsSync(eventsFile)) {
+    throw new Error(`no event log for run '${runId}' at ${eventsFile}`);
+  }
+  const state = fold(new EventLog(eventsFile).readAll());
+  if (!state.run) {
+    throw new Error(`event log for run '${runId}' lacks run_started; cannot resume`);
+  }
+
+  const presetsDir = args.flags.get('presets');
+  const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
+  const graphArg = args.flags.get('graph');
+  let graph: FrozenGraph;
+  if (graphArg !== undefined) {
+    graph = loadGraphArg(graphArg, registry);
+  } else {
+    try {
+      graph = loadBuiltinGraph(state.run.graph, registry);
+    } catch (e: unknown) {
+      throw new Error(
+        `run '${runId}' used graph '${state.run.graph}' which is not a builtin; pass --graph <name|path> to resume (${(e as Error).message})`,
+      );
+    }
+  }
+  const fake = parseFake(args);
+  if (!fake) checkRealAssets(home, registry, graph);
+
+  const rig = attachSignal();
+  const result = await resumeRun({
+    root,
+    repoDir,
+    runId,
+    graph,
+    jobs: args.flags.get('jobs') ? Number(args.flags.get('jobs')) : undefined,
+    fake,
+    home,
+    presetsDir: registry.dir,
+    signal: rig.signal,
+  });
+  rig.detach();
+  return printResult(result, rig);
 }
 
 function cmdStatus(args: Args): number {
@@ -189,10 +272,11 @@ async function main(): Promise<void> {
   const args = parseArgs(rest);
   let code: number;
   if (cmd === 'run') code = await cmdRun(args);
+  else if (cmd === 'resume') code = await cmdResume(args);
   else if (cmd === 'status') code = cmdStatus(args);
   else if (cmd === 'presets') code = cmdPresetsInstall(args);
   else {
-    process.stdout?.write?.('commands: run | status | presets install\n');
+    process.stdout?.write?.('commands: run | resume | status | presets install\n');
     code = 2;
   }
   process.exit(code);

@@ -21,3 +21,7 @@ failure_routes:
   - { edge: coding->testing, on: fail, goto: coding, with: [test-report] }
 retry:
   coding: { max: 2, on: [crash, contract] }
+  # crash 一轮重试：supervisor 关闭/OOM/休眠中断在 resume 收敛时按 crash 处置，
+  # 无重试通道会直接判死 run（T4.5 实测）；contract/timeout 不重试（质量与预算语义不变）
+  requirement: { max: 1, on: [crash] }
+  testing: { max: 1, on: [crash] }

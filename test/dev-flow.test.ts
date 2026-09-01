@@ -39,7 +39,9 @@ test('dev-flow: 冻结图内容——preset 命中、retry、failure_route、入
   strictEqual(route.goto, 'coding');
   deepStrictEqual(route.with, ['test-report']);
   const requirement = g.nodes.find((n) => n.name === 'requirement');
-  ok(!requirement!.retry);
+  // T4.5 实测回写：无 retry 的节点被中断收敛即判死 run；requirement/testing 给 crash 一轮重试通道
+  deepStrictEqual(requirement!.retry, { max: 1, on: ['crash'] });
+  deepStrictEqual(testing!.retry, { max: 1, on: ['crash'] });
 });
 
 test('dev-flow: resolveInputs 双信道解析（design §8.2）', () => {
