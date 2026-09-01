@@ -8,6 +8,7 @@ import { fold } from '../events/fold.ts';
 import { artifactsRef } from '../repo/refs.ts';
 import { lsArtifacts } from '../repo/artifacts/materialize.ts';
 import { gitBuffer } from '../repo/git.ts';
+import { fmtTokens } from '../scheduler/nodeevents.ts';
 import type { Envelope } from '../events/types.ts';
 
 type ExitedEv = Extract<Envelope, { type: 'exited' }>;
@@ -82,12 +83,15 @@ export async function buildRunReport(opts: {
       if (s.phase === 'succeeded' && rec.registered) {
         const files = rec.registered.blobs.map((b) => b.p).join('、');
         const secs = rec.exited ? `${rec.exited.wall_s}s` : '-';
-        out.push(`  #${s.attempt} ✓ 交付 ${secs}  制品：${files || '(git 信道，分支上)'}`);
+        const usage = s.usage ? `  用量 ${fmtTokens(s.usage.tokens)}` : '';
+        out.push(`  #${s.attempt} ✓ 交付 ${secs}${usage}  制品：${files || '(git 信道，分支上)'}`);
       } else if (rec.failed) {
         const missing = rec.contract && !rec.contract.ok ? `缺失：${rec.contract.missing.join('；')}` : '';
-        out.push(`  #${s.attempt} ✗ ${rec.failed.kind}${missing ? `（${missing}）` : ''}${rec.failed.retry ? '（已安排重试）' : ''}`);
+        const plugin = rec.exited?.detail?.reason ? `；插件 reason=${rec.exited.detail.reason}` : '';
+        out.push(`  #${s.attempt} ✗ ${rec.failed.kind}${missing ? `（${missing}）` : ''}${plugin}${rec.failed.retry ? '（已安排重试）' : ''}`);
       } else if (s.phase === 'running') {
-        out.push(`  #${s.attempt} … 在跑（supervisor 中断后未收敛，resume 可续跑）`);
+        const usage = s.usage ? `（实时用量 ${fmtTokens(s.usage.tokens)}）` : '';
+        out.push(`  #${s.attempt} … 在跑${usage}（supervisor 中断后未收敛，resume 可续跑）`);
       } else {
         out.push(`  #${s.attempt} ${s.phase}`);
       }
@@ -109,6 +113,18 @@ export async function buildRunReport(opts: {
         out.push(`    溯源：${meta.preset ?? '?'}${meta.inputs && meta.inputs.length > 0 ? ` · 输入：${meta.inputs.join('、')}` : ' · 无上游输入'}`);
       }
     }
+    out.push('');
+  }
+
+  // ── token 成本汇总（增强模式，v1.5）：node_usage 推导的累计口径
+  const usageInsts = [...state.insts.values()].filter((s) => s.usage);
+  if (usageInsts.length > 0) {
+    const sum: Record<string, number> = {};
+    for (const s of usageInsts) {
+      for (const [k, v] of Object.entries(s.usage!.tokens)) sum[k] = (sum[k] ?? 0) + v;
+    }
+    out.push('── token 成本（节点代理协议上报）──');
+    out.push(`  合计 ${fmtTokens(sum)}  覆盖 ${usageInsts.length}/${state.insts.size} 实例`);
     out.push('');
   }
 

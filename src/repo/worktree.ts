@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, appendFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { git, gitOk, identityArgs } from './git.ts';
 
 export interface WorktreeInfo {
@@ -5,6 +7,24 @@ export interface WorktreeInfo {
   branch: string | null;
   head: string;
   bare: boolean;
+}
+
+/**
+ * 协议上行目录进 git exclude（v1.5）：bare 仓库的 info/exclude 对全部 worktree 生效，
+ * 幂等写入一次——`.node-agent/` 是运行时与插件的私有信令，永不进实例分支（交付纯度）。
+ */
+function ensureProtocolExcluded(repoDir: string): void {
+  const excludePath = join(repoDir, 'info', 'exclude');
+  try {
+    let cur = '';
+    if (existsSync(excludePath)) cur = readFileSync(excludePath, 'utf8');
+    if (!cur.split('\n').some((l) => l.trim() === '.node-agent/')) {
+      mkdirSync(dirname(excludePath), { recursive: true });
+      appendFileSync(excludePath, `${cur.endsWith('\n') || cur === '' ? '' : '\n'}.node-agent/\n`);
+    }
+  } catch {
+    // exclude 写失败不阻断派发：交付纯度另有 completion 措辞兜底
+  }
 }
 
 /**
@@ -16,6 +36,7 @@ export async function addWorktree(
   repoDir: string,
   opts: { path: string; branch: string; base: string },
 ): Promise<void> {
+  ensureProtocolExcluded(repoDir);
   await git(['worktree', 'add', '-b', opts.branch, opts.path, opts.base], {
     gitDir: repoDir,
   });

@@ -12,6 +12,7 @@ import { materialize } from '../repo/artifacts/materialize.ts';
 import { registerArtifacts } from '../repo/artifacts/registry.ts';
 import { launchNode, type Launched, type NodeExecutable } from './process.ts';
 import type { SpawnResult } from './process.ts';
+import { NodeEventTail, refineFailureKind } from './nodeevents.ts';
 import { realNodeExecutable } from './exec.ts';
 import { validateContract } from '../contract/validate.ts';
 import { composeJob, type JobInput } from '../job/compose.ts';
@@ -67,6 +68,8 @@ interface Inflight {
   base: string;
   launched: Launched;
   job: ReturnType<typeof composeJob>;
+  /** 节点代理协议上行 tail（v1.5）：usage/hello 实时落事件 + 退出归因 */
+  tail: NodeEventTail;
 }
 
 function latestSucceededBranch(state: FoldState, node: string): string | null {
@@ -149,7 +152,7 @@ export async function failRunNow(ctx: RunCtx, why: string): Promise<RunResult> {
 export async function failAttemptNow(
   ctx: RunCtx,
   f: AttemptRef,
-  kind: 'crash' | 'timeout' | 'contract',
+  kind: 'crash' | 'timeout' | 'contract' | 'budget-exhausted',
   detail: string,
 ): Promise<RunResult | null> {
   const node = ctx.graph.nodes.find((n) => n.name === f.node)!;
@@ -209,20 +212,30 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
 
   const failAttempt = (
     f: AttemptRef,
-    kind: 'crash' | 'timeout' | 'contract',
+    kind: 'crash' | 'timeout' | 'contract' | 'budget-exhausted',
     detail: string,
   ): Promise<RunResult | null> => failAttemptNow(ctx, f, kind, detail);
 
   const handleExit = async (f: Inflight, res: SpawnResult): Promise<RunResult | null> => {
+    // 协议终读（v1.5）：停止轮询后折叠尾部，增强归因（黑盒观察永远兜底）
+    f.tail.stop();
+    const facts = f.tail.facts();
     log.append({
       type: 'exited',
       inst: f.inst,
       code: res.code ?? -1,
       wall_s: Math.round(res.wallS * 1000) / 1000,
+      detail: facts.sawHello
+        ? { impl: facts.impl ?? undefined, reason: facts.lastTurn?.reason }
+        : undefined,
     });
     if (res.timedOut || res.code !== 0) {
-      const kind = res.timedOut ? 'timeout' as const : 'crash' as const;
-      return failAttempt(f, kind, `exit=${res.code} signal=${res.signal ?? '-'}`);
+      const observed = res.timedOut ? ('timeout' as const) : ('crash' as const);
+      const kind = refineFailureKind(observed, facts);
+      const pluginDetail = facts.sawHello
+        ? `；插件 ${facts.impl} 最后 turn reason=${facts.lastTurn?.reason ?? '-'}`
+        : '';
+      return failAttempt(f, kind, `exit=${res.code} signal=${res.signal ?? '-'}${pluginDetail}`);
     }
 
     const node = g.nodes.find((n) => n.name === f.node)!;
@@ -311,6 +324,9 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
 
     const job = composeJob({ graph: g, node: node.name, branch, base: sproutBase, task: opts.task, inputs: jobInputs });
 
+    // 节点代理协议（v1.5）：上行文件地址经 env 交付——插件侧零路径知识（协议公理 2）
+    const eventsFile = join(wtPath, '.node-agent', 'events.jsonl');
+
     let exe: NodeExecutable;
     let env: Record<string, string | undefined> | undefined;
     if (opts.fake) {
@@ -340,14 +356,29 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         env = { DSH_PERMISSION_MODE: 'danger-full-access' };
       }
     }
+    env = { ...env, NODE_AGENT_EVENTS_FILE: eventsFile };
 
     const launched = launchNode(exe, {
       cwd: wtPath,
       env,
       wallClockS: node.spec.budget.wall_clock_s,
     });
+    const tail = new NodeEventTail(eventsFile, instName);
+    tail.start((events) => {
+      for (const ev of events) log.append(ev);
+    });
     log.append({ type: 'spawned', inst: instName, pid: launched.pid, job_sha: job.sha });
-    inflight.set(instName, { inst: instName, node: s.node, attempt: s.attempt, wt: wtPath, branch, base: sproutBase, launched, job });
+    inflight.set(instName, {
+      inst: instName,
+      node: s.node,
+      attempt: s.attempt,
+      wt: wtPath,
+      branch,
+      base: sproutBase,
+      launched,
+      job,
+      tail,
+    });
     opts.onSpawned?.({ inst: instName, node: node.name, worktree: wtPath });
   };
 
@@ -430,7 +461,10 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         signalFired(opts.signal),
       ]);
       if (opts.signal.aborted) {
-        for (const f of inflight.values()) f.launched.terminate();
+        for (const f of inflight.values()) {
+          f.launched.terminate();
+          f.tail.stop();
+        }
         await Promise.race([
           Promise.all([...inflight.values()].map((f) => f.launched.done.catch(() => undefined))),
           sleep(2500),

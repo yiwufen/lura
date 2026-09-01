@@ -15,6 +15,7 @@ import { loadBuiltinGraph } from './graph/builtin.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
 import { runGraph, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
+import { fmtTokens } from './scheduler/nodeevents.ts';
 import { EventLog } from './events/log.ts';
 import { fold } from './events/fold.ts';
 import { buildRunReport } from './report/run.ts';
@@ -282,7 +283,8 @@ function cmdStatus(args: Args): number {
   out.push(`run ${state.run?.id ?? '?'} graph ${state.run?.graph ?? '?'} — ${state.run?.status ?? 'unknown'}`);
   for (const [inst, s] of state.insts) {
     const wt = s.worktree ? ` [${s.worktree.branch}]` : '';
-    out.push(`  ${inst}: ${s.phase} (attempt ${s.attempt})${wt}`);
+    const usage = s.usage ? ` 用量 ${fmtTokens(s.usage.tokens)}` : '';    const enhanced = s.enhancedBy ? ' ⚡' : '';
+    out.push(`  ${inst}: ${s.phase} (attempt ${s.attempt})${wt}${enhanced}${usage}`);
   }
   for (const r of state.routes) {
     out.push(`  routed ${r.from} -> ${r.to} on ${r.on} with [${r.with.join(', ')}]`);

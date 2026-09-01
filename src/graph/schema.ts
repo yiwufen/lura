@@ -7,9 +7,10 @@ import { NAME_RE } from '../nodespec/schema.ts';
  * fanout 是 v3 图语言特性（design §6.6），v1 schema 拒绝并提示。
  */
 
-/** 与 events AttemptFailedEvent.kind 对齐（implementation §6.6 失败矩阵） */
-export type RetryKind = 'crash' | 'timeout' | 'contract';
-export const RETRY_KINDS: readonly RetryKind[] = ['crash', 'timeout', 'contract'];
+/** 与 events AttemptFailedEvent.kind 对齐（implementation §6.6 失败矩阵）；
+ * budget-exhausted = 内环预算耗尽（v1.5 节点代理协议细化，design §10.5 独立失败种类） */
+export type RetryKind = 'crash' | 'timeout' | 'contract' | 'budget-exhausted';
+export const RETRY_KINDS: readonly RetryKind[] = ['crash', 'timeout', 'contract', 'budget-exhausted'];
 
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 const RANGE_RE = /^(?:\d+\.x|\d+\.\d+\.x|\d+\.\d+\.\d+)$/;

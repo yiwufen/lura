@@ -37,6 +37,8 @@ export interface ExitedEvent {
   inst: string;
   code: number;
   wall_s: number;
+  /** 节点代理协议归因（增强模式）：实现 id 与最后 turn 的 reason（生产方词汇，原样透传） */
+  detail?: { impl?: string; reason?: string };
 }
 export interface ContractCheckedEvent {
   type: 'contract_checked';
@@ -60,7 +62,8 @@ export interface RoutedEvent {
 export interface AttemptFailedEvent {
   type: 'attempt_failed';
   inst: string;
-  kind: 'crash' | 'timeout' | 'contract';
+  /** budget-exhausted：内环预算耗尽（节点代理协议 reason=max-tokens 细化；design §10.5 独立失败种类） */
+  kind: 'crash' | 'timeout' | 'contract' | 'budget-exhausted';
   retry: boolean;
 }
 export interface RunTerminalEvent {
@@ -68,6 +71,21 @@ export interface RunTerminalEvent {
   status: 'delivered' | 'failed';
   mainline?: string;
   why: string;
+}
+
+export interface NodeHelloEvent {
+  type: 'node_hello';
+  inst: string;
+  proto: number;
+  impl: string;
+  dsh?: string;
+}
+export interface NodeUsageEvent {
+  type: 'node_usage';
+  inst: string;
+  turn: number;
+  /** 协议透传的用量数字字典（口径由生产方定义，未知字段容忍） */
+  tokens: Record<string, number>;
 }
 
 export type Event =
@@ -80,7 +98,9 @@ export type Event =
   | RegisteredEvent
   | RoutedEvent
   | AttemptFailedEvent
-  | RunTerminalEvent;
+  | RunTerminalEvent
+  | NodeHelloEvent
+  | NodeUsageEvent;
 
 /**
  * 控制/观测分离（T0.5 实现级决定）：
@@ -99,6 +119,8 @@ export const EVENT_KIND: Record<Event['type'], EventKind> = {
   spawned: 'observe',
   exited: 'observe',
   contract_checked: 'observe',
+  node_hello: 'observe',
+  node_usage: 'observe',
 };
 
 /** JSONL 行：事件负载 + 信封字段（seq 单调递增、t ISO 时间戳） */

@@ -10,6 +10,11 @@ export interface InstState {
   /** 进程退出码：undefined 且 phase=running ⇒ 孤儿 attempt */
   exitedCode?: number;
   worktree?: { path: string; branch: string };
+  /** 节点代理协议（v1.5）：实现 id（node_hello 推导）与最后已知累计用量（node_usage 推导） */
+  enhancedBy?: string;
+  usage?: { turn: number; tokens: Record<string, number> };
+  /** 退出归因细节（exited.detail 推导） */
+  exitReason?: string;
 }
 
 export interface Registration {
@@ -96,10 +101,19 @@ export function fold(events: Envelope[]): FoldState {
         if (inst) inst.phase = 'running';
         break;
       case 'exited':
-        if (inst) inst.exitedCode = ev.code;
+        if (inst) {
+          inst.exitedCode = ev.code;
+          if (ev.detail?.reason !== undefined) inst.exitReason = ev.detail.reason;
+        }
         break;
       case 'contract_checked':
         // 观测事实：终态判定由 registered / attempt_failed 控制
+        break;
+      case 'node_hello':
+        if (inst && ev.impl) inst.enhancedBy = ev.impl;
+        break;
+      case 'node_usage':
+        if (inst) inst.usage = { turn: ev.turn, tokens: ev.tokens };
         break;
       case 'registered':
         if (inst && state.run) {

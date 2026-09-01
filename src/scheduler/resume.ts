@@ -11,6 +11,7 @@ import { fold } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import { removeWorktree } from '../repo/worktree.ts';
 import { runGraph, failAttemptNow, type RunCtx, type RunResult } from './loop.ts';
+import { NodeEventTail, refineFailureKind } from './nodeevents.ts';
 import type { FakeMode } from '../fake/plan.ts';
 
 export interface ResumeOptions {
@@ -85,12 +86,26 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     if (!s) continue;
     const pid = spawnedPid.get(inst);
     if (pid !== undefined) await ensureGroupDead(pid);
-    log.append({ type: 'exited', inst, code: -1, wall_s: 0 });
+    // 协议残留可读（v1.5）：孤儿被杀时插件无从写终态，但 NDJSON 尾部仍可归因
+    const facts = s.worktree
+      ? new NodeEventTail(join(s.worktree.path, '.node-agent', 'events.jsonl'), inst).facts()
+      : { sawHello: false, impl: null as string | null, lastTurn: null };
+    log.append({
+      type: 'exited',
+      inst,
+      code: -1,
+      wall_s: 0,
+      detail: facts.sawHello
+        ? { impl: facts.impl ?? undefined, reason: facts.lastTurn?.reason }
+        : undefined,
+    });
+    const kind = refineFailureKind('crash', facts);
     const failed = await failAttemptNow(
       ctx,
       { inst, node: s.node, attempt: s.attempt },
-      'crash',
-      `孤儿 attempt 收敛：supervisor 中断后重放（pid=${pid ?? '?'}，design §10.6）`,
+      kind,
+      `孤儿 attempt 收敛：supervisor 中断后重放（pid=${pid ?? '?'}，design §10.6）` +
+        (facts.sawHello ? `；插件残留 reason=${facts.lastTurn?.reason ?? '-'}` : ''),
     );
     if (s.worktree) {
       await removeWorktree(opts.repoDir, s.worktree.path, { force: true }).catch(() => undefined);

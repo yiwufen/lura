@@ -34,9 +34,9 @@ test('graph-schema: 单节点无边图合法', () => {
   deepStrictEqual(doc.retry, {});
 });
 
-test('graph-schema: retry.on 缺省 = 全部失败类别', () => {
+test('graph-schema: retry.on 缺省 = 全部失败类别（v1.5 含 budget-exhausted）', () => {
   const doc = parseGraph('graph: g@1.0.0\nnodes:\n  a: { preset: p, produces: [x] }\nretry:\n  a: { max: 1 }\n');
-  deepStrictEqual(doc.retry['a']?.on, ['crash', 'timeout', 'contract']);
+  deepStrictEqual(doc.retry['a']?.on, ['crash', 'timeout', 'contract', 'budget-exhausted']);
 });
 
 test('graph-schema: 未知字段拒绝，fanout 提示 v3', () => {
