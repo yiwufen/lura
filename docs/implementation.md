@@ -464,6 +464,16 @@ M9 已收口：主包 125 离线测试全绿；gate demo 与真模型冒烟两�
 
 **v2 全段收口**：M7–M9 全收口；125 离线测试绿；FAKE gate demo + 真模型两轮（回归 + 观察）共 ~1.15M tok（flash，D-5 授权内）。
 
+### 8.12 v2 用户级测试结论（2026-09-01，收口后）
+
+用户级全链路实测（init → presets install → run → status → report → resume → gc，真实用户身份，玩具仓库 `~/toy/textutil` 与 `~/toy/wordcount`，真模型两轮共 ~1.8M tok）。结论：
+
+1. **正向轮真实触发外环反馈环（run `rmtishup3tcvu`，flash，612s，1440.1k tok）——M9 纪律的生产级实证**：task 未注入任何必红构造，testing-1 独立验收发现 AC-4（spec 字面要求的根目录 `python -m unittest discover`）实际 Ran 0 tests / exit 5 → verdict:red 自动回路由 → coding-2 输入带 `test-report:testing-1`（with 证据回带）→ 修复 `test/__init__.py` → testing-2 绿 delivered。red 报告可定位性实测达标：用例/命令/退出码/原因/修复建议齐备——修复轮据此一轮收敛。
+2. **§11.3 纪律一在 report 文本中直接可审计**：testing-2 绿报告显式声明「非仅重跑生产者测试，另以独立脚本从 spec 重编码验收项，全 0x110000 码点扫描 + fuzz」；tester 验收项全部以 spec 的 AC/FR 编号陈述而非生产者自述——验收标准来自 spec 制品在用户级可观察。
+3. **必红观察轮（`rmtisww6qir3x`，199s，363.1k tok）——§8.11-3/4 结论的用户级复现且更强**：这次预置的不是错误测试而是**实现本身的真缺陷**（median 偶数长度返回下中位而非中间两元素均值），且带一份全绿自测；coder 内环仍以 spec 仲裁，直接修正实现（自述 "median even-length now returns mean of middle two"），外环红未触发，tester 独立 44 项规格化校验全过。推论收紧：**凡经 spec 进入 coder 视野的验收项，实现级缺陷也会被内环消解**——外环反馈环的剩余触发域进一步收窄到「coder 修复后仍不满足 spec 独立验收」的场景（多轮收敛/回归破坏），FAKE 桩作为红路径确定性构造的地位不变。
+4. **CLI 全命令面核验**：裸名 `dev-flow` 解析 1.1.0（T9.2 回归）✓；status 实时用量（⚡）轮内多次到达 ✓；report 时间线/制品溯源/路由记录（`testing → coding（on: verdict:red，携 test-report）`）/token 成本完整 ✓；mainline 纯度 ✓（仅 README/src/test，无会话文件与 `.node-agent/`）；worktree 全回收（gc 无残留）✓；resume 对已终态 run 幂等返回 ✓。
+5. 观察（备忘非问题）：轮 A testing-1 耗时 209.9s / 535.4k tok 为全链单实例之最——独立重编码验收项的彻底性（全码点扫描）是 tester 高消耗的来源，属纪律预期的成本形态；预算档位调节留 v4。
+
 ---
 
 ## 9. 风险清单
