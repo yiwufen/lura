@@ -513,7 +513,7 @@ while run 未终态:
 | 模型与工具配置 | 模型路由、工具集、技能 | 已定（复用 dsh preset 机制） |
 | `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性，daemon 存活检查属 v4 | 已定 |
 | 权限边界 | 节点允许触碰的边界（网络、目录、部署目标） | 已定（机制 ⏳） |
-| 成本档位 | `budget: {wall_clock_s > 0 必填, max_attempts}`；v1 中图 retry 声明是重试权威，max_attempts 仅解析不决策 | 已定（取值档位 ⏳） |
+| 成本档位 | `budget: {wall_clock_s > 0 必填, max_attempts?, max_tokens?}`；v1 中图 retry 声明是重试权威，max_attempts 仅解析不决策。`max_tokens`（v1.5 起，可选正整数，四桶用量总和口径）：仅增强模式执行——软线（默认 80%）经节点代理协议 `inject` 收尾指令（轮次边界生效，幂等一次），硬限 `cancel` 优雅中止 + 宽限后 kill 兜底；黑盒模式无实时读数，墙钟兜底（协议缺席即降级，公理 3）。完整预算执行（run 级汇总、档位取值）留 v4 | 已定（v1.5 增补；取值档位 ⏳ v4） |
 | 可靠性认证 | 验证类节点自身的可靠性背书 | 概念已定（形式 ⏳） |
 
 ### 13.2 Artifact Contract（交付四元组）

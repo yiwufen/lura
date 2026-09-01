@@ -7,7 +7,7 @@ export type FakeMode = 'ok' | 'crash' | 'crash-first' | 'timeout' | 'contract-mi
 
 /**
  * 节点代理协议参考实现行为（docs/node-protocol.md）：桩按协议写上行行，不写 = 黑盒节点。
- * 与真插件是同一协议的两个实现——理解漂移靠真模型冒烟的实握手对账（roadmap T5.5）。
+ * 与真插件是同一协议的两个实现——理解漂移靠真模型冒烟的实握手对账（roadmap T5.5/T6.0）。
  */
 export interface FakePluginPlan {
   /** 依次的 turn 结束 reason（生产方词汇原样透传，如 completed / max-tokens / error） */
@@ -16,6 +16,11 @@ export interface FakePluginPlan {
   usage?: Array<Record<string, number>>;
   /** 是否发 hello（默认 true）——false 模拟"插件缺陷 = 无握手"的黑盒降级 */
   hello?: boolean;
+  /** 下行行为（M6）：obey = 收到 inject 后收尾退出（软着陆成功样本）；defy = 回 ok 但无视注入（测 kill 兜底）。cancel 一律立即 exit 1（真节点 abort 语义） */
+  sock?: 'obey' | 'defy';
+  /** usage 行间隔 ms（默认 300，给 supervisor 轮询/注入留窗口）；obey 等 inject 的上限 waitMs 默认 8000 */
+  usageIntervalMs?: number;
+  waitMs?: number;
 }
 
 export interface FakePlan {

@@ -32,7 +32,7 @@ export interface NodeSpec {
   evidence: Readonly<Record<string, EvidenceRule>>;
   environment: { requires: readonly string[] };
   /** v1 中图 retry 声明是重试权威（design §10.5 诚实地板），max_attempts 仅解析不决策 */
-  budget: { wall_clock_s: number; max_attempts?: number };
+  budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number };
 }
 
 const ROOT_FIELDS = [
@@ -40,7 +40,7 @@ const ROOT_FIELDS = [
   'completion', 'evidence', 'environment', 'budget',
 ] as const;
 
-const BUDGET_FIELDS = ['wall_clock_s', 'max_attempts'] as const;
+const BUDGET_FIELDS = ['wall_clock_s', 'max_attempts', 'max_tokens'] as const;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -197,7 +197,7 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
     }
   }
 
-  let budget: { wall_clock_s: number; max_attempts?: number } = { wall_clock_s: 0 };
+  let budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number } = { wall_clock_s: 0 };
   if (!isRecord(doc.budget)) {
     errors.push('budget: required mapping');
   } else {
@@ -214,7 +214,15 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
     if (ma !== undefined && (typeof ma !== 'number' || !Number.isInteger(ma) || ma < 1)) {
       errors.push('budget.max_attempts: must be an integer >= 1');
     }
-    budget = { wall_clock_s: typeof wcs === 'number' ? wcs : 0, max_attempts: typeof ma === 'number' ? ma : undefined };
+    const mt = doc.budget.max_tokens;
+    if (mt !== undefined && (typeof mt !== 'number' || !Number.isInteger(mt) || mt <= 0)) {
+      errors.push('budget.max_tokens: must be a positive integer (token 四桶总和口径)');
+    }
+    budget = {
+      wall_clock_s: typeof wcs === 'number' ? wcs : 0,
+      max_attempts: typeof ma === 'number' ? ma : undefined,
+      max_tokens: typeof mt === 'number' ? mt : undefined,
+    };
   }
 
   if (errors.length > 0) {

@@ -13,6 +13,7 @@ import { registerArtifacts } from '../repo/artifacts/registry.ts';
 import { launchNode, type Launched, type NodeExecutable } from './process.ts';
 import type { SpawnResult } from './process.ts';
 import { NodeEventTail, refineFailureKind } from './nodeevents.ts';
+import { BudgetGuard, tokensTotal } from './budget.ts';
 import { realNodeExecutable } from './exec.ts';
 import { enhancedProfileReady } from '../nodespec/profile.ts';
 import { validateContract } from '../contract/validate.ts';
@@ -73,6 +74,8 @@ interface Inflight {
   job: ReturnType<typeof composeJob>;
   /** 节点代理协议上行 tail（v1.5）：usage/hello 实时落事件 + 退出归因 */
   tail: NodeEventTail;
+  /** token 预算守卫（v1.5 M6）：node-spec 声明 max_tokens 时创建 */
+  guard: BudgetGuard | null;
 }
 
 function latestSucceededBranch(state: FoldState, node: string): string | null {
@@ -237,7 +240,11 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     });
     if (res.timedOut || res.code !== 0) {
       const observed = res.timedOut ? ('timeout' as const) : ('crash' as const);
-      const kind = refineFailureKind(observed, facts);
+      // supervisor 主动 cancel（硬限）的退出归因为 budget-exhausted；插件 reason=aborted 佐证
+      const kind =
+        observed === 'crash' && f.guard?.didCancel
+          ? ('budget-exhausted' as const)
+          : refineFailureKind(observed, facts);
       const pluginDetail = facts.sawHello
         ? `；插件 ${facts.impl} 最后 turn reason=${facts.lastTurn?.reason ?? '-'}`
         : '';
@@ -373,9 +380,19 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       env,
       wallClockS: node.spec.budget.wall_clock_s,
     });
+    const sockPath = join(agentDir, 'ctrl.sock');
+    const guard = node.spec.budget.max_tokens
+      ? new BudgetGuard(sockPath, node.spec.budget.max_tokens, instName)
+      : null;
     const tail = new NodeEventTail(eventsFile, instName);
-    tail.start((events) => {
-      for (const ev of events) log.append(ev);
+    tail.start(async (events) => {
+      for (const ev of events) {
+        log.append(ev);
+        if (guard && ev.type === 'node_usage') {
+          const actionEv = await guard.onUsage(tokensTotal(ev.tokens));
+          if (actionEv) log.append(actionEv);
+        }
+      }
     });
     log.append({ type: 'spawned', inst: instName, pid: launched.pid, job_sha: job.sha });
     inflight.set(instName, {
@@ -388,6 +405,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       launched,
       job,
       tail,
+      guard,
     });
     opts.onSpawned?.({ inst: instName, node: node.name, worktree: wtPath });
   };

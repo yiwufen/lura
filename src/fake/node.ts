@@ -2,10 +2,13 @@
  * FAKE_NODE 桩（roadmap T2.1，implementation §6.7）：按 node-spec 输出约定写产物/提交、
  * 可注入失败的替代执行器。桩不做任何决策，只读环境变量 FAKE_NODE_PLAN（JSON）行动；
  * 与真节点走同一条 spawn 路径（cwd=worktree），T3.4 起被真 dsh 替换。
+ * v1.5：兼任节点代理协议参考实现（docs/node-protocol.md §6）——上行行按协议写，
+ * plugin.sock 声明时提供下行监听（inject→obey/defy、cancel→exit 1，真节点 abort 语义）。
  */
 import { execFile } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readdirSync, writeFileSync, writeSync } from 'node:fs';
+import { mkdirSync, openSync, readdirSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { createServer } from 'node:net';
 import { identityArgs } from '../repo/git.ts';
 import type { FakePlan } from './plan.ts';
 
@@ -43,31 +46,125 @@ function contentFor(plan: FakePlan, name: string): string {
   return `# fake artifact (${plan.preset})\nnode: ${plan.node} attempt: ${plan.attempt}${inputs}`;
 }
 
-/** 协议上行（v1.5）：按 plan.plugin 写 NDJSON（append+fsync）；失败不影响桩本体 */
+/** 协议行 writer：fd 常开 + 每行 fsync；IO 失败静默（黑盒降级路径） */
+function protocolWriter(eventsFile: string): ((o: Record<string, unknown>) => void) | null {
+  try {
+    mkdirSync(dirname(eventsFile), { recursive: true });
+    const fd = openSync(eventsFile, 'a');
+    return (o) => {
+      try {
+        writeSync(fd, `${JSON.stringify({ t: new Date().toISOString(), ...o })}\n`);
+      } catch {
+        // 静默
+      }
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 失败类 mode 的一次性上行（crash/timeout 前落 hello+turn 供归因；不监听下行） */
 function writeProtocolLines(plan: FakePlan): void {
   const file = process.env.NODE_AGENT_EVENTS_FILE;
   if (!file || !plan.plugin) return;
-  try {
-    mkdirSync(dirname(file), { recursive: true });
-    const fd = openSync(file, 'a');
-    const line = (o: Record<string, unknown>): void => {
-      writeSync(fd, `${JSON.stringify({ t: new Date().toISOString(), ...o })}\n`);
-    };
-    if (plan.plugin.hello !== false) line({ proto: 1, type: 'hello', impl: 'fake-node@1' });
-    plan.plugin.reasons.forEach((reason, i) => {
-      line({ type: 'turn', n: i + 1, reason });
-      const tokens = plan.plugin?.usage?.[i];
-      if (tokens) line({ type: 'usage', turn: i + 1, tokens });
-    });
-    closeSync(fd);
-  } catch {
-    // 协议行写失败 = 黑盒降级路径，桩继续干正事
+  const emit = protocolWriter(file);
+  if (!emit) return;
+  if (plan.plugin.hello !== false) emit({ proto: 1, type: 'hello', impl: 'fake-node@1' });
+  plan.plugin.reasons.forEach((reason, i) => {
+    emit({ type: 'turn', n: i + 1, reason });
+    const tokens = plan.plugin?.usage?.[i];
+    if (tokens) emit({ type: 'usage', turn: i + 1, tokens });
+  });
+}
+
+/**
+ * M6 长跑节奏：hello → 逐 turn 上报（间隔给 supervisor 轮询/注入留窗口）→
+ * obey 等 inject 到达再落产物；cancel 立即 exit 1。行为全部由 plan.plugin 驱动，桩零决策。
+ */
+async function runWithProtocol(plan: FakePlan): Promise<void> {
+  const plugin = plan.plugin!;
+  const emit = protocolWriter(process.env.NODE_AGENT_EVENTS_FILE ?? '');
+  const sockPath = process.env.NODE_AGENT_CTRL_SOCKET;
+  let injected = false;
+
+  if (sockPath && emit) {
+    try {
+      mkdirSync(dirname(sockPath), { recursive: true });
+      try {
+        unlinkSync(sockPath);
+      } catch {
+        // 无残留
+      }
+      const server = createServer((conn) => {
+        conn.unref();
+        let buf = '';
+        conn.on('data', (chunk: Buffer) => {
+          buf += chunk.toString('utf8');
+          const replies: string[] = [];
+          let nl: number;
+          while ((nl = buf.indexOf('\n')) !== -1) {
+            const raw = buf.slice(0, nl);
+            buf = buf.slice(nl + 1);
+            if (raw.trim() === '') continue;
+            try {
+              const cmd = JSON.parse(raw) as { cmd?: string };
+              if (cmd.cmd === 'inject') injected = true;
+              else if (cmd.cmd === 'cancel') {
+                replies.push('{"ok":true}');
+                try {
+                  conn.end(replies.map((r) => `${r}\n`).join(''));
+                } catch {
+                  // 已断
+                }
+                setTimeout(() => process.exit(1), 30).unref?.();
+                return;
+              }
+              replies.push('{"ok":true}');
+            } catch {
+              replies.push('{"ok":false,"error":"bad-json"}');
+            }
+          }
+          try {
+            conn.end(replies.map((r) => `${r}\n`).join(''));
+          } catch {
+            // 已断
+          }
+        });
+      });
+      server.listen(sockPath);
+      server.unref();
+    } catch {
+      // 下行建立失败：上行照常
+    }
+  }
+
+  if (emit) {
+    if (plugin.hello !== false) emit({ proto: 1, type: 'hello', impl: 'fake-node@1' });
+    const interval = plugin.usageIntervalMs ?? 300;
+    for (let i = 0; i < plugin.reasons.length; i++) {
+      if (i > 0) await sleep(interval);
+      emit({ type: 'turn', n: i + 1, reason: plugin.reasons[i] });
+      const tokens = plugin.usage?.[i];
+      if (tokens) emit({ type: 'usage', turn: i + 1, tokens });
+    }
+    if (plugin.sock === 'obey') {
+      const t0 = Date.now();
+      while (!injected && Date.now() - t0 < (plugin.waitMs ?? 8000)) {
+        await sleep(50);
+      }
+      emit({ type: 'tool', name: 'fake', summary: injected ? 'wrap-up after inject' : 'no inject arrived' });
+    }
   }
 }
 
 async function main(): Promise<void> {
   const plan = JSON.parse(process.env.FAKE_NODE_PLAN ?? '{}') as FakePlan;
-  writeProtocolLines(plan);
+  const longRun = plan.plugin !== undefined && plan.plugin.sock !== undefined && plan.mode === 'ok';
+  if (longRun) {
+    await runWithProtocol(plan);
+  } else {
+    writeProtocolLines(plan);
+  }
   if (plan.mode === 'crash') process.exit(1);
   if (plan.mode === 'crash-first' && plan.attempt === 1) process.exit(1);
   if (plan.mode === 'timeout') {

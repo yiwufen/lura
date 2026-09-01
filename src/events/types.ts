@@ -87,6 +87,14 @@ export interface NodeUsageEvent {
   /** 协议透传的用量数字字典（口径由生产方定义，未知字段容忍） */
   tokens: Record<string, number>;
 }
+export interface NodeInjectedEvent {
+  type: 'node_injected';
+  inst: string;
+  /** soft = 软线收尾注入（inject，轮次边界生效）；hard = 硬限优雅中止（cancel） */
+  level: 'soft' | 'hard';
+  used: number;
+  max: number;
+}
 
 export type Event =
   | RunStartedEvent
@@ -100,7 +108,8 @@ export type Event =
   | AttemptFailedEvent
   | RunTerminalEvent
   | NodeHelloEvent
-  | NodeUsageEvent;
+  | NodeUsageEvent
+  | NodeInjectedEvent;
 
 /**
  * 控制/观测分离（T0.5 实现级决定）：
@@ -121,6 +130,7 @@ export const EVENT_KIND: Record<Event['type'], EventKind> = {
   contract_checked: 'observe',
   node_hello: 'observe',
   node_usage: 'observe',
+  node_injected: 'observe',
 };
 
 /** JSONL 行：事件负载 + 信封字段（seq 单调递增、t ISO 时间戳） */
