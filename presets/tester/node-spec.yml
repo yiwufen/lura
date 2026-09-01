@@ -5,10 +5,13 @@ produces: [test-report]
 outputs:
   test-report: { channel: file, path: .dsh-outputs/test-report.json }
 completion: |-
-  按 inputs/spec.md 的验收标准验证当前工作区的代码（待验证代码已在本次检出中）：
-  运行仓库可用的测试或检查，将结论写入 .dsh-outputs/test-report.json，JSON 格式：
-  {"verdict": "green" 或 "red", "summary": "一句话结论，red 时列出失败要点"}
+  独立验证当前工作区的代码（待验证代码已在本次检出中），验收标准以 inputs/spec.md 为准：
+  1. 从 spec 提炼可检查的验收项并独立设计验证——可以运行仓库测试作参考，
+     但不得只重跑生产节点自带的测试套件（按同样误解写出的测试只会再绿一次，那不是独立验证）；
+  2. 结论写入 .dsh-outputs/test-report.json，JSON 格式：
+     {"verdict": "green" 或 "red", "summary": "一句话结论；red 时逐条列出失败要点与位置"}
   verdict=red 表示验证未通过——这是有效交付（路由事实），不是节点失败；仍必须如实写报告。
+  red 报告会回带给生产节点修复：失败要点写得可定位（用例/期望与实际），修复才快。
 environment:
   requires: [dsh]
 budget: { wall_clock_s: 1200 }

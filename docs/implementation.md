@@ -451,6 +451,19 @@ M8 已收口：125 个离线测试全绿（M7 119 + v2 执行矩阵 6）。交�
 6. **诚实地板延伸到路由事实**：verdict:red 无路由认领 ⇒ run 终态失败（v1 曾「带红 delivered」）；dev-flow 恒声明路由，既有测试零回归。
 7. **resume 与反馈环正交**：回路由后中断的孤儿按 crash 收敛走 retry 通道，修复轮与首次轮同一路径（failAttemptNow 共享，防分叉设计兑现）。
 
+### 8.11 M9 收口实测结论（2026-09-01）——v2 全段收口
+
+M9 已收口：主包 125 离线测试全绿；gate demo 与真模型冒烟两轮达成。交付：tester/coder 模板接线纪律（design §11.3 纪律一落地）、CLI 级确定性收敛 gate demo、真模型回归轮与预置必红观察轮。实测固化的结论：
+
+1. **gate demo（T9.3，FAKE 确定性，run `rmtirlfxk4bmx`）**：`--inject testing=red-first@2` → red×2 自动回路由 → coding×3 / testing×3 收敛 delivered（2s）；**证据回带在审计面直接可见**——制品树溯源 `coding-2 输入：spec:requirement-1、test-report:testing-1`（with 载荷按触发端解析的生产者侧证据，逐轮推进 testing-1→testing-2）；routed 事件记谓词原文 `on: verdict:red`；裸名 `dev-flow` 经发包 latest 语义解析到 1.1.0（T9.2 核验）。roadmap §1 v2 行验收（注入必然失败的改动，图自动回路由收敛）达成。
+2. **真模型回归轮（`rmtirmho7ot60`，flash，356s，781.7k tok）**：dev-flow@1.1.0 + 新模板措辞全链路 delivered——真实 mod 实现（calc.py + 141 行测试 + README），3/3 节点单次尝试，增强模式用量上报全覆盖。新图词汇与新 completion 对真节点零阻力。
+3. **预置必红观察轮（`rmtiruoydydar`，flash，213s，367.4k tok）——第一性发现**：base 预置期望值错误的测试（`power(2,3)===9`）未能触发外环红——**coder 内环消解了它，且方向正确**：commit 自述 "fix wrong expectation 2^3=9 -> 8"，实现保持数学正确（快速幂 + JS 惯例边界 0^0=1 / 0^-1=Infinity），测试被改写并对齐 spec 的 FR 项，tester 绿。机理：coding 消费 spec，内环以 spec 仲裁「测试 vs 实现」的矛盾。
+4. **推论（design §11.3 的运行时版实证）**：预置测试同源于生产者与验证者双方视野时反馈环不触发——**反馈环的真触发域 = 生产者与验证者的信息不对称**（spec 独立验收项遗漏、非测试类缺陷、破坏性验证）。「注入必然失败」的可确定性构造因此属于桩层（FAKE `red-*`），真模型的红只能来自真实缺陷——这不是局限，恰是「验证独立性只能来自独立来源」的闭环证明。
+5. **模板纪律落地形态**：tester completion 显式禁止「只重跑生产节点自带的测试套件」、要求 red 报告可定位（用例/期望与实际——修复轮的输入质量）；coder completion 增「检出带上一轮 red test-report 时优先按失败要点逐条修复」；tester persona 声明验收标准来自需求制品（inputs/spec.md）而非生产者实现意图。
+6. **--inject 词汇扩展**：`red-first@N`（N 轮红后绿）与 `red-always`（恒红，测预算耗尽路径）——行为串经 `parseBehavior` 解析，CLI 语法 `node=mode` 不变（§7 文档无需改）。
+
+**v2 全段收口**：M7–M9 全收口；125 离线测试绿；FAKE gate demo + 真模型两轮（回归 + 观察）共 ~1.15M tok（flash，D-5 授权内）。
+
 ---
 
 ## 9. 风险清单
