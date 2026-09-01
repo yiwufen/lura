@@ -278,6 +278,7 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。
 - **时序事实**：hello 到达即增强（无窗口）；usage 经 500ms 轮询实时落事件；进程退出时 `tail.flush()` 终读补落（短命节点可能在首个轮询周期前退出，M5 实测修正）后折叠归因；resume 孤儿收敛同样读残留尾部。
 - **双模式切换**：`orchestra-node` 专有 profile（bundles = dsh-base + dsh-headless + node-runner，`presets install` 顺带 pnpm link 装配，失败仅警告）；spawn 探测该 profile 即切换，`--no-plugin` 强制黑盒。
 - **安装资产**：`src/nodespec/profile.ts`——DSH_HOME 解析（$DSH_HOME > ~/.dsh）、profile 目录/探测/装配。
+- **预算执行（M6 增补）**：`src/scheduler/budget.ts` BudgetGuard——node-spec `budget.max_tokens`（design §13.1）声明时启用；软线 80% 经协议 `inject` 收尾（幂等一次）、硬限 `cancel`；guard 驱动挂在 tail 回调与 handleExit flush 终读（审计兜底）；supervisor 主动 cancel 的退出归因 budget-exhausted。时序语义与实测见 §8.7。
 
 ---
 
@@ -400,6 +401,19 @@ M5 已收口：主包 104 测试绿（M4 96 + 协议矩阵 8）+ 插件包独立
 8. **profile 装配（T5.3）**：`presets install` 顺带写 profile 目录 + 手写 bundles/package.json（等价 `dsh plugin add` 的 pnpm add + reconcile 两步）+ `pnpm install --dir`；`--dump-config` 实证 node-runner 进组合树。装配失败（未构建/pnpm 缺失）仅警告保持黑盒。
 9. **交付纯度防御前移**：`.node-agent/` 写入 bare 仓库 `info/exclude`（多 worktree 共享一份），不再依赖模型 add 的自觉——比 M4 的纯措辞兜底强一层。
 10. **插件独立测试面**：apply 的宿主接口收窄为 `MinimalCtx`（on/inject 两方法），测试以 duck-typing mock 驱动全部行为——零 cordis 运行时、零 dsh、零 orchestra，"组合不集成"在测试面兑现。桩与真插件是同一协议两个实现，漂移只能靠真模型冒烟对账（本轮已对账一次）。
+
+### 8.7 M6 收口实测结论（2026-09-01）
+
+M6 已收口：主包 108 测试绿（M5 104 + 预算矩阵 4）+ 插件 7 绿（含 socket 用例 2）；P5 gate 三真样本通过；预算软着陆真跑演示（run `rmtikogtawwjm`）。交付：插件下行通道（inject/cancel）、`BudgetGuard`（src/scheduler/budget.ts）、`node_injected` 事件、`budget.max_tokens`（node-spec schema + design §13.1 增补）、桩下行模拟（obey/defy/cancel-exit1）。实测固化的结论：
+
+1. **P5 gate（T6.0，三真样本）**：inject——`agent.followup` 轮次边界语义，模型服从收尾指令、注入轮短促收敛（4~10s）、无破坏性、无会话损坏；cancel——即时中止当前轮、结构化退出（turn/end `reason=aborted` + exit 1）、归因链完整（exited.detail 携带 aborted）。gate 通过，N1 放行。
+2. **时序边界（第一性发现）**：followup **无法打断当前轮**——单轮长任务的轮内超支只能靠 cancel/墙钟止损；软着陆的真实价值域是**多轮任务**（v2 反馈环的修复循环）。注入轮本身有 context 开销（全量 cache 读入）——注入文案须短。
+3. **N2 上报点前移（实测修正，重要）**：最初设计在 turn/end 报用量——headless 单任务在 turn 结束后毫秒级退出，supervisor 轮询（500ms）追不上读数（hard cancel 命中靠相位运气）。修正：**assistant/message 带 provider usage 即报**（轮内流式、累计口径经 tokenUsage 投影）+ tail 轮询 500→200ms。修正后读数在轮内多次到达，软线注入可在轮边界前排队。
+4. **预算执行真跑形态**（`rmtikogtawwjm`，max_tokens=60k）：流式读数 3.3k→55.8k 过软线（48k）soft inject → turn 1 单条长输出（17.6k output）推至 79.4k 过硬限 hard cancel → 模型在被杀前完成合格交付（exit 0 + 契约过 + registered）→ **delivered**。语义定界：**超限但合格交付 = 工作被挽救**（预算=转向而非销毁，N1 的存在意义）；`node_injected(soft)`/`(hard)` 双事件全程留痕。
+5. **cancel 追不上已完成轮是常态而非异常**：hard cancel 发给将退/已退进程无效果，有合格产物即 delivered；budget-exhausted 失败归因路径由离线测试覆盖（桩 exit 1 + guard.didCancel → 非 crash）。handleExit 的 flush 终读也跑一次 guard 检查——保证超限 attempt 必有 node_injected 审计记录（此时命令发给死进程无效果，事件仅作审计）。
+6. **budget.max_tokens 语义**：四桶总和口径；执行仅增强模式（黑盒无读数，墙钟兜底——协议公理 3 的直接体现）；软线 80% 幂等一次；完整预算执行（run 级汇总、档位取值、按模型定价折算）留 v4。
+7. **工程细节**：socket 全句柄 unref 是**真隐患修复**而非测试便利——不 unref 会阻止依赖事件循环排空的宿主退出（headless 靠显式 io.exit 才没暴露）；`createUserMessage` 是 `@deepseek-ai/dsh-llm` 的运行时值，经 bundle 进 dist（fin-trace 纪律）；`closeAllConnections` 是 http.Server 专属 API，net.Server 没有。
+8. **协议时序总结**（对消费方的约定俗成）：hello 秒级（dsh 装配后）；usage 流式（每 assistant 消息）；turn 行轮末；终态 reason 在退出前。supervisor 侧 interval+flush 双路径消费（长命节点走 interval，短命节点靠 flush 兜底）。
 
 ---
 

@@ -22,7 +22,7 @@
 | env | 含义 | 方向 |
 |---|---|---|
 | `NODE_AGENT_EVENTS_FILE` | 上行 NDJSON 文件的绝对路径（append + fsync） | 节点 → 编排器 |
-| `NODE_AGENT_CTRL_SOCKET` | 下行 unix socket 路径（M6 起使用） | 编排器 → 节点 |
+| `NODE_AGENT_CTRL_SOCKET` | 下行 unix socket 路径（M6 已实现：inject/cancel） | 编排器 → 节点 |
 
 - 缺 `NODE_AGENT_EVENTS_FILE` → 节点侧协议实现完全静默（不写、不听，对宿主零干扰）；
 - 路径与布局归编排器所有（当前约定 `<worktree>/.node-agent/events.jsonl` 与 `<worktree>/.node-agent/ctrl.sock`，进 git exclude），节点侧只知道 env 说了什么。
@@ -49,7 +49,7 @@
 
 ---
 
-## 4. 下行（unix socket，M6）
+## 4. 下行（unix socket，M6 已实现）
 
 每行一个 JSON 命令；节点侧实现监听 `NODE_AGENT_CTRL_SOCKET`（存在时）：
 
@@ -79,4 +79,4 @@
 
 ---
 
-*文档版本：v1.0（proto=1：hello/turn/usage/tool 上行；inject/cancel 下行留 M6）· 分支 `feat/v1.5-m5` · 定稿先于代码（2026-09-01）。*
+*文档版本：v1.1（proto=1：hello/turn/usage/tool 上行 + inject/cancel 下行均已实现；usage 报点=每 assistant 消息流式，M6 实测修正）· 分支 `feat/v1.5-m6` · 定稿先于代码（2026-09-01）。*

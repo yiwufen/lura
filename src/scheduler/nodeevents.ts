@@ -100,7 +100,7 @@ export class NodeEventTail {
     return fresh;
   }
 
-  start(onEvents: (events: Event[]) => void, intervalMs = 500): void {
+  start(onEvents: (events: Event[]) => void, intervalMs = 200): void {
     if (this.timer) return;
     this.timer = setInterval(() => {
       const fresh = this.poll();

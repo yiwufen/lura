@@ -76,6 +76,10 @@ export function apply(ctx: Context | MinimalCtx): void {
   } catch {
     // 服务缺席：保持 null
   }
+  const emitUsageIfAvailable = (session: Session, turn: number): void => {
+    const tokens = projections?.snapshot(session).values.tokenUsage;
+    if (tokens) emit(usageLine(turn, tokens));
+  };
 
   try {
     ctx.on('session/event', (...args: unknown[]) => {
@@ -83,12 +87,15 @@ export function apply(ctx: Context | MinimalCtx): void {
         const session = args[0] as Session;
         const event = args[1] as SessionEvent;
         const data = event.data as
-          | { turn?: number; reason?: { kind?: string }; name?: string; arguments?: unknown }
+          | { turn?: number; reason?: { kind?: string }; name?: string; arguments?: unknown; usage?: unknown }
           | undefined;
         if (event.type === 'turn/end' && data) {
           emit(turnLine(data.turn ?? 0, data.reason?.kind));
-          const tokens = projections?.snapshot(session).values.tokenUsage;
-          if (tokens) emit(usageLine(data.turn ?? 0, tokens));
+          emitUsageIfAvailable(session, data.turn ?? 0);
+        } else if (event.type === 'assistant/message' && data?.usage) {
+          // N2 上报点在 assistant/message（带 provider usage 即报）而非只等 turn/end：
+          // headless 单任务在 turn 结束后毫秒级退出，轮末才报读数会让预算注入追不上（T6.4 实测）
+          emitUsageIfAvailable(session, data.turn ?? 0);
         } else if (event.type === 'tool/call' && data) {
           emit({ type: 'tool', name: String(data.name ?? ''), summary: toolSummary(data.arguments) });
         }

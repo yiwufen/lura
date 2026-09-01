@@ -225,9 +225,20 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   const handleExit = async (f: Inflight, res: SpawnResult): Promise<RunResult | null> => {
     // 协议终读（v1.5）：停止轮询、补落剩余事件后折叠尾部，增强归因（黑盒观察永远兜底）
     f.tail.stop();
+    const flushed: Event[] = [];
     f.tail.flush((events) => {
-      for (const ev of events) log.append(ev);
+      flushed.push(...events);
     });
+    // 短命节点的读数可能只经 flush 到达：跑一次 guard 检查保证超限必有 node_injected 审计记录
+    // （此时注入命令发给将退/已退进程必然无效果——事件仅作审计事实）
+    if (f.guard) {
+      const lastUsage = [...flushed].reverse().find((ev): ev is Extract<Event, { type: 'node_usage' }> => ev.type === 'node_usage');
+      if (lastUsage) {
+        const auditEv = await f.guard.onUsage(tokensTotal(lastUsage.tokens));
+        if (auditEv) flushed.push(auditEv);
+      }
+    }
+    for (const ev of flushed) log.append(ev);
     const facts = f.tail.facts();
     log.append({
       type: 'exited',

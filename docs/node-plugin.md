@@ -177,9 +177,9 @@ io.exit(outcome.reason?.kind === "completed" ? 0 : 1)
 ## 5. 路线（对 implementation.md v1 切片的增量）
 
 - **M0–M4 不变**：v1 纯黑盒——插件的地基（契约、事件、降级语义先立住），黑盒本身就是完备回退，插件永远不阻塞 v1 交付；
-- **M5（v1.5）**：N2 + N3——纯增量、零控制语义：实时用量读数 + 终态分类。立即改善归因质量与预算可见性，无任何行为改变；
-- **M6（v2 前）**：N1 注入——第一个也是唯一一个控制语义，前置降级实测（P5），作为 v4 interrupt 里程碑的实验场；
-- **增强件**（观测流、握手）随 M5 顺带或按余力；
+- **M5（v1.5）已收口**：N2 + N3——实时用量读数 + 终态分类。usage 上报点最终落在 assistant/message（轮内流式，M6 实测修正——turn/end 报点追不上单任务毫秒级退出），实现细节见 implementation.md §8.6/§8.7-3；
+- **M6（v2 前）已收口**：N1 注入——P5 gate 三真样本通过（inject 轮次边界生效、cancel 即时中止）；预算软着陆（budget.max_tokens，软线 80% inject / 硬限 cancel + 墙钟兜底）真跑演示达成。时序边界与"超限但合格交付=工作被挽救"语义见 implementation.md §8.7；
+- **增强件**：hello 握手与观测流随 M5 落地（tool/call 行已上行，v1.5 暂不进内部事件日志——归因用 turn 行即足）；
 - 远期（记录不承诺）：dsh-web-app 的 client 注入能力（fin-trace 展示了 `dsh.client.platform: web` UI 卡片路径）可为 orchestra 提供 dsh 内嵌状态面板——市场一体化的一环。
 
 ---
