@@ -330,8 +330,9 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
 
     const job = composeJob({ graph: g, node: node.name, branch, base: sproutBase, task: opts.task, inputs: jobInputs });
 
-    // 节点代理协议（v1.5）：上行文件地址经 env 交付——插件侧零路径知识（协议公理 2）
-    const eventsFile = join(wtPath, '.node-agent', 'events.jsonl');
+    // 节点代理协议（v1.5）：上行文件与下行 socket 地址经 env 交付——插件侧零路径知识（协议公理 2）
+    const agentDir = join(wtPath, '.node-agent');
+    const eventsFile = join(agentDir, 'events.jsonl');
 
     let exe: NodeExecutable;
     let env: Record<string, string | undefined> | undefined;
@@ -365,7 +366,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         env = { DSH_PERMISSION_MODE: 'danger-full-access' };
       }
     }
-    env = { ...env, NODE_AGENT_EVENTS_FILE: eventsFile };
+    env = { ...env, NODE_AGENT_EVENTS_FILE: eventsFile, NODE_AGENT_CTRL_SOCKET: join(agentDir, 'ctrl.sock') };
 
     const launched = launchNode(exe, {
       cwd: wtPath,
