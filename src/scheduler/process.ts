@@ -20,6 +20,8 @@ export interface SpawnResult {
 export interface Launched {
   pid: number;
   done: Promise<SpawnResult>;
+  /** 优雅关闭用：进程组 SIGTERM → 宽限 SIGKILL（与墙钟超时同一序列；幂等，可重复调用） */
+  terminate(): void;
 }
 
 export function launchNode(
@@ -33,6 +35,7 @@ export function launchNode(
     stdio: 'ignore',
   });
   const t0 = Date.now();
+  let terminated = false;
 
   const done = new Promise<SpawnResult>((resolve) => {
     let timedOut = false;
@@ -60,5 +63,22 @@ export function launchNode(
     });
   });
 
-  return { pid: child.pid, done };
+  const terminate = (): void => {
+    if (terminated) return;
+    terminated = true;
+    try {
+      process.kill(-child.pid, 'SIGTERM');
+    } catch {
+      return; // 进程组已消失
+    }
+    setTimeout(() => {
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        // 已退出
+      }
+    }, opts.graceS ?? 2000);
+  };
+
+  return { pid: child.pid, done, terminate };
 }

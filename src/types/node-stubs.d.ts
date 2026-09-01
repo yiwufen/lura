@@ -8,7 +8,18 @@ declare const process: {
   /** 负 pid = 进程组 kill（implementation §4：带走 dsh 的 bash 子孙） */
   kill(pid: number, signal?: string | number): boolean;
   exit(code?: number): never;
+  /** 优雅关闭（implementation §4）：SIGINT/SIGTERM → AbortController.abort() */
+  on(event: 'SIGINT' | 'SIGTERM', listener: () => void): void;
+  off(event: 'SIGINT' | 'SIGTERM', listener: () => void): void;
 };
+declare class AbortSignal {
+  aborted: boolean;
+  onabort: (() => void) | null;
+}
+declare class AbortController {
+  signal: AbortSignal;
+  abort(): void;
+}
 declare function setTimeout(callback: () => void, ms: number): object;
 declare function clearTimeout(handle: object): void;
 interface ImportMeta {

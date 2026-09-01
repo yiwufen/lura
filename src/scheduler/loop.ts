@@ -39,13 +39,17 @@ export interface RunGraphOptions {
   /** 真节点解析 dsh 资产与节点 patch 的根（fake 路径不消费） */
   home?: string;
   presetsDir?: string;
+  /** 优雅关闭（implementation §4）：abort 后停派发、SIGTERM 全部在跑进程组后返回 interrupted；
+   * 不落任何节点事件——被终止的 attempt 保持孤儿态（spawned 无 exited），
+   * 与 kill -9 同路径，由 resume 统一收敛，run 不终态 */
+  signal?: AbortSignal;
   /** 每次物化后、spawn 前回调（测试断言 inputs/检出内容用） */
   onSpawned?: (info: { inst: string; node: string; worktree: string }) => void;
 }
 
 export interface RunResult {
   runId: string;
-  status: 'delivered' | 'failed';
+  status: 'delivered' | 'failed' | 'interrupted';
   why: string;
   mainline?: string;
 }
@@ -93,6 +97,17 @@ function verdictOutputOf(g: FrozenGraph, node: FrozenGraphNode): string | null {
     if (t in node.spec.outputs) return t;
   }
   return route.with[route.with.length - 1] ?? '';
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function signalFired(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    signal.onabort = () => resolve();
+  });
 }
 
 export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
@@ -304,6 +319,15 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       };
     }
 
+    // 关闭信号且无在跑进程：run 保持非终态退出（事件日志完整，可 resume）
+    if (opts.signal?.aborted && inflight.size === 0) {
+      return {
+        runId: run,
+        status: 'interrupted',
+        why: 'supervisor 收到关闭信号；run 未终态，可用 resume 续跑',
+      };
+    }
+
     // ① 就绪扫描：为满足 seq 规则且无在途尝试的节点发 node_ready（implementation §6.9）
     for (const node of g.nodes) {
       const fact = state.nodeFacts.get(node.name);
@@ -336,6 +360,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       if (!cur || s.attempt > (state.insts.get(cur)?.attempt ?? 0)) readyByNode.set(s.node, instName);
     }
     for (const instName of readyByNode.values()) {
+      if (opts.signal?.aborted) break; // 收到关闭信号：不再派新节点
       if (inflight.size >= jobs) break;
       if ([...inflight.values()].some((f) => f.inst === instName || f.node === state.insts.get(instName)?.node)) continue;
       await dispatch(state, instName);
@@ -353,7 +378,26 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       throw new Error(`scheduler deadlock in run ${run}: no inflight, no ready, not all nodes succeeded`);
     }
 
-    // ③ 等最早退出的进程，处理后再评估（失败终态由处理器经 failRun 直接返回）
+    // ③ 等最早退出的进程，处理后再评估（失败终态由处理器经 failRun 直接返回）；
+    // 关闭信号唤醒时只终止进程组、不落节点事件——attempt 留作孤儿由 resume 收敛
+    if (opts.signal) {
+      await Promise.race([
+        Promise.race([...inflight.values()].map((f) => f.launched.done.catch(() => undefined))),
+        signalFired(opts.signal),
+      ]);
+      if (opts.signal.aborted) {
+        for (const f of inflight.values()) f.launched.terminate();
+        await Promise.race([
+          Promise.all([...inflight.values()].map((f) => f.launched.done.catch(() => undefined))),
+          sleep(2500),
+        ]);
+        return {
+          runId: run,
+          status: 'interrupted',
+          why: 'supervisor 收到关闭信号；run 未终态，可用 resume 续跑',
+        };
+      }
+    }
     const doneInst = await Promise.race(
       [...inflight.keys()].map(async (name) => {
         const f = inflight.get(name)!;

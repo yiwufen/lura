@@ -13,6 +13,7 @@ import { loadGraph, type FrozenGraph } from './graph/loader.ts';
 import { runGraph } from './scheduler/loop.ts';
 import { EventLog } from './events/log.ts';
 import { fold } from './events/fold.ts';
+import type { FakeMode } from './fake/plan.ts';
 
 interface Args {
   flags: Map<string, string>;
@@ -48,11 +49,22 @@ function loadGraphArg(nameOrPath: string, registry: Registry): FrozenGraph {
   return loadBuiltinGraph(nameOrPath, registry);
 }
 
+/** --inject coding=contract-missing,testing=timeout → { coding: 'contract-missing', ... }（仅 --fake 下生效） */
+function parseInject(spec: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of spec.split(',')) {
+    const m = /^([a-z0-9-]+)=([a-z-]+)$/.exec(part.trim());
+    if (!m) throw new Error(`bad --inject spec '${part}' (expect node=mode)`);
+    out[m[1]!] = m[2]!;
+  }
+  return out;
+}
+
 async function cmdRun(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const task = args.flags.get('task');
   if (!slug || !task) {
-    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n');
+    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--fake] [--inject <node>=<mode>[,...]] [--jobs N] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
@@ -70,7 +82,13 @@ async function cmdRun(args: Args): Promise<number> {
   // 注册表默认与 --home 同根（一个 home 一个布局）；显式 --presets 仍可指到任意目录
   const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
   const graph = loadGraphArg(args.flags.get('graph') ?? 'dev-flow@1.0.0', registry);
-  const fake = args.flags.has('fake') ? { behaviors: {} } : null;
+  const inject = args.flags.get('inject');
+  if (inject !== undefined && !args.flags.has('fake')) {
+    throw new Error('--inject requires --fake');
+  }
+  const fake = args.flags.has('fake')
+    ? { behaviors: inject ? (parseInject(inject) as Record<string, FakeMode>) : {} }
+    : null;
 
   if (!fake) {
     // 真跑前置检查：dsh 资产与各节点组装叠加必须已安装（fail-fast，优于派发中途失败）
@@ -85,6 +103,20 @@ async function cmdRun(args: Args): Promise<number> {
     }
   }
 
+  // 优雅关闭（implementation §4）：信号 → abort → supervisor 停派发并 SIGTERM 全部在跑进程组；
+  // run 不终态，可 resume。第二次信号不再等优雅路径。
+  const ac = new AbortController();
+  let signalName: string | null = null;
+  const onSignal = (name: 'SIGINT' | 'SIGTERM'): void => {
+    if (signalName !== null) process.exit(130);
+    signalName = name;
+    ac.abort();
+  };
+  const onInt = (): void => onSignal('SIGINT');
+  const onTerm = (): void => onSignal('SIGTERM');
+  process.on('SIGINT', onInt);
+  process.on('SIGTERM', onTerm);
+
   const result = await runGraph({
     root,
     repoDir,
@@ -95,7 +127,14 @@ async function cmdRun(args: Args): Promise<number> {
     fake,
     home,
     presetsDir: registry.dir,
+    signal: ac.signal,
   });
+  process.off('SIGINT', onInt);
+  process.off('SIGTERM', onTerm);
+  if (result.status === 'interrupted') {
+    process.stdout?.write?.(`interrupted: ${result.why}\nrun: ${result.runId}\n`);
+    return signalName === 'SIGTERM' ? 143 : 130;
+  }
   process.stdout?.write?.(`${result.status}: ${result.why}${result.mainline ? `\nmainline: ${result.mainline}` : ''}\nrun: ${result.runId}\n`);
   return result.status === 'delivered' ? 0 : 1;
 }
