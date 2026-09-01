@@ -33,6 +33,8 @@ export interface NodeFact {
   lastRegSeq: number;
   /** 派发过的尝试数（node_ready 计数，含初次） */
   attempts: number;
+  /** 最新交付 verdict（contract_checked 推导，v2 ADR-007）：when 出口谓词求值源 */
+  verdict?: 'green' | 'red';
 }
 
 export interface FoldState {
@@ -108,6 +110,7 @@ export function fold(events: Envelope[]): FoldState {
         break;
       case 'contract_checked':
         // 观测事实：终态判定由 registered / attempt_failed 控制
+        if (ev.verdict !== undefined && inst) facts(inst.node).verdict = ev.verdict;
         break;
       case 'node_hello':
         if (inst && ev.impl) inst.enhancedBy = ev.impl;

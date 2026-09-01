@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { cpus } from 'node:os';
-import type { FrozenGraph, FrozenGraphNode } from '../graph/loader.ts';
+import type { FrozenGraph } from '../graph/loader.ts';
 import { resolveInputs } from '../graph/loader.ts';
+import type { FailureRouteDecl } from '../graph/schema.ts';
 import { fold, type FoldState } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import { addWorktree, removeWorktree } from '../repo/worktree.ts';
@@ -14,11 +15,20 @@ import { launchNode, type Launched, type NodeExecutable } from './process.ts';
 import type { SpawnResult } from './process.ts';
 import { NodeEventTail, refineFailureKind } from './nodeevents.ts';
 import { BudgetGuard, tokensTotal } from './budget.ts';
+import {
+  escalationRoute,
+  exitHolds,
+  isAbandoned,
+  routeFiredCount,
+  verdictOutputOf,
+  verdictRouteOf,
+} from './routing.ts';
 import { realNodeExecutable } from './exec.ts';
 import { enhancedProfileReady } from '../nodespec/profile.ts';
 import { validateContract } from '../contract/validate.ts';
 import { composeJob, type JobInput } from '../job/compose.ts';
-import type { FakeMode, FakePlan, FakePluginPlan } from '../fake/plan.ts';
+import type { FakePlan, FakePluginPlan } from '../fake/plan.ts';
+import { parseBehavior } from '../fake/plan.ts';
 import { defaultHome } from '../repo/project.ts';
 import { defaultPresetsDir } from '../nodespec/registry.ts';
 
@@ -38,7 +48,7 @@ export interface RunGraphOptions {
   task: string;
   jobs?: number;
   runId?: string;
-  fake?: { behaviors?: Record<string, FakeMode>; plugins?: Record<string, FakePluginPlan> } | null;
+  fake?: { behaviors?: Record<string, string>; plugins?: Record<string, FakePluginPlan> } | null;
   /** 真节点解析 dsh 资产与节点 patch 的根（fake 路径不消费） */
   home?: string;
   presetsDir?: string;
@@ -92,22 +102,6 @@ function latestSucceededInst(state: FoldState, node: string): { inst: string; br
   return best;
 }
 
-/** 该节点是否被 verdict 路由指向（edge 形态的 to 端）；verdict 载体 = with 里最后一个属于其 outputs 的类型 */
-function verdictRouteOf(g: FrozenGraph, node: FrozenGraphNode) {
-  return g.failureRoutes.find(
-    (r) => r.scope.kind === 'edge' && r.scope.to === node.name && r.on.kind === 'verdict',
-  ) ?? null;
-}
-
-function verdictOutputOf(g: FrozenGraph, node: FrozenGraphNode): string | null {
-  const route = verdictRouteOf(g, node);
-  if (!route) return null;
-  for (const t of [...route.with].reverse()) {
-    if (t in node.spec.outputs) return t;
-  }
-  return route.with[route.with.length - 1] ?? '';
-}
-
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -155,6 +149,29 @@ export async function failRunNow(ctx: RunCtx, why: string): Promise<RunResult> {
   return { runId: ctx.run, status: 'failed', why };
 }
 
+/**
+ * 路由触发（ADR-007）：预算内即发 routed（谓词原文进事件）；
+ * 超限 ⇒ goto 节点升级单跳（升级路由自身同样受预算约束）或诚实地板。
+ */
+async function fireRoute(
+  ctx: RunCtx,
+  trigger: string,
+  route: FailureRouteDecl,
+  budgetWhy: string,
+): Promise<RunResult | null> {
+  const state = fold(ctx.log.readAll());
+  if (route.max !== undefined && routeFiredCount(state, route, trigger) >= route.max) {
+    const esc = escalationRoute(ctx.graph, route.goto, null);
+    if (esc && esc !== route && (esc.max === undefined || routeFiredCount(state, esc, route.goto) < esc.max)) {
+      ctx.log.append({ type: 'routed', from: route.goto, to: esc.goto, on: esc.on.raw, with: [...esc.with] });
+      return null;
+    }
+    return failRunNow(ctx, budgetWhy);
+  }
+  ctx.log.append({ type: 'routed', from: trigger, to: route.goto, on: route.on.raw, with: [...route.with] });
+  return null;
+}
+
 export async function failAttemptNow(
   ctx: RunCtx,
   f: AttemptRef,
@@ -173,12 +190,15 @@ export async function failAttemptNow(
     ctx.log.append({ type: 'node_ready', node: f.node, inst: `${f.node}-${attempt}`, attempt });
     return null;
   }
-  const esc = ctx.graph.failureRoutes.find(
-    (r) => r.scope.kind === 'node' && r.scope.node === f.node && r.on.kind === 'exhausted',
-  );
+  // 升级路由（ADR-007）：kind:<k> 特异优先于 exhausted 泛化
+  const esc = escalationRoute(ctx.graph, f.node, kind);
   if (esc) {
-    ctx.log.append({ type: 'routed', from: f.node, to: esc.goto, on: esc.on.raw, with: [...esc.with] });
-    return null;
+    return fireRoute(
+      ctx,
+      f.node,
+      esc,
+      `节点 '${f.node}' 的升级路由（${esc.on.raw} → ${esc.goto}）预算耗尽，max=${esc.max ?? '∞'}——诚实地板（design §10.5 / ADR-007）`,
+    );
   }
   return failRunNow(
     ctx,
@@ -270,7 +290,13 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       baseCommit: f.base,
       verdictOutput: verdictOutputOf(g, node),
     });
-    log.append({ type: 'contract_checked', inst: f.inst, ok: contract.ok, missing: contract.problems });
+    log.append({
+      type: 'contract_checked',
+      inst: f.inst,
+      ok: contract.ok,
+      missing: contract.problems,
+      ...(contract.verdict !== null ? { verdict: contract.verdict } : {}),
+    });
     if (!contract.ok) {
       return failAttempt(f, 'contract', contract.problems.join('; '));
     }
@@ -298,12 +324,23 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     }
     log.append({ type: 'registered', inst: f.inst, commit, blobs });
 
-    // verdict = red 是路由事实不是失败（design §10.4）
+    // verdict = red 是路由事实不是失败（design §10.4）；
+    // 无路由认领 = 未收敛的交付不许 delivered；有路由则经 fireRoute 受反馈预算约束（ADR-007）
     if (contract.verdict === 'red') {
       const route = verdictRouteOf(g, node);
-      if (route) {
-        log.append({ type: 'routed', from: f.node, to: route.goto, on: route.on.raw, with: [...route.with] });
+      if (!route) {
+        return failRun(
+          `节点 '${f.node}' 交付 verdict=red，但图未声明任何路由认领——未收敛的交付不许 delivered（design §10.4 / ADR-007 诚实地板）`,
+        );
       }
+      const out = await fireRoute(
+        ctx,
+        f.node,
+        route,
+        `反馈预算耗尽：路由 ${f.node} --${route.on.raw}--> ${route.goto} 的 max=${route.max} 已用尽，` +
+          `且 ${route.goto} 无可用升级路由——诚实地板（design §10.5 / ADR-007）`,
+      );
+      if (out) return out;
     }
     return null;
   };
@@ -336,6 +373,23 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       }
     }
 
+    // 反馈载荷（ADR-007 with 证据回带）：指向本节点的路由 with 类型按触发端最新登记实例解析——
+    // 生产节点带着验证证据修复，不盲修；旧报告即最新验证状态，如实携带（无新鲜度特判）
+    for (const r of g.failureRoutes) {
+      if (r.goto !== node.name) continue;
+      const trigger = r.scope.kind === 'edge' ? r.scope.to : r.scope.node;
+      const trigNode = g.nodes.find((n) => n.name === trigger);
+      const p = trigNode ? latestSucceededInst(state, trigger) : null;
+      if (!trigNode || !p) continue;
+      for (const t of r.with) {
+        if (jobInputs[t] !== undefined) continue;
+        const out = trigNode.spec.outputs[t];
+        if (out?.channel === 'file' && out.path) {
+          jobInputs[t] = { channel: 'file', producerInst: p.inst, treePath: `${p.inst}/${basename(out.path)}` };
+        }
+      }
+    }
+
     await addWorktree(opts.repoDir, { path: wtPath, branch, base: sproutBase });
     log.append({ type: 'worktree_added', inst: instName, path: wtPath, branch });
 
@@ -355,12 +409,14 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     let exe: NodeExecutable;
     let env: Record<string, string | undefined> | undefined;
     if (opts.fake) {
+      const behavior = parseBehavior(opts.fake.behaviors?.[node.name] ?? 'ok');
       const plan: FakePlan = {
         preset: `${node.spec.id}@${node.spec.version}`,
         node: node.name,
         attempt: s.attempt,
         outputs: node.spec.outputs as Record<string, { channel: 'git' | 'file'; path?: string }>,
-        mode: opts.fake.behaviors?.[node.name] ?? 'ok',
+        mode: behavior.mode,
+        ...(behavior.redRounds !== undefined ? { redRounds: behavior.redRounds } : {}),
         verdictOutput: verdictOutputOf(g, node) ?? undefined,
         plugin: opts.fake.plugins?.[node.name],
       };
@@ -450,14 +506,19 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       );
       if (hasActive) continue;
       const lastReady = fact?.lastReadySeq ?? 0;
+      // 路由重臂（ADR-007）：routed{to: N} 后未再派发 ⇒ when 门控豁免——
+      // 路由是声明过的红路径（证据经 with 载荷直达），门控只拦未声明的红前进
+      const routeArmed = lastReady === 0 && state.routes.some((r) => r.to === node.name);
       // 每条入边：全体生产者都已有产出（完备性）且至少一个晚于本节点上次尝试（新鲜度）——
-      // 后者保证 verdict 回路由后只需重跑的生产者重新登记，静态生产者不算欠账
+      // 后者保证 verdict 回路由后只需重跑的生产者重新登记，静态生产者不算欠账；
+      // when 出口谓词（v2）：全体 from 成员最新 verdict 满足才算边满足——红时不前进（ADR-007）
       const eligible =
         node.inEdges.length === 0
           ? lastReady === 0
           : node.inEdges.every((e) => {
               const regs = e.from.map((p) => state.nodeFacts.get(p)?.lastRegSeq ?? 0);
-              return Math.min(...regs) > 0 && Math.max(...regs) > lastReady;
+              if (!(Math.min(...regs) > 0 && Math.max(...regs) > lastReady)) return false;
+              return e.when === undefined || routeArmed || exitHolds(state, e.from, e.when);
             });
       if (eligible) {
         const attempt = (fact?.attempts ?? 0) + 1;
@@ -481,15 +542,23 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     }
 
     if (inflight.size === 0) {
-      const allSucceeded = g.nodes.every((n) => (state.nodeFacts.get(n.name)?.lastRegSeq ?? 0) > 0);
-      if (allSucceeded) {
+      // v2 终态定界（ADR-007）：每个节点有终局 = 成功交付 或 被升级路由放弃（routed 事件推导，零新增持久字段）
+      const settled = g.nodes.filter((n) => (state.nodeFacts.get(n.name)?.lastRegSeq ?? 0) > 0);
+      const abandoned = g.nodes.filter(
+        (n) => !settled.includes(n) && isAbandoned(state, n.name),
+      );
+      if (settled.length + abandoned.length === g.nodes.length) {
         const mainline = await advanceMainline(opts.repoDir, run, base, g, state);
-        const why = `图 ${g.id} 全部 ${g.nodes.length} 个节点成功交付`;
+        const why =
+          abandoned.length === 0
+            ? `图 ${g.id} 全部 ${g.nodes.length} 个节点成功交付`
+            : `图 ${g.id} 收敛交付：${settled.length} 个节点成功，${abandoned.length} 个被升级路由放弃` +
+              `（${abandoned.map((n) => n.name).join('、')}，证据链见路由记录）`;
         log.append({ type: 'run_terminal', status: 'delivered', mainline, why });
         await cleanupWorktrees();
         return { runId: run, status: 'delivered', why, mainline };
       }
-      throw new Error(`scheduler deadlock in run ${run}: no inflight, no ready, not all nodes succeeded`);
+      throw new Error(`scheduler deadlock in run ${run}: no inflight, no ready, nodes without terminal outcome`);
     }
 
     // ③ 等最早退出的进程，处理后再评估（失败终态由处理器经 failRun 直接返回）；

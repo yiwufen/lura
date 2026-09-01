@@ -3,7 +3,21 @@
  * 独立成文件：运行时（loop）只引类型，不触发桩脚本入口的副作用。
  */
 
-export type FakeMode = 'ok' | 'crash' | 'crash-first' | 'timeout' | 'contract-missing' | 'red-first';
+export type FakeMode =
+  | 'ok'
+  | 'crash'
+  | 'crash-first'
+  | 'timeout'
+  | 'contract-missing'
+  | 'red-first'
+  | 'red-always';
+
+/** 行为串解析（v2）：'red-first@2' = red-first 红两轮再绿；其余原样透传 */
+export function parseBehavior(raw: string): { mode: FakeMode; redRounds?: number } {
+  const m = /^red-first@(\d+)$/.exec(raw);
+  if (m) return { mode: 'red-first', redRounds: Number(m[1]) };
+  return { mode: raw as FakeMode };
+}
 
 /**
  * 节点代理协议参考实现行为（docs/node-protocol.md）：桩按协议写上行行，不写 = 黑盒节点。
@@ -29,7 +43,9 @@ export interface FakePlan {
   attempt: number;
   outputs: Record<string, { channel: 'git' | 'file'; path?: string }>;
   mode: FakeMode;
-  /** 被 on:fail 路由指向的节点必填：verdict 类输出的名字（如 test-report） */
+  /** red-first 红的轮数（默认 1）；red-always 恒红（测反馈预算耗尽路径，v2） */
+  redRounds?: number;
+  /** 被 verdict 路由指向的节点必填：verdict 类输出的名字（如 test-report） */
   verdictOutput?: string;
   /** timeout 模式挂死秒数（默认远超墙钟，等运行时杀） */
   hangS?: number;

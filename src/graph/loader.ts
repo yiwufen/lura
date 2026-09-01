@@ -13,8 +13,8 @@ export interface FrozenGraphNode {
   preset: { id: string; version: string; range: string | null };
   /** 命中版本、已对账的 Node Spec（登记时写溯源用） */
   spec: NodeSpec;
-  /** 就绪判定用：全部入边（M2 派发循环） */
-  inEdges: readonly { from: readonly string[] }[];
+  /** 就绪判定用：全部入边（M2 派发循环）；when = 出口谓词（v2，ADR-007） */
+  inEdges: readonly { from: readonly string[]; when?: string }[];
   retry?: { max: number; on: readonly RetryKind[] };
 }
 
@@ -48,7 +48,9 @@ export function loadGraph(text: string, registry: Registry, opts: LoadOptions = 
       name,
       preset: { id: decl.preset.id, version: spec.version, range: decl.preset.range },
       spec,
-      inEdges: doc.edges.filter((e) => e.to === name).map((e) => ({ from: e.from })),
+      inEdges: doc.edges
+        .filter((e) => e.to === name)
+        .map((e) => (e.when === undefined ? { from: e.from } : { from: e.from, when: e.when })),
     };
     const retry = doc.retry[name];
     if (retry) frozen.retry = { max: retry.max, on: retry.on };

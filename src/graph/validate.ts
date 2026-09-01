@@ -190,11 +190,12 @@ export function validateGraph(
   // ④⑤ 拓扑：DAG + 孤儿
   checkTopology(doc, errors);
 
-  // with 类型全集：引用到的 preset 的 produces + outputs 键（证据伴随产物可作 with 载荷）
-  const typeUniverse = new Set<string>();
+  // with 载荷类型全集（v2，ADR-007）：路由证据走文件信道物化进 goto inputs/——限 file 信道输出
+  const fileUniverse = new Set<string>();
   for (const spec of resolved.values()) {
-    for (const t of spec.produces) typeUniverse.add(t);
-    for (const k of Object.keys(spec.outputs)) typeUniverse.add(k);
+    for (const [k, o] of Object.entries(spec.outputs)) {
+      if (o.channel === 'file') fileUniverse.add(k);
+    }
   }
   const hasEdgeLeg = (from: string, to: string): boolean =>
     doc.edges.some((e) => e.to === to && e.from.includes(from));
@@ -213,22 +214,28 @@ export function validateGraph(
       errors.push(`${base}: goto '${r.goto}' is not a node`);
     }
     for (const t of r.with) {
-      if (!typeUniverse.has(t)) {
-        errors.push(`${base}: with type '${t}' unknown (not produced by any referenced preset)`);
+      if (!fileUniverse.has(t)) {
+        errors.push(`${base}: with type '${t}' unknown (not a file-channel artifact of any referenced preset; evidence payloads materialize into goto inputs/, ADR-007)`);
       }
     }
   });
 
   // ⑦ 反馈环规则（ADR-007）：环闭合判定 / 成环路由 max 必填 / 出环边出口谓词 / when 可求值 / 触发端谓词唯一
+  // 组合邻接 = 数据边 + 路由边（触发端 → goto）：路由链也能闭合成环（如 A 升级→B、B 升级→A）
   const adj = new Map<string, Set<string>>([...nodeNames].map((n) => [n, new Set<string>()]));
   const radj = new Map<string, Set<string>>([...nodeNames].map((n) => [n, new Set<string>()]));
+  const link = (a: string, b: string): void => {
+    adj.get(a)?.add(b);
+    radj.get(b)?.add(a);
+  };
   for (const e of doc.edges) {
     for (const f of e.from) {
-      if (nodeNames.has(f) && nodeNames.has(e.to)) {
-        adj.get(f)!.add(e.to);
-        radj.get(e.to)!.add(f);
-      }
+      if (nodeNames.has(f) && nodeNames.has(e.to)) link(f, e.to);
     }
+  }
+  for (const r of doc.failureRoutes) {
+    const t = r.scope.kind === 'edge' ? r.scope.to : r.scope.node;
+    if (nodeNames.has(t) && nodeNames.has(r.goto)) link(t, r.goto);
   }
   const closureFrom = (start: string, next: Map<string, Set<string>>): Set<string> => {
     const seen = new Set<string>([start]);

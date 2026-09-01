@@ -439,6 +439,18 @@ M7 已收口：119 个离线测试全绿（v1.5 收口 110 + v2 图语言 9）�
 5. **测试夹具新增 reviewer**（test-report 消费者，file 信道）：出环边用例需要 verdict 生产者有下游消费者，三夹具拓扑不够用。
 6. **kind 路由成环性实测**：`{node: coding, on: kind:contract, goto: requirement}` 经 requirement→coding 数据边回溯触发端 = 成环（须 max）——升级路由同样受环规则约束，验证了「任何 goto 环皆有预算」的规则闭合性。
 
+### 8.10 M8 收口实测结论（2026-09-01）
+
+M8 已收口：125 个离线测试全绿（M7 119 + v2 执行矩阵 6）。交付：`src/scheduler/routing.ts`（条件边求值器：verdictRouteOf / escalationRoute / routeFiredCount / exitHolds / isAbandoned，纯函数查表）、`fireRoute` 预算执行（超限 ⇒ goto 升级单跳或诚实地板）、when 出口门控 + 路由重臂豁免、with 载荷触发端解析与物化、settled/abandoned 终态判定、`contract_checked.verdict` 事件（fold 推导节点最新 verdict）、FAKE 桩 `red-first@N` / `red-always` / `parseBehavior`。实测固化的结论：
+
+1. **with 载荷解析歧义是实测陷阱**：coder（证据伴随输出）与 tester 都产出 test-report——按「产出该类型的节点」解析时 `.find` 首中 coding 的自述证据（coding-2 inputs 里是 coding-1 而非 testing-1），首轮矩阵实跑当场暴露。修复 = 载荷固定按路由**触发端**解析：with 语义上就是触发端交付的证据，同名类型不再歧义。
+2. **routeArmed 豁免的语义来源**：门控下游与升级目标同为 reviewing 节点（testing→reviewer 边带 when，预算耗尽的升级路由也 goto reviewer）——不豁免则升级目标被自己的出口门控堵死。豁免后红路径（路由 + with 直达，受预算门）与绿路径（数据边 + when 门）各走各的，互不伪装。
+3. **组合邻接环检测的必要性**：路由链闭环（A 升级→B、B 升级→A，无数据边相连）在纯数据边检测下不可见 = 无预算 ping-pong 死循环；环检测邻接必须含路由边（触发端→goto）。M7 的数据边版检测在 M8 收口时补齐。
+4. **多轮 guard 逐 inst 独立实证**（M6 结论「软着陆价值域是多轮任务」兑现）：coding-1/coding-2 各自触发软线注入，BudgetGuard 每 inst 一实例的设计在反馈环下无需改动；短命桩的 usage 由 flush 终读补落再过 guard（M6 机制原样复用）。
+5. **§8.5-13 欠账清偿**：abandoned 自 routed 事件推导（零新增持久字段，不变量 6），abandon 形态图从 deadlock 抛错变为 delivered（why 列放弃节点）；放弃后上游重登可复活（§10.7 语义）。
+6. **诚实地板延伸到路由事实**：verdict:red 无路由认领 ⇒ run 终态失败（v1 曾「带红 delivered」）；dev-flow 恒声明路由，既有测试零回归。
+7. **resume 与反馈环正交**：回路由后中断的孤儿按 crash 收敛走 retry 通道，修复轮与首次轮同一路径（failAttemptNow 共享，防分叉设计兑现）。
+
 ---
 
 ## 9. 风险清单

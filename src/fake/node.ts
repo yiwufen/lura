@@ -25,9 +25,10 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** verdict 类产物：red-first = attempt 1 红、之后绿（一轮反馈闭环的桩语义） */
+/** verdict 类产物：red-first = 前 redRounds 轮（默认 1）红、之后绿；red-always 恒红（反馈预算耗尽路径） */
 function verdictOf(plan: FakePlan): 'green' | 'red' {
-  if (plan.mode === 'red-first' && plan.attempt === 1) return 'red';
+  if (plan.mode === 'red-always') return 'red';
+  if (plan.mode === 'red-first' && plan.attempt <= (plan.redRounds ?? 1)) return 'red';
   return 'green';
 }
 

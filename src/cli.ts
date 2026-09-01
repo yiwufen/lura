@@ -20,7 +20,6 @@ import { fmtTokens } from './scheduler/nodeevents.ts';
 import { EventLog } from './events/log.ts';
 import { fold } from './events/fold.ts';
 import { buildRunReport } from './report/run.ts';
-import type { FakeMode } from './fake/plan.ts';
 
 interface Args {
   flags: Map<string, string>;
@@ -56,11 +55,11 @@ function loadGraphArg(nameOrPath: string, registry: Registry): FrozenGraph {
   return loadBuiltinGraph(nameOrPath, registry);
 }
 
-/** --inject coding=contract-missing,testing=timeout → { coding: 'contract-missing', ... }（仅 --fake 下生效） */
+/** --inject coding=contract-missing,testing=red-first@2 → { coding: 'contract-missing', ... }（仅 --fake 下生效） */
 function parseInject(spec: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const part of spec.split(',')) {
-    const m = /^([a-z0-9-]+)=([a-z-]+)$/.exec(part.trim());
+    const m = /^([a-z0-9-]+)=([a-z0-9@-]+)$/.exec(part.trim());
     if (!m) throw new Error(`bad --inject spec '${part}' (expect node=mode)`);
     out[m[1]!] = m[2]!;
   }
@@ -68,14 +67,12 @@ function parseInject(spec: string): Record<string, string> {
 }
 
 /** --fake / --inject → fake 选项；注入仅 fake 模式下有意义 */
-function parseFake(args: Args): { behaviors: Record<string, FakeMode> } | null {
+function parseFake(args: Args): { behaviors: Record<string, string> } | null {
   const inject = args.flags.get('inject');
   if (inject !== undefined && !args.flags.has('fake')) {
     throw new Error('--inject requires --fake');
   }
-  return args.flags.has('fake')
-    ? { behaviors: inject ? (parseInject(inject) as Record<string, FakeMode>) : {} }
-    : null;
+  return args.flags.has('fake') ? { behaviors: inject ? parseInject(inject) : {} } : null;
 }
 
 /** 真跑前置检查：dsh 资产与各节点组装叠加必须已安装（fail-fast，优于派发中途失败） */

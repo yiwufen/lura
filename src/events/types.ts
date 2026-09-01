@@ -45,6 +45,8 @@ export interface ContractCheckedEvent {
   inst: string;
   ok: boolean;
   missing: string[];
+  /** verdict 类输出的结论（v2，ADR-007）：when 出口谓词与路由求值的推导源 */
+  verdict?: 'green' | 'red';
 }
 export interface RegisteredEvent {
   type: 'registered';
