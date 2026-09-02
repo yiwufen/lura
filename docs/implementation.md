@@ -488,6 +488,16 @@ mainline ref 修复（§8.8-7）后的用户级回归轮，差异化补 §8.12 �
 4. 常规面全过：resume 对终态幂等（零事件追加）、gc 无残留、worktree 全回收、制品溯源完整（`spec:requirement-1`、`patch:coding-1`）、tester 独立验证声明（AC 编号陈述 + 退化场景）。
 5. **发现修正四：file 信道节点的「commit 争夺战」浪费（testing 307.8k 的逐笔对账）**——会话解码实证 18 步中 verdict 第 11 步已写出，其后 7 步（~162k，占 53%）全耗在两次失败的 `git commit` + 困惑勘察上（读 `.node-agent/`、cat gitdir 元数据）。根因 = completion 空白：从未言明「file 信道节点无需 commit、收集登记由运行时负责、沙箱不允许写 git 元数据」——自带 git 习惯的模型撞上 M4 沙箱墙后陷入昂贵排查循环；此浪费系统性存在（回看 calculator testing 275.6k、textutil 535.4k 多半同构）。修复（仅数据层）：tester/req-analyst completion 补「交付 = 写进 .dsh-outputs/ 即完成，不要 git commit（必然失败，排查是纯浪费）+ 证据不写 /tmp」；`budget.max_tokens` 软着陆**经拍板不加**（维持墙钟）。presets install 后源/装副本一致，125 离线测试绿 + fake 轮零阻力（run `rmtji2uw7758u`）。真模型效果验证留下一轮用户级测试。**源头修复（后续补）**：缺陷本体在 `compose.ts` job 尾句对全部节点无差别追加「完成后所有产出落在约定位置并提交」——file 信道节点收到架构上不可能的指令（agent 对不透明失败的尽责诊断把 ~35k 直接成本放大为 ~162k）。修复 = 删除通用尾句、交付契约单源归 completion（分层规则进 §6.2：运行时只陈述事实，契约归 node-spec）；coder 的 completion 本已自带提交+纯度条款，三个 preset 契约全部自洽。125 绿 + fake 零阻力（run `rmtjj28m8l7qx`）。**修复效果验证轮（run `rmtjjogdszl18`，flash，同类任务）**：testing-1 会话逐笔对账——**git 调用归零（基线 2 次 commit 尝试 + 4 步困惑勘察）、verdict 第 13 步写出后仅 1 步收尾自检即退出（基线 7 步）、/tmp→outputs 返工消失（证据直落 .dsh-outputs）**；总耗 254.6k（基线 307.8k，-17%——绝对差低估真实消除量：本轮任务独立验收合法需要更多步骤）；requirement 8 次工具调用零 git；交付质量不降（13 项对抗探针全过）。
 
+### 8.14 M10 收口实测结论（2026-09-02）
+
+M10 已收口：132 个离线测试全绿（v2 基线 125 + v3 图语言 7）。交付：`fanout: {source, count}` 解析校验（闸门拆除，src/graph/schema.ts）、fanout source 可解析与 conflict 路由静态规则（src/graph/validate.ts ③b/⑥b）、三夹具（arch / resolver / parallel-coder）。实测固化的结论：
+
+1. **显式 N 来源落地**：`fanout: {source: <类型>, count: <字段>}` 双字段必填、裸 `auto` 拒绝并提示显式形态（ADR-008 决策 1 的 schema 面）。source 校验分两层——parse 层查 `source ∈ 节点 consumes`；validate 层查「入边 from 集合中该类型的唯一生产者」（顺序保证：生产者先登记、N 才可解析；歧义来源 = 静默魔法入口）。
+2. **conflict goto 输入的信道分类必须按生产者声明**（第一性修正）：consumes 类型的物理形态由**生产方的 outputs 信道**决定（与 loader.resolveInputs 同源）——第一版按 goto 自身 spec 的 outputs 分类，在 reviewer 夹具上当场暴露错误（reviewer 消费 test-report 但自身 outputs 不声明它，file 输入被静默漏检）。正确分界：goto 的 consumes 中「合并集可生产的类型」= git 信道（冲突现场），其余类型 + with 载荷 = file 信道（图内唯一生产者解析）。
+3. **唯一生产者规则不能按类型全局一刀切**：resolve 自身 produces [patch]（与 coding 同类型，D-7 定义级规则允许）——若要求 goto 输入的每种类型图内唯一，合法图被误杀。规则分界收敛为「合并集优先、余者唯一」：git 输入只查合并集覆盖，file 输入才查图内唯一。
+4. **conflict 路由的三条静态约束**（⑥b）：goto-only（数据入边会让解决节点在无冲突时被就绪判定提前物化）；leg 歧义拒绝（同一 leg 跨多条 fan-in 边 = 冲突上下文不唯一）；git 冲突类型覆盖（试合并类型必须落在 goto 的 git 信道 consumes 里）。
+5. **夹具演进**：`test/fixtures/agent-presets/` 新增 arch（produces [arch] file）、resolver（consumes/produces [patch] git——解决节点同型进出）、parallel-coder（consumes [spec, arch]——现有 coder 夹具 consumes [spec] 与并行图 D-8 对账不符，加并行变体而非改旧夹具，v2 回归零波及）。
+
 ---
 
 ## 9. 风险清单

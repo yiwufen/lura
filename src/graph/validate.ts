@@ -155,6 +155,7 @@ export function validateGraph(
 
   const producesOf = (n: string): readonly string[] => doc.nodes[n]?.produces ?? [];
   const consumesOf = (n: string): readonly string[] => doc.nodes[n]?.consumes ?? [];
+  const channelOf = (n: string, t: string): 'git' | 'file' | undefined => resolved.get(n)?.outputs[t]?.channel;
 
   // ③ 边类型兼容（D-7 字面 per-edge ⊇，fan-in 取 from 并集）+ 同集合同类型歧义
   for (const e of doc.edges) {
@@ -190,6 +191,32 @@ export function validateGraph(
   // ④⑤ 拓扑：DAG + 孤儿
   checkTopology(doc, errors);
 
+  // ③b fanout（v3，ADR-008）：N 来源显式声明，且经入边可解析到唯一生产者——
+  // 生产者先登记、N 才可解析（顺序保证），歧义来源 = 静默魔法的入口
+  for (const [name, decl] of Object.entries(doc.nodes)) {
+    const f = decl.fanout;
+    if (!f) continue;
+    if (!decl.consumes.includes(f.source)) {
+      errors.push(
+        `node '${name}': fanout.source '${f.source}' not in its consumes [${decl.consumes.join(', ') || '-'}] (ADR-008)`,
+      );
+      continue;
+    }
+    const producers = [
+      ...new Set(
+        doc.edges
+          .filter((e) => e.to === name)
+          .flatMap((e) => e.from.filter((p) => nodeNames.has(p) && producesOf(p).includes(f.source))),
+      ),
+    ];
+    if (producers.length !== 1) {
+      errors.push(
+        `node '${name}': fanout.source '${f.source}' needs exactly one producer in its in-edge from-sets ` +
+          `(got ${producers.length === 0 ? 'none' : producers.join(', ')} — N resolution must be unambiguous, ADR-008)`,
+      );
+    }
+  }
+
   // with 载荷类型全集（v2，ADR-007）：路由证据走文件信道物化进 goto inputs/——限 file 信道输出
   const fileUniverse = new Set<string>();
   for (const spec of resolved.values()) {
@@ -216,6 +243,48 @@ export function validateGraph(
     for (const t of r.with) {
       if (!fileUniverse.has(t)) {
         errors.push(`${base}: with type '${t}' unknown (not a file-channel artifact of any referenced preset; evidence payloads materialize into goto inputs/, ADR-007)`);
+      }
+    }
+  });
+
+  // ⑥b conflict 路由（v3，ADR-008）：goto = 冲突解决节点——goto-only 形态、
+  // git 信道接收冲突现场类型、其余输入按图内唯一 file 生产者解析（触发端是"合并现场"，触发端解析不适用）
+  doc.failureRoutes.forEach((r, i) => {
+    if (r.on.kind !== 'conflict' || r.scope.kind !== 'edge') return;
+    const base = `failure_routes[${i}] (edge ${r.scope.from}->${r.scope.to}, on conflict)`;
+    if (!nodeNames.has(r.goto)) return; // 悬空已在 ⑥ 报告
+    if (doc.edges.some((e) => e.to === r.goto)) {
+      errors.push(`${base}: goto '${r.goto}' must be goto-only (no data in-edges) — it materializes only when routed (ADR-008)`);
+    }
+    const legs = doc.edges.filter((e) => e.to === r.scope.to && e.from.includes(r.scope.from));
+    if (legs.length === 0) return; // 无腿已在 ⑥ 报告
+    if (legs.length > 1) {
+      errors.push(`${base}: leg appears in multiple fan-in edges — conflict context ambiguous`);
+      return;
+    }
+    const mergeSet = legs[0]!.from;
+    // 试合并的 git 信道类型：消费者在该边消费、由合并集产出且走 git 信道——解决者必须能收到冲突现场
+    const gitTypesOnEdge = consumesOf(r.scope.to).filter((t) => {
+      const p = mergeSet.find((m) => producesOf(m).includes(t));
+      return p !== undefined && channelOf(p, t) === 'git';
+    });
+    for (const t of gitTypesOnEdge) {
+      if (!consumesOf(r.goto).includes(t)) {
+        errors.push(`${base}: goto '${r.goto}' must consume conflict type '${t}' via the git channel (it receives the conflict scene, ADR-008)`);
+      }
+    }
+    // goto 的其余输入（不在合并集生产范围内的 consumes 与 with 载荷）：图内唯一 file 生产者
+    const fileInputs = [...consumesOf(r.goto).filter((t) => !mergeSet.some((p) => producesOf(p).includes(t))), ...r.with];
+    for (const t of new Set(fileInputs)) {
+      const producers = [...nodeNames].filter((n) => producesOf(n).includes(t));
+      const label = `goto input '${t}'`;
+      if (producers.length !== 1) {
+        errors.push(
+          `${base}: ${label} needs exactly one producer in the graph ` +
+            `(got ${producers.length === 0 ? 'none' : producers.join(', ')} — conflict goto resolves file inputs by unique producer, ADR-008)`,
+        );
+      } else if (channelOf(producers[0]!, t) !== 'file') {
+        errors.push(`${base}: ${label} is git-channel and not produced by the conflict merge set [${mergeSet.join(', ')}] — goto has no data edges to receive it`);
       }
     }
   });

@@ -1,0 +1,9 @@
+id: resolver
+version: 1.0.0
+consumes: [patch]
+produces: [patch]
+outputs:
+  patch: { channel: git }
+completion: "合并冲突已解决并提交合并"
+environment: {}
+budget: { wall_clock_s: 900 }

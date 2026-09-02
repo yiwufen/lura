@@ -1,0 +1,10 @@
+id: parallel-coder
+version: 1.0.0
+consumes: [spec, arch]
+produces: [patch]
+outputs:
+  patch: { channel: git }
+  test-report: { channel: file, path: .dsh-outputs/test-report.json }
+completion: "并行编码完成并提交到实例分支"
+environment: {}
+budget: { wall_clock_s: 1800 }

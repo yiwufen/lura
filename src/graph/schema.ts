@@ -4,8 +4,10 @@ import { NAME_RE } from '../nodespec/schema.ts';
 /**
  * 图制品 schema 与解析（roadmap T1.1，design §6.1）。
  * 图是数据不是代码：加载即冻结，执行器不新增构造。字段级校验全量收集后一次性抛出。
- * fanout 是 v3 图语言特性（design §6.6），v1 schema 拒绝并提示。
+ * fanout 是 v3 图语言特性（design §6.6 / ADR-008）：显式声明 N 来源 {source, count}。
  */
+
+const FIELD_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
 /** 与 events AttemptFailedEvent.kind 对齐（implementation §6.6 失败矩阵）；
  * budget-exhausted = 内环预算耗尽（v1.5 节点代理协议细化，design §10.5 独立失败种类） */
@@ -22,10 +24,20 @@ export interface PresetRef {
   raw: string;
 }
 
+/**
+ * fanout（v3，ADR-008）：实例数动态——N 在节点首次物化时从 source 类型最新登记实例的
+ * count 字段解析一次（非空数组取长度或正整数），run 内固定。拒绝裸 'auto'：无来源的魔法基数。
+ */
+export interface FanoutDecl {
+  source: string;
+  count: string;
+}
+
 export interface GraphNodeDecl {
   preset: PresetRef;
   consumes: readonly string[];
   produces: readonly string[];
+  fanout?: FanoutDecl;
 }
 
 /**
@@ -194,11 +206,29 @@ export function parseGraph(text: string, ctx?: string): GraphDoc {
         continue;
       }
       const decl = rawDecl as Record<string, unknown>;
+      let fanout: FanoutDecl | undefined;
       for (const key of Object.keys(decl)) {
         if (key === 'fanout') {
-          errors.push(`${nf}.fanout: v3 graph-language feature, rejected in v1 (design §6.6)`);
+          const f = decl.fanout;
+          if (f === 'auto') {
+            errors.push(`${nf}.fanout: bare 'auto' rejected — declare the N source explicitly {source: <type>, count: <field>} (ADR-008)`);
+            continue;
+          }
+          if (typeof f !== 'object' || f === null || Array.isArray(f)) {
+            errors.push(`${nf}.fanout: must be {source: <type>, count: <field>} (ADR-008)`);
+            continue;
+          }
+          const fd = f as Record<string, unknown>;
+          for (const fk of Object.keys(fd)) {
+            if (!['source', 'count'].includes(fk)) errors.push(`${nf}.fanout.${fk}: unknown field (allowed: source, count)`);
+          }
+          const sourceOk = typeof fd.source === 'string' && NAME_RE.test(fd.source);
+          const countOk = typeof fd.count === 'string' && FIELD_RE.test(fd.count);
+          if (!sourceOk) errors.push(`${nf}.fanout.source: required type name matching ${NAME_RE.source}`);
+          if (!countOk) errors.push(`${nf}.fanout.count: required field identifier (e.g. work_packages)`);
+          if (sourceOk && countOk) fanout = { source: fd.source as string, count: fd.count as string };
         } else if (!['preset', 'consumes', 'produces'].includes(key)) {
-          errors.push(`${nf}.${key}: unknown field (allowed: preset, consumes, produces)`);
+          errors.push(`${nf}.${key}: unknown field (allowed: preset, consumes, produces, fanout)`);
         }
       }
       let preset: PresetRef | undefined;
@@ -225,7 +255,12 @@ export function parseGraph(text: string, ctx?: string): GraphDoc {
         errors.push(`${nf}.produces: must not be empty (a node feeding nothing is dead weight)`);
       }
       if (preset) {
-        nodes[nodeName] = { preset, consumes: consumes ?? [], produces: produces ?? [] };
+        nodes[nodeName] = {
+          preset,
+          consumes: consumes ?? [],
+          produces: produces ?? [],
+          ...(fanout !== undefined ? { fanout } : {}),
+        };
       }
     }
   }

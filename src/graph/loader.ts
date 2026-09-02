@@ -1,6 +1,6 @@
 import type { Registry } from '../nodespec/registry.ts';
 import type { NodeSpec } from '../nodespec/schema.ts';
-import { parseGraph, type FailureRouteDecl, type GraphEdge, type InterruptDecl, type RetryKind } from './schema.ts';
+import { parseGraph, type FailureRouteDecl, type FanoutDecl, type GraphEdge, type InterruptDecl, type RetryKind } from './schema.ts';
 import { validateGraph, type EnvChecker } from './validate.ts';
 
 /**
@@ -16,6 +16,8 @@ export interface FrozenGraphNode {
   /** 就绪判定用：全部入边（M2 派发循环）；when = 出口谓词（v2，ADR-007） */
   inEdges: readonly { from: readonly string[]; when?: string }[];
   retry?: { max: number; on: readonly RetryKind[] };
+  /** v3（ADR-008）：实例数动态——首次物化时从 source 制品解析 N；缺省 = 单实例轨 */
+  fanout?: FanoutDecl;
 }
 
 export interface FrozenGraph {
@@ -54,6 +56,8 @@ export function loadGraph(text: string, registry: Registry, opts: LoadOptions = 
     };
     const retry = doc.retry[name];
     if (retry) frozen.retry = { max: retry.max, on: retry.on };
+    const fanout = doc.nodes[name]?.fanout;
+    if (fanout) frozen.fanout = fanout;
     return frozen;
   });
 

@@ -41,15 +41,36 @@ test('graph-schema: retry.on 缺省 = 全部失败类别（v1.5 含 budget-exhau
   deepStrictEqual(doc.retry['a']?.on, ['crash', 'timeout', 'contract', 'budget-exhausted']);
 });
 
-test('graph-schema: 未知字段拒绝，fanout 提示 v3', () => {
+test('graph-schema: 未知字段拒绝（root/边），fanout 归专属用例', () => {
   throws(() => parseGraph('graph: g@1.0.0\nnodes: {}\nbogus: 1\n'), /bogus: unknown root field/);
-  throws(
-    () => parseGraph('graph: g@1.0.0\nnodes:\n  a: { preset: p, produces: [x], fanout: auto }\n'),
-    /fanout: v3 graph-language feature/,
-  );
   throws(
     () => parseGraph('graph: g@1.0.0\nnodes:\n  a: { preset: p, produces: [x] }\nedges:\n  - { from: a, to: a, weight: 2 }\n'),
     /weight: unknown field/,
+  );
+});
+
+test('graph-schema: fanout 字段（v3，ADR-008）——显式 {source, count} 合法，裸 auto 拒绝', () => {
+  const doc = parseGraph(
+    'graph: g@1.0.0\nnodes:\n  a: { preset: p, produces: [x] }\n  b: { preset: q, consumes: [x], produces: [y], fanout: {source: x, count: work_packages} }\nedges:\n  - { from: a, to: b }\n',
+  );
+  deepStrictEqual(doc.nodes['b']?.fanout, { source: 'x', count: 'work_packages' });
+  strictEqual(doc.nodes['a']?.fanout, undefined);
+  // 裸 auto = 无来源魔法基数，拒绝并提示显式形态
+  throws(
+    () => parseGraph('graph: g@1.0.0\nnodes:\n  a: { preset: p, produces: [x], fanout: auto }\n'),
+    /bare 'auto' rejected/,
+  );
+  throws(
+    () => parseGraph('graph: g@1.0.0\nnodes:\n  a: { preset: p, produces: [x], fanout: {source: x} }\n'),
+    /fanout\.count: required/,
+  );
+  throws(
+    () => parseGraph('graph: g@1.0.0\nnodes:\n  a: { preset: p, produces: [x], fanout: {source: x, count: w, extra: 1} }\n'),
+    /fanout\.extra: unknown field/,
+  );
+  throws(
+    () => parseGraph('graph: g@1.0.0\nnodes:\n  a: { preset: p, produces: [x], fanout: 3 }\n'),
+    /fanout: must be \{source/,
   );
 });
 

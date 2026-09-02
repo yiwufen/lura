@@ -90,8 +90,11 @@ test('node-spec: evidence 与 environment 校验', () => {
 
 test('registry: 扫描夹具目录，容忍其他 sidecar', () => {
   const reg = loadRegistry(FIXTURES);
-  ok(reg.specs.has('req-analyst') && reg.specs.has('coder') && reg.specs.has('tester') && reg.specs.has('reviewer'));
-  strictEqual(reg.specs.size, 4);
+  ok(
+    reg.specs.has('req-analyst') && reg.specs.has('coder') && reg.specs.has('tester') &&
+    reg.specs.has('reviewer') && reg.specs.has('arch') && reg.specs.has('resolver') && reg.specs.has('parallel-coder'),
+  );
+  strictEqual(reg.specs.size, 7); // v1 四夹具 + v3 三夹具（arch / resolver / parallel-coder）
 });
 
 test('registry: 目录缺 node-spec.yml / id 与目录名不符 / 坏 YAML 均被拒', (t: TestContext) => {

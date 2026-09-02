@@ -1,0 +1,9 @@
+id: arch
+version: 1.0.0
+consumes: [spec]
+produces: [arch]
+outputs:
+  arch: { channel: file, path: .dsh-outputs/arch.yml }
+completion: "架构与工作包分解完成并写入约定位置"
+environment: {}
+budget: { wall_clock_s: 1800 }

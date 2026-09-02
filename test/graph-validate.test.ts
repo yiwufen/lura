@@ -264,3 +264,87 @@ failure_routes:
   const r = validate(cyclic);
   ok(r.errors.some((e) => e.includes('closes a feedback cycle') && e.includes('no max')), r.errors.join('\n'));
 });
+
+/** v3 并行基准图（ADR-008）：arch 分解 → coding fanout → testing 合并验证 + conflict 路由 */
+const PARALLEL = `
+graph: parallel@1.0.0
+nodes:
+  requirement: { preset: req-analyst@1.x, produces: [spec] }
+  architecture: { preset: arch@1.x, consumes: [spec], produces: [arch] }
+  coding: { preset: parallel-coder@1.x, consumes: [spec, arch], produces: [patch], fanout: {source: arch, count: work_packages} }
+  testing: { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
+  resolve: { preset: resolver@1.x, consumes: [patch], produces: [patch] }
+edges:
+  - { from: requirement, to: architecture }
+  - { from: [requirement, architecture], to: coding }
+  - { from: [requirement, coding], to: testing }
+failure_routes:
+  - { edge: coding->testing, on: conflict, goto: resolve, with: [] }
+  - { edge: coding->testing, on: verdict:red, goto: coding, with: [test-report], max: 2 }
+retry:
+  coding: { max: 1, on: [crash] }
+`;
+
+test('validate: v3 并行基准图通过（fanout + conflict 路由零错误）', () => {
+  const r = validate(PARALLEL);
+  ok(r.ok, r.errors.join('\n'));
+  strictEqual(r.errors.length, 0);
+});
+
+test('validate: fanout.source 不在 consumes 被拒', () => {
+  const r = validate(PARALLEL.replace('fanout: {source: arch, count: work_packages}', 'fanout: {source: test-report, count: work_packages}'));
+  ok(r.errors.some((e) => e.includes(`fanout.source 'test-report' not in its consumes`)), r.errors.join('\n'));
+});
+
+test('validate: fanout.source 在 consumes 但入边集合无生产者被拒（N 解析必须无歧义）', () => {
+  const r = validate(
+    PARALLEL
+      .replace('  - { from: [requirement, architecture], to: coding }', '  - { from: [architecture], to: coding }')
+      .replace('fanout: {source: arch, count: work_packages}', 'fanout: {source: spec, count: work_packages}'),
+  );
+  ok(
+    r.errors.some((e) => e.includes(`fanout.source 'spec' needs exactly one producer`) && e.includes('got none')),
+    r.errors.join('\n'),
+  );
+});
+
+test('validate: conflict goto 带数据入边被拒（goto-only 形态）', () => {
+  const r = validate(
+    PARALLEL.replace('  - { from: [requirement, coding], to: testing }', '  - { from: [requirement, coding], to: testing }\n  - { from: architecture, to: resolve }'),
+  );
+  ok(r.errors.some((e) => e.includes(`goto 'resolve' must be goto-only`)), r.errors.join('\n'));
+});
+
+test('validate: conflict goto 不经 git 信道消费冲突类型被拒', () => {
+  // architecture 只经 file 信道消费 spec——接收不了 patch 冲突现场
+  const r = validate(PARALLEL.replace('goto: resolve, with: [] }', 'goto: architecture, with: [] }'));
+  ok(
+    r.errors.some((e) => e.includes(`must consume conflict type 'patch' via the git channel`)),
+    r.errors.join('\n'),
+  );
+});
+
+test('validate: conflict goto 的 file 信道输入在图内多生产者被拒', () => {
+  // resolver 直接改为消费 spec（file 信道，图内唯一生产者 requirement）应合法；
+  // 消费 test-report（file 信道）在图内也唯一（testing）——构造多生产者：再放一个 tester 实例节点
+  const multi = `
+graph: multi@1.0.0
+nodes:
+  requirement: { preset: req-analyst@1.x, produces: [spec] }
+  coding: { preset: coder@1.x, consumes: [spec], produces: [patch] }
+  testing: { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
+  audit: { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
+  resolve: { preset: reviewer@1.x, consumes: [test-report], produces: [review-report] }
+edges:
+  - { from: requirement, to: coding }
+  - { from: [requirement, coding], to: testing }
+  - { from: [requirement, coding], to: audit }
+failure_routes:
+  - { edge: coding->testing, on: conflict, goto: resolve, with: [] }
+`;
+  const r = validate(multi);
+  ok(
+    r.errors.some((e) => e.includes(`goto input 'test-report' needs exactly one producer`) && e.includes('testing, audit')),
+    r.errors.join('\n'),
+  );
+});
