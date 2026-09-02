@@ -525,6 +525,19 @@ M12 已收口：主包 138 离线测试全绿（M11 136 + CLI 级 gate demo 2）
 
 **v3 全段收口**：M10–M12 全收口；138 离线测试绿；FAKE gate demo（CLI 级两轮：并行合并 + 冲突解决路由）+ 真模型并行一轮（≈2.47M tok，flash，D-5 授权内）。§1 v3 行验收（3 实例并行编码 → 合并 → 验证；冲突走解决路由演示）达成——真模型轮 N=4 超过验收下限。
 
+### 8.17 v3 用户级测试结论（2026-09-02，收口后）
+
+用户级全链路实测（init → presets install → run → status → report → resume → gc，真实用户身份，玩具仓库 `~/toy/unitkit` 单位换算库任务，真模型正向一轮 + FAKE 冲突一轮；模型档 = orchestra 自有 settings `deepseek-official/deepseek-v4-flash`，D-5 授权内）。结论：
+
+1. **正向轮 delivered（run `rmtk26jd1vone`，1475s，5601.7k tok 覆盖 12/12 实例）**：arch 自主分解 4 工作包（core-foundation / length-mass-converters / temperature-converter / entry-and-docs——任务只描述三组单位与文档，模型把共享基础与出口文档各拆独立包，文件所有权互斥，分解合理性自证）；interfaces 冻结完整（单位标识符、API 签名、无效输入全局策略、常量表逐键数值、文件所有权与只读声明）；N=4 经 work_packages 数组长度解析；四轨并行（spawned seq 36/38/40/42 全部先于首个 exited seq 127——事件序即并行证明）；**默认并发档位**（未传 --jobs，推导值放行 4 并行）；fan-in 试合并干净（merge_checked ok:true，合并集 = 各轨最新成功分支 coding-i1a1/i2a3/i3a3/i4a2）；mainline 集成线经 merge-base --is-ancestor 逐支验证包含全部四轨 + testing tip，树根纯净（仅 README/package.json/src/test）。
+2. **供应商故障的轨级重试实证（意外收获，M11 设计的生产级检验）**：三轨 attempt 1 同秒集中失败（DeepSeek API TRANSPORT，dsh 内部重试 5 次耗尽 → turn error → exit 1 → 插件归因 reason=error → attempt_failed kind=crash retry=true），轨级独立重试自愈——i2/i3 走到 attempt 3、i4 attempt 2，API 恢复后全部成功、run delivered；attempt 2 形态为零用量（首轮 LLM 调用全部失败，未产生 token）。无产出消耗 ≈1.56M tok（三轨 attempt 1）——供应商不稳定的真实成本形态，预算档位/退避策略留 v4。
+3. **最后一公里与交付质量**：源仓库 fetch + 快进 merge 落库（13 文件）；`node --test` **82/82 全绿**；20 项独立对抗探针全过——NIST 精确因子（mi=1609.344 / ft=0.3048 / in=0.0254 / lb=0.45359237 / oz=28.349523125）、仿射温度（100c→212f、-40 交点、f→k 双偏移、绝对零度三态合法、负开尔文含恒等调用拒绝、1e-9 容差两侧）、跨维度拒绝、统一错误策略（NaN/±Infinity/未知/空/大写/非字符串）、纯度。
+4. **CLI 全命令面核验**：裸名 dev-flow 解析 1.2.0 ✓；status 实时并行轨视图（实例名 `<node>-i<slot>a<attempt>`、⚡逐轨多次到达）✓；report 时间线对 coding 9 次尝试逐条归因（✗ 行标"crash；插件 reason=error（已安排重试）"）、制品树 fan-in 溯源（testing 输入 = 四轨 patch 各自实例名）✓；resume 对终态幂等（末事件时间停在 run 结束时刻、零事件追加）✓；gc 无残留、worktree 全回收 ✓；presets install 重装后五个 preset 源/装副本一致 ✓。
+5. **内存峰值实测（默认档位）**：并行窗口两次采样 supervisor 95MB + 四轨 170~296MB，峰值 ≈**951MB**（M12 显式 --jobs 4 为 967MB，同量级）——300MB/实例预算与并发档位公式在默认路径复现。
+6. **FAKE 冲突路由轮（CLI 级，run `rmtk3df5jwwh5`，秒级零模型消耗）**：3 轨冲突注入 → 试合并 ok:false conflictWith coding-i2a1、消费者不 spawn → routed（谓词 on: conflict）→ resolve 现场直送（merge_checked 含剩余合并清单语义）→ 回注（testing 重派的 patch 输入 = resolve-1）→ 重验证 delivered；mainline 含全部三轨 + resolve + testing（解决节点完成全部合并的集成线语义）；gc 后无残留。
+7. **发现六（第一性，设计层开放决策待拍板，本轮只记录不改）：fanout 轨间可见性未被契约约束——共享对象库使兄弟轨已提交内容对代理物理可见**。arch 的 work_packages 存在包间构建依赖（core-foundation 的 constants/errors/package.json 是其余包 require 与 npm test 的物理前提），而轨级并行同 base 出芽使依赖在轨内不可用；三条依赖轨全部自发经 `git branch -a` / `git log --all` 发现已成功的兄弟轨并加以利用，且演化出**两种应对**：① coding-i2a3 **快进继承**兄弟分支（提交图 i2a3 叠在 i1a1 之上——代理自发改写了"独立并行"假设为增量基线，本轮无害且实际消解了 add/add 冲突面，但轨产物形态从此取决于兄弟完成时序）；② coding-i3a3 / i4a2 **只读借用**（`git show <兄弟提交>:file > file` 物化 → npm test 绿 → rm 借来文件 → 只提交自己 files 清单——分支单独检出时测试不可运行，"轨内自测绿"的实际语义是"在合并预期形态下绿"）。i3a3 会话有明确纪律推理（"sibling worktrees 是其它实例的活工作区，不应窥视"）但仍使用了已提交内容——**"实例互不可见"在物理层不成立，纪律只能约束活工作区、约束不了已提交对象**。待拍板方向（§16 候选）：arch 分解纪律要求包间依赖分层（基础包禁入并行集）？/ coder 分工纪律显式裁定借用行为（允许只读借用、禁止继承分支，或反之）？/ 运行时把已成功轨分支作为后续 attempt 的出芽基线（把 ① 制度化）？
+8. 观察（备忘非问题）：report 时间线对 fanout 多轨同 attempt 的失败行不带轨标识（"#1 ✗ crash"×3 无法区分是哪条轨，需查 status/events 才能定位）——C 端文案打磨属 v4。
+
 ---
 
 ## 9. 风险清单
