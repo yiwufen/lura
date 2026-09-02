@@ -483,6 +483,7 @@ mainline ref 修复（§8.8-7）后的用户级回归轮，差异化补 §8.12 �
 2. **最后一公里走通**：源仓库 `git fetch` → `git merge orchestra/mainline` → 快进落库（3 文件 114 行）→ 用户仓内 `node --test` 7/7 + 13 项独立对抗探针全过（含省略号占满 maxLen 的锐边界、Tab/换行切词、回归兼容）。**修复前此路径物理不可达**——v1/v1.5 的历次用户级测试从未验证过 merge 这一步。
 3. **发现（体验非缺陷）**：fetch refspec 的通配捕获规则对用户不直观——`refs/heads/run/<id>/*` 捕获后映射为 `refs/remotes/<remote>/<inst>`（不带 run id，因模式内已含 id）；全量镜像用 `refs/heads/run/*` 则捕获含 run id（`<remote>/<id>/<inst>`）。两种写法都可达但心智负担在用户侧——「一条便捷命令」（design §7.5 预留）落 v4 合理，记录文案素材。
 4. 常规面全过：resume 对终态幂等（零事件追加）、gc 无残留、worktree 全回收、制品溯源完整（`spec:requirement-1`、`patch:coding-1`）、tester 独立验证声明（AC 编号陈述 + 退化场景）。
+5. **发现修正四：file 信道节点的「commit 争夺战」浪费（testing 307.8k 的逐笔对账）**——会话解码实证 18 步中 verdict 第 11 步已写出，其后 7 步（~162k，占 53%）全耗在两次失败的 `git commit` + 困惑勘察上（读 `.node-agent/`、cat gitdir 元数据）。根因 = completion 空白：从未言明「file 信道节点无需 commit、收集登记由运行时负责、沙箱不允许写 git 元数据」——自带 git 习惯的模型撞上 M4 沙箱墙后陷入昂贵排查循环；此浪费系统性存在（回看 calculator testing 275.6k、textutil 535.4k 多半同构）。修复（仅数据层）：tester/req-analyst completion 补「交付 = 写进 .dsh-outputs/ 即完成，不要 git commit（必然失败，排查是纯浪费）+ 证据不写 /tmp」；`budget.max_tokens` 软着陆**经拍板不加**（维持墙钟）。presets install 后源/装副本一致，125 离线测试绿 + fake 轮零阻力（run `rmtji2uw7758u`）。真模型效果验证留下一轮用户级测试。
 
 ---
 

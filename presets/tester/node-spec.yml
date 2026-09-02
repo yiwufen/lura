@@ -12,6 +12,9 @@ completion: |-
      {"verdict": "green" 或 "red", "summary": "一句话结论；red 时逐条列出失败要点与位置"}
   verdict=red 表示验证未通过——这是有效交付（路由事实），不是节点失败；仍必须如实写报告。
   red 报告会回带给生产节点修复：失败要点写得可定位（用例/期望与实际），修复才快。
+  需要留存的验证脚本与证据一并写进 .dsh-outputs/，不要写到 /tmp。
+  交付 = 把文件写进 .dsh-outputs/ 即完成，不要执行 git commit——收集与登记由运行时负责，
+  沙箱也不允许写 git 元数据（worktree 的 .git 指向检出之外），commit 必然失败，失败后的排查是纯浪费。
 environment:
   requires: [dsh]
 budget: { wall_clock_s: 1200 }
