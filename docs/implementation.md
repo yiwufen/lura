@@ -181,15 +181,18 @@ budget: { wall_clock_s: 1800, max_attempts: 2 }   # 图 retry 是重试权威，
 ### 6.2 job 文本组装
 
 ```
-你是 <图节点角色>。任务：<run 任务原文>。
+你是图 <图id> 的 <节点> 节点（preset <id>@<ver>）。
+任务：<run 任务原文>。
 输入（按需读取，不要请求更多）：
-- 规格: inputs/req-1/spec@<blob12>.md
-- 架构决策: inputs/arch-1/arch@<blob34>.md
-- 代码起点: 本目录即检出（分支 run/r1/code-1，基线 <base12>）
-完成标准：<node-spec.completion>。完成后所有产出落在约定位置并提交。
+- <类型>: inputs/<生产实例>/<basename>（来自 <生产实例> 的登记）
+- <git 信道类型>: 本目录即检出（代码起点来自 <生产实例>）
+- 工作区：分支 <run/id/inst>，基线 <base>
+完成标准：<node-spec.completion 原文>
 ```
 
 指针纪律的模板化；不内联任何制品内容。文件输入指针 = `inputs/<生产实例>/<basename>`，与制品树地址同构（design §8.3）——生产实例由派发时就绪态解析（该生产节点最新成功登记的实例，§6.9）。
+
+**分层规则（§8.13-5 修正）**：运行时只陈述事实（身份/输入指针/工作区），交付契约（产出路径、是否 git commit、纯度约束）**单源**于 node-spec 的 completion——曾经的通用尾句「完成后所有产出落在约定位置并提交」对 file 信道节点是与架构矛盾的不可能指令（收集登记由运行时负责、沙箱不允许写 git 元数据），已删除。新 preset 的 completion 必须自洽陈述交付方式（git 信道节点写明提交与纯度，file 信道节点写明落位路径与无需提交）。
 
 ### 6.3 制品登记（无工作区的 git plumbing 序列）
 
@@ -483,7 +486,7 @@ mainline ref 修复（§8.8-7）后的用户级回归轮，差异化补 §8.12 �
 2. **最后一公里走通**：源仓库 `git fetch` → `git merge orchestra/mainline` → 快进落库（3 文件 114 行）→ 用户仓内 `node --test` 7/7 + 13 项独立对抗探针全过（含省略号占满 maxLen 的锐边界、Tab/换行切词、回归兼容）。**修复前此路径物理不可达**——v1/v1.5 的历次用户级测试从未验证过 merge 这一步。
 3. **发现（体验非缺陷）**：fetch refspec 的通配捕获规则对用户不直观——`refs/heads/run/<id>/*` 捕获后映射为 `refs/remotes/<remote>/<inst>`（不带 run id，因模式内已含 id）；全量镜像用 `refs/heads/run/*` 则捕获含 run id（`<remote>/<id>/<inst>`）。两种写法都可达但心智负担在用户侧——「一条便捷命令」（design §7.5 预留）落 v4 合理，记录文案素材。
 4. 常规面全过：resume 对终态幂等（零事件追加）、gc 无残留、worktree 全回收、制品溯源完整（`spec:requirement-1`、`patch:coding-1`）、tester 独立验证声明（AC 编号陈述 + 退化场景）。
-5. **发现修正四：file 信道节点的「commit 争夺战」浪费（testing 307.8k 的逐笔对账）**——会话解码实证 18 步中 verdict 第 11 步已写出，其后 7 步（~162k，占 53%）全耗在两次失败的 `git commit` + 困惑勘察上（读 `.node-agent/`、cat gitdir 元数据）。根因 = completion 空白：从未言明「file 信道节点无需 commit、收集登记由运行时负责、沙箱不允许写 git 元数据」——自带 git 习惯的模型撞上 M4 沙箱墙后陷入昂贵排查循环；此浪费系统性存在（回看 calculator testing 275.6k、textutil 535.4k 多半同构）。修复（仅数据层）：tester/req-analyst completion 补「交付 = 写进 .dsh-outputs/ 即完成，不要 git commit（必然失败，排查是纯浪费）+ 证据不写 /tmp」；`budget.max_tokens` 软着陆**经拍板不加**（维持墙钟）。presets install 后源/装副本一致，125 离线测试绿 + fake 轮零阻力（run `rmtji2uw7758u`）。真模型效果验证留下一轮用户级测试。
+5. **发现修正四：file 信道节点的「commit 争夺战」浪费（testing 307.8k 的逐笔对账）**——会话解码实证 18 步中 verdict 第 11 步已写出，其后 7 步（~162k，占 53%）全耗在两次失败的 `git commit` + 困惑勘察上（读 `.node-agent/`、cat gitdir 元数据）。根因 = completion 空白：从未言明「file 信道节点无需 commit、收集登记由运行时负责、沙箱不允许写 git 元数据」——自带 git 习惯的模型撞上 M4 沙箱墙后陷入昂贵排查循环；此浪费系统性存在（回看 calculator testing 275.6k、textutil 535.4k 多半同构）。修复（仅数据层）：tester/req-analyst completion 补「交付 = 写进 .dsh-outputs/ 即完成，不要 git commit（必然失败，排查是纯浪费）+ 证据不写 /tmp」；`budget.max_tokens` 软着陆**经拍板不加**（维持墙钟）。presets install 后源/装副本一致，125 离线测试绿 + fake 轮零阻力（run `rmtji2uw7758u`）。真模型效果验证留下一轮用户级测试。**源头修复（后续补）**：缺陷本体在 `compose.ts` job 尾句对全部节点无差别追加「完成后所有产出落在约定位置并提交」——file 信道节点收到架构上不可能的指令（agent 对不透明失败的尽责诊断把 ~35k 直接成本放大为 ~162k）。修复 = 删除通用尾句、交付契约单源归 completion（分层规则进 §6.2：运行时只陈述事实，契约归 node-spec）；coder 的 completion 本已自带提交+纯度条款，三个 preset 契约全部自洽。125 绿 + fake 零阻力（run `rmtjj28m8l7qx`）。
 
 ---
 
