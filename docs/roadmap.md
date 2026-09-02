@@ -231,7 +231,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 **验收**：全部矩阵离线绿；既有 125 测试零回归。
 
-### M12 · preset 与 v3 收口（gate + 冒烟）——当前状态：未开始
+### M12 · preset 与 v3 收口（gate + 冒烟）——当前状态：已收口（2026-09-02，138 测试绿；CLI 级 FAKE gate demo 两轮 + 真模型并行一轮 delivered（N=4 全并行，661s，967MB 峰值）；实测结论见 implementation.md §8.16，含发现修正五：下行 socket 路径 108 字符上限的双层修复）
 
 | 任务 | 依赖 |
 |---|---|
@@ -248,7 +248,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
 - **v2**：已扩排任务级分解，见 §3.6（设计定稿 design ADR-007：谓词封闭词汇/反馈预算 max/when 出口谓词/with 证据回带/exhausted 终态定界）；**已收口（2026-09-01，M7–M9 全收口，结论见 implementation §8.9–8.11；收口后用户级测试见 §8.12）**；
-- **v3**：已扩排任务级分解，见 §3.7（设计定稿 design ADR-008：fanout `{source,count}` 显式 N 来源 / 实例轨 / 派发时试合并 / 冲突现场直送+回注 / mainline 集成线 / 并发内存档位 / `ORCH_*` 注入）；
+- **v3**：已扩排任务级分解，见 §3.7（设计定稿 design ADR-008：fanout `{source,count}` 显式 N 来源 / 实例轨 / 派发时试合并 / 冲突现场直送+回注 / mainline 集成线 / 并发内存档位 / `ORCH_*` 注入）；**已收口（2026-09-02，M10–M12 全收口，结论见 implementation §8.14–8.16；真模型并行轮 N=4 全实证）**；
 - **v4**：interrupt 边（等用户确认/环境变更）；GC 全量（ref 保留策略、镜像 label prune、缓存 LRU）；预算双轨（墙钟 + N2 token）；报告文案打磨；
 - **v5**：composer preset（读 Node Spec 清单 → 产图制品 → 过静态验证）；图重版本对账（已完成节点制品按类型复用）；可靠性统计与演化层数据面。
 

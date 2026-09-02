@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { deepStrictEqual, ok, strictEqual, throws } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
-import { loadBuiltinGraph } from '../src/graph/builtin.ts';
+import { loadV2Graph } from './helpers.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
 import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
@@ -20,6 +20,7 @@ import type { TestContext } from 'node:test';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'agent-presets');
 const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');
+const V2_GRAPH = join(import.meta.dirname, 'fixtures', 'graphs', 'dev-flow@1.1.0.yml');
 
 async function until(cond: () => boolean, ms = 20_000): Promise<void> {
   const t0 = Date.now();
@@ -40,7 +41,7 @@ test('优雅关闭：abort → interrupted、无终态、attempt 留孤儿、进
     root: proj.root,
     repoDir: proj.repoDir,
     base: proj.base!,
-    graph: loadBuiltinGraph('dev-flow@1.1.0', loadRegistry(FIXTURES)),
+    graph: loadV2Graph(loadRegistry(FIXTURES)),
     task: '优雅关闭测试',
     fake: { behaviors: { requirement: 'timeout' } },
     signal: ac.signal,
@@ -73,6 +74,7 @@ test('cli: SIGINT 子进程级——退出码 130、事件日志无终态、atte
     '--project', 'sigint',
     '--task', 'SIGINT 集成',
     '--source', src,
+    '--graph', V2_GRAPH,
     '--home', home,
     '--presets', FIXTURES,
     '--fake',

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { ok, strictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
-import { loadBuiltinGraph } from '../src/graph/builtin.ts';
+import { loadV2Graph } from './helpers.ts';
 import { runGraph, type RunResult } from '../src/scheduler/loop.ts';
 import { EventLog } from '../src/events/log.ts';
 import { buildRunReport } from '../src/report/run.ts';
@@ -36,7 +36,7 @@ async function reportOf(p: Proj, result: RunResult): Promise<string> {
 
 test('report: 交付态——mainline、逐节点尝试与制品、溯源、路由记录', async (t: TestContext) => {
   const p = await setup(t);
-  const graph = loadBuiltinGraph('dev-flow@1.1.0', registry);
+  const graph = loadV2Graph(registry);
   const result = await runGraph({
     root: p.root, repoDir: p.repoDir, base: p.base, graph, task: '给玩具加乘方',
     fake: { behaviors: { testing: 'red-first' } },
@@ -64,7 +64,7 @@ test('report: 交付态——mainline、逐节点尝试与制品、溯源、路�
 
 test('report: 失败态——归因链（节点、尝试、kind、缺失明细、重试耗尽）', async (t: TestContext) => {
   const p = await setup(t);
-  const graph = loadBuiltinGraph('dev-flow@1.1.0', registry);
+  const graph = loadV2Graph(registry);
   const result = await runGraph({
     root: p.root, repoDir: p.repoDir, base: p.base, graph, task: '失败归因演示',
     fake: { behaviors: { coding: 'contract-missing' } },
@@ -86,7 +86,7 @@ test('report: 失败态——归因链（节点、尝试、kind、缺失明细�
 
 test('report: 中断态——孤儿提示与 resume 指引', async (t: TestContext) => {
   const p = await setup(t);
-  const graph = loadBuiltinGraph('dev-flow@1.1.0', registry);
+  const graph = loadV2Graph(registry);
   const ac = new AbortController();
   const result = await runGraph({
     root: p.root, repoDir: p.repoDir, base: p.base, graph, task: '中断报告',

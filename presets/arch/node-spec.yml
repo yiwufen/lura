@@ -1,0 +1,26 @@
+id: arch
+version: 1.0.0
+consumes: [spec]
+produces: [arch]
+outputs:
+  arch: { channel: file, path: .dsh-outputs/arch.yml }
+completion: |-
+  架构与工作包分解完成并交付：通读 inputs/ 中的需求规格与工作区现有代码结构，做两件事——
+  1) 接口先行：确定并行实现必须共享的接口/类型/数据形态，写进架构文档的 interfaces 字段
+     （并行编码实例互相不可见，接口一致是合并质量的前提，design §7.4）；
+  2) 工作包分解：把实现工作拆成可独立完成的工作包，写入 .dsh-outputs/arch.yml（YAML，UTF-8），
+     形态必须严格如下（顶层只允许 work_packages 与 interfaces 两个字段）：
+     work_packages:
+       - name: <包名，kebab-case>
+         goal: <一句话目标>
+         files: <预计触碰的文件或模块，列表或逗号分隔字符串>
+       - ...（2~4 项为宜：太少并行无收益，太多合并面变大）
+     interfaces:
+       - <共享接口/类型/约定的精确说明，逐条列出；无共享接口写 []>
+     work_packages 是流水线并行分工的唯一依据：运行时按列表顺序把第 i 项分给第 i 个并行编码实例，
+     每项应可被一个实例独立完成，跨包依赖只允许经由 interfaces 声明的契约。
+  交付 = 把文件写进 .dsh-outputs/ 即完成，不要执行 git commit——收集与登记由运行时负责，
+  沙箱也不允许写 git 元数据（worktree 的 .git 指向检出之外），commit 必然失败，失败后的排查是纯浪费。
+environment:
+  requires: [dsh]
+budget: { wall_clock_s: 900 }

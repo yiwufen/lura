@@ -1,0 +1,17 @@
+# conflict-resolver 节点组装叠加：合并解决者人格 + 编码级工具（保留 bash/editor 供解冲突与验证）。
+- id: system-prompt
+  config:
+    persona: >-
+      你是合并冲突解决者（conflict-resolver），交付流水线中并行合并的兜底节点。你独立工作，不向用户提问；
+      检出中的冲突现场就是你的任务对象——逐个解决、提交合并、跑检查，全部合并完成即结束，
+      不顺手重构、不扩展任何规格外功能。
+- id: tool-web
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-ralph
+  disabled: true
+- id: tool-workflow
+  disabled: true

@@ -157,6 +157,16 @@ export function apply(ctx: Context | MinimalCtx): void {
           });
         });
       });
+      // listen 异步失败（如 Linux unix socket 路径 >108 字符的 EINVAL）走 error 事件而非
+      // 同步 throw——无 handler 即未捕获异常杀宿主。下行通道缺席 = 黑盒降级（协议公理 3），
+      // 上行与宿主生命周期不受影响
+      server.on('error', () => {
+        try {
+          server.close();
+        } catch {
+          // 已关
+        }
+      });
       server.listen(sockPath);
       server.unref();
       const cleanup = (): void => {

@@ -511,6 +511,20 @@ M11 已收口：136 个离线测试全绿（M10 132 + v3 执行矩阵 4）。交
 7. **fanout N 解析的实现口径**：YAML 解析 source 制品（`yaml` 依赖复用），count 字段 = 正整数或非空数组取长度；读取走 `git show <artifacts ref>:<inst>/<basename>`（登记内容不可变，重放确定）。arch 制品由桩 `arch-plan@N` 模式结构化产出（真模型路径由 preset completion 写死 YAML 形态，M12 落地）。
 8. **并发内存档位落地**：默认 = max(1, min(8, floor(总内存×50%÷300MB), cpus−1))；本机（WSL2）实测推导值 ≥4——线性图就绪节点数天然低于槽位，行为不变；`--jobs` 覆盖优先。真实并行足迹留 M12 冒烟回写。
 
+### 8.16 M12 收口实测结论（2026-09-02）——v3 全段收口
+
+M12 已收口：主包 138 离线测试全绿（M11 136 + CLI 级 gate demo 2）；插件 7 绿；真模型并行冒烟 delivered（run `rmtk13ee5w1ya`）。交付：`presets/arch/`（架构师：接口先行 + 结构化 work_packages）、`presets/conflict-resolver/`（冲突解决者）、coder 升版 2.0.0（consumes [spec, arch] + 分工纪律）、内置图升版 `dev-flow@1.2.0`（1.1.0 移入测试夹具保回归）、CLI 级 gate demo。实测固化的结论：
+
+1. **发现修正五（第一轮冒烟 failed 的根因）：下行 socket 路径超过 Unix domain socket 108 字符上限**——`NODE_AGENT_CTRL_SOCKET` 随 worktree 深路径生成，项目名一长（v3-parallel = 11 字符 → 109 字符）即超限；插件 `server.listen()` 的 EINVAL 走**异步 error 事件**而非同步 throw，无 handler 即未捕获异常杀宿主——症状为 hello 后 3ms exit 1、无 turn 行、无会话落盘（会话目录按 cwd 规范化命名，可作快速排查锚点）。v1.5 起潜伏（v2 各项目名恰好 ≤108）。**双层修复**：插件注册 `server.on('error')` 静默降级（下行缺席 = 黑盒语义，协议公理 3，宿主与上行不受影响）；supervisor 在 worktree 内路径 >100 字符时回落系统临时目录短路径（`/tmp/orch-ctrl-<run>-<inst>.sock`）。
+2. **fanout 全链路真模型实证**：arch 节点自主产出 4 工作包（truncate/slugify/wrap/readme——任务只要求 3 模块，模型把 README 文档拆为独立包，分解合理性自证）+ 完整冻结 interfaces（签名/Unicode 码点口径/纯度/文件边界逐条声明——「接口先行」从质量要求落为可观察制品）；N=4 经 work_packages 数组长度解析，4 轨实例名 coding-i1a1..i4a1。
+3. **真并行实证**：4 条 coding spawned（seq 33/35/37/39）全部先于首 exited（seq 79）——事件序即并行证明，无需进程级观测。各轨 wall 67~215s（jobs=4 下全程 4 dsh 进程并存）。
+4. **fan-in 合并真模型实证**：testing 派发时 4 分支依序试合并干净（`merge_checked ok:true`，seq 125）；无冲突、无 verdict 红（tester 一轮绿，800.1k tok——独立验收 4 模块的成本形态）。
+5. **冒烟数据**（flash，总墙钟 661s）：requirement 137.9s/89.3k → architecture 53.4s/63.1k → coding×4 并行 277.1k~441.1k/轨 → testing 255.1s/800.1k，合计 ≈2473.4k tok。**内存峰值 967MB**（supervisor + 4 并行 dsh 进程树，含 testing 前的全存活窗口）——单实例折算 ≈240MB，与 R3 的 217MB 同量级，**300MB/实例预算与并发档位公式维持**（默认推导值本机 ≥4，本 run 显式 --jobs 4）。
+6. **最后一公里与交付质量**：源仓库 fetch + 快进 merge 落库（6 文件：3 模块 + 3 测试 + README），`node --test` **78/78 全绿**；gc 无残留、resume 对终态幂等。
+7. **图升版的测试面迁移形态**：graphs/ 发包只带最新图（1.2.0，v2 移除旧版先例），被替换的 1.1.0 钉进 `test/fixtures/graphs/` 经 `--graph <path>` 显式加载——v2 回归语义原样保留（8 个测试文件机械迁移），CLI 回归测试同样显式指夹具路径；coder 2.0.0 升版与旧图 D-8 不兼容是升版移除的直接原因（consumes 扩 [spec, arch]）。
+
+**v3 全段收口**：M10–M12 全收口；138 离线测试绿；FAKE gate demo（CLI 级两轮：并行合并 + 冲突解决路由）+ 真模型并行一轮（≈2.47M tok，flash，D-5 授权内）。§1 v3 行验收（3 实例并行编码 → 合并 → 验证；冲突走解决路由演示）达成——真模型轮 N=4 超过验收下限。
+
 ---
 
 ## 9. 风险清单
@@ -519,7 +533,7 @@ M11 已收口：136 个离线测试全绿（M10 132 + v3 执行矩阵 4）。交
 |---|---|---|
 | R1 | git 2.34 老版本缺新 merge-tree | 已定兜底：试合并 + abort；升级 git 属环境建议非依赖 |
 | R2 | headless 无中途可观测性（不收敛不可见） | v1 墙钟预算 + "未交付即失败"；退出码/stderr 契约已实测（§8.4-4）；后续可 tail 会话 JSONL（多帧 zstd，分帧逐解）做进度/细归因 |
-| R3 | dsh 单进程内存足迹未知 → 并发上限拍脑袋 | **M3 已实测**：单实例 ≈217MB / 并发 2 ≈438MB（§8.4-6），默认 2 维持；`--jobs` 可调 |
+| R3 | dsh 单进程内存足迹未知 → 并发上限拍脑袋 | **M3 实测 + v3 复核**：单实例 ≈217MB；4 实例并行峰值 967MB（折算 ≈240MB/实例，§8.16-5）——默认并发 = min(8, floor(总内存×50%÷300MB), cpus−1)（ADR-008 决策 10）；`--jobs` 可调 |
 | R4 | preset 目录容忍 node-spec.yml 假设未证 | **M3 已落定**：headless 不消费 preset 目录，模板+sidecar 全落 `~/.dsh-orchestra/presets`（§8.4-2），共存问题消解 |
 | R5 | worktree `.env` 被节点会话读取（launch-environment 的 project-env 层） | 属项目配置既定语义；在文档中明示；编排自身变量不走 `.env` 走进程 env |
 | R6 | Windows C端 | v1 目标 Linux/WSL；dsh 有 pwsh 路径，跨平台改造后置（路径/进程组语义差异已知） |

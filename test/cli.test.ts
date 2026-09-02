@@ -10,6 +10,8 @@ import type { TestContext } from 'node:test';
 
 const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'agent-presets');
+/** v2 线性图钉在夹具里（graphs/ 发包只带最新 1.2.0，T12.1）——CLI 回归测试显式指路径 */
+const V2_GRAPH = join(import.meta.dirname, 'fixtures', 'graphs', 'dev-flow@1.1.0.yml');
 
 async function until(cond: () => boolean, ms = 20_000): Promise<void> {
   const t0 = Date.now();
@@ -47,6 +49,7 @@ test('cli: run --fake 端到端 delivered，status 展示节点态', async (t: T
     '--project', 'smoke',
     '--task', 'CLI 冒烟',
     '--source', src,
+    '--graph', V2_GRAPH,
     '--home', home,
     '--presets', FIXTURES,
     '--fake',
@@ -131,6 +134,7 @@ test('cli: init 显式注册项目 + 脏文件警告；status 无 --run 列全�
     CLI, 'run',
     '--project', 'inited',
     '--task', '列表冒烟',
+    '--graph', V2_GRAPH,
     '--home', home,
     '--presets', FIXTURES,
     '--fake',
@@ -167,6 +171,7 @@ test('cli: SIGINT 中断 → resume 命令续跑 delivered（T4.2 端到端）',
     '--project', 'resume-smoke',
     '--task', '中断恢复冒烟',
     '--source', src,
+    '--graph', V2_GRAPH,
     '--home', home,
     '--presets', FIXTURES,
     '--fake',
@@ -193,7 +198,7 @@ test('cli: SIGINT 中断 → resume 命令续跑 delivered（T4.2 端到端）',
   const runId = runFile.slice(0, -'.jsonl'.length);
   const resumeRes = await sh(process.execPath, [
     CLI, 'resume', '--project', 'resume-smoke', '--run', runId,
-    '--home', home, '--presets', FIXTURES, '--fake',
+    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES, '--fake',
   ]);
   strictEqual(resumeRes.code, 0, resumeRes.stderr + resumeRes.stdout);
   ok(resumeRes.stdout.includes('delivered'), resumeRes.stdout);

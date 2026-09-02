@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { cpus, totalmem } from 'node:os';
+import { cpus, tmpdir, totalmem } from 'node:os';
 import { parse as parseYaml } from 'yaml';
 import type { FrozenGraph, FrozenGraphNode } from '../graph/loader.ts';
 import { resolveInputs } from '../graph/loader.ts';
@@ -630,9 +630,15 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       ...(mergeQueue.length > 0 ? { mergeQueue } : {}),
     });
 
-    // 节点代理协议（v1.5）：上行文件与下行 socket 地址经 env 交付——插件侧零路径知识（协议公理 2）
+    // 节点代理协议（v1.5）：上行文件与下行 socket 地址经 env 交付——插件侧零路径知识（协议公理 2）。
+    // ctrl.sock 优先随 worktree（生命周期自包含）；但 Linux unix domain socket 路径上限 108 字符，
+    // 长项目名/长 inst 名的 worktree 深路径会超限（listen EINVAL——v3 用户级实测发现，插件侧已加
+    // error 降级不杀宿主，这里再保证路径本身可用：超限回落系统临时目录短路径）
     const agentDir = join(wtPath, '.node-agent');
     const eventsFile = join(agentDir, 'events.jsonl');
+    const sockPath = join(agentDir, 'ctrl.sock').length <= 100
+      ? join(agentDir, 'ctrl.sock')
+      : join(tmpdir(), `orch-ctrl-${run}-${instName}.sock`);
 
     let exe: NodeExecutable;
     let env: Record<string, string | undefined> | undefined;
@@ -683,14 +689,13 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         ORCH_PORT_OFFSET: String((s.slot - 1) * 1000),
       };
     }
-    env = { ...env, NODE_AGENT_EVENTS_FILE: eventsFile, NODE_AGENT_CTRL_SOCKET: join(agentDir, 'ctrl.sock') };
+    env = { ...env, NODE_AGENT_EVENTS_FILE: eventsFile, NODE_AGENT_CTRL_SOCKET: sockPath };
 
     const launched = launchNode(exe, {
       cwd: wtPath,
       env,
       wallClockS: node.spec.budget.wall_clock_s,
     });
-    const sockPath = join(agentDir, 'ctrl.sock');
     const guard = node.spec.budget.max_tokens
       ? new BudgetGuard(sockPath, node.spec.budget.max_tokens, instName)
       : null;

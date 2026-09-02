@@ -1,0 +1,2 @@
+name: 冲突解决者
+description: 在冲突现场解决合并并提交全部剩余分支；保留 bash/editor 跑检查；无网络/派生工具。

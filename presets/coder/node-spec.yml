@@ -1,12 +1,15 @@
 id: coder
-version: 1.0.0
-consumes: [spec]
+version: 2.0.0
+consumes: [spec, arch]
 produces: [patch]
 outputs:
   patch: { channel: git }
   test-report: { channel: file, path: .dsh-outputs/test-report.json }
 completion: |-
   按 inputs/spec.md 的规格实现变更：修改或新增代码与测试，运行仓库可用的测试或检查并使其通过；
+  输入中的 arch.yml 是架构文档：共享接口/类型以它的 interfaces 为准（并行实例的合并质量取决于接口一致）；
+  任务文本注明你负责的工作包——只实现本工作包的内容，不越界改动其他工作包声明的文件
+  （并行实例各自交付，合并由流水线负责）。
   若本次检出带有 inputs/ 中上一轮的 test-report 且结论为 red，优先按其失败要点逐条修复再交付；
   代码改动必须提交到当前分支（代码产出走 git 提交，即本节点的 git 信道），提交保持纯净——
   inputs/ 与 .dsh-outputs/ 是流水线内部目录，永远不要把它们提交进分支。

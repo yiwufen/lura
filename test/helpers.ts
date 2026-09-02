@@ -1,7 +1,9 @@
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { git } from '../src/repo/git.ts';
+import { loadGraph, type FrozenGraph } from '../src/graph/loader.ts';
+import type { Registry } from '../src/nodespec/registry.ts';
 import type { TestContext } from 'node:test';
 
 /** 提交身份兜底：测试与运行时都不依赖全局 git 配置 */
@@ -40,4 +42,13 @@ export async function makeSrcRepo(
   await git([...IDENTITY, 'commit', '-m', 'base'], { cwd: path });
   const head = await git(['rev-parse', 'HEAD'], { cwd: path });
   return { path, head };
+}
+
+/**
+ * v2 线性图回归夹具：graphs/ 发包只带最新图（升版移除旧版先例，T7.1/T12.1），
+ * 被替换的 1.1.0 钉在测试夹具里保住 v2 回归语义。
+ */
+export function loadV2Graph(registry: Registry): FrozenGraph {
+  const file = join(import.meta.dirname, 'fixtures', 'graphs', 'dev-flow@1.1.0.yml');
+  return loadGraph(readFileSync(file, 'utf8'), registry, { ctx: file });
 }

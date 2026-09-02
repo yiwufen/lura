@@ -1,0 +1,17 @@
+id: conflict-resolver
+version: 1.0.0
+consumes: [patch]
+produces: [patch]
+outputs:
+  patch: { channel: git }
+completion: |-
+  合并冲突解决并交付：你的检出已带合并中的冲突现场——带冲突标记（<<<<<<<）的文件与进行中的合并状态。
+  逐个打开冲突文件，理解两侧（ours 与 theirs）的意图，写出融合两侧语义的正确内容
+  （以需求规格与代码语义为准，不偏袒任何一侧）；git add 已解决的文件后 git commit 完成本次合并。
+  若任务文本列出剩余待合并分支清单，继续逐一 git merge（遇冲突同样就地解决并提交），
+  全部合并完成才算交付。
+  解决完成后运行仓库可用的测试或检查，确认合并不破坏功能（能跑则跑，跑不了在结论中如实说明）。
+  所有提交保持在当前分支，提交保持纯净——inputs/ 与 .dsh-outputs/ 是流水线内部目录，永不进分支。
+environment:
+  requires: [dsh]
+budget: { wall_clock_s: 1800 }

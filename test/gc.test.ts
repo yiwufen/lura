@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
-import { loadBuiltinGraph } from '../src/graph/builtin.ts';
+import { loadV2Graph } from './helpers.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
 import { gcWorktrees } from '../src/gc.ts';
 import { revParse } from '../src/repo/refs.ts';
@@ -32,7 +32,7 @@ async function setup(t: TestContext): Promise<Proj> {
 
 test('gc: 终态残留与无引用目录回收，活跃实例保留，dry-run 不动磁盘', async (t: TestContext) => {
   const p = await setup(t);
-  const graph = loadBuiltinGraph('dev-flow@1.1.0', registry);
+  const graph = loadV2Graph(registry);
 
   // run1：delivered（终态自清），人为制造一个终态残留目录（已脱离 git 注册）
   const r1 = await runGraph({

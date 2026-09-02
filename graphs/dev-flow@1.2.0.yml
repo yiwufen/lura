@@ -1,0 +1,41 @@
+# v3 内置交付流（requirement → architecture → coding(fanout) → testing 线性并行图 + verdict 反馈环 + conflict 解决路由）
+# fanout（ADR-008）：N 从 arch 制品的 work_packages 解析；fan-in 边按 D-7：from 集合产出并集须覆盖 to 的 consumes
+graph: dev-flow@1.2.0
+nodes:
+  requirement:
+    preset: req-analyst@1.x
+    produces: [spec]
+  architecture:
+    preset: arch@1.x
+    consumes: [spec]
+    produces: [arch]
+  coding:
+    preset: coder@2.x
+    consumes: [spec, arch]
+    produces: [patch]
+    fanout: {source: arch, count: work_packages}
+  testing:
+    preset: tester@1.x
+    consumes: [spec, patch]
+    produces: [test-report]
+  resolve:
+    preset: conflict-resolver@1.x
+    consumes: [patch]
+    produces: [patch]
+edges:
+  - { from: requirement, to: architecture }
+  - { from: [requirement, architecture], to: coding }
+  - { from: [requirement, coding], to: testing }
+failure_routes:
+  # verdict 反馈环（design §10.4 / ADR-007）：testing 红 ⇒ test-report 证据回带 coding 全轨修复
+  - { edge: coding->testing, on: verdict:red, goto: coding, with: [test-report], max: 2 }
+  # 冲突解决路由（design §7.4/§10.5 / ADR-008）：fan-in 试合并冲突 ⇒ 解决节点现场直送，交付后回注重验证
+  - { edge: coding->testing, on: conflict, goto: resolve, with: [] }
+retry:
+  coding: { max: 2, on: [crash, contract] }
+  # crash 一轮重试：supervisor 关闭/OOM/休眠中断在 resume 收敛时按 crash 处置，
+  # 无重试通道会直接判死 run（T4.5 实测）；contract/timeout 不重试（质量与预算语义不变）
+  requirement: { max: 1, on: [crash] }
+  architecture: { max: 1, on: [crash] }
+  testing: { max: 1, on: [crash] }
+  resolve: { max: 1, on: [crash] }

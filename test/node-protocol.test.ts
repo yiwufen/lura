@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
-import { loadBuiltinGraph } from '../src/graph/builtin.ts';
+import { loadV2Graph } from './helpers.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph, type RunResult } from '../src/scheduler/loop.ts';
 import { EventLog } from '../src/events/log.ts';
@@ -58,7 +58,7 @@ async function run(
     root: p.root,
     repoDir: p.repoDir,
     base: p.base,
-    graph: loadBuiltinGraph('dev-flow@1.1.0', registry),
+    graph: loadV2Graph(registry),
     task: '做一个玩具功能',
     fake: { behaviors: opts.behaviors ?? {}, plugins: opts.plugins },
   });
@@ -192,7 +192,7 @@ test('e2e 半写兜底：插件已报 completed 但进程挂死被杀 → timeou
     root: p.root,
     repoDir: p.repoDir,
     base: p.base,
-    graph: loadBuiltinGraph('dev-flow@1.1.0', reg),
+    graph: loadV2Graph(reg),
     task: 't',
     fake: {
       behaviors: { coding: 'timeout' },

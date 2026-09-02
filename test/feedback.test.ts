@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
-import { loadBuiltinGraph } from '../src/graph/builtin.ts';
+import { loadV2Graph } from './helpers.ts';
+import type { FrozenGraph } from '../src/graph/loader.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph, type RunResult } from '../src/scheduler/loop.ts';
 import { resumeRun } from '../src/scheduler/resume.ts';
@@ -47,7 +48,7 @@ async function run(
   opts: {
     behaviors?: Record<string, string>;
     plugins?: Record<string, FakePluginPlan>;
-    graph?: ReturnType<typeof loadBuiltinGraph>;
+    graph?: FrozenGraph;
     onSpawned?: Parameters<typeof runGraph>[0]['onSpawned'];
   },
 ): Promise<RunResult> {
@@ -55,7 +56,7 @@ async function run(
     root: p.root,
     repoDir: p.repoDir,
     base: p.base,
-    graph: opts.graph ?? loadBuiltinGraph('dev-flow@1.1.0', registry),
+    graph: opts.graph ?? loadV2Graph(registry),
     task: '做一个玩具功能',
     fake: { behaviors: opts.behaviors ?? {}, plugins: opts.plugins },
     onSpawned: opts.onSpawned,
@@ -172,7 +173,7 @@ test('e2e v2: exhausted 升级后原节点判放弃——delivered 不再死锁�
 
 test('e2e v2: 回路由后中断 → resume 收敛孤儿续跑 delivered（修复轮的崩溃恢复）', async (t: TestContext) => {
   const p = await setup(t);
-  const graph = loadBuiltinGraph('dev-flow@1.1.0', registry);
+  const graph = loadV2Graph(registry);
   const ac = new AbortController();
   const first = await runGraph({
     root: p.root,
@@ -224,7 +225,7 @@ test('e2e v2: 预算软着陆在修复轮生效——多轮任务的 guard 逐 i
     root: proj.root,
     repoDir: proj.repoDir,
     base: proj.base,
-    graph: loadBuiltinGraph('dev-flow@1.1.0', reg),
+    graph: loadV2Graph(reg),
     task: '预算×反馈',
     fake: {
       behaviors: { testing: 'red-first' },

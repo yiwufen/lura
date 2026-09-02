@@ -5,7 +5,8 @@ import { deepStrictEqual, ok, strictEqual } from 'node:assert';
 import { git } from '../src/repo/git.ts';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
-import { loadBuiltinGraph } from '../src/graph/builtin.ts';
+import { loadV2Graph } from './helpers.ts';
+import type { FrozenGraph } from '../src/graph/loader.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph, type RunResult } from '../src/scheduler/loop.ts';
 import { EventLog } from '../src/events/log.ts';
@@ -47,13 +48,13 @@ function eventsOf(p: Proj, result: RunResult): Envelope[] {
 
 async function run(
   p: Proj,
-  opts: { behaviors?: Record<string, FakeMode>; jobs?: number; graph?: ReturnType<typeof loadBuiltinGraph>; onSpawned?: Parameters<typeof runGraph>[0]['onSpawned'] },
+  opts: { behaviors?: Record<string, FakeMode>; jobs?: number; graph?: FrozenGraph; onSpawned?: Parameters<typeof runGraph>[0]['onSpawned'] },
 ): Promise<RunResult> {
   return runGraph({
     root: p.root,
     repoDir: p.repoDir,
     base: p.base,
-    graph: opts.graph ?? loadBuiltinGraph('dev-flow@1.1.0', registry),
+    graph: opts.graph ?? loadV2Graph(registry),
     task: '做一个玩具功能',
     jobs: opts.jobs,
     fake: { behaviors: opts.behaviors ?? {} },
@@ -169,7 +170,7 @@ test('e2e: 注入超时——kind=timeout、不在 retry.on 内即不重试、ru
   const coderYml = join(presets, 'coder', 'node-spec.yml');
   writeFileSync(coderYml, readFileSync(coderYml, 'utf8').replace('wall_clock_s: 1800', 'wall_clock_s: 1'));
   const reg = loadRegistry(presets);
-  const graph = loadBuiltinGraph('dev-flow@1.1.0', reg);
+  const graph = loadV2Graph(reg);
 
   const result = await runGraph({
     root: p.root, repoDir: p.repoDir, base: p.base, graph, task: 't',
