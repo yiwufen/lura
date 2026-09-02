@@ -141,7 +141,7 @@ graph: dev-flow@1.2.0            # 图有版本身份
 nodes:
   requirement: { preset: req-analyst@2.x, produces: [spec] }
   architecture: { preset: arch@1.x, consumes: [spec], produces: [arch] }
-  coding:      { preset: coder@3.x, consumes: [spec, arch], produces: [patch], fanout: auto }
+  coding:      { preset: coder@3.x, consumes: [spec, arch], produces: [patch], fanout: {source: arch, count: work_packages} }
   testing:     { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
   deploy:      { preset: deployer@1.x, consumes: [patch, test-report], produces: [deploy-record] }
 edges:
@@ -191,7 +191,7 @@ retry:
 
 | 档 | 能力 | 版本 |
 |---|---|---|
-| 实例数动态（图同构） | `fanout: auto`——编码节点并行几个实例，分解时才定 N。**结构不变，基数是派发参数** | v3 |
+| 实例数动态（图同构） | `fanout: {source, count}`——分解制品的结构化字段声明工作包，N 在节点首次就绪时解析（ADR-008）。**结构不变，基数是派发参数**（实例轨，不扩图） | v3 |
 | 路由选择动态 | 走哪条**已声明的**边，由 verdict 现场决定 | v2 |
 | 重规划动态 | 组合节点产出**图的新版本** graph@v2 → 静态验证 → 已完成节点的制品按类型/版本对账复用，只重规划残部——计划换版，实际（制品+事件）永续 | v5 |
 | 执行中结构突变 | **永不做**——执行器只跑冻结的图，所有"动态"发生在图成为执行对象之前（组合）或之外（路由参数）。这是 500 行能守住的原因 | — |
@@ -241,8 +241,8 @@ retry:
 
 - **并行**：编码实例各自 worktree + 私有分支（从 mainline 出芽），写域隔离天然成立；
 - **基线钉死**：run 启动时把 base commit 写进任务图状态，所有并行分支同源；
-- **合并**：fan-in 的物理动作就是 git merge，在部署/测试节点的检出里直接试合并（新 git 有 `merge-tree` 干跑检测；旧版本试合并后 abort，效果等价）；
-- **冲突不是产品机制，是图上的行为**：条件边 `conflict → 冲突解决任务（agent 在自己 worktree 解冲突、提交合并）→ 重新验证 → 继续部署测试`；
+- **合并**：fan-in 的物理动作就是 git merge，在部署/测试节点的检出里直接试合并（新 git 有 `merge-tree` 干跑检测；旧版本试合并后 abort，效果等价）。v3 语义定界（ADR-008）：试合并发生在**消费者派发时**——多 git 信道生产者时消费者从 base 出芽后按边 from 序逐个 `merge --no-commit`（顺序确定），干净则以合并提交收尾，任一冲突 `merge --abort` 且**不 spawn 消费者**（交付动作失败，非节点失败）；单 git 生产者退化为从其分支出芽（v1/v2 行为等价）；
+- **冲突不是产品机制，是图上的行为**：条件边 `conflict → 冲突解决任务（agent 在自己 worktree 解冲突、提交合并）→ 重新验证 → 继续部署测试`。v3 落地形态（ADR-008）：解决节点收到**冲突现场直送**（其多生产者检出 merge 不 abort——冲突标记与合并现场留在 worktree，agent 就地解冲突提交）；解决产物**回注**下游输入解析（解决节点注册后，消费者对该类型的 git 信道输入改指其合并分支，否则重合并必再冲突）；
 - "接口先行"（架构节点先把共享类型/接口提交进 base，各实例对冻结接口编码）保留为架构节点的质量要求，**不是**合并机制。
 
 ### 7.5 交付出口
@@ -412,7 +412,7 @@ while run 未终态:
 
 **条件边求值器（v2，ADR-007）**：声明式谓词、封闭词汇、supervisor 内纯函数求值（插件零参与）——
 
-- 路由谓词（`failure_routes[].on`，挂边或挂节点由谓词决定）：`verdict:red`（挂边，引用边 `to` 端交付红 verdict）、`kind:<crash|timeout|contract|budget-exhausted>`（挂节点，升级时刻求值）、`exhausted`（挂节点，重试耗尽）、`conflict`（挂边，v3 合并冲突生产者就位前运行时永假——词汇先行、图语言免改）；
+- 路由谓词（`failure_routes[].on`，挂边或挂节点由谓词决定）：`verdict:red`（挂边，引用边 `to` 端交付红 verdict）、`kind:<crash|timeout|contract|budget-exhausted>`（挂节点，升级时刻求值）、`exhausted`（挂节点，重试耗尽）、`conflict`（挂边，v3 起由**消费者派发时的 fan-in 试合并**生产——试合并冲突即触发，消费者不被 spawn、不消耗 attempt；词汇 v2 已预留，图语言零改动）；
 - 出口谓词（正向边 `when`）：`verdict:green|red`，求值于边生产者最新 verdict；
 - 词汇统一：图数据与 `routed` 事件记同一谓词原文（`routed on=verdict:red`）；v1 的 `on: fail` 词汇废除；
 - 反馈预算：成环路由必填 `max`；触发超限 ⇒ goto 节点按升级路由处置（节点作用域路由或诚实地板）；
@@ -429,7 +429,7 @@ while run 未终态:
 | 升级时刻的失败种类定向 | 重试耗尽或不可重试后查路由表 | `kind:<k>` 路由特异优先于 `exhausted` 泛化路由（ADR-007：升级时刻单查表点，不与 retry 白名单竞争） |
 | 反馈环不收敛（路由 max 用尽） | 路由触发次数超图声明预算 | goto 节点按升级路由处置（节点作用域路由）；未声明则 run 终态失败（诚实地板） |
 | 契约验证不过（schema/证据缺失） | 收集时确定性检查 | 视为节点失败，验证错误本身作为证据回路由 |
-| fan-in 合并冲突 | 检出时试合并 | 条件边 → 冲突解决节点 → 重新验证 |
+| fan-in 合并冲突 | 消费者派发时试合并（`merge --no-commit` + abort，ADR-008） | conflict 路由 → 冲突解决节点（冲突现场直送）→ 解决注册回注下游输入 → 重新验证 |
 | 重试耗尽且无路由 | — | **run 级终态失败**：下游全部 cancelled，mainline 不前进，事件日志留下完整归因（哪个节点、第几次尝试、什么证据），给用户可读的失败报告 |
 
 **诚实地板：图上没声明过处理方式的失败就是终态失败**——运行时绝不即兴发明处置。这保证可归因性，也逼着构图者（人或组合节点）把失败路径想清楚。
@@ -558,7 +558,7 @@ while run 未终态:
 |---|---|---|
 | **v1** | 通用图执行器 + 内置 dev-flow 以图数据出厂 + 线性执行 | 状态设计 |
 | **v2** | 反馈闭环（条件边路由；verdict ≠ 节点失败在此落地） | 容错拓扑 |
-| **v3** | 并行与路由（fan-out、`fanout: auto` 实例数动态、loop-还是图路由器） | 拓扑经济 |
+| **v3** | 并行与拓扑经济（fan-out 实例轨、fan-in 合并与冲突解决路由；loop-还是图路由器移 v5） | 拓扑经济 |
 | **v4** | interrupt + 持久化生产化（重放恢复、回收策略、资源上限） | 生产化 |
 | **v5** | 组合节点（动态构图、图重版本对账）+ 评估体系 | 触及前沿 |
 
@@ -568,7 +568,7 @@ while run 未终态:
 
 1. **本地入口脏状态**：默认排除+警告（机制最少、归因干净）vs 显式快照 opt-in（用户不必先 commit 半成品）。
 2. **回收细则**：ref 保留期、成功 run 的 mainline 是否长期保留作为交付历史、镜像 label 保留、缓存限额默认值。
-3. ~~Node Spec / Artifact Contract 字段 schema 定稿~~ **已定稿（2026-08-31，M1，roadmap D-6）**：完成标准=非空自由文本；证据伴随=`{produces类型: {requires: outputs键}}`；retry 声明=图级 `{max, on∈{crash,timeout,contract}}`；failure_routes=`{edge|node, on∈{fail,exhausted}, goto, with}`；preset 版本=`preset@range` + node-spec `version`。**仍开放**：制品类型 `name@schema版本` 规则（v2/市场前不固化）。**v2 增补（2026-09-01，ADR-007）**：failure_routes 谓词词汇扩充为 `verdict:red | kind:<crash|timeout|contract|budget-exhausted> | exhausted | conflict(预留)`，`on: fail` 废除；条目增 `max`（成环路由必填反馈预算）；正向边增 `when` 出口谓词。
+3. ~~Node Spec / Artifact Contract 字段 schema 定稿~~ **已定稿（2026-08-31，M1，roadmap D-6）**：完成标准=非空自由文本；证据伴随=`{produces类型: {requires: outputs键}}`；retry 声明=图级 `{max, on∈{crash,timeout,contract}}`；failure_routes=`{edge|node, on∈{fail,exhausted}, goto, with}`；preset 版本=`preset@range` + node-spec `version`。**仍开放**：制品类型 `name@schema版本` 规则（v2/市场前不固化）。**v2 增补（2026-09-01，ADR-007）**：failure_routes 谓词词汇扩充为 `verdict:red | kind:<crash|timeout|contract|budget-exhausted> | exhausted | conflict(预留)`，`on: fail` 废除；条目增 `max`（成环路由必填反馈预算）；正向边增 `when` 出口谓词。**v3 增补（2026-09-02，ADR-008）**：fanout 多实例同类型经实例命名空间树地址消歧（M3 修正已就位），无需类型版本化——`name@schema版本` 规则仍留市场前；D-7「同集合双生产者拒绝」按**定义**判定，同一定义的 N 个 fanout 实例不构成输入歧义（git 信道=合并语义，文件信道=实例命名空间）。
 4. ~~图 schema 具体字段与静态验证规则清单~~ **已定稿（2026-08-31，M1，roadmap D-6~D-8）**：节点内联 consumes/produces 并加载时与 node-spec 对账（D-8）；边类型兼容 = fan-in from 集合并集 ⊇ 消费者 consumes、集内同类型双生产者拒绝（D-7）；v1 拒绝数据流环；校验错误全量收集、逐条带节点/边定位。**v2 增补（2026-09-01，ADR-007）**：数据流边仍须 DAG；环只允许由路由边闭合，成环路由必填 `max`，环内节点的出环边必须带 `when` 出口谓词。
 5. **薄运行时模块清单与 dsh headless 消费细节**：进程监控、预算上限的实现。
 6. **组合节点经济决策模型**（v5）。
@@ -657,6 +657,27 @@ while run 未终态:
 **理由**：条件边是六项运行时资产之一，本 ADR 只把它从硬编码窄核泛化为声明式求值，不加任何执行器构造；预算与终止性进图数据（执行器零智能）；谓词词汇封闭使坏图在加载时暴露（第零道验证的延伸）。
 
 **代价（已接受）**：图作者必须为反馈环声明 `max` 与出口谓词——把失败路径想清楚是构图责任（与"诚实地板"同源），运行时以此换取可判定的终止性。
+
+### ADR-008 · fanout 实例轨与冲突路由（v3）
+
+**背景**：v1 图语言拒绝 `fanout` 字段（闸门注明 v3）；调度器与 fold 以「每节点单在途实例」为假设（inst = `<node>-<attempt>`，nodeFacts 单轨）；fan-in 的 git 信道交付只支持单 git 生产者（消费者从其分支出芽）；`conflict` 谓词 v2 已入词汇但无生产者。v3 落地并行编码：分解步骤产 N、N 实例并行、fan-in 合并、冲突走解决路由。
+
+**决策**：
+
+1. **fanout 字段显式声明 N 来源**：图节点 `fanout: {source: <类型>, count: <字段>}`——source 必须 ∈ 该节点 consumes（静态验证），count 是 source 制品内的结构化字段名（非空数组取长度，或正整数）。拒绝裸 `auto`：图语言不引入无来源的魔法基数（防静默）。N 在 fanout 节点首次物化时从 source 类型**最新登记实例**解析一次、run 内固定（重臂不重解析——重分解属 v5 重规划档）；制品缺失/字段不可解析/值非正 = run 诚实终态失败（模型产出内容无法静态检查，运行时一次性确定）。
+2. **实例轨（instance track）模型**：fanout 节点物化为 N 条实例轨——定义不变、不扩图（执行中结构突变永不做），基数是派发参数（§6.6 图同构的确切含义）。轨身份 = slot（1..N）；inst 命名 `<node>-i<slot>a<attempt>`（非 fanout 节点维持 `<node>-<attempt>`，两形态互斥可判）；`node_ready` 事件增可选 `slot`；每轨独立 attempt 与 retry 额度；登记幂等键扩为 (run, node, slot, attempt)。同一 fanout 定义的 N 个实例**不是** D-7 的「同集合双生产者」（该规则按定义判定，见 §16-3）。
+3. **fan-in git 信道交付 = 消费者派发时合并**：多 git 信道生产者时，消费者 worktree 从 base 出芽后按边 from 序逐个 `git merge --no-commit`（顺序确定、可复现）；全部干净则以合并提交收尾；任一冲突 `merge --abort` 且**不 spawn 消费者**——这是交付动作失败，不是节点失败（不消耗 attempt/retry）。单 git 生产者退化为从其分支出芽（v1/v2 行为等价）。每次试合并落 `merge_checked` 观测事件（审计面：谁合并了谁、是否干净）。
+4. **conflict 谓词的生产者 = 派发时试合并**：试合并冲突 ⇒ 查表 conflict 路由（edge 形态），与 verdict/升级路由共用 fireRoute 预算机制——`routed{on: conflict}`。
+5. **conflict goto 节点 = 冲突现场直送 + goto-only 形态**：其 git 信道多生产者检出**不 abort**——合并冲突留在 worktree（冲突标记 + 合并进行中现场），解决节点在自己 worktree 就地解冲突、提交合并（§7.4 原文语义）。该语义从图数据推导（conflict 路由的 goto 即冲突解决节点），零新 schema 字段。**静态验证强制 goto-only**：conflict 路由的 goto 节点不得有数据入边（有则会在无冲突时被就绪判定提前物化，违背"没被路由到的节点定义永远不花一分钱"）；其 consumes 解析规则——git 信道类型取冲突边 from 集合中生产该类型的节点（**全部轨最新成功分支**，依序现场合并）；file 信道类型（含 with 载荷）按图内**唯一生产者**解析最新登记实例（多生产者拒绝，静态检查；冲突的触发端是"合并现场"而非某节点，ADR-007 的触发端解析不适用）。
+6. **解决产物回注**：conflict 路由触发后，下游消费者对冲突类型的 git 信道输入解析改为**解决节点最新成功实例优先**（未注册回落原生产者）——否则消费者重新合并冲突分支必然再冲突。推导自 `routed` 事件 + 冻结图（零新增持久字段）；解决节点注册后消费者经新鲜度规则自然重新就绪。
+7. **mainline 集成线**：多 git 生产者时 mainline = 最新成功实例中「分支含全部生产者分支」（merge-base --is-ancestor）的 tip——即 fan-in 消费者（或解决节点）的合并提交；单生产者维持快进到生产者 tip（等价行为）。
+8. **verdict 红与 fanout 共存**：红回路由重臂 fanout 节点**全部轨**（合并结果红 = 全体重跑，诚实语义）；各轨新 attempt 各自消费 with 载荷。反馈预算 `max` 按路由触发计数（既有语义），与轨数无关。
+9. **并行实例命名空间注入**：fanout 实例 spawn env 注入 `ORCH_FANOUT_INDEX`（1 起）/`ORCH_FANOUT_TOTAL` / `ORCH_PORT_OFFSET`（= (index−1)×1000，同实例多端口互不撞车）；job 文本增分工事实行（指向 source 制品与序号，指针纪律不内联）。
+10. **并发槽内存档位**：默认并发 = min(8, floor(总内存×50% ÷ 300MB), max(1, cpus−1))——R3 实测单实例 ≈217MB，300MB/实例预算含余量；`--jobs` 显式覆盖不变（优先级最高）。档位公式随实测修订（回写 implementation）。
+
+**理由**：fan-out 是六项运行时资产之一，本 ADR 只把「每节点单在途实例」泛化为「每节点 N 条实例轨」，不加任何执行器构造（调度仍是拓扑排序 + 槽位 + 路由查表）；合并与冲突全部走 git 原生（ADR-002 延伸：试合并 + abort 是 git 已解决的能力，产品只做检出编排与查表路由）；N 的来源显式进图数据，防静默魔法。
+
+**代价（已接受）**：fanout 节点的 git 信道下游必须能合并（试合并语义）；构图者为冲突路径显式声明解决路由（与诚实地板同源）；冲突解决节点是 goto-only 特殊形态（静态验证限制其不得有数据入边）。
 
 ---
 

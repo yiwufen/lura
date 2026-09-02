@@ -22,7 +22,7 @@
 | **v1** | 图执行器 + 线性流水线 | 通用图执行器、双信道交付协议、事件溯源、三个节点 preset（req/coder/tester，D-1）、CLI | `dsh-orchestra run "任务"` 在玩具仓库端到端产出 mainline + 制品树 + 证据报告 | 无（起点） |
 | **v1.5** | 节点插件（增强层） | `@dsh-orchestra/node-runner`：N2 实时用量 + N3 终态分类（M5），N1 注入（M6） | 黑盒/增强双模式握手降级实测；预算软着陆演示 | v1 M4 |
 | **v2** | 反馈闭环 | 条件边求值器、verdict 路由（测试红→回编码） | 注入一个必然失败的改动，图自动回路由收敛 | v1 |
-| **v3** | 并行与拓扑经济 | `fanout: auto` 实例数动态、fan-in git 合并（含冲突条件边）、并发槽与资源档位 | 3 实例并行编码 → 合并 → 验证；冲突走解决路由演示 | v2 |
+| **v3** | 并行与拓扑经济 | `fanout` 实例数动态（显式 N 来源）、fan-in git 合并（含冲突条件边）、并发槽与资源档位 | 3 实例并行编码 → 合并 → 验证；冲突走解决路由演示 | v2 |
 | **v4** | 生产化 | interrupt 边、resume 硬化、GC（worktree/ref/镜像/缓存）、预算执行、C端报告文案 | 断电重放恢复演示；磁盘回收演示 | v3（N1 已在 v1.5 就绪） |
 | **v5** | 组合节点 + 评估 | loop-还是图经济路由器、现场构图（过静态验证）、图重版本对账、可靠性统计 | 同一任务在路由器下分别选择 loop / dev-flow 并解释理由 | v4 |
 
@@ -203,11 +203,52 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.7 v3 阶段分解（M10–M12，并行与拓扑经济）——任务级扩排（2026-09-02）
+
+> 设计依据 design ADR-008（fanout 实例轨与冲突路由）：fanout 字段显式声明 N 来源（`{source, count}`，拒绝裸 `auto`）、实例轨模型（定义不变、基数是派发参数、不扩图）、fan-in 消费者**派发时**试合并（冲突 abort 且不 spawn 消费者）、conflict 路由 goto = 冲突现场直送 + goto-only、解决产物回注下游输入解析、mainline 集成线、verdict 红重臂=全轨、并发内存档位、`ORCH_*` 命名空间注入。v2 的条件边求值器 / 反馈预算 / 事件溯源原样复用。
+
+### M10 · v3 图语言与静态验证（离线）——当前状态：进行中
+
+| 任务 | 依赖 |
+|---|---|
+| T10.0 design.md 修订（ADR-008 + §6.1/§6.6/§7.4/§10.4/§10.5/§15/§16-3 增补）+ 本节扩排，先行 docs commit | — |
+| T10.1 schema：拆 v1 fanout 闸门，`fanout: {source, count}` 解析校验（source 必须在该节点 consumes 内、count 非空标识符；裸值 `auto` 拒绝并提示显式形态） | T10.0 |
+| T10.2 静态验证：fanout source 可解析（生产该类型的节点存在且非自身）；conflict 路由 goto 节点 goto-only（无数据入边）且 consumes 覆盖冲突边 git 信道类型、其 file 信道输入（含 with）在图内有唯一生产者；fanout × 反馈环规则复核（红重臂=全轨，max 语义不破坏） | T10.1 |
+| T10.3 非法图测试矩阵（source 不在 consumes / source 自引用 / count 缺失 / conflict goto 带数据入边 / conflict goto 不可定位 / file 输入多生产者 / 裸 `auto` 拒绝） | T10.2 |
+
+**验收**：非法图全部在加载时被拒且错误可读；含 fanout + conflict 路由的图形态过验证。
+
+### M11 · 实例轨调度与 fan-in 合并（离线 + FAKE）——当前状态：未开始
+
+| 任务 | 依赖 |
+|---|---|
+| T11.1 N 解析与实例轨派发：fanout 节点首次物化时从 source 制品最新登记实例解析 N（一次、run 内固定；失败=诚实终态失败）→ N 个带 slot 的 node_ready → per-track 派发 / 重试 / 在途判定（替换「每节点单在途实例」假设）；inst 命名 `<node>-i<slot>a<attempt>`；job 文本分工事实行 + `ORCH_FANOUT_INDEX/TOTAL/PORT_OFFSET` env | M10 |
+| T11.2 fold 泛化：nodeFacts 完备/新鲜度对 fanout 生产者按**全轨聚合**（全部轨最新 attempt 已登记才算完备）；routed 重臂全轨；`node_ready` 增可选 slot；登记幂等键扩 (run, node, slot, attempt)——状态全推导，零新增持久字段 | T11.1 |
+| T11.3 fan-in 试合并（新 `src/repo/merge.ts`）：base 出芽 + 逐 git 生产者 `merge --no-commit`（单生产者退化=分支出芽，行为等价）；干净→合并提交；冲突→abort + fireRoute（`on: conflict`，dispatch 时点新触发路径，消费者不 spawn）；conflict goto 节点=冲突现场直送（merge 不 abort）；`merge_checked` 观测事件 | T11.1 |
+| T11.4 解决产物回注（conflict 路由后下游对冲突类型的 git 输入解析改解决节点优先，fold 从 routed+图推导）+ mainline 集成线（多 git 生产者时 = 含全部生产者分支的最新成功实例 tip） | T11.2/T11.3 |
+| T11.5 并发槽内存档位默认值：min(8, floor(总内存×50%÷300MB), max(1, cpus−1))，R3 基线（单实例 ≈217MB）；`--jobs` 覆盖优先级不变 | T11.1 |
+| T11.6 FAKE 桩扩展（slot 分工行为：分文件=干净合并 / 指定 slot 对写同文件=冲突注入；`--inject` 语法扩展支持 slot 定向）+ 离线 e2e 矩阵：① 3 实例并行→合并→验证 delivered ② 注入冲突→conflict 路由→现场直送→回注→重验证 delivered ③ fanout × verdict 红共存（红回路由全轨重跑后收敛）④ 冲突路由后中断 → resume 收敛 ⑤ 既有 125 测试零回归 | T11.1–T11.4 |
+
+**验收**：全部矩阵离线绿；既有 125 测试零回归。
+
+### M12 · preset 与 v3 收口（gate + 冒烟）——当前状态：未开始
+
+| 任务 | 依赖 |
+|---|---|
+| T12.1 两个新 preset（D-1 欠账清偿）：architecture（consumes [spec]、produces [arch]：接口先行纪律 + `work_packages` 结构化输出形态写死进 completion）+ conflict-resolver（goto-only：现场解冲突、提交合并、登记合并 patch）；内置图升版 `dev-flow@1.2.0`（requirement → architecture → coding(fanout) → testing + conflict 路由 + 既有 verdict 环） | M11 |
+| T12.2 gate demo（FAKE 确定性）：3 实例并行编码 → 合并 → 验证 delivered；注入冲突 → 解决路由 → 重验证 delivered | T12.1 |
+| T12.3 真模型冒烟（flash，D-5 授权内）：并行 3 实例真跑一轮干净合并交付；冲突演示由 FAKE 承担（真冲突的非确定性构造在 §8.11-4 已证不可靠——红/冲突路径的确定性构造属桩层）；并行内存足迹实测回写并发档位定稿 | T12.2 |
+| T12.4 文档回写：implementation §8.14–8.16 实测结论、roadmap §3.7 收口标记与 §1 状态、design 如有实测偏差修订 | T12.3 |
+
+**验收**：即 §1 v3 行（3 实例并行编码 → 合并 → 验证；冲突走解决路由演示）。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
 - **v2**：已扩排任务级分解，见 §3.6（设计定稿 design ADR-007：谓词封闭词汇/反馈预算 max/when 出口谓词/with 证据回带/exhausted 终态定界）；**已收口（2026-09-01，M7–M9 全收口，结论见 implementation §8.9–8.11；收口后用户级测试见 §8.12）**；
-- **v3**：分解步骤产 N（图同构、基数动态）；fan-in 消费者检出试合并（git 2.34 试合并+abort）；冲突条件边 → 解决任务 preset；并发槽按内存档位；`PORT_OFFSET` 等命名空间注入；
+- **v3**：已扩排任务级分解，见 §3.7（设计定稿 design ADR-008：fanout `{source,count}` 显式 N 来源 / 实例轨 / 派发时试合并 / 冲突现场直送+回注 / mainline 集成线 / 并发内存档位 / `ORCH_*` 注入）；
 - **v4**：interrupt 边（等用户确认/环境变更）；GC 全量（ref 保留策略、镜像 label prune、缓存 LRU）；预算双轨（墙钟 + N2 token）；报告文案打磨；
 - **v5**：composer preset（读 Node Spec 清单 → 产图制品 → 过静态验证）；图重版本对账（已完成节点制品按类型复用）；可靠性统计与演化层数据面。
 
@@ -258,4 +299,4 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
-*文档版本：v1.2（§3.6 v2 扩排；§8 决策已拍板）· 实现按 §3/§3.5/§3.6/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.3（§3.7 v3 扩排；§8 决策已拍板）· 实现按 §3/§3.5/§3.6/§3.7/§4 顺序推进，阶段 gate 按 §7 执行。*
