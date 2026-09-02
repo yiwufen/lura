@@ -19,6 +19,8 @@ export interface NodeReadyEvent {
   node: string;
   inst: string;
   attempt: number;
+  /** fanout 实例轨身份（v3，ADR-008）：1..N；非 fanout 节点缺省 */
+  slot?: number;
 }
 export interface WorktreeAddedEvent {
   type: 'worktree_added';
@@ -97,6 +99,16 @@ export interface NodeInjectedEvent {
   used: number;
   max: number;
 }
+/** fan-in 试合并（v3，ADR-008）：消费者派发时依序合并 git 信道生产分支的观测事实 */
+export interface MergeCheckedEvent {
+  type: 'merge_checked';
+  inst: string;
+  /** 依序被合并（或待合并）的生产分支 */
+  branches: string[];
+  ok: boolean;
+  /** 冲突的生产分支（ok=false 时存在） */
+  conflictWith?: string;
+}
 
 export type Event =
   | RunStartedEvent
@@ -111,7 +123,8 @@ export type Event =
   | RunTerminalEvent
   | NodeHelloEvent
   | NodeUsageEvent
-  | NodeInjectedEvent;
+  | NodeInjectedEvent
+  | MergeCheckedEvent;
 
 /**
  * 控制/观测分离（T0.5 实现级决定）：
@@ -133,6 +146,7 @@ export const EVENT_KIND: Record<Event['type'], EventKind> = {
   node_hello: 'observe',
   node_usage: 'observe',
   node_injected: 'observe',
+  merge_checked: 'observe',
 };
 
 /** JSONL 行：事件负载 + 信封字段（seq 单调递增、t ISO 时间戳） */

@@ -119,7 +119,7 @@ test('full hand-off: produce, register, materialize, check out', async (t) => {
   strictEqual(state.run?.status, 'delivered');
   strictEqual(state.insts.get('code-1')?.phase, 'succeeded');
   strictEqual(state.insts.get('test-1')?.phase, 'ready');
-  strictEqual(state.registrations.get('t1/coder#1')?.commit, reg.commit);
+  strictEqual(state.registrations.get('t1/coder#0.1')?.commit, reg.commit);
   deepStrictEqual(state.orphans, []);
 
   // ⑥ 回收：工作区清空、分支保留

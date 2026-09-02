@@ -1,14 +1,16 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { cpus } from 'node:os';
-import type { FrozenGraph } from '../graph/loader.ts';
+import { cpus, totalmem } from 'node:os';
+import { parse as parseYaml } from 'yaml';
+import type { FrozenGraph, FrozenGraphNode } from '../graph/loader.ts';
 import { resolveInputs } from '../graph/loader.ts';
 import type { FailureRouteDecl } from '../graph/schema.ts';
-import { fold, type FoldState } from '../events/fold.ts';
+import { fold, type FoldState, type InstState } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import { addWorktree, removeWorktree } from '../repo/worktree.ts';
-import { git } from '../repo/git.ts';
+import { git, gitOk } from '../repo/git.ts';
 import { artifactsRef, instBranch, mainlineBranch, revParse } from '../repo/refs.ts';
+import { mergeBranches } from '../repo/merge.ts';
 import { materialize } from '../repo/artifacts/materialize.ts';
 import { registerArtifacts } from '../repo/artifacts/registry.ts';
 import { launchNode, type Launched, type NodeExecutable } from './process.ts';
@@ -16,6 +18,9 @@ import type { SpawnResult } from './process.ts';
 import { NodeEventTail, refineFailureKind } from './nodeevents.ts';
 import { BudgetGuard, tokensTotal } from './budget.ts';
 import {
+  conflictBlocked,
+  conflictOverride,
+  conflictRouteFor,
   escalationRoute,
   exitHolds,
   isAbandoned,
@@ -76,6 +81,8 @@ export function genRunId(): string {
 interface Inflight {
   inst: string;
   node: string;
+  /** fanout 轨（v3）：同一（节点, 轨）单在途实例，不同轨并行 */
+  slot?: number;
   attempt: number;
   wt: string;
   branch: string;
@@ -100,6 +107,87 @@ function latestSucceededInst(state: FoldState, node: string): { inst: string; br
     if (!best || s.attempt > best.attempt) best = { attempt: s.attempt, inst: name, branch: s.worktree.branch };
   }
   return best;
+}
+
+/** fanout 节点的轨集合（v3，ADR-008）：slot 升序 */
+function fanoutSlots(state: FoldState, node: string): number[] {
+  const slots = new Set<number>();
+  for (const s of state.insts.values()) {
+    if (s.node === node && s.slot !== undefined) slots.add(s.slot);
+  }
+  return [...slots].sort((a, b) => a - b);
+}
+
+/** fanout 节点按轨分组的实例（inst 名成对返回——登记/分支/指针都要用） */
+function tracksOf(state: FoldState, node: string): Map<number, [string, InstState][]> {
+  const m = new Map<number, [string, InstState][]>();
+  for (const [inst, s] of state.insts) {
+    if (s.node !== node || s.slot === undefined) continue;
+    let arr = m.get(s.slot);
+    if (!arr) {
+      arr = [];
+      m.set(s.slot, arr);
+    }
+    arr.push([inst, s]);
+  }
+  return m;
+}
+
+/** 轨的最新实例（最高 attempt） */
+function latestTrackInst(state: FoldState, node: string, slot: number): [string, InstState] | null {
+  let best: [string, InstState] | null = null;
+  for (const e of state.insts) {
+    const s = e[1];
+    if (s.node !== node || s.slot !== slot) continue;
+    if (!best || s.attempt > best[1].attempt) best = e;
+  }
+  return best;
+}
+
+/**
+ * 生产者对下游的就绪完备性（v3 泛化）：非 fanout = 有成功登记；
+ * fanout = 全部轨的最新实例都已成功登记（ADR-008 决策 2）——缺一轨即合并集不完整。
+ */
+function producerComplete(state: FoldState, g: FrozenGraph, node: string): boolean {
+  const isFanout = g.nodes.find((n) => n.name === node)?.fanout !== undefined;
+  if (!isFanout) return (state.nodeFacts.get(node)?.lastRegSeq ?? 0) > 0;
+  const slots = fanoutSlots(state, node);
+  if (slots.length === 0) return false;
+  return slots.every((slot) => {
+    const latest = latestTrackInst(state, node, slot);
+    return latest !== null && latest[1].phase === 'succeeded';
+  });
+}
+
+/**
+ * fanout N 解析（ADR-008 决策 1）：source 制品最新登记实例的 count 字段——
+ * 正整数或非空数组取长度；不可解析返回 null（诚实终态失败）。一次解析、run 内固定。
+ */
+async function resolveFanoutN(
+  repoDir: string,
+  run: string,
+  state: FoldState,
+  g: FrozenGraph,
+  node: FrozenGraphNode,
+): Promise<number | null> {
+  const f = node.fanout!;
+  const producer = node.inEdges
+    .flatMap((e) => [...e.from])
+    .find((p) => g.nodes.find((n) => n.name === p)?.spec.produces.includes(f.source));
+  const producerNode = producer !== undefined ? g.nodes.find((n) => n.name === producer) : undefined;
+  const out = producerNode?.spec.outputs[f.source];
+  const p = producer !== undefined ? latestSucceededInst(state, producer) : null;
+  if (!producerNode || !out || out.channel !== 'file' || !out.path || !p) return null;
+  try {
+    const content = await git(['show', `${artifactsRef(run)}:${p.inst}/${basename(out.path)}`], { gitDir: repoDir });
+    const doc = parseYaml(content) as Record<string, unknown> | null;
+    const v = doc?.[f.count];
+    if (typeof v === 'number' && Number.isInteger(v) && v > 0) return v;
+    if (Array.isArray(v) && v.length > 0) return v.length;
+  } catch {
+    // 制品不可读/非 YAML：走诚实失败
+  }
+  return null;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -127,6 +215,8 @@ export interface AttemptRef {
   inst: string;
   node: string;
   attempt: number;
+  /** fanout 轨（v3）：重试的 attempt 计数与实例命名按轨独立 */
+  slot?: number;
 }
 
 async function cleanupWorktreesOf(ctx: RunCtx): Promise<void> {
@@ -179,15 +269,24 @@ export async function failAttemptNow(
   detail: string,
 ): Promise<RunResult | null> {
   const node = ctx.graph.nodes.find((n) => n.name === f.node)!;
+  // fanout 轨的重试额度按轨独立计数（ADR-008 决策 2）；非 fanout 节点 slot 全 undefined 等价按节点计数
   const failedCount =
-    [...fold(ctx.log.readAll()).insts.values()].filter((s) => s.node === f.node && s.phase === 'failed').length + 1;
+    [...fold(ctx.log.readAll()).insts.values()].filter(
+      (s) => s.node === f.node && s.phase === 'failed' && (f.slot === undefined || s.slot === f.slot),
+    ).length + 1;
   const decl = node.retry;
   const willRetry = decl !== undefined && failedCount <= decl.max && decl.on.includes(kind);
   ctx.log.append({ type: 'attempt_failed', inst: f.inst, kind, retry: willRetry });
   if (willRetry) {
-    const facts = fold(ctx.log.readAll()).nodeFacts.get(f.node);
-    const attempt = (facts?.attempts ?? 0) + 1;
-    ctx.log.append({ type: 'node_ready', node: f.node, inst: `${f.node}-${attempt}`, attempt });
+    const attempt = f.slot !== undefined ? f.attempt + 1 : (fold(ctx.log.readAll()).nodeFacts.get(f.node)?.attempts ?? 0) + 1;
+    const inst = f.slot !== undefined ? `${f.node}-i${f.slot}a${attempt}` : `${f.node}-${attempt}`;
+    ctx.log.append({
+      type: 'node_ready',
+      node: f.node,
+      inst,
+      attempt,
+      ...(f.slot !== undefined ? { slot: f.slot } : {}),
+    });
     return null;
   }
   // 升级路由（ADR-007）：kind:<k> 特异优先于 exhausted 泛化
@@ -210,7 +309,10 @@ export async function failAttemptNow(
 export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   const run = opts.runId ?? genRunId();
   const g = opts.graph;
-  const jobs = opts.jobs ?? Math.max(1, Math.min(2, cpus().length - 1));
+  // 并发槽内存档位（v3，ADR-008 决策 10）：R3 实测单实例峰值 RSS ≈217MB——按 300MB/实例预算、
+  // 保留 50% 内存，另受 CPU 与上限 8 约束；--jobs 显式覆盖优先（线性图就绪节点数天然低于槽位，行为不变）
+  const memSlots = Math.floor(totalmem() / 2 / (300 * 1024 * 1024));
+  const jobs = opts.jobs ?? Math.max(1, Math.min(8, memSlots, cpus().length - 1));
   const eventsDir = join(opts.root, 'events');
   mkdirSync(eventsDir, { recursive: true });
   const log = new EventLog(join(eventsDir, `${run}.jsonl`));
@@ -241,6 +343,10 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     kind: 'crash' | 'timeout' | 'contract' | 'budget-exhausted',
     detail: string,
   ): Promise<RunResult | null> => failAttemptNow(ctx, f, kind, detail);
+
+  // conflict 路由在派发段触发（消费者不 spawn）时，解决节点要到下一轮扫描才就绪——
+  // 本轮可能无在跑进程，须回到扫描而不是落入 deadlock 判定（ADR-008 决策 4 的时序缝隙）
+  let conflictFiredRound = false;
 
   const handleExit = async (f: Inflight, res: SpawnResult): Promise<RunResult | null> => {
     // 协议终读（v1.5）：停止轮询、补落剩余事件后折叠尾部，增强归因（黑盒观察永远兜底）
@@ -345,31 +451,91 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     return null;
   };
 
-  const dispatch = async (state: FoldState, instName: string): Promise<void> => {
+  const dispatch = async (state: FoldState, instName: string): Promise<RunResult | null> => {
     const s = state.insts.get(instName)!;
     const node = g.nodes.find((n) => n.name === s.node)!;
     const wtPath = join(opts.root, 'worktrees', `${run}-${instName}`);
     const branch = instBranch(run, instName);
 
-    // 输入指针解析（design §8.3）：git 信道 = 生产者最新成功实例的分支出芽；
-    // file 信道 = 该实例命名空间下的树路径 <inst>/<basename>
-    const inputs = resolveInputs(g, node.name);
+    // ── 输入解析（design §8.2/§8.3；ADR-008 决策 5/6）──
+    // 冲突解决节点（conflict 路由的 goto + 无数据入边）：git 输入取冲突合并集，file 输入按图内唯一生产者
+    const resolverRoute = g.failureRoutes.find((r) => r.on.kind === 'conflict' && r.goto === node.name) ?? null;
+    const isResolver = resolverRoute !== null && node.inEdges.length === 0;
     const jobInputs: Record<string, JobInput> = {};
-    let sproutBase = base;
-    for (const [type, input] of Object.entries(inputs)) {
-      const p = latestSucceededInst(state, input.producer);
-      if (!p) {
-        throw new Error(`dispatch: producer '${input.producer}' of '${node.name}' has no succeeded instance`);
+    const gitSources: { type: string; producer: string }[] = [];
+    if (isResolver) {
+      const mergeSet =
+        g.edges.find((e) => e.to === resolverRoute.scope.to && e.from.includes(resolverRoute.scope.from))?.from ?? [];
+      for (const t of node.spec.consumes) {
+        const inMerge = mergeSet.find((p) => g.nodes.find((n) => n.name === p)?.spec.produces.includes(t));
+        if (inMerge !== undefined) {
+          gitSources.push({ type: t, producer: inMerge });
+          continue;
+        }
+        const producers = g.nodes.filter((n) => n.spec.produces.includes(t));
+        if (producers.length !== 1) {
+          return failRun(
+            `冲突解决节点 '${node.name}' 的 file 输入 '${t}' 生产者不唯一（${producers.length} 个）——静态验证应已拦截，请报告`,
+          );
+        }
+        const out = producers[0]!.spec.outputs[t];
+        const p = latestSucceededInst(state, producers[0]!.name);
+        if (!out || out.channel !== 'file' || !out.path || !p) {
+          return failRun(`冲突解决节点 '${node.name}' 的 file 输入 '${t}' 不可解析——诚实地板（ADR-008）`);
+        }
+        jobInputs[t] = { channel: 'file', producerInst: p.inst, treePath: `${p.inst}/${basename(out.path)}` };
       }
-      if (input.channel === 'git') {
-        if (sproutBase === base) sproutBase = p.branch;
-        jobInputs[type] = { channel: 'git', producerInst: p.inst };
+    } else {
+      // 普通节点：边 consumes 解析 + conflict 回注（解决节点已交付时，冲突类型改指其合并分支）
+      const inputs = resolveInputs(g, node.name);
+      const ownRoute = conflictRouteFor(g, node.name);
+      const override = conflictOverride(state, g, node.name);
+      const cMergeSet =
+        ownRoute !== null
+          ? (g.edges.find((e) => e.to === ownRoute.scope.to && e.from.includes(ownRoute.scope.from))?.from ?? [])
+          : [];
+      for (const [type, input] of Object.entries(inputs)) {
+        if (input.channel === 'git') {
+          const redirected = override !== null && cMergeSet.includes(input.producer);
+          gitSources.push({ type, producer: redirected ? override : input.producer });
+        } else {
+          const p = latestSucceededInst(state, input.producer);
+          if (!p) {
+            throw new Error(`dispatch: producer '${input.producer}' of '${node.name}' has no succeeded instance`);
+          }
+          jobInputs[type] = {
+            channel: 'file',
+            producerInst: p.inst,
+            treePath: `${p.inst}/${basename(input.path as string)}`,
+          };
+        }
+      }
+    }
+
+    // git 信道分支展开：fanout = 全部轨最新成功分支（slot 序）；含解决节点回注后的单分支（ADR-008 决策 3/6）
+    const gitBranches: { branch: string; inst: string; node: string }[] = [];
+    const seenBranch = new Set<string>();
+    for (const src of gitSources) {
+      const producerIsFanout = g.nodes.find((n) => n.name === src.producer)?.fanout !== undefined;
+      const entries: { branch: string; inst: string }[] = [];
+      if (producerIsFanout) {
+        for (const slot of fanoutSlots(state, src.producer)) {
+          const latest = latestTrackInst(state, src.producer, slot);
+          if (latest && latest[1].phase === 'succeeded' && latest[1].worktree) {
+            entries.push({ branch: latest[1].worktree.branch, inst: latest[0] });
+          }
+        }
       } else {
-        jobInputs[type] = {
-          channel: 'file',
-          producerInst: p.inst,
-          treePath: `${p.inst}/${basename(input.path as string)}`,
-        };
+        const p = latestSucceededInst(state, src.producer);
+        if (p) entries.push({ branch: p.branch, inst: p.inst });
+      }
+      if (entries.length > 0) {
+        jobInputs[src.type] = { channel: 'git', producerInst: entries.map((e) => e.inst).join('、') };
+        for (const e of entries) {
+          if (seenBranch.has(e.branch)) continue;
+          seenBranch.add(e.branch);
+          gitBranches.push({ ...e, node: src.producer });
+        }
       }
     }
 
@@ -390,8 +556,53 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       }
     }
 
+    // ── 检出物化：单 git 生产者 = 分支出芽（v1/v2 路径）；多分支 = 出芽 + 依序试合并（ADR-008 决策 3/5）──
+    let sproutBase = base;
+    if (gitBranches.length === 1) sproutBase = gitBranches[0]!.branch;
+    else if (gitBranches.length >= 2 && isResolver) sproutBase = gitBranches[0]!.branch;
     await addWorktree(opts.repoDir, { path: wtPath, branch, base: sproutBase });
     log.append({ type: 'worktree_added', inst: instName, path: wtPath, branch });
+
+    // 解决节点的剩余合并清单（ADR-008 决策 5）：现场直送覆盖到首个冲突为止，
+    // 其后分支经 job 文本交付——解决节点完成全部合并，集成线才含全部轨
+    let mergeQueue: string[] = [];
+    if (gitBranches.length >= 2) {
+      // 解决节点从首分支出芽合并其余（冲突现场直送：不 abort）；消费者从 base/首分支出芽合并全部
+      const mergeList = (isResolver ? gitBranches.slice(1) : gitBranches).map((b) => b.branch);
+      const outcome = await mergeBranches(wtPath, mergeList, { scene: isResolver });
+      log.append({
+        type: 'merge_checked',
+        inst: instName,
+        branches: mergeList,
+        ok: outcome.ok,
+        ...(outcome.conflictWith !== undefined ? { conflictWith: outcome.conflictWith } : {}),
+      });
+      if (!outcome.ok && !isResolver) {
+        // fan-in 试合并冲突（ADR-008 决策 3/4）：交付动作失败而非节点失败——不 spawn、不消耗 attempt。
+        // 同一 inst 会经回注重派发：worktree 与出芽分支一并清掉，避免 -b 撞名
+        await removeWorktree(opts.repoDir, wtPath, { force: true }).catch(() => undefined);
+        await git(['update-ref', '-d', `refs/heads/${branch}`], { gitDir: opts.repoDir }).catch(() => undefined);
+        const route = conflictRouteFor(g, node.name);
+        if (!route) {
+          return failRun(
+            `fan-in 试合并冲突（合并 ${outcome.conflictWith} 时）且图未声明 conflict 路由——诚实地板（design §10.5 / ADR-008）`,
+          );
+        }
+        const out = await fireRoute(
+          ctx,
+          route.scope.from,
+          route,
+          `conflict 路由 ${route.scope.from} --conflict--> ${route.goto} 预算耗尽——诚实地板（design §10.5 / ADR-008）`,
+        );
+        if (out) return out;
+        conflictFiredRound = true;
+        return null; // ready inst 留驻：解决节点交付后经回注（决策 6）重新派发
+      }
+      if (isResolver && !outcome.ok && outcome.conflictWith !== undefined) {
+        mergeQueue = mergeList.slice(mergeList.indexOf(outcome.conflictWith) + 1);
+      }
+      // 解决节点的 ok=false 是预期形态（冲突现场已就位）；ok=true（干净合并）照常 spawn 完成交付
+    }
 
     const filePaths = Object.values(jobInputs)
       .filter((i): i is { channel: 'file'; producerInst: string; treePath: string } => i.channel === 'file')
@@ -400,7 +611,24 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       await materialize(opts.repoDir, artifactsRef(run), join(wtPath, 'inputs'), { paths: filePaths });
     }
 
-    const job = composeJob({ graph: g, node: node.name, branch, base: sproutBase, task: opts.task, inputs: jobInputs });
+    // fanout 分工事实（ADR-008 决策 9）：指针纪律——指向 source 制品与序号
+    let fanoutFact: { index: number; total: number; sourceTreePath: string } | undefined;
+    if (s.slot !== undefined && node.fanout) {
+      const src = jobInputs[node.fanout.source];
+      if (src?.channel === 'file' && src.treePath) {
+        fanoutFact = { index: s.slot, total: fanoutSlots(state, node.name).length, sourceTreePath: src.treePath };
+      }
+    }
+    const job = composeJob({
+      graph: g,
+      node: node.name,
+      branch,
+      base: sproutBase,
+      task: opts.task,
+      inputs: jobInputs,
+      ...(fanoutFact !== undefined ? { fanout: fanoutFact } : {}),
+      ...(mergeQueue.length > 0 ? { mergeQueue } : {}),
+    });
 
     // 节点代理协议（v1.5）：上行文件与下行 socket 地址经 env 交付——插件侧零路径知识（协议公理 2）
     const agentDir = join(wtPath, '.node-agent');
@@ -417,8 +645,13 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         outputs: node.spec.outputs as Record<string, { channel: 'git' | 'file'; path?: string }>,
         mode: behavior.mode,
         ...(behavior.redRounds !== undefined ? { redRounds: behavior.redRounds } : {}),
+        ...(behavior.pkgCount !== undefined ? { pkgCount: behavior.pkgCount } : {}),
         verdictOutput: verdictOutputOf(g, node) ?? undefined,
         plugin: opts.fake.plugins?.[node.name],
+        ...(s.slot !== undefined
+          ? { slot: s.slot, fanoutTotal: fanoutSlots(state, node.name).length }
+          : {}),
+        ...(mergeQueue.length > 0 ? { mergeQueue } : {}),
       };
       exe = { file: process.execPath, args: [FAKE_SCRIPT] };
       env = { FAKE_NODE_PLAN: JSON.stringify(plan) };
@@ -439,6 +672,16 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       if (Object.values(node.spec.outputs).some((o) => o.channel === 'git')) {
         env = { DSH_PERMISSION_MODE: 'danger-full-access' };
       }
+    }
+    // fanout 命名空间注入（ADR-008 决策 9）：并行实例的端口等固定资源按 index 错开
+    if (s.slot !== undefined) {
+      const total = fanoutSlots(state, node.name).length;
+      env = {
+        ...env,
+        ORCH_FANOUT_INDEX: String(s.slot),
+        ORCH_FANOUT_TOTAL: String(total),
+        ORCH_PORT_OFFSET: String((s.slot - 1) * 1000),
+      };
     }
     env = { ...env, NODE_AGENT_EVENTS_FILE: eventsFile, NODE_AGENT_CTRL_SOCKET: join(agentDir, 'ctrl.sock') };
 
@@ -465,6 +708,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     inflight.set(instName, {
       inst: instName,
       node: s.node,
+      ...(s.slot !== undefined ? { slot: s.slot } : {}),
       attempt: s.attempt,
       wt: wtPath,
       branch,
@@ -475,6 +719,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       guard,
     });
     opts.onSpawned?.({ inst: instName, node: node.name, worktree: wtPath });
+    return null;
   };
 
   while (true) {
@@ -498,9 +743,31 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       };
     }
 
-    // ① 就绪扫描：为满足 seq 规则且无在途尝试的节点发 node_ready（implementation §6.9）
+    // ① 就绪扫描：为满足 seq 规则且无在途尝试的节点发 node_ready（implementation §6.9；fanout 轨级泛化 ADR-008）
     for (const node of g.nodes) {
       const fact = state.nodeFacts.get(node.name);
+      const tracks = tracksOf(state, node.name);
+
+      // fanout 已物化：轨级重臂——路由触发晚于该轨上次就绪 ⇒ 新 attempt（红重臂 = 全轨，ADR-008 决策 8）
+      if (node.fanout !== undefined && tracks.size > 0) {
+        const routesToNode = state.routes.filter((r) => r.to === node.name);
+        for (const [slot, trackInsts] of tracks) {
+          if (trackInsts.some(([, s]) => s.phase === 'ready' || s.phase === 'running')) continue;
+          const lastReady = Math.max(...trackInsts.map(([, s]) => s.readySeq));
+          if (routesToNode.some((r) => r.seq > lastReady)) {
+            const attempt = Math.max(...trackInsts.map(([, s]) => s.attempt)) + 1;
+            log.append({
+              type: 'node_ready',
+              node: node.name,
+              inst: `${node.name}-i${slot}a${attempt}`,
+              attempt,
+              slot,
+            });
+          }
+        }
+        continue;
+      }
+
       const hasActive = [...state.insts.values()].some(
         (s) => s.node === node.name && (s.phase === 'ready' || s.phase === 'running'),
       );
@@ -509,45 +776,89 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       // 路由重臂（ADR-007）：routed{to: N} 后未再派发 ⇒ when 门控豁免——
       // 路由是声明过的红路径（证据经 with 载荷直达），门控只拦未声明的红前进
       const routeArmed = lastReady === 0 && state.routes.some((r) => r.to === node.name);
-      // 每条入边：全体生产者都已有产出（完备性）且至少一个晚于本节点上次尝试（新鲜度）——
-      // 后者保证 verdict 回路由后只需重跑的生产者重新登记，静态生产者不算欠账；
+      // conflict goto（goto-only，ADR-008 决策 5）：只在 conflict 路由触发后物化，其余根节点维持首轮派发
+      const isConflictTarget = g.failureRoutes.some((r) => r.on.kind === 'conflict' && r.goto === node.name);
+      // 每条入边：全体生产者都已有产出（完备性——fanout 生产者 = 全轨最新实例登记）且
+      // 至少一个晚于本节点上次尝试（新鲜度——verdict 回路由后只需重跑的生产者重新登记）；
       // when 出口谓词（v2）：全体 from 成员最新 verdict 满足才算边满足——红时不前进（ADR-007）
       const eligible =
         node.inEdges.length === 0
-          ? lastReady === 0
+          ? isConflictTarget
+            ? lastReady === 0 && state.routes.some((r) => r.to === node.name)
+            : lastReady === 0
           : node.inEdges.every((e) => {
-              const regs = e.from.map((p) => state.nodeFacts.get(p)?.lastRegSeq ?? 0);
-              if (!(Math.min(...regs) > 0 && Math.max(...regs) > lastReady)) return false;
+              const complete = e.from.every((p) => producerComplete(state, g, p));
+              const fresh = Math.max(...e.from.map((p) => state.nodeFacts.get(p)?.lastRegSeq ?? 0)) > lastReady;
+              if (!(complete && fresh)) return false;
               return e.when === undefined || routeArmed || exitHolds(state, e.from, e.when);
             });
-      if (eligible) {
-        const attempt = (fact?.attempts ?? 0) + 1;
-        log.append({ type: 'node_ready', node: node.name, inst: `${node.name}-${attempt}`, attempt });
+      if (!eligible) continue;
+      if (node.fanout !== undefined) {
+        // 首次物化：解析 N（一次、run 内固定；不可解析 = 诚实终态失败，ADR-008 决策 1）
+        const n = await resolveFanoutN(opts.repoDir, run, state, g, node);
+        if (n === null) {
+          return failRun(
+            `fanout N 解析失败：节点 '${node.name}' 的 ${node.fanout.source} 制品 count 字段 '${node.fanout.count}' ` +
+              `不可解析（须为正整数或非空数组）——诚实地板（ADR-008）`,
+          );
+        }
+        for (let slot = 1; slot <= n; slot++) {
+          log.append({ type: 'node_ready', node: node.name, inst: `${node.name}-i${slot}a1`, attempt: 1, slot });
+        }
+        continue;
       }
+      const attempt = (fact?.attempts ?? 0) + 1;
+      log.append({ type: 'node_ready', node: node.name, inst: `${node.name}-${attempt}`, attempt });
     }
     state = fold(log.readAll());
 
-    // ② 派发：每个节点取最高 attempt 的 ready inst，占满并发槽为止
-    const readyByNode = new Map<string, string>();
+    // ② 派发：每（节点, 轨）取最高 attempt 的 ready inst，占满并发槽为止
+    const readyByKey = new Map<string, string>();
     for (const [instName, s] of state.insts) {
       if (s.phase !== 'ready' || inflight.has(instName)) continue;
-      const cur = readyByNode.get(s.node);
-      if (!cur || s.attempt > (state.insts.get(cur)?.attempt ?? 0)) readyByNode.set(s.node, instName);
+      const key = s.slot !== undefined ? `${s.node}#${s.slot}` : s.node;
+      const cur = readyByKey.get(key);
+      if (!cur || s.attempt > (state.insts.get(cur)?.attempt ?? 0)) readyByKey.set(key, instName);
     }
-    for (const instName of readyByNode.values()) {
+    for (const instName of readyByKey.values()) {
       if (opts.signal?.aborted) break; // 收到关闭信号：不再派新节点
       if (inflight.size >= jobs) break;
-      if ([...inflight.values()].some((f) => f.inst === instName || f.node === state.insts.get(instName)?.node)) continue;
-      await dispatch(state, instName);
+      const s0 = state.insts.get(instName)!;
+      // fanout 轨间可并行；同一（节点, 轨）仍单在途实例（attempt 间零共享状态，不变量 7）
+      if (
+        [...inflight.values()].some((f) => f.inst === instName || (f.node === s0.node && f.slot === s0.slot))
+      ) {
+        continue;
+      }
+      // conflict 路由已触发而解决节点未交付：推迟消费者派发（否则重复合并 → 重复路由 → 预算虚耗）
+      if (conflictBlocked(state, g, s0.node)) continue;
+      const out = await dispatch(state, instName);
+      if (out) return out;
+    }
+
+    // 本轮触发过 conflict 路由：回到扫描让解决节点物化（此刻可能无在跑进程，不得落入 deadlock 判定）
+    if (conflictFiredRound) {
+      conflictFiredRound = false;
+      continue;
     }
 
     if (inflight.size === 0) {
-      // v2 终态定界（ADR-007）：每个节点有终局 = 成功交付 或 被升级路由放弃（routed 事件推导，零新增持久字段）
-      const settled = g.nodes.filter((n) => (state.nodeFacts.get(n.name)?.lastRegSeq ?? 0) > 0);
+      // v2 终态定界（ADR-007）：每个节点有终局 = 成功交付 或 被升级路由放弃（routed 事件推导，零新增持久字段）；
+      // v3 增补（ADR-008）：fanout 节点的"成功交付" = 全轨最新实例登记；conflict goto（goto-only）未触发即无需在场
+      const settled = g.nodes.filter((n) =>
+        n.fanout !== undefined
+          ? producerComplete(state, g, n.name)
+          : (state.nodeFacts.get(n.name)?.lastRegSeq ?? 0) > 0,
+      );
       const abandoned = g.nodes.filter(
         (n) => !settled.includes(n) && isAbandoned(state, n.name),
       );
-      if (settled.length + abandoned.length === g.nodes.length) {
+      const neverRouted = g.nodes.filter(
+        (n) =>
+          g.failureRoutes.some((r) => r.on.kind === 'conflict' && r.goto === n.name) &&
+          !state.routes.some((r) => r.to === n.name),
+      );
+      if (settled.length + abandoned.length + neverRouted.length === g.nodes.length) {
         const mainline = await advanceMainline(opts.repoDir, run, base, g, state);
         const why =
           abandoned.length === 0
@@ -598,7 +909,12 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   }
 }
 
-/** mainline 前进（design §7.5）：v1 线性图 = 快进到唯一 git 信道生产者分支 tip */
+/**
+ * mainline 前进（design §7.5 / ADR-008 决策 7）：
+ * 必须包含的生产分支全集 = 各 git 信道生产者的成功分支（fanout = 全部轨）；
+ * 集成线 = 最新成功实例中「分支含全部生产分支」的 tip（fan-in 消费者/解决节点的合并提交）。
+ * 单生产者退化：其自身分支平凡包含自己 → 取最新成功实例（线性图 = 消费者 tip 与生产者 tip 同 commit，行为与 v1/v2 等价）。
+ */
 async function advanceMainline(
   repoDir: string,
   run: string,
@@ -606,12 +922,48 @@ async function advanceMainline(
   g: FrozenGraph,
   state: FoldState,
 ): Promise<string | undefined> {
-  const gitProducers = g.nodes.filter((n) =>
-    Object.entries(n.spec.outputs).some(([name, o]) => o.channel === 'git' && n.spec.produces.includes(name)),
-  );
-  const target = gitProducers.length === 1 ? latestSucceededBranch(state, gitProducers[0]!.name) : null;
-  const sha = target !== null ? await revParse(repoDir, target) : null;
-  const tip = sha ?? base;
-  await git(['update-ref', mainlineBranch(run), tip], { gitDir: repoDir });
-  return target !== null ? `${mainlineBranch(run)}@${tip}` : undefined;
+  const required: string[] = [];
+  for (const n of g.nodes) {
+    const hasGit = Object.entries(n.spec.outputs).some(
+      ([name, o]) => o.channel === 'git' && n.spec.produces.includes(name),
+    );
+    if (!hasGit) continue;
+    if (n.fanout !== undefined) {
+      for (const slot of fanoutSlots(state, n.name)) {
+        const latest = latestTrackInst(state, n.name, slot);
+        if (latest && latest[1].phase === 'succeeded' && latest[1].worktree) {
+          required.push(latest[1].worktree.branch);
+        }
+      }
+    } else {
+      const b = latestSucceededBranch(state, n.name);
+      if (b !== null) required.push(b);
+    }
+  }
+  if (required.length === 0) {
+    await git(['update-ref', mainlineBranch(run), base], { gitDir: repoDir });
+    return undefined;
+  }
+  const candidates = [...state.insts.entries()]
+    .filter(([, s]) => s.phase === 'succeeded' && s.worktree !== undefined)
+    .sort((a, b) => (b[1].regSeq ?? 0) - (a[1].regSeq ?? 0));
+  for (const [, c] of candidates) {
+    const tip = c.worktree!.branch;
+    let containsAll = true;
+    for (const ref of required) {
+      if (!(await gitOk(['merge-base', '--is-ancestor', ref, tip], { gitDir: repoDir }))) {
+        containsAll = false;
+        break;
+      }
+    }
+    if (containsAll) {
+      const sha = await revParse(repoDir, tip);
+      const tipSha = sha ?? base;
+      await git(['update-ref', mainlineBranch(run), tipSha], { gitDir: repoDir });
+      return `${mainlineBranch(run)}@${tipSha}`;
+    }
+  }
+  // 无实例包含全部生产分支（理论上不可达：登记即包含）——base 兜底，诚实地板语义
+  await git(['update-ref', mainlineBranch(run), base], { gitDir: repoDir });
+  return undefined;
 }

@@ -60,3 +60,50 @@ export function exitHolds(state: FoldState, from: readonly string[], when: strin
   const want = when === 'verdict:green' ? 'green' : 'red';
   return from.every((p) => state.nodeFacts.get(p)?.verdict === want);
 }
+
+/** 消费者节点的 conflict 路由（v3，ADR-008）：edge 形态、scope.to = 消费者 */
+export function conflictRouteFor(g: FrozenGraph, consumer: string): FailureRouteDecl | null {
+  return (
+    g.failureRoutes.find(
+      (r) => r.on.kind === 'conflict' && r.scope.kind === 'edge' && r.scope.to === consumer,
+    ) ?? null
+  );
+}
+
+/** conflict 路由是否已触发（fold routes 推导；身份 = 触发生产者 + goto + 谓词原文） */
+export function conflictFired(state: FoldState, route: FailureRouteDecl): boolean {
+  if (route.scope.kind !== 'edge') return false;
+  return state.routes.some((x) => x.from === route.scope.from && x.to === route.goto && x.on === 'conflict');
+}
+
+/**
+ * 消费者派发是否被未决的 conflict 路由阻塞（ADR-008 决策 6 的等待面）：
+ * 路由已触发而解决节点尚无成功交付 ⇒ 推迟派发——否则重复合并 → 重复路由 → 预算虚耗。
+ */
+export function conflictBlocked(state: FoldState, g: FrozenGraph, consumer: string): boolean {
+  const route = conflictRouteFor(g, consumer);
+  if (!route) return false;
+  if (!conflictFired(state, route)) return false;
+  return latestSucceededInstOf(state, route.goto) === null;
+}
+
+/** conflict 回注（ADR-008 决策 6）：路由已触发且解决节点已交付 ⇒ 消费者对冲突类型的 git 输入改指解决节点 */
+export function conflictOverride(
+  state: FoldState,
+  g: FrozenGraph,
+  consumer: string,
+): string | null {
+  const route = conflictRouteFor(g, consumer);
+  if (!route || !conflictFired(state, route)) return null;
+  return latestSucceededInstOf(state, route.goto) !== null ? route.goto : null;
+}
+
+/** 节点最新成功实例的 inst 名（与 loop.latestSucceededInst 同取"最新 attempt 胜出"） */
+function latestSucceededInstOf(state: FoldState, node: string): string | null {
+  let best: { attempt: number; inst: string } | null = null;
+  for (const [name, s] of state.insts) {
+    if (s.node !== node || s.phase !== 'succeeded') continue;
+    if (!best || s.attempt > best.attempt) best = { attempt: s.attempt, inst: name };
+  }
+  return best?.inst ?? null;
+}

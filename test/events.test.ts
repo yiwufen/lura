@@ -66,7 +66,8 @@ test('fold walks the happy path to delivered', (t) => {
   strictEqual(inst?.phase, 'succeeded');
   strictEqual(inst?.exitedCode, 0);
   deepStrictEqual(inst?.worktree, { path: '/wt/code-1', branch: 'run/r1/code-1' });
-  const reg = state.registrations.get('r1/coder#1');
+  // 登记幂等键 v3 扩 slot（ADR-008）：非 fanout 节点 slot=0 —— r1/<node>#0.<attempt>
+  const reg = state.registrations.get('r1/coder#0.1');
   strictEqual(reg?.commit, 'c0ffee');
   strictEqual(state.orphans.length, 0);
   strictEqual(state.terminal?.status, 'delivered');
@@ -94,8 +95,8 @@ test('fold models failure → retry → next attempt', (t) => {
   strictEqual(state.insts.get('code-1')?.phase, 'failed');
   strictEqual(state.insts.get('code-2')?.phase, 'succeeded');
   strictEqual(state.registrations.size, 1);
-  strictEqual(state.registrations.has('r1/coder#1'), false);
-  strictEqual(state.registrations.has('r1/coder#2'), true);
+  strictEqual(state.registrations.has('r1/coder#0.1'), false);
+  strictEqual(state.registrations.has('r1/coder#0.2'), true);
 });
 
 test('orphan attempts: spawned without exited', (t) => {

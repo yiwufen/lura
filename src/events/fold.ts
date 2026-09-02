@@ -6,7 +6,13 @@ export type InstPhase = 'ready' | 'running' | 'succeeded' | 'failed' | 'cancelle
 export interface InstState {
   node: string;
   attempt: number;
+  /** fanout 实例轨（v3，ADR-008）：node_ready 推导；非 fanout 节点 undefined */
+  slot?: number;
   phase: InstPhase;
+  /** node_ready 的 seq：fanout 轨重臂判定（路由触发是否晚于该轨上次就绪） */
+  readySeq: number;
+  /** registered 的 seq：mainline 集成线候选排序（v3） */
+  regSeq?: number;
   /** 进程退出码：undefined 且 phase=running ⇒ 孤儿 attempt */
   exitedCode?: number;
   worktree?: { path: string; branch: string };
@@ -48,15 +54,15 @@ export interface FoldState {
   insts: Map<string, InstState>;
   /** spawned 但无 exited：重放时按未完成 attempt 处理（design §10.6） */
   orphans: string[];
-  /** 以 (run, node, attempt) 为键；重复登记幂等跳过 */
+  /** 以 (run, node, slot, attempt) 为键（v3 扩 slot）；重复登记幂等跳过 */
   registrations: Map<string, Registration>;
-  routes: { from: string; to: string; on: string; with: string[] }[];
+  routes: { from: string; to: string; on: string; with: string[]; seq: number }[];
   nodeFacts: Map<string, NodeFact>;
   terminal: { status: 'delivered' | 'failed'; mainline?: string; why: string } | null;
 }
 
-function regKey(run: string, node: string, attempt: number): string {
-  return `${run}/${node}#${attempt}`;
+function regKey(run: string, node: string, slot: number | undefined, attempt: number): string {
+  return `${run}/${node}#${slot ?? 0}.${attempt}`;
 }
 
 /** 纯函数 fold：事件日志 → 调度推导态。无时钟、无随机，重放确定。 */
@@ -92,7 +98,13 @@ export function fold(events: Envelope[]): FoldState {
         };
         break;
       case 'node_ready':
-        state.insts.set(ev.inst, { node: ev.node, attempt: ev.attempt, phase: 'ready' });
+        state.insts.set(ev.inst, {
+          node: ev.node,
+          attempt: ev.attempt,
+          phase: 'ready',
+          readySeq: ev.seq,
+          ...(ev.slot !== undefined ? { slot: ev.slot } : {}),
+        });
         facts(ev.node).lastReadySeq = ev.seq;
         facts(ev.node).attempts += 1;
         break;
@@ -120,7 +132,7 @@ export function fold(events: Envelope[]): FoldState {
         break;
       case 'registered':
         if (inst && state.run) {
-          const key = regKey(state.run.id, inst.node, inst.attempt);
+          const key = regKey(state.run.id, inst.node, inst.slot, inst.attempt);
           if (!state.registrations.has(key)) {
             state.registrations.set(key, {
               run: state.run.id,
@@ -131,11 +143,12 @@ export function fold(events: Envelope[]): FoldState {
             });
           }
           inst.phase = 'succeeded';
+          inst.regSeq = ev.seq;
           facts(inst.node).lastRegSeq = ev.seq;
         }
         break;
       case 'routed':
-        state.routes.push({ from: ev.from, to: ev.to, on: ev.on, with: ev.with });
+        state.routes.push({ from: ev.from, to: ev.to, on: ev.on, with: ev.with, seq: ev.seq });
         // verdict 回路由不是失败：goto 节点的尝试标记清零，输入满足即重新派发（design §10.4）
         facts(ev.to).lastReadySeq = 0;
         break;

@@ -498,6 +498,19 @@ M10 已收口：132 个离线测试全绿（v2 基线 125 + v3 图语言 7）。
 4. **conflict 路由的三条静态约束**（⑥b）：goto-only（数据入边会让解决节点在无冲突时被就绪判定提前物化）；leg 歧义拒绝（同一 leg 跨多条 fan-in 边 = 冲突上下文不唯一）；git 冲突类型覆盖（试合并类型必须落在 goto 的 git 信道 consumes 里）。
 5. **夹具演进**：`test/fixtures/agent-presets/` 新增 arch（produces [arch] file）、resolver（consumes/produces [patch] git——解决节点同型进出）、parallel-coder（consumes [spec, arch]——现有 coder 夹具 consumes [spec] 与并行图 D-8 对账不符，加并行变体而非改旧夹具，v2 回归零波及）。
 
+### 8.15 M11 收口实测结论（2026-09-02）
+
+M11 已收口：136 个离线测试全绿（M10 132 + v3 执行矩阵 4）。交付：实例轨派发与 fold 泛化（loop.ts 扫描/派发/终态/fanout N 解析）、`src/repo/merge.ts`（试合并/现场直送）、conflict 路由触发与解决产物回注（routing.ts 三函数）、mainline 集成线、并发内存档位、`ORCH_*` 注入、FAKE 桩四模式（fanout-clean / fanout-conflict / resolve-conflict / arch-plan@N）、`test/parallel.test.ts` e2e 矩阵。实测固化的结论：
+
+1. **fold 泛化保持零新增持久字段**：`node_ready` 增可选 `slot`；InstState 增 `slot/readySeq/regSeq`（全部事件推导）；routes 增 `seq`（轨重臂判定 = 路由触发晚于该轨上次就绪）；登记幂等键扩为 `(run, node, slot, attempt)`（非 fanout 节点 slot=0，键面变化只在三处测试断言上暴露——内部实现细节，非契约面）。
+2. **循环结构缝隙（冲突路径实测发现）**：conflict 路由在**派发段**触发（消费者不 spawn），解决节点要到下一轮扫描才就绪，而「无在跑进程即 deadlock」检查在本轮就会抛错——修复 = 本轮触发过 conflict 即 `continue` 回到扫描。这是 dispatch 时点路由（区别于 verdict 的退出时点路由）带来的新时序形态。
+3. **冲突清理的分支残留（实测发现）**：`worktree add -b` 创建的分支在 removeWorktree 后残留，同一 inst 经回注重派发时 `-b` 撞名必败——冲突路径清理必须 worktree + 分支一并删除（`update-ref -d`，全名纪律）。
+4. **现场直送的完备性修正（设计缺口，e2e 当场暴露前的推演发现）**：合并进行到首个冲突即停 ⇒ 剩余分支不会进合并提交 ⇒ mainline 集成线缺轨。修正 = 解决节点收到**剩余合并清单**（job 文本事实行 + 桩 `mergeQueue`），由它完成全部合并——"agent 在自己 worktree 解冲突、提交合并"的完整语义归解决节点，运行时只送现场与清单。ADR-008 决策 5 已同步。
+5. **单生产者退化路径零改动**：单 git 生产者仍直接从分支出芽（不进 merge 模块、无 merge_checked 事件）——线性图 132 既有测试全绿，fan-in 合并只在 ≥2 分支时激活。
+6. **mainline 集成线实现形态**：必需分支全集 = 各 git 生产者的成功分支（fanout=全部轨）；候选 = 成功实例按 regSeq 降序，取首个 `merge-base --is-ancestor` 含全部必需分支的 tip。线性图下消费者 tip 与生产者 tip 同 commit，行为与 v1/v2 等价。
+7. **fanout N 解析的实现口径**：YAML 解析 source 制品（`yaml` 依赖复用），count 字段 = 正整数或非空数组取长度；读取走 `git show <artifacts ref>:<inst>/<basename>`（登记内容不可变，重放确定）。arch 制品由桩 `arch-plan@N` 模式结构化产出（真模型路径由 preset completion 写死 YAML 形态，M12 落地）。
+8. **并发内存档位落地**：默认 = max(1, min(8, floor(总内存×50%÷300MB), cpus−1))；本机（WSL2）实测推导值 ≥4——线性图就绪节点数天然低于槽位，行为不变；`--jobs` 覆盖优先。真实并行足迹留 M12 冒烟回写。
+
 ---
 
 ## 9. 风险清单

@@ -12,7 +12,6 @@ import { EventLog } from '../events/log.ts';
 import { removeWorktree } from '../repo/worktree.ts';
 import { runGraph, failAttemptNow, type RunCtx, type RunResult } from './loop.ts';
 import { NodeEventTail, refineFailureKind } from './nodeevents.ts';
-import type { FakeMode } from '../fake/plan.ts';
 
 export interface ResumeOptions {
   root: string;
@@ -20,7 +19,7 @@ export interface ResumeOptions {
   runId: string;
   graph: FrozenGraph;
   jobs?: number;
-  fake?: { behaviors?: Record<string, FakeMode> } | null;
+  fake?: { behaviors?: Record<string, string> } | null;
   /** 真节点解析 dsh 资产与节点 patch 的根（fake 路径不消费） */
   home?: string;
   presetsDir?: string;
@@ -104,7 +103,12 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     const kind = refineFailureKind('crash', facts);
     const failed = await failAttemptNow(
       ctx,
-      { inst, node: s.node, attempt: s.attempt },
+      {
+        inst,
+        node: s.node,
+        attempt: s.attempt,
+        ...(s.slot !== undefined ? { slot: s.slot } : {}),
+      },
       kind,
       `孤儿 attempt 收敛：supervisor 中断后重放（pid=${pid ?? '?'}，design §10.6）` +
         (facts.sawHello ? `；插件残留 reason=${facts.lastTurn?.reason ?? '-'}` : ''),

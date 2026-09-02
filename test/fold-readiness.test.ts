@@ -38,7 +38,8 @@ test('fold: routed 把 goto 节点的尝试标记清零，登记与尝试计数�
   strictEqual(f!.lastReadySeq, 0, 'routed 重置后生产者 lastRegSeq(2) > 0 ⇒ 重新 eligible');
   strictEqual(f!.lastRegSeq, 2);
   strictEqual(f!.attempts, 1);
-  deepStrictEqual(state.routes, [{ from: 'testing', to: 'coding', on: 'verdict:red', with: ['test-report'] }]);
+  // routes 携带触发 seq（v3，ADR-008）：fanout 轨重臂 = 路由触发晚于该轨上次就绪
+  deepStrictEqual(state.routes, [{ from: 'testing', to: 'coding', on: 'verdict:red', with: ['test-report'], seq: 3 }]);
 });
 
 test('fold: run_started.task 进推导态', () => {

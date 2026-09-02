@@ -10,12 +10,22 @@ export type FakeMode =
   | 'timeout'
   | 'contract-missing'
   | 'red-first'
-  | 'red-always';
+  | 'red-always'
+  /** v3（ADR-008）：git 输出按 slot 写互异文件——fanout 多轨干净合并路径 */
+  | 'fanout-clean'
+  /** v3：git 输出全轨写同文件异内容——fan-in 试合并冲突注入路径 */
+  | 'fanout-conflict'
+  /** v3：冲突解决节点——解冲突标记、add、提交合并（现场直送的消费者侧） */
+  | 'resolve-conflict'
+  /** v3：fanout source 桩——file 输出写结构化 work_packages 清单（N 的来源） */
+  | 'arch-plan';
 
-/** 行为串解析（v2）：'red-first@2' = red-first 红两轮再绿；其余原样透传 */
-export function parseBehavior(raw: string): { mode: FakeMode; redRounds?: number } {
+/** 行为串解析（v2/v3）：'red-first@2' = 红两轮再绿；'arch-plan@3' = 写 3 项工作包；其余原样透传 */
+export function parseBehavior(raw: string): { mode: FakeMode; redRounds?: number; pkgCount?: number } {
   const m = /^red-first@(\d+)$/.exec(raw);
   if (m) return { mode: 'red-first', redRounds: Number(m[1]) };
+  const a = /^arch-plan@(\d+)$/.exec(raw);
+  if (a) return { mode: 'arch-plan', pkgCount: Number(a[1]) };
   return { mode: raw as FakeMode };
 }
 
@@ -47,6 +57,13 @@ export interface FakePlan {
   redRounds?: number;
   /** 被 verdict 路由指向的节点必填：verdict 类输出的名字（如 test-report） */
   verdictOutput?: string;
+  /** fanout 实例轨身份（v3，ADR-008）：1 起；fanout-* 模式与 ORCH_* 注入的桩侧等价物 */
+  slot?: number;
+  fanoutTotal?: number;
+  /** arch-plan 模式：work_packages 项数（fanout N 的桩侧来源） */
+  pkgCount?: number;
+  /** resolve-conflict 模式：现场之后的剩余待合并分支（完成全部合并，集成线才含全部轨） */
+  mergeQueue?: string[];
   /** timeout 模式挂死秒数（默认远超墙钟，等运行时杀） */
   hangS?: number;
   /** v1.5 协议上行行为（省略 = 黑盒节点，v1 语义） */

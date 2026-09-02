@@ -36,6 +36,11 @@ function contentFor(plan: FakePlan, name: string): string {
   if (name === plan.verdictOutput) {
     return `${JSON.stringify({ verdict: verdictOf(plan), summary: `fake ${plan.node}#${plan.attempt}` }, null, 2)}\n`;
   }
+  // v3：fanout source 桩——结构化工作包清单（运行时解析 N 的唯一来源，ADR-008 决策 1）
+  if (plan.mode === 'arch-plan') {
+    const n = plan.pkgCount ?? 3;
+    return `work_packages:\n${Array.from({ length: n }, (_, i) => `  - pkg-${i + 1}\n`).join('')}`;
+  }
   const cwd = process.cwd();
   let inputs = '';
   try {
@@ -186,11 +191,57 @@ async function main(): Promise<void> {
   }
 
   if (Object.values(plan.outputs).some((o) => o.channel === 'git')) {
-    writeFileSync(join(process.cwd(), '.dsh-fake-change.txt'), `${plan.node}#${plan.attempt}\n`);
-    await runGit(['add', '-A']);
-    await runGit(['commit', '-m', `fake(${plan.node}#${plan.attempt})`]);
+    if (plan.mode === 'fanout-clean') {
+      // v3：每轨写互异文件——fan-in 试合并干净路径（ADR-008）
+      writeFileSync(
+        join(process.cwd(), `slot-${plan.slot ?? 0}.txt`),
+        `node: ${plan.node} slot: ${plan.slot ?? 0} attempt: ${plan.attempt}\n`,
+      );
+      await runGit(['add', '-A']);
+      await runGit(['commit', '-m', `fake(${plan.node}#i${plan.slot ?? 0}a${plan.attempt})`]);
+    } else if (plan.mode === 'fanout-conflict') {
+      // v3：全轨写同文件异内容——fan-in 试合并冲突注入（ADR-008）
+      writeFileSync(join(process.cwd(), 'shared.txt'), `slot ${plan.slot ?? 0}\n`);
+      await runGit(['add', '-A']);
+      await runGit(['commit', '-m', `fake(${plan.node}#i${plan.slot ?? 0}a${plan.attempt})`]);
+    } else if (plan.mode === 'resolve-conflict') {
+      await resolveConflictScene(plan);
+    } else {
+      writeFileSync(join(process.cwd(), '.dsh-fake-change.txt'), `${plan.node}#${plan.attempt}\n`);
+      await runGit(['add', '-A']);
+      await runGit(['commit', '-m', `fake(${plan.node}#${plan.attempt})`]);
+    }
   }
   process.exit(0);
+}
+
+/** 冲突解决桩（现场直送的消费侧）：解当前冲突现场 → 提交合并 → 逐一合并剩余分支（冲突就地解决） */
+async function resolveConflictScene(plan: FakePlan): Promise<void> {
+  const resolveNow = async (): Promise<void> => {
+    const status = await new Promise<string>((resolve, reject) => {
+      execFile('git', ['status', '--porcelain'], { cwd: process.cwd() }, (err, stdout) => {
+        if (err) reject(err);
+        else resolve(stdout as string);
+      });
+    });
+    const conflicted = status
+      .split('\n')
+      .filter((l) => /^(UU|AA|DD|AU|UA|DU|UD)\s/.test(l))
+      .map((l) => l.slice(3).trim());
+    for (const f of conflicted) {
+      writeFileSync(join(process.cwd(), f), `resolved by fake(${plan.node}#${plan.attempt})\n`);
+    }
+    await runGit(['add', '-A']).catch(() => undefined);
+    await runGit(['commit', '-m', `fake(${plan.node}#${plan.attempt}: resolve conflict)`]).catch(() => undefined);
+  };
+  await resolveNow();
+  for (const b of plan.mergeQueue ?? []) {
+    try {
+      await runGit(['merge', '--no-ff', '-m', `fake merge ${b}`, b]);
+    } catch {
+      await resolveNow();
+    }
+  }
 }
 
 main().catch(() => {

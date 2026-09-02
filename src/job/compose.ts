@@ -22,6 +22,10 @@ export function composeJob(opts: {
   base: string;
   task: string;
   inputs: Readonly<Record<string, JobInput>>;
+  /** fanout 分工事实（v3，ADR-008 决策 9）：指针纪律——指向 source 制品与序号，不内联内容 */
+  fanout?: { index: number; total: number; sourceTreePath: string };
+  /** 冲突解决节点的剩余合并清单（v3，ADR-008 决策 5）：现场直送覆盖到首个冲突为止 */
+  mergeQueue?: string[];
 }): { text: string; sha: string; inputs: Readonly<Record<string, JobInput>> } {
   const target = opts.graph.nodes.find((n) => n.name === opts.node);
   if (!target) throw new Error(`composeJob: no such node '${opts.node}'`);
@@ -37,6 +41,18 @@ export function composeJob(opts: {
     } else {
       lines.push(`- ${type}: 本目录即检出（代码起点来自 ${input.producerInst}）`);
     }
+  }
+  if (opts.fanout) {
+    lines.push(
+      `- 并行分工：本节点共 ${opts.fanout.total} 个并行实例，你是第 ${opts.fanout.index} 个；` +
+        `分解清单见 inputs/${opts.fanout.sourceTreePath}，按清单顺序你负责第 ${opts.fanout.index} 项`,
+    );
+  }
+  if (opts.mergeQueue !== undefined && opts.mergeQueue.length > 0) {
+    lines.push(
+      `- 合并任务：本目录已带合并中的冲突现场，解决冲突后提交合并；` +
+        `随后逐一合并剩余分支：${opts.mergeQueue.join('、')}（每遇冲突就地解决再提交，全部合并完成后才算交付）`,
+    );
   }
   lines.push(`- 工作区：分支 ${opts.branch}，基线 ${opts.base}`);
   // 运行时只陈述事实（身份/输入/工作区），交付契约（含是否 commit）全在 node-spec completion——
