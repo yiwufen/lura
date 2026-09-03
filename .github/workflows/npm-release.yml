@@ -1,0 +1,50 @@
+name: npm-release
+
+# 基于 tag 的发布：push v* tag → 版本一致性校验 → 离线测试 → npm publish → GitHub Release（tgz + sha256 清单）。
+# 触发语义：Actions 取「tag 所指提交」上的本文件——流程变更须先合入基线分支再打 tag 才生效。
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: 校验 tag 与 package.json 版本一致
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG="$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "$PKG" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} 解析为 ${TAG}，package.json 为 ${PKG}——tag 是发布意图的唯一锚点，两者必须一致"
+            exit 1
+          fi
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 测试（FAKE 桩离线套件）
+        run: npm test
+
+      - name: 发布到 npm
+        run: npm publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: GitHub Release（tgz + sha256 清单）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npm pack
+          sha256sum *.tgz > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME" *.tgz SHA256SUMS.txt
