@@ -742,7 +742,14 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     let exe: NodeExecutable;
     let env: Record<string, string | undefined> | undefined;
     if (opts.fake) {
-      const behavior = parseBehavior(opts.fake.behaviors?.[node.name] ?? 'ok');
+      // 零注入默认行为按结构角色分化（识别键同为契约类型，非节点名）：产 graph 制品 →
+      // compose-single、被 fanout source 引用 → arch-plan——通用假制品缺结构化字段时下游
+      // 解析必败（采纳/实例数解析），默认路径 --fake 必须开箱即用（用户级 CLI 首跑实测发现）
+      const isFanoutSource = g.nodes.some((n) => n.fanout !== undefined && node.spec.produces.includes(n.fanout.source));
+      const behavior = parseBehavior(
+        opts.fake.behaviors?.[node.name] ??
+          (isComposer ? 'compose-single' : isFanoutSource ? 'arch-plan' : 'ok'),
+      );
       const plan: FakePlan = {
         preset: `${node.spec.id}@${node.spec.version}`,
         node: node.name,

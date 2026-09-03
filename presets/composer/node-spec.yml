@@ -34,4 +34,4 @@ evidence:
   graph: { requires: routing-decision }
 environment:
   requires: [dsh]
-budget: { wall_clock_s: 900, max_tokens: 400000 }
+budget: { wall_clock_s: 1800, max_tokens: 800000 }

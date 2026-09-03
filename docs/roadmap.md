@@ -329,7 +329,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 - **v2**：已扩排任务级分解，见 §3.6（设计定稿 design ADR-007：谓词封闭词汇/反馈预算 max/when 出口谓词/with 证据回带/exhausted 终态定界）；**已收口（2026-09-01，M7–M9 全收口，结论见 implementation §8.9–8.11；收口后用户级测试见 §8.12）**；
 - **v3**：已扩排任务级分解，见 §3.7（设计定稿 design ADR-008：fanout `{source,count}` 显式 N 来源 / 实例轨 / 派发时试合并 / 冲突现场直送+回注 / mainline 集成线 / 并发内存档位 / `ORCH_*` 注入）；**已收口（2026-09-02，M10–M12 全收口，结论见 implementation §8.14–8.16；真模型并行轮 N=4 全实证；收口后用户级测试见 §8.17——发现六：fanout 轨间可见性与包间构建依赖，ADR-008 决策 11 定稿：需求层反链自检/验证借用合法/分支继承非法，arch@1.1.0 + coder@2.1.0 落地，真模型效果验证轮 `rmtkulkm4h5zs` 通过（§8.17-7））**；
 - **v4**：已扩排任务级分解，见 §3.8（设计定稿 design ADR-009：interrupt `manual-confirm` 人工门禁 / 派发时触发 / interrupted 非终态 + confirm 放行；回收细则定稿——成功 run 保 mainline+artifacts、失败 run 保最近 5 个、镜像 label `org.dsh-orchestra.run`、缓存 10 GiB LRU；预算档位定值 + run 级汇总不执法 + 重试退避；deploy preset 最小形态 + daemon 存活检查 + fan-in 出环边 when 求值细化）；**已收口（2026-09-03，M13–M15 全收口，结论见 implementation §8.19–8.21；断电重放恢复演示（§8.19-6）与磁盘回收演示（§8.20-4）两验收达成；真模型轮 dev-flow@1.3.0 含 confirm 交互 delivered `rmtl14wdywjgn`（§8.21-5）；收口后用户级测试见 §8.22——真模型三轮两败一成（logkit/bkit budget-exhausted 诚实地板观察 + hellokit `rmtl7zv4sasjo` 全链 delivered 2162.3k tok 含门禁 confirm/deploy npm pack + docker 诚实跳过/fetch 最后一公里/gc 分层），发现修正一：status ⏸门禁标记对终态 run 残留（cli.ts 收紧为非终态∧无在跑∧有门禁））**；
-- **v5**：已扩排任务级分解，见 §3.9（设计定稿 design ADR-010：不设 loop 概念——composer 与经济路由器合一、选择空间 = 产一张图，单节点图 = 结构开销为零的基线；纯模型判断（原则进人格，routing-decision 制品是唯一审计锚点）；四信号 + 历史统计可选；升级边默认不产（不做 D-7 消歧）；仅无显式图时路由 + composer 诚实失败；两段式 compose@1 → graph_adopted）。
+- **v5**：已扩排任务级分解，见 §3.9（设计定稿 design ADR-010：不设 loop 概念——composer 与经济路由器合一、选择空间 = 产一张图，单节点图 = 结构开销为零的基线；纯模型判断（原则进人格，routing-decision 制品是唯一审计锚点）；四信号 + 历史统计可选；升级边默认不产（不做 D-7 消歧）；仅无显式图时路由 + composer 诚实失败；两段式 compose@1 → graph_adopted）；M16 已收口（2026-09-03，结论见 implementation §8.23；**收口后用户级测试见 §8.24——发现修正二：FAKE 零注入默认行为按结构角色分化（compose-single/arch-plan）+ composer 档位 400k/900s→800k/1800s（真 composer 尽调型超档实证）；真模型全链 delivered 486.0k tok ≈ dev-flow 全链 22%（单节点基线粒度经济首个真跑实证）；C端观察两条（confirm 忘 --fake 真跑收尾实例 / spec 自验证解读边界）**）。
 
 ---
 
@@ -378,4 +378,4 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
-*文档版本：v1.8（M16 收口：composer 契约与默认路径接线，结论见 implementation §8.23）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.9（M16 收口后用户级测试：FAKE 零注入修正 + composer 档位再评估 + 真模型两段式全链 delivered，结论见 implementation §8.24）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§4 顺序推进，阶段 gate 按 §7 执行。*

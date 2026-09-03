@@ -245,6 +245,29 @@ test('cli v4: run 暂停 awaiting-confirm（退出码 0）→ confirm 续跑 del
   ok(abortRes.stdout.includes('delivered'), abortRes.stdout);
 });
 
+test('cli v4/v5: dev-flow 全链零注入（--fake 开箱即用：arch 默认 arch-plan）→ 门禁暂停 → confirm → delivered', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# gate zero-inject\n' });
+  const home = join(root, 'home');
+
+  const runRes = await sh(process.execPath, [
+    CLI, 'run', '--project', 'gate-zero', '--task', '零注入全链', '--source', src,
+    '--graph', 'dev-flow', '--home', home, '--presets', repoPresetsDir(), '--fake',
+  ]);
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+  ok(runRes.stdout.includes('awaiting-confirm'), runRes.stdout);
+  const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
+  ok(runId, runRes.stdout);
+
+  const confirmRes = await sh(process.execPath, [
+    CLI, 'confirm', '--project', 'gate-zero', '--run', runId!,
+    '--home', home, '--presets', repoPresetsDir(), '--fake',
+  ]);
+  strictEqual(confirmRes.code, 0, confirmRes.stderr + confirmRes.stdout);
+  ok(confirmRes.stdout.includes('delivered'), confirmRes.stdout);
+});
+
 test('e2e v4: 内置图 dev-flow@1.3.0 全链——fanout 并行 → 测试绿 → 人工门禁暂停 → confirm → deploy delivered', async (t: TestContext) => {
   const p = await setup(t);
   // 发货模板注册表（1.3.0 引用 coder@2.x / conflict-resolver / deployer，夹具无此形态）；PATH 检查桩掉

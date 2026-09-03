@@ -226,6 +226,25 @@ test('cli v5: run 无 --graph = 默认路径两段式；--graph 显式 = 用户�
   ok(!state2.insts.has('compose-1'), 'composer 不出场（ADR-010 决策 5）');
 });
 
+test('cli v5: run --fake 零注入 = compose 节点默认 compose-single（用户级默认路径开箱即用）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# cli v5 zero-inject\n' });
+  const home = join(root, 'home');
+
+  const runRes = await sh(process.execPath, [
+    CLI, 'run', '--project', 'v5inject', '--task', '零注入默认路径', '--source', src,
+    '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+  ok(runRes.stdout.includes('delivered'), runRes.stdout);
+  const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
+  const state = fold(new EventLog(join(home, 'projects', 'v5inject', 'events', `${runId}.jsonl`)).readAll());
+  strictEqual(state.run?.graph, 'single@1.0.0');
+  ok(state.insts.get('compose-1')?.phase === 'succeeded');
+  ok(state.insts.get('deliver-1')?.phase === 'succeeded');
+});
+
 test('unit v5: composeJob 四信号渲染——Node Spec 清单 + 机器事实进 job 文本（指针纪律）', () => {
   const g = composeGraph();
   const compose = g.nodes[0]!;
