@@ -696,6 +696,16 @@ T16.1–T16.4 落地 ADR-010 两段式（preset 双发货 + 内置图 compose@1.
 | §13 契约规范 | nodespec（schema）+ repo/artifacts（四元组物理化） |
 | §15 里程碑 v1 | 本文 §8 切片 M0–M4 |
 
+## 13. 发布流程（基于 tag 的 npm 发布）
+
+发布形态由代码事实决定：无构建步骤（Node ≥ 24 直跑 TS，strip-only），发布即源码分发；运行时资产 `graphs/`、`presets/` 由 `src/graph/builtin.ts`、`src/nodespec/install.ts` 以 `import.meta.dirname` 相对包根解析，缺目录即坏——发布物白名单 `files: [src, graphs, presets]`，缺一不可。npm 包名 `@lihangcz/dsh-orchestra`（unscoped `dsh-orchestra` 已被无关第三方占用，2026-09-03 registry 核实；scope 必须是自有账号——本机 npm 登录身份 lihangcz，GitHub 用户名 yiwufen 的 scope 无发布权；bin 名保留 `dsh-orchestra`，与包名解耦）；scoped 包经 `publishConfig.access: public` 公开发布。
+
+`packages/node-plugin` 不随包发布（其 dist 不入库，需 pnpm/tsup 构建）：`presets install` 对其走既有诚实降级（警告 + 黑盒模式，profile.ts `setupOrchestraProfile`），功能不阻断；代码注释「发布态换成 npm 包名」（profile.ts `repoNodePluginDir`）是后续独立事项，本轮不做。
+
+流程载体 `.github/workflows/npm-release.yml`：push `v*` tag → 校验 tag 与 package.json 版本一致（tag 是发布意图唯一锚点）→ `npm ci` → `npm test`（FAKE 桩离线套件，CI 零模型调用）→ `npm publish`（`NPM_TOKEN` secret）→ `npm pack` tgz + sha256 清单建 GitHub Release（对齐 deployer preset 的发布物清单纪律，§8.21）。触发语义：Actions 取 tag 所指提交上的 workflow 文件——流程变更须先合入基线分支再打 tag。
+
+发布操作序：合并流程 → 改 package.json `version` → 合入基线 → `git tag v0.x.y && git push origin v0.x.y`。前置一次性配置（2026-09-03 已完成）：npm 账号登录（lihangcz）+ automation token 写入仓库 secret（`NPM_TOKEN`）。
+
 ---
 
 *文档版本：v1 · 分支 `docs/design` · 依据本机 `@deepseek-ai/dsh` 安装逐包核实（路径见 §2）。*
