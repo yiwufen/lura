@@ -12,9 +12,11 @@ import { resumeRun } from '../src/scheduler/resume.ts';
 import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
 import { revParse } from '../src/repo/refs.ts';
-import { makeSrcRepo, tmpRoot } from './helpers.ts';
+import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
 import type { Envelope } from '../src/events/types.ts';
+
+stubDshOnPath();
 
 /**
  * v3 M11 验收（roadmap §3.7，ADR-008）：实例轨派发、fan-in 试合并、

@@ -21,6 +21,18 @@ export function tmpRoot(t: TestContext): string {
   return dir;
 }
 
+/**
+ * 发包 preset 声明 requires:[dsh]，loader 静态验证只查 PATH 存在性（pathEnvChecker，
+ * design §6.2 第五条）；FAKE e2e 从不真调 dsh，而 CI runner 无 dsh——存在性桩进 PATH。
+ * 测试文件顶部调用（node --test 每文件独立进程，PATH 突变不跨文件泄漏）。
+ */
+export function stubDshOnPath(): void {
+  const dir = join(tmpdir(), 'dsh-orchestra-fake-bin');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'dsh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  process.env.PATH = `${dir}:${process.env.PATH ?? ''}`;
+}
+
 export interface SrcRepo {
   path: string;
   head: string;
