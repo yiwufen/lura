@@ -46,7 +46,7 @@ export interface NodeFact {
 export interface FoldState {
   run: {
     id: string;
-    status: 'running' | 'delivered' | 'failed';
+    status: 'running' | 'delivered' | 'failed' | 'aborted';
     graph: string;
     base: string;
     task?: string;
@@ -57,8 +57,10 @@ export interface FoldState {
   /** 以 (run, node, slot, attempt) 为键（v3 扩 slot）；重复登记幂等跳过 */
   registrations: Map<string, Registration>;
   routes: { from: string; to: string; on: string; with: string[]; seq: number }[];
+  /** 已触发的人工门禁（v4，ADR-009）：既存 = 该边 run 内已确认（一次性门禁），fold 推导 awaiting */
+  gates: { from: string; to: string; on: string; seq: number }[];
   nodeFacts: Map<string, NodeFact>;
-  terminal: { status: 'delivered' | 'failed'; mainline?: string; why: string } | null;
+  terminal: { status: 'delivered' | 'failed' | 'aborted'; mainline?: string; why: string } | null;
 }
 
 function regKey(run: string, node: string, slot: number | undefined, attempt: number): string {
@@ -73,6 +75,7 @@ export function fold(events: Envelope[]): FoldState {
     orphans: [],
     registrations: new Map(),
     routes: [],
+    gates: [],
     nodeFacts: new Map(),
     terminal: null,
   };
@@ -154,6 +157,9 @@ export function fold(events: Envelope[]): FoldState {
         break;
       case 'attempt_failed':
         if (inst) inst.phase = 'failed';
+        break;
+      case 'interrupt_fired':
+        state.gates.push({ from: ev.edge.from, to: ev.edge.to, on: ev.on, seq: ev.seq });
         break;
       case 'run_terminal':
         if (state.run) state.run.status = ev.status;

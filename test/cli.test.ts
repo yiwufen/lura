@@ -154,7 +154,7 @@ test('cli: init 显式注册项目 + 脏文件警告；status 无 --run 列全�
 test('cli: 未知命令与缺参给出用法提示（退出码 2）', async () => {
   const bad = await sh(process.execPath, [CLI, 'bogus']);
   strictEqual(bad.code, 2);
-  ok(bad.stdout.includes('commands: init | run | resume | status | report | gc | presets install'));
+  ok(bad.stdout.includes('commands: init | run | resume | confirm | status | report | gc | presets install'));
   const noTask = await sh(process.execPath, [CLI, 'run', '--project', 'x']);
   strictEqual(noTask.code, 2);
   ok(noTask.stdout.includes('usage: run'));

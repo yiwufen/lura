@@ -72,9 +72,18 @@ export interface AttemptFailedEvent {
 }
 export interface RunTerminalEvent {
   type: 'run_terminal';
-  status: 'delivered' | 'failed';
+  /** aborted（v4，ADR-009 决策 4）= confirm --abort 显式放弃——主动放弃 ≠ 失败，无失败归因 */
+  status: 'delivered' | 'failed' | 'aborted';
   mainline?: string;
   why: string;
+}
+/** 人工门禁触发（v4，ADR-009 决策 3）：消费者派发时命中 interrupts——在跑自然收尾后 run 暂停；
+ * 事件既存 = 该边 run 内已确认（一次性门禁），重臂后再次通过不再拦 */
+export interface InterruptFiredEvent {
+  type: 'interrupt_fired';
+  edge: { from: string; to: string };
+  /** 触发词原文（manual-confirm；env-changed 预留运行时永假，不产生本事件） */
+  on: string;
 }
 
 export interface NodeHelloEvent {
@@ -120,6 +129,7 @@ export type Event =
   | RegisteredEvent
   | RoutedEvent
   | AttemptFailedEvent
+  | InterruptFiredEvent
   | RunTerminalEvent
   | NodeHelloEvent
   | NodeUsageEvent
@@ -136,6 +146,7 @@ export const EVENT_KIND: Record<Event['type'], EventKind> = {
   run_started: 'control',
   node_ready: 'control',
   routed: 'control',
+  interrupt_fired: 'control',
   registered: 'control',
   attempt_failed: 'control',
   run_terminal: 'control',

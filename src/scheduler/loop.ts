@@ -69,9 +69,11 @@ export interface RunGraphOptions {
 
 export interface RunResult {
   runId: string;
-  status: 'delivered' | 'failed' | 'interrupted';
+  status: 'delivered' | 'failed' | 'interrupted' | 'aborted';
   why: string;
   mainline?: string;
+  /** true = 人工门禁暂停（v4，ADR-009）：interrupted 但属图声明的预期暂停，confirm/resume 放行续跑 */
+  awaitingConfirm?: boolean;
 }
 
 export function genRunId(): string {
@@ -240,6 +242,30 @@ export async function failRunNow(ctx: RunCtx, why: string): Promise<RunResult> {
 }
 
 /**
+ * 人工门禁显式放弃（v4，ADR-009 决策 4）：run 终态 aborted——主动放弃 ≠ 失败，无失败归因，
+ * mainline 停在已集成位置；暂停时本就无在跑进程，"下游 cancelled"体现为不再物化。
+ */
+export async function abortRun(ctx: RunCtx, why: string): Promise<RunResult> {
+  await Promise.all([...ctx.inflight.values()].map((f) => f.launched.done.catch(() => undefined)));
+  ctx.inflight.clear();
+  ctx.log.append({ type: 'run_terminal', status: 'aborted', why });
+  await cleanupWorktreesOf(ctx);
+  return { runId: ctx.run, status: 'aborted', why };
+}
+
+/** manual-confirm 门禁腿（v4，ADR-009 决策 1/2）：挂到该消费者的数据边；env-changed 预留运行时永假 */
+function manualGateLegs(g: FrozenGraph, consumer: string): { from: string; to: string }[] {
+  return g.interrupts
+    .filter((r) => r.edge.to === consumer && r.on.kind === 'manual-confirm')
+    .map((r) => ({ from: r.edge.from, to: r.edge.to }));
+}
+
+const gateKey = (l: { from: string; to: string }): string => `${l.from}->${l.to}`;
+
+const gateFired = (state: FoldState, l: { from: string; to: string }): boolean =>
+  state.gates.some((f) => f.from === l.from && f.to === l.to);
+
+/**
  * 路由触发（ADR-007）：预算内即发 routed（谓词原文进事件）；
  * 超限 ⇒ goto 节点升级单跳（升级路由自身同样受预算约束）或诚实地板。
  */
@@ -347,6 +373,9 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   // conflict 路由在派发段触发（消费者不 spawn）时，解决节点要到下一轮扫描才就绪——
   // 本轮可能无在跑进程，须回到扫描而不是落入 deadlock 判定（ADR-008 决策 4 的时序缝隙）
   let conflictFiredRound = false;
+  // 本轮触发的人工门禁腿（v4，ADR-009）：瞬态——区分「本轮已触发待确认」（持续拦截直到本次
+  // 调用退出）与「事件既存」（confirm/resume 再入 = 已确认放行，一次性门禁）
+  const gatesFiredHere = new Set<string>();
 
   const handleExit = async (f: Inflight, res: SpawnResult): Promise<RunResult | null> => {
     // 协议终读（v1.5）：停止轮询、补落剩余事件后折叠尾部，增强归因（黑盒观察永远兜底）
@@ -835,6 +864,19 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       ) {
         continue;
       }
+      // interrupt 人工门禁（v4，ADR-009 决策 2/3）：① 就绪判定已含 when 先行，此处查表于
+      // fan-in 试合并与物化之前——门禁挡在消耗资源之前；未触发的腿落 interrupt_fired 并持续拦截，
+      // 事件既存且非本轮触发 = 已确认（一次性门禁，重臂后再次通过不拦）
+      const gateLegs = manualGateLegs(g, s0.node);
+      if (gateLegs.some((l) => gatesFiredHere.has(gateKey(l)) || !gateFired(state, l))) {
+        for (const l of gateLegs) {
+          if (!gateFired(state, l)) {
+            log.append({ type: 'interrupt_fired', edge: { from: l.from, to: l.to }, on: 'manual-confirm' });
+            gatesFiredHere.add(gateKey(l));
+          }
+        }
+        continue;
+      }
       // conflict 路由已触发而解决节点未交付：推迟消费者派发（否则重复合并 → 重复路由 → 预算虚耗）
       if (conflictBlocked(state, g, s0.node)) continue;
       const out = await dispatch(state, instName);
@@ -848,6 +890,24 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     }
 
     if (inflight.size === 0) {
+      // v4 人工门禁暂停（ADR-009 决策 3）：就绪实例仅被本轮触发的门禁挂起 ⇒ 暂停等待确认，非死锁；
+      // confirm/resume 再入后事件既存即放行（新调用的 gatesFiredHere 为空）
+      let pendingGate: { from: string; to: string } | null = null;
+      for (const s of state.insts.values()) {
+        if (s.phase !== 'ready') continue;
+        pendingGate = manualGateLegs(g, s.node).find((l) => gatesFiredHere.has(gateKey(l))) ?? null;
+        if (pendingGate !== null) break;
+      }
+      if (pendingGate !== null) {
+        return {
+          runId: run,
+          status: 'interrupted',
+          why:
+            `人工门禁：edge ${pendingGate.from}->${pendingGate.to}（manual-confirm）已触发，在跑实例已收尾——` +
+            `run 未终态，confirm 放行续跑（resume 等价）`,
+          awaitingConfirm: true,
+        };
+      }
       // v2 终态定界（ADR-007）：每个节点有终局 = 成功交付 或 被升级路由放弃（routed 事件推导，零新增持久字段）；
       // v3 增补（ADR-008）：fanout 节点的"成功交付" = 全轨最新实例登记；conflict goto（goto-only）未触发即无需在场
       const settled = g.nodes.filter((n) =>

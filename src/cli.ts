@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * 命令入口（implementation §7 七命令面：init / presets install / run / resume / status / report / gc）。
+ * 命令入口（implementation §7 命令面：init / presets install / run / resume / confirm / status / report / gc）。
  * 手写 argv 解析，零依赖；run 经 runGraph，status = 纯 fold 展示（T2.5），
- * resume = 重放 + 孤儿收敛（T4.2），report = 纯读侧文案（T4.3）。
+ * resume = 重放 + 孤儿收敛（T4.2），report = 纯读侧文案（T4.3），
+ * confirm = 人工门禁放行/显式放弃（v4，ADR-009）。
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,7 +15,7 @@ import { enhancedProfileReady, setupOrchestraProfile } from './nodespec/profile.
 import { gcWorktrees } from './gc.ts';
 import { loadBuiltinGraph } from './graph/builtin.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
-import { runGraph, type RunResult } from './scheduler/loop.ts';
+import { runGraph, abortRun, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
 import { fmtTokens } from './scheduler/nodeevents.ts';
 import { EventLog } from './events/log.ts';
@@ -119,11 +120,20 @@ function attachSignal(): SignalRig {
   };
 }
 
-/** run/resume 共用的结果输出；返回进程退出码 */
+/** run/resume/confirm 共用的结果输出；返回进程退出码 */
 function printResult(result: RunResult, rig: SignalRig): number {
   if (result.status === 'interrupted') {
+    if (result.awaitingConfirm) {
+      // 图声明的人工门禁暂停（v4，ADR-009）：预期中的暂停，非信号中止——退出码 0
+      process.stdout?.write?.(`awaiting-confirm: ${result.why}\nrun: ${result.runId}\n`);
+      return 0;
+    }
     process.stdout?.write?.(`interrupted: ${result.why}\nrun: ${result.runId}\n`);
     return rig.exitCode();
+  }
+  if (result.status === 'aborted') {
+    process.stdout?.write?.(`aborted: ${result.why}\nrun: ${result.runId}\n`);
+    return 0;
   }
   process.stdout?.write?.(`${result.status}: ${result.why}${result.mainline ? `\nmainline: ${result.mainline}` : ''}\nrun: ${result.runId}\n`);
   return result.status === 'delivered' ? 0 : 1;
@@ -190,6 +200,11 @@ async function cmdResume(args: Args): Promise<number> {
     process.stdout?.write?.('usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
+  return resumeCore(args, slug, runId);
+}
+
+/** resume/confirm 共用续跑体（v4，ADR-009 决策 4：崩溃恢复与放行同一条续跑路径） */
+async function resumeCore(args: Args, slug: string, runId: string): Promise<number> {
   const home = args.flags.get('home') ?? defaultHome();
   const root = join(home, 'projects', slug);
   const repoDir = join(root, 'repo.git');
@@ -236,6 +251,60 @@ async function cmdResume(args: Args): Promise<number> {
   });
   rig.detach();
   return printResult(result, rig);
+}
+
+/**
+ * confirm（v4，ADR-009 决策 4）：人工门禁放行并续跑（与 resume 同路径——deliberate 动作即确认）；
+ * --abort = 显式放弃：run 终态 aborted（主动放弃 ≠ 失败），下游不再物化。
+ */
+async function cmdConfirm(args: Args): Promise<number> {
+  const slug = args.flags.get('project');
+  const runId = args.flags.get('run');
+  if (!slug || !runId) {
+    process.stdout?.write?.('usage: confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n');
+    return 2;
+  }
+  if (!args.flags.has('abort')) return resumeCore(args, slug, runId);
+
+  const home = args.flags.get('home') ?? defaultHome();
+  const root = join(home, 'projects', slug);
+  const repoDir = join(root, 'repo.git');
+  const eventsFile = join(root, 'events', `${runId}.jsonl`);
+  if (!existsSync(repoDir) || !existsSync(eventsFile)) {
+    throw new Error(`no event log for run '${runId}' at ${eventsFile}`);
+  }
+  const log = new EventLog(eventsFile);
+  const state = fold(log.readAll());
+  if (!state.run) {
+    throw new Error(`event log for run '${runId}' lacks run_started; cannot abort`);
+  }
+  if (state.terminal) {
+    // 已终态：幂等返回既有终态（与 resume 的终态防御同语义）
+    process.stdout?.write?.(`${state.terminal.status}: ${state.terminal.why}\nrun: ${runId}\n`);
+    return state.terminal.status === 'delivered' ? 0 : 1;
+  }
+  const presetsDir = args.flags.get('presets');
+  const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
+  const graphArg = args.flags.get('graph');
+  let graph: FrozenGraph;
+  if (graphArg !== undefined) {
+    graph = loadGraphArg(graphArg, registry);
+  } else {
+    try {
+      graph = loadBuiltinGraph(state.run.graph, registry);
+    } catch (e: unknown) {
+      throw new Error(
+        `run '${runId}' used graph '${state.run.graph}' which is not a builtin; pass --graph <name|path> to abort (${(e as Error).message})`,
+      );
+    }
+  }
+  const gate = state.gates[0];
+  const why = gate
+    ? `用户显式放弃（confirm --abort）：人工门禁 edge ${gate.from}->${gate.to}（${gate.on}）待确认`
+    : '用户显式放弃（confirm --abort）：run 未终态';
+  const result = await abortRun({ run: runId, graph, repoDir, log, inflight: new Map() }, why);
+  process.stdout?.write?.(`aborted: ${result.why}\nrun: ${result.runId}\n`);
+  return 0;
 }
 
 /** init（T4.1）：显式注册项目——bare 建立与脏文件警告在此可见，run 不再隐式承担 */
@@ -299,6 +368,9 @@ function cmdStatus(args: Args): number {
   }
   for (const r of state.routes) {
     out.push(`  routed ${r.from} -> ${r.to} on ${r.on} with [${r.with.join(', ')}]`);
+  }
+  for (const gate of state.gates) {
+    out.push(`  gate ${gate.from} -> ${gate.to} on ${gate.on}（已触发；confirm 放行 / resume 等价）`);
   }
   if (state.terminal) {
     out.push(`terminal: ${state.terminal.status} — ${state.terminal.why}`);
@@ -373,12 +445,13 @@ async function main(): Promise<void> {
   if (cmd === 'init') code = await cmdInit(args);
   else if (cmd === 'run') code = await cmdRun(args);
   else if (cmd === 'resume') code = await cmdResume(args);
+  else if (cmd === 'confirm') code = await cmdConfirm(args);
   else if (cmd === 'status') code = cmdStatus(args);
   else if (cmd === 'report') code = await cmdReport(args);
   else if (cmd === 'gc') code = await cmdGc(args);
   else if (cmd === 'presets') code = cmdPresetsInstall(args);
   else {
-    process.stdout?.write?.('commands: init | run | resume | status | report | gc | presets install\n');
+    process.stdout?.write?.('commands: init | run | resume | confirm | status | report | gc | presets install\n');
     code = 2;
   }
   process.exit(code);
