@@ -358,8 +358,11 @@ function cmdStatus(args: Args): number {
       const done = phases.filter((p) => p === 'succeeded' || p === 'failed').length;
       // v4（§8.12 观察）：任务文本 + 门禁/孤儿标记让多 run 可定位（run id 的 base36 时间序仅可排序）
       const task = state.run?.task ? `  「${state.run.task.length > 24 ? `${state.run.task.slice(0, 24)}…` : state.run.task}」` : '';
+      // ⏸ 只在「确实停在人工门禁待确认」时提示（非终态且无在跑实例）；delivered/aborted 终态后不再指使动作
+      const awaitingGate = state.gates.length > 0 && state.terminal === null
+        && ![...state.insts.values()].some((s) => s.phase === 'running');
       const marks =
-        `${state.gates.length > 0 ? '  ⏸门禁待确认' : ''}${state.orphans.length > 0 ? `  ⚠${state.orphans.length} 在跑未收敛` : ''}`;
+        `${awaitingGate ? '  ⏸门禁待确认' : ''}${state.orphans.length > 0 ? `  ⚠${state.orphans.length} 在跑未收敛` : ''}`;
       process.stdout?.write?.(
         `${id}  ${state.run?.graph ?? '?'}  ${state.terminal?.status ?? state.run?.status ?? '?'}  ${done}/${state.insts.size} inst${marks}${task}\n`,
       );

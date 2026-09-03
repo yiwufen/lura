@@ -594,6 +594,22 @@ M15 = T15.1 deployer + T15.2 文案/fetch + T15.3 Windows 评估 + T15.4 gate de
    - **最后一公里**：fetch 快进落库 → 用户仓 `node --test` 12/12 + 4 项对抗探针全过（中英文姓名 / 空 / 非字符串 TypeError）；report 时间线双轨行带轨标识（§8.17-8 修复在真跑生效）；resume 幂等；gc 清 6 实例分支无残留。
    - 观察（备忘）：deploy 墙钟 85.6s 中包含 npm pack 与逐文件 sha256——deployer 的成本形态以确定性工作为主，1M max_tokens 档位充裕。
 
+### 8.22 v4 用户级测试结论（2026-09-03，收口后）
+
+用户级全链路实测（init → presets install → run → status → report → confirm → fetch → gc，真实用户身份、默认 home `~/.dsh-orchestra`、玩具仓库 `~/toy/{logkit,bkit,hellokit}` 三轮真模型 + FAKE 四轮；模型档 = orchestra 自有 settings `deepseek-official/deepseek-v4-flash`，D-5 授权内）。结论：
+
+1. **真模型三轮：两轮 budget-exhausted 诚实地板 + 一轮全链 delivered**——预算执行（M14）在用户级的真实形态比 gate demo 更常见：
+   - 轮 A `rmtl6j9w3ghb5`（`~/toy/logkit` 日志库，~3.23M tok）失败于 **testing budget-exhausted**：hard 注入 809.3k/800k（超额 ~9k），exit=1 reason=aborted，run 终态 failed 归因完整。会话逐笔核验（25 step/34 tool call）无死循环——tester 依 spec 独立重编码验收套件 + npm pack 校验 + 安装消费冒烟 + docker 探测，推进到收尾前 1–2 步被截断；归因 = 任务验收面（FR-1~6 + 动态继承语义 + 打包可装性自验）超出 tester 800k 档位，非运行时缺陷。
+   - 轮 B `rmtl78apcl5su`（`~/toy/bkit` bencode 库，~2.59M tok）失败于 **coding-i1a1 budget-exhausted**：硬顶 1.2M（i2a1 亦 994k）。会话核验（27 step/11 次整文件 write）同样无死循环——严格字节语义的解析器在 flash 上经多轮「整文件重写 + node --test 自检」收敛，每步整文件写入使后续所有步的上下文重发量持续增长（cacheR 主导），预算即步数上限。
+   - **观察（成本形态，非缺陷）**：成功轮 `rmtl7zv4sasjo`（见 2）cacheR 亦占 92%——flash 长 agentic 会话的输入重读成本主导总耗，节点预算对「需多步整文件写」任务的约束强于任务文本量；预算档位是否上调属 ADR-009 决策 7 定值的 preset 配置决策，本轮只记录不调整（再现高频 budget-exhausted 再评估）。诚实地板面全程正确：终态 failed 归因文案完整（exit/reason/图未声明路由）、refs 保留（归因价值）、worktree 全回收、resume 幂等、gc 无残留。
+2. **人工门禁 + confirm 真跑全链（`rmtl7zv4sasjo`，`~/toy/hellokit` 极简问候包）**：requirement(52.4k) → architecture(88.5k，自主拆 core-api/readme/dockerfile 三工作包，冻结面含目录形态/签名/语义逐条) → 三轨并行 coding（i1a1 264.8k / i2a1 900.0k / i3a1 188.8k，fan-in 干净合并）→ testing(439.3k，verdict green：仓库套件 8/8 + 依 spec 独立自拟 16/16) → **人工门禁暂停（run 退出码 0、interrupt_fired 恰 1 条、status 列表 ⏸门禁待确认 + 任务文本截断定位）→ `confirm` 放行 → deploy-1(228.5k) delivered**。总耗 2162.3k tok（cacheR 1989.5k/92%），墙钟 ~745s（含门禁人工间隔），7/7 实例全单次尝试零重试零红。
+3. **发现修正一（C端）**：status 列表的 `⏸门禁待确认` 对 delivered/aborted **终态 run 仍显示**——列表行按「有已触发门禁」渲染而未区分当前是否真处于待确认暂停，用户级首跑即见 delivered 7/7 仍带 ⏸、aborted 亦带。修复 = 门禁标记条件收紧为「非终态 ∧ 无在跑实例 ∧ 有已触发门禁」（`src/cli.ts` 列表 marks；单 run 视图 gate 行保留为历史审计，终态 run 展示「已触发」事实不改）。gate.test CLI e2e 增双断言（暂停态带 ⏸ / delivered 不带 ⏸），156 全绿零回归；用户级复核：FAKE 暂停态带 ⏸ → confirm 后消失。
+4. **deployer 用户级实态（真跑 deploy-1 117s）**：npm pack 产出 `hellokit-1.0.0.tgz`（sha256 + 逐文件清单，files=[src,bin,README.md] 收窄生效——test/Dockerfile/inputs 未进包、零依赖无需 install）；verification 引用 testing-1 verdict=green 并复跑 node --test 佐证（8/8）。**docker 镜像诚实跳过的新形态**：docker daemon 可用（29.6.2）但 `node:24-alpine` 基础镜像不在本地缓存、拉取属网络访问与 deployer 不联网纪律冲突 → 未构建、notes 逐条如实记录（含「registry 未配置镜像源」探查）。**运维前置事实**：deployer 镜像构建的成功路径需要基础镜像已在本地缓存（或网络授权），否则落「跳过 + 说明」——本轮镜像回收契约零泄漏、gc 镜像段零候选零输出（§8.20-4 空态复现）。
+5. **最后一公里与交付质量（hellokit）**：fetch 快进落库（用户副本 HEAD == mainline tip）；用户仓 `node --test` 8/8 + 8 项独立对抗探针全过（默认输出/自定义名/loud/quiet/非字符串 name/空 name/非法 style/导出形态）+ bin CLI 冒烟（`node bin/hello.js Bob loud` → `HELLO, BOB!`）；mainline 树纯净（Dockerfile/README/bin/package.json/src/test，无会话残留）；report 时间线 fanout 行带轨标识（coding-i1a1/i2a1/i3a1，§8.17-8 修复在真跑生效）+ deploy 溯源 = test-report:testing-1 + 三轨 patch；report 成本段与 status 用量合计行一致（2162.3k）。
+6. **gc 用户级分层策略复现**：hellokit（delivered run）dry-run 列 7 条实例分支回收 + mainline/artifacts 保留 → 实清 + 对象压实 repo.git 744KB→176KB、实例 refs 8→1；**gc 后 fetch 仍可达**（mainline 保留面正确）。logkit（4 run 混合：delivered FAKE + aborted + 失败 FAKE + 失败真跑）dry-run 分层正确——delivered 清实例分支保 mainline/artifacts、非成功终态全部保留（最近 5 内归因价值）→ 实清 6 条、保留 17 条。worktree/缓存段空态正确。
+7. **C端全命令面核验**：status 列表倒序最新在前 + 任务文本 24 字符截断 + ⏸/⚠ 标记（本段修正后语义）；resume 对 interrupted 等价放行（FAKE `rmtl805ved2dl` → delivered 6/6）；confirm --abort → aborted 终态下游不物化、resume/confirm 对终态幂等（FAKE `rmtl80anbsto4`）；fetch 幂等（已到 tip 重放仍快进提示）；init/presets install 重装后六 preset 落装、增强模式（profile orchestra-node）就绪。
+8. 观察（备忘非问题）：① arch interfaces 内部一致性（§8.17-7 复核约定）——hellokit arch.yml 冻结面自洽（目录六项与真实交付一致、readme 的 loud/quiet 示例与冻结语义吻合），本轮无再现；② 真跑三轮总耗 ≈7.98M tok（3.23M+2.59M+2.16M，flash）——比历史单轮（M15 冒烟 965.4k）高的主因是本轮任务形状触发更多整文件写步骤，成本观察见 1；③ 门禁人工间隔体感：等待信息与 ⏸ 提示已足够，无需额外 C 端提示。
+
 ---
 
 ## 9. 风险清单

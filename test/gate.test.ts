@@ -208,6 +208,12 @@ test('cli v4: run 暂停 awaiting-confirm（退出码 0）→ confirm 续跑 del
   const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
   ok(runId, runRes.stdout);
 
+  // 暂停态列表带 ⏸门禁待确认（v4 §8.12 观察清偿的定位标记）；终态后不再指使动作
+  const pausedList = await sh(process.execPath, [
+    CLI, 'status', '--project', 'gate-cli', '--home', home,
+  ]);
+  ok(pausedList.stdout.includes('⏸门禁待确认'), pausedList.stdout);
+
   const confirmRes = await sh(process.execPath, [
     CLI, 'confirm',
     '--project', 'gate-cli',
@@ -219,6 +225,12 @@ test('cli v4: run 暂停 awaiting-confirm（退出码 0）→ confirm 续跑 del
   ]);
   strictEqual(confirmRes.code, 0, confirmRes.stderr + confirmRes.stdout);
   ok(confirmRes.stdout.includes('delivered'), confirmRes.stdout);
+
+  const doneList = await sh(process.execPath, [
+    CLI, 'status', '--project', 'gate-cli', '--home', home,
+  ]);
+  ok(doneList.stdout.includes('delivered'), doneList.stdout);
+  ok(!doneList.stdout.includes('⏸门禁待确认'), 'delivered 终态不再显示待确认标记：' + doneList.stdout);
 
   // 终态 run 上 confirm --abort：幂等返回既有终态，不覆盖 delivered
   const abortRes = await sh(process.execPath, [
