@@ -153,7 +153,7 @@ failure_routes:
   - { edge: coding->testing, on: verdict:red, goto: coding, with: [test-report], max: 2 }
   - { node: coding, on: exhausted, goto: architecture, with: [failure-evidence], max: 1 }
 interrupts:
-  - { edge: testing->deploy, on: deploy-target-changed }
+  - { edge: testing->deploy, on: manual-confirm }   # v4，ADR-009：人工门禁；env-changed 词汇预留（运行时永假）
 retry:
   coding: { max: 2, on: [crash, contract] }
 ```
@@ -168,6 +168,7 @@ retry:
 - 无孤儿节点（不可达 / 无出口）；
 - 每条 failure_route 指向存在的节点；
 - 反馈环规则（v2，ADR-007）：数据流边（edges）仍必须 DAG；**环只允许由路由边（goto）闭合**——路由触发节点经数据边可达 goto 目标即成环；**成环路由必须声明 `max`**（反馈预算，正整数，终止性由图数据声明）；**环内节点离开环的数据出边必须声明 `when` 出口谓词**（词汇 `verdict:green|red`，求值于边生产者的最新 verdict——红时不前进、沿路由回修，绿时出口满足）；
+- interrupt 规则（v4，ADR-009）：interrupts 只能挂数据边 leg（`a->b` 引用须存在，不得引用路由 goto）；`on` 封闭词汇 `manual-confirm`（生产）/ `env-changed`（预留：解析合法、运行时永假，与 conflict 在 v2 的先例同型）；同边重复声明拒绝；与出环边 `when` 谓词允许共存（求值序：when 先、gate 后——边满足才谈得上派发）；
 - 节点声明的环境要求（如须有 docker daemon）在本机检查。
 
 ### 6.3 可编排的安全性从契约来，不从机制来
@@ -249,12 +250,13 @@ retry:
 
 交付 = **mainline ref + 证据报告**（分支名、commit 范围、通过的验证、digest 绑定）。用户往自己工作副本里拿是 `git fetch + merge`——git 已经解决的问题，产品最多给一条便捷命令。**推远程默认不做、明示才推**（C端应有的默认，也与用户 Git 纪律同构）。
 
-### 7.6 回收
+### 7.6 回收（细则 v4 定稿，ADR-009 决策 6）
 
 - run 终态清 worktree；
-- 按保留策略清 ref（成功 run 的 mainline 是否长期保留作为交付历史 = 开放决策）；
-- 按label prune 运行时自己构建的 docker 镜像（不碰用户自己的镜像）；
-- 共享缓存超限 LRU；
+- ref 分层保留：成功 run 保留 `run/<id>/mainline` + `run/<id>/artifacts`（交付历史与证据，长期保留），实例分支 gc 时清（已并入 mainline，无独立价值）；失败 run 全量保留最近 5 个（归因价值），更早整 run 清（含 mainline）；
+- 镜像按 label prune：label 规范 `org.dsh-orchestra.run=<runId>`，gc 清该 label 且 run 已终态的悬空镜像（不碰用户自己的镜像；镜像=缓存可重建，不设跨 run 保留）；
+- 共享缓存（`~/.dsh-orchestra/caches/`）默认限额 10 GiB，超限按 LRU 清到限额下，可配置覆盖；
+- 所有 gc 动作 dry-run 先行、明细输出（动 ref 必须可预览）；
 - worktree 共享 .git 对象，代码不重复；磁盘大头是各 worktree 依赖目录。
 
 ### 7.7 节点不感知 repo 布局
@@ -444,6 +446,12 @@ while run 未终态:
 
 编码节点 code-1 第三次 attempt 仍契约验证失败（缺 test-report）→ attempt 3 > max 2 → 查 failure_routes：`code → architecture, with: [failure-evidence]` → 架构节点实例物化（**此刻才生成**），输入 = 原始 spec + code-1 三次失败证据 → 产出 spec@v2 登记到 artifacts ref → 条件边让编码节点以 spec@v2 重新 ready（新实例、新分支）→ 旧 code-1 分支留给回收策略处置。全程零人工、零即兴，每一步是日志里可回放的事件。
 
+### 10.8 interrupt 边：人工门禁（v4，ADR-009）
+
+- **触发**：消费者派发时（输入边满足、`when` 谓词先行、fan-in 试合并与 worktree 物化**之前**）查表 interrupts——门禁挡在消耗资源之前。命中 ⇒ 落 `interrupt_fired` control 事件（记 edge/on 原文）；该边 run 内视为已确认（**一次性门禁**：事件推导，重臂后再次通过不重复拦）。
+- **暂停**：已 spawn 的实例自然跑完并登记（不浪费、诚实）；被 gate 挡住的下游不再派发；无在跑、无就绪可派发时派发循环退出，run 处 **interrupted（非终态）**——不落 run_terminal，awaiting 状态由 fold 推导，零新增持久字段。
+- **放行/放弃**：CLI `confirm` 放行并续跑；`confirm --abort` 显式放弃（下游 cancelled、run_terminal 落新增枚举 `aborted`——主动放弃 ≠ 失败，无失败归因，mainline 停在已集成位置）；`resume` 对 interrupted 态与 confirm 等价（崩溃恢复与放行同一条续跑路径）。
+
 ---
 
 ## 11. 验证模型（两环，零新产品机制）
@@ -521,9 +529,9 @@ while run 未终态:
 | `completion_standard` | 内环完成标准——非空自由文本，逐字进 job 文本 | 已定（2026-08-31，D-6） |
 | `evidence_requirements` | 产出制品必须伴随的证据类型——`evidence: {patch: {requires: test-report}}`，键 ∈ produces、目标 ∈ outputs | 已定（2026-08-31，D-6） |
 | 模型与工具配置 | 模型路由、工具集、技能 | 已定（复用 dsh preset 机制） |
-| `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性，daemon 存活检查属 v4 | 已定 |
+| `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性；v4 增 daemon 存活探测（如 `docker info` 退出码，ADR-009 决策 8） | 已定（v4 增补） |
 | 权限边界 | 节点允许触碰的边界（网络、目录、部署目标） | 已定（机制 ⏳） |
-| 成本档位 | `budget: {wall_clock_s > 0 必填, max_attempts?, max_tokens?}`；v1 中图 retry 声明是重试权威，max_attempts 仅解析不决策。`max_tokens`（v1.5 起，可选正整数，四桶用量总和口径）：仅增强模式执行——软线（默认 80%）经节点代理协议 `inject` 收尾指令（轮次边界生效，幂等一次），硬限 `cancel` 优雅中止 + 宽限后 kill 兜底；黑盒模式无实时读数，墙钟兜底（协议缺席即降级，公理 3）。完整预算执行（run 级汇总、档位取值）留 v4 | 已定（v1.5 增补；取值档位 ⏳ v4） |
+| 成本档位 | `budget: {wall_clock_s > 0 必填, max_attempts?, max_tokens?}`；v1 中图 retry 声明是重试权威，max_attempts 仅解析不决策。`max_tokens`（v1.5 起，可选正整数，四桶用量总和口径）：仅增强模式执行——软线（默认 80%）经节点代理协议 `inject` 收尾指令（轮次边界生效，幂等一次），硬限 `cancel` 优雅中止 + 宽限后 kill 兜底；黑盒模式无实时读数，墙钟兜底（协议缺席即降级，公理 3）。**v4 定稿（ADR-009 决策 7）**：墙钟档位 = 现值正式化（req/arch 900s、tester 1200s、coder 1800s、conflict-resolver 1800s）；max_tokens 档位落值 req/arch 600k、coder 1.2M（单轨）、tester 800k、conflict-resolver 1M（v3 实测单实例 300–500k 加余量）；run 级预算只汇总展示不执法（node_usage fold → status/report）；同 kind 连续失败重试退避（30s 起指数封顶 5min，contract 不退避） | 已定（v4 定稿） |
 | 可靠性认证 | 验证类节点自身的可靠性背书 | 概念已定（形式 ⏳） |
 
 ### 13.2 Artifact Contract（交付四元组）
@@ -567,7 +575,7 @@ while run 未终态:
 ## 16. 开放决策点
 
 1. **本地入口脏状态**：默认排除+警告（机制最少、归因干净）vs 显式快照 opt-in（用户不必先 commit 半成品）。
-2. **回收细则**：ref 保留期、成功 run 的 mainline 是否长期保留作为交付历史、镜像 label 保留、缓存限额默认值。
+2. ~~回收细则：ref 保留期、成功 run 的 mainline 是否长期保留作为交付历史、镜像 label 保留、缓存限额默认值~~ **已定稿（2026-09-03，v4 docs-first，ADR-009 决策 6）**：成功 run 保留 mainline + artifacts ref（交付历史长期保留），实例分支 gc 时清（已并入 mainline 无独立价值）；失败 run 全量保留最近 5 个（归因价值）、更早整 run 清（含 mainline）；镜像 label = `org.dsh-orchestra.run=<runId>`，run 终态即 prune 该 label 悬空镜像；缓存限额默认 10 GiB、超限 LRU。细则见 §7.6。
 3. ~~Node Spec / Artifact Contract 字段 schema 定稿~~ **已定稿（2026-08-31，M1，roadmap D-6）**：完成标准=非空自由文本；证据伴随=`{produces类型: {requires: outputs键}}`；retry 声明=图级 `{max, on∈{crash,timeout,contract}}`；failure_routes=`{edge|node, on∈{fail,exhausted}, goto, with}`；preset 版本=`preset@range` + node-spec `version`。**仍开放**：制品类型 `name@schema版本` 规则（v2/市场前不固化）。**v2 增补（2026-09-01，ADR-007）**：failure_routes 谓词词汇扩充为 `verdict:red | kind:<crash|timeout|contract|budget-exhausted> | exhausted | conflict(预留)`，`on: fail` 废除；条目增 `max`（成环路由必填反馈预算）；正向边增 `when` 出口谓词。**v3 增补（2026-09-02，ADR-008）**：fanout 多实例同类型经实例命名空间树地址消歧（M3 修正已就位），无需类型版本化——`name@schema版本` 规则仍留市场前；D-7「同集合双生产者拒绝」按**定义**判定，同一定义的 N 个 fanout 实例不构成输入歧义（git 信道=合并语义，文件信道=实例命名空间）。
 4. ~~图 schema 具体字段与静态验证规则清单~~ **已定稿（2026-08-31，M1，roadmap D-6~D-8）**：节点内联 consumes/produces 并加载时与 node-spec 对账（D-8）；边类型兼容 = fan-in from 集合并集 ⊇ 消费者 consumes、集内同类型双生产者拒绝（D-7）；v1 拒绝数据流环；校验错误全量收集、逐条带节点/边定位。**v2 增补（2026-09-01，ADR-007）**：数据流边仍须 DAG；环只允许由路由边闭合，成环路由必填 `max`，环内节点的出环边必须带 `when` 出口谓词。
 5. **薄运行时模块清单与 dsh headless 消费细节**：进程监控、预算上限的实现。
@@ -680,6 +688,25 @@ while run 未终态:
 **理由**：fan-out 是六项运行时资产之一，本 ADR 只把「每节点单在途实例」泛化为「每节点 N 条实例轨」，不加任何执行器构造（调度仍是拓扑排序 + 槽位 + 路由查表）；合并与冲突全部走 git 原生（ADR-002 延伸：试合并 + abort 是 git 已解决的能力，产品只做检出编排与查表路由）；N 的来源显式进图数据，防静默魔法。
 
 **代价（已接受）**：fanout 节点的 git 信道下游必须能合并（试合并语义）；构图者为冲突路径显式声明解决路由（与诚实地板同源）；冲突解决节点是 goto-only 特殊形态（静态验证限制其不得有数据入边）。
+
+### ADR-009 · v4 生产化：interrupt 人工门禁、回收细则与预算执行（v4）
+
+**背景**：interrupts 自 v1 有 schema 解析与边引用校验，但执行语义零实现（M2 gate 弱满足，诚实标注）；gc 只回收 worktree 层（ref 一律不动，回收细则未拍板）；预算只有节点级墙钟生效，max_tokens 机制（M6）全 preset 未配值，供应商故障重试无退避（implementation §8.17-2）。v4 收生产化债务，各项于 2026-09-03 用户拍板（v4 开工计划批准）。
+
+**决策**：
+
+1. **interrupt 词汇封闭**：`on` 取值 `manual-confirm`（v4 生产：人工门禁）与 `env-changed`（词汇预留：解析合法、运行时永假——与 conflict 在 v2 的先例完全同型，未来加环境变更生产者时图语言零改动）。未知值 parse 层拒绝（防拼写静默纪律）。
+2. **触发时点 = 消费者派发时**：输入边满足、`when` 谓词先行、fan-in 试合并与 worktree 物化**之前**——门禁挡在消耗资源之前（被拦的消费者不 spawn、不消耗 attempt、不触发试合并；confirm 后照常走）。
+3. **暂停语义**：已 spawn 实例自然跑完并登记；被挡下游不再派发；无在跑且无就绪可派发 ⇒ 派发循环退出，run 处 interrupted（**非终态**，不落 run_terminal）；`interrupt_fired` control 事件记 edge/on 原文；awaiting 状态由 fold 推导，零新增持久字段。**一次性门禁**：interrupt_fired 已落的边 run 内视为已确认，重臂后再次通过不重复拦（事件推导）。
+4. **放行/放弃**：CLI 新子命令 `confirm`（放行并续跑）；`confirm --abort` 显式放弃——下游 cancelled、run_terminal 落新增枚举值 `aborted`（事件 schema 加法兼容；主动放弃 ≠ 失败，无失败归因，mainline 停在已集成位置）；`resume` 对 interrupted 态与 confirm 等价（崩溃恢复与放行同一条续跑路径，无二义）。
+5. **静态规则**：interrupts 只能挂数据边 leg（不得引用路由 goto）；同边重复声明拒绝；与出环边 `when` 允许共存（求值序 when 先、gate 后）。
+6. **回收细则**（§16-2 关闭，细则见 §7.6）：成功 run——`run/<id>/mainline` + `run/<id>/artifacts` 长期保留（交付历史与证据），实例分支 gc 时清（已并入 mainline 无独立价值）；失败 run——全量保留最近 5 个（归因价值），更早整 run 清（含 mainline）；镜像 label 规范 `org.dsh-orchestra.run=<runId>`，gc 清该 label 且 run 已终态的悬空镜像（镜像=缓存可重建，不设跨 run 保留）；共享缓存 `~/.dsh-orchestra/caches/` 默认限额 10 GiB、超限 LRU、可配置覆盖；全部 gc 动作 dry-run 先行 + 明细输出。
+7. **预算执行**：墙钟档位正式化现值（req/arch 900s、tester 1200s、coder 1800s、conflict-resolver 1800s）；max_tokens 档位落值 req/arch 600k、coder 1.2M（单轨）、tester 800k、conflict-resolver 1M（v3 实测单实例 300–500k 加余量，软线 80% 既有机制直接生效）；**run 级预算只汇总展示、不执法**（node_usage 事件 fold 汇总进 status/report——执法已在节点级完备，run 级硬限是新机制，超复杂性预算）；同 kind 连续失败的重试退避 = 30s 起指数递增封顶 5min（contract 失败不退避，立即重试）。
+8. **deploy preset 最小形态**（D-1 欠账清偿）：consumes `[patch, test-report]`、produces `[deploy-record]`；构建/打包动作在节点内环完成，deploy-record 为文本制品（目标、digest/产物清单、验证引用）；构建镜像时打 `org.dsh-orchestra.run` label（回收契约）；`environment` 检查扩展 daemon 存活探测（PATH 可执行存在性 → 探活如 `docker info` 退出码）。
+
+**理由**：interrupt 是六项运行时资产最后落地的一项（v1 图语言预留、v4 执行化），语义全部落在"查表 + 事件"既有模式上——gate 查表与路由查表同型，interrupted 与 SIGINT 中止共用 resume 路径，aborted 是事件枚举加法；回收细则把"动 ref"从禁区变为分层的、可预览的策略；预算档位把 M6 机制配上实测值，并显式拒绝 run 级执法的新机制。
+
+**代价（已接受）**：interrupt 暂停期间 run 非终态驻留（事件日志与 ref 保留，占磁盘）；aborted 成为 run 终态第三值；失败 run 归因材料有时限（最近 5 个 run 之后整清）。
 
 ---
 

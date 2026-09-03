@@ -244,12 +244,52 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.8 v4 阶段分解（M13–M15，生产化）——任务级扩排（2026-09-03）
+
+> 设计依据 design ADR-009（v4 生产化：interrupt 人工门禁、回收细则与预算执行）：interrupt `on` 封闭词汇（manual-confirm 生产 / env-changed 预留永假）、消费者派发时触发（试合并与物化之前）、在跑自然收尾后 run 停 interrupted 非终态、`confirm` 放行（resume 等价）、一次性门禁（interrupt_fired 事件推导）；回收细则定稿（成功 run 保 mainline+artifacts、失败 run 保最近 5 个、镜像 label `org.dsh-orchestra.run`、缓存 10 GiB LRU）；预算档位定值 + run 级只汇总不执法 + 同 kind 连续失败退避；deploy preset 最小形态 + daemon 存活检查。v2 条件边求值器 / v3 实例轨与 fan-in 原样复用。
+
+### M13 · interrupt 边与 resume 硬化（离线 + FAKE）——当前状态：进行中（T13.0 扩排即本 commit）
+
+| 任务 | 依赖 |
+|---|---|
+| T13.0 design.md 修订（ADR-009 + §6.1/§6.2/§7.6/§10.8/§13.1/§16-2 增补与关闭）+ 本节扩排，先行 docs commit | — |
+| T13.1 schema 与静态验证：interrupts `on` 封闭词汇校验（manual-confirm 生产 / env-changed 预留）；只挂数据边 leg、同边重复拒绝、与 when 共存规则；非法图测试矩阵 | T13.0 |
+| T13.2 执行语义：消费者派发时 gate 检查（when 先、试合并与物化之前）→ `interrupt_fired` control 事件 → 在跑自然收尾 → run interrupted 非终态（fold 推导 awaiting，零新增持久字段）；一次性门禁（重臂不再拦）；CLI `confirm`（含 `--abort`：下游 cancelled、run_terminal 新增 `aborted` 枚举）；resume 对 interrupted 等价放行 | T13.1 |
+| T13.3 resume 硬化：断电矩阵扩展（fanout 半程 / 试合并前后 / 登记前后各时点 SIGKILL supervisor → resume 收敛 delivered）；interrupted 态重放（含已落 interrupt_fired 的 gate 边推导） | T13.2 |
+| T13.4 gate demo（FAKE 确定性）：断电重放恢复演示（§1 v4 验收①）+ interrupt 暂停 → confirm → 续跑 delivered 演示 + `--abort` 终态演示 | T13.3 |
+
+**验收**：全部矩阵离线绿；既有 138 测试零回归。
+
+### M14 · GC 全量与预算执行（离线 + 实测）——当前状态：未开始
+
+| 任务 | 依赖 |
+|---|---|
+| T14.1 ref 保留策略：gc 分层清理（成功 run 清实例分支保 mainline+artifacts；失败 run 保留最近 5 个、更早整清）；dry-run 明细先行；对象库/worktree 磁盘占用前后实测 | T13.0 |
+| T14.2 缓存与镜像：`~/.dsh-orchestra/caches/` 限额 LRU（默认 10 GiB 可配置）；docker 存在性探测 + `org.dsh-orchestra.run` label prune 悬空镜像（无 docker 环境跳过并说明）；label 规范进 preset 纪律 | T14.1 |
+| T14.3 预算执行：run 级 token 汇总（node_usage fold → status/report 展示，不执法）；各 preset max_tokens 落值（ADR-009 决策 7）；同 kind 连续失败重试退避（30s 起指数封顶 5min，contract 不退避） | T13.0 |
+| T14.4 gate demo：磁盘回收演示（§1 v4 验收②）——多 run 积累 → gc dry-run 预览 → 实清 → 磁盘对比实测回写 | T14.1/T14.2 |
+
+**验收**：分层清理实测与 ADR-009 决策 6 一致；断言 gc 永不触碰保留面（成功 run mainline/artifacts、在跑 run）。
+
+### M15 · deploy preset、C端文案与 v4 收口（gate + 冒烟）——当前状态：未开始
+
+| 任务 | 依赖 |
+|---|---|
+| T15.1 deploy preset（D-1 欠账清偿，ADR-009 决策 8 最小形态：consumes [patch, test-report]、produces [deploy-record]、镜像 label 纪律）+ environment daemon 存活检查（PATH 存在 → 探活）+ 内置图升版 dev-flow@1.3.0（deploy 节点 + `interrupts: {edge: testing->deploy, on: manual-confirm}`——人工门禁示范落点） | M13/M14 |
+| T15.2 C端文案：status 多 run 定位（§8.12-6）、report fanout 轨标识（§8.17-8）、run 消耗汇总呈现；fetch 便捷命令（mainline 拉取进用户工作副本，design §7.5） | T14.3 |
+| T15.3 R6 Windows 评估（docs：unix socket 108 上限 / 进程组 / 信号 / 路径差异盘点，结论进 implementation.md，不做改造） | — |
+| T15.4 收口：gate demo（FAKE 全链含 interrupt 暂停/confirm/断电/回收）+ 真模型冒烟一轮（flash 档，D-5 常设授权内，dev-flow@1.3.0 含 confirm 交互）+ 文档回写（implementation §8.19+、roadmap §3.8 收口标记与 §1 状态、design 如有实测偏差修订） | 全部 |
+
+**验收**：即 §1 v4 行（断电重放恢复演示于 T13.4、磁盘回收演示于 T14.4，M15 汇总演示）+ 真模型一轮 delivered。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
 - **v2**：已扩排任务级分解，见 §3.6（设计定稿 design ADR-007：谓词封闭词汇/反馈预算 max/when 出口谓词/with 证据回带/exhausted 终态定界）；**已收口（2026-09-01，M7–M9 全收口，结论见 implementation §8.9–8.11；收口后用户级测试见 §8.12）**；
 - **v3**：已扩排任务级分解，见 §3.7（设计定稿 design ADR-008：fanout `{source,count}` 显式 N 来源 / 实例轨 / 派发时试合并 / 冲突现场直送+回注 / mainline 集成线 / 并发内存档位 / `ORCH_*` 注入）；**已收口（2026-09-02，M10–M12 全收口，结论见 implementation §8.14–8.16；真模型并行轮 N=4 全实证；收口后用户级测试见 §8.17——发现六：fanout 轨间可见性与包间构建依赖，ADR-008 决策 11 定稿：需求层反链自检/验证借用合法/分支继承非法，arch@1.1.0 + coder@2.1.0 落地，真模型效果验证轮 `rmtkulkm4h5zs` 通过（§8.17-7））**；
-- **v4**：interrupt 边（等用户确认/环境变更）；GC 全量（ref 保留策略、镜像 label prune、缓存 LRU）；预算双轨（墙钟 + N2 token）；报告文案打磨；
+- **v4**：已扩排任务级分解，见 §3.8（设计定稿 design ADR-009：interrupt `manual-confirm` 人工门禁 / 派发时触发 / interrupted 非终态 + confirm 放行；回收细则定稿——成功 run 保 mainline+artifacts、失败 run 保最近 5 个、镜像 label `org.dsh-orchestra.run`、缓存 10 GiB LRU；预算档位定值 + run 级汇总不执法 + 重试退避；deploy preset 最小形态 + daemon 存活检查）；
 - **v5**：composer preset（读 Node Spec 清单 → 产图制品 → 过静态验证）；图重版本对账（已完成节点制品按类型复用）；可靠性统计与演化层数据面。
 
 ---
@@ -279,7 +319,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | R3 内存足迹未知 | T3.1/T3.5 实测后定并发默认值 |
 | R4 preset 目录容忍 sidecar | T3.2 首个验证项 |
 | R5 worktree .env 语义 | 文档已明示；T3.4 env 注入走进程环境 |
-| R6 Windows | v1 不做；v4 前评估 |
+| R6 Windows | v1 不做；v4 评估（T15.3，docs 级盘点，不做改造） |
 | R8 多 run 并发 | M2 命名空间实现即测 |
 
 ---
@@ -299,4 +339,4 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
-*文档版本：v1.3（§3.7 v3 扩排；§8 决策已拍板）· 实现按 §3/§3.5/§3.6/§3.7/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.4（§3.8 v4 扩排；§8 决策已拍板）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§4 顺序推进，阶段 gate 按 §7 执行。*
