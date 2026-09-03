@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { ok, strictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
-import { makeSrcRepo, tmpRoot } from './helpers.ts';
+import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { repoPresetsDir } from '../src/nodespec/install.ts';
@@ -14,6 +14,8 @@ import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
 import type { TestContext } from 'node:test';
 import type { Envelope } from '../src/events/types.ts';
+
+stubDshOnPath();
 
 /**
  * v4 M13 验收（roadmap §3.8，ADR-009）：interrupt 人工门禁执行语义——

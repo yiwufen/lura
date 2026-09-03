@@ -3,8 +3,10 @@ import { execFile, spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { ok, strictEqual } from 'node:assert';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { makeSrcRepo, tmpRoot } from './helpers.ts';
+import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
+
+stubDshOnPath();
 
 /** T2.7：run 主命令端到端（子进程）+ status 纯 fold 展示。 */
 
