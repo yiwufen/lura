@@ -154,7 +154,7 @@ test('cli: init 显式注册项目 + 脏文件警告；status 无 --run 列全�
 test('cli: 未知命令与缺参给出用法提示（退出码 2）', async () => {
   const bad = await sh(process.execPath, [CLI, 'bogus']);
   strictEqual(bad.code, 2);
-  ok(bad.stdout.includes('commands: init | run | resume | confirm | status | report | gc | presets install'));
+  ok(bad.stdout.includes('commands: init | run | resume | confirm | fetch | status | report | gc | presets install'));
   const noTask = await sh(process.execPath, [CLI, 'run', '--project', 'x']);
   strictEqual(noTask.code, 2);
   ok(noTask.stdout.includes('usage: run'));
@@ -208,4 +208,49 @@ test('cli: SIGINT 中断 → resume 命令续跑 delivered（T4.2 端到端）',
   ]);
   ok(statusRes.stdout.includes('terminal: delivered'), statusRes.stdout);
   ok(statusRes.stdout.includes('requirement-2: succeeded'), `应产生 crash 重试实例: ${statusRes.stdout}`);
+});
+
+test('cli v4: fetch 把最新 delivered mainline 快进进用户副本；坏 run 拒绝', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# fetch smoke\n' });
+  const home = join(root, 'home');
+
+  const runRes = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'fetch-smoke',
+    '--task', 'fetch 冒烟',
+    '--source', src,
+    '--graph', V2_GRAPH,
+    '--home', home,
+    '--presets', FIXTURES,
+    '--fake',
+  ]);
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+  const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
+
+  const fetchRes = await sh(process.execPath, [
+    CLI, 'fetch', '--project', 'fetch-smoke', '--into', src, '--home', home,
+  ]);
+  strictEqual(fetchRes.code, 0, fetchRes.stderr + fetchRes.stdout);
+  ok(fetchRes.stdout.includes('已快进'), fetchRes.stdout);
+
+  // 用户副本 HEAD == mainline tip（快进落到 run 交付线）
+  const { execFile } = await import('node:child_process');
+  const head = await new Promise<string>((resolve, reject) =>
+    execFile('git', ['-C', src, 'rev-parse', 'HEAD'], (e, out) => (e ? reject(e) : resolve(String(out).trim()))),
+  );
+  const mainlineSha = await new Promise<string>((resolve, reject) =>
+    execFile('git', [
+      '--git-dir', join(home, 'projects', 'fetch-smoke', 'repo.git'),
+      'rev-parse', `refs/heads/run/${runId}/mainline`,
+    ], (e, out) => (e ? reject(e) : resolve(String(out).trim()))),
+  );
+  strictEqual(head, mainlineSha);
+
+  const bad = await sh(process.execPath, [
+    CLI, 'fetch', '--project', 'fetch-smoke', '--into', src, '--run', 'rnope', '--home', home,
+  ]);
+  strictEqual(bad.code, 1);
+  ok(bad.stdout.includes('error:'), bad.stdout + bad.stderr);
 });

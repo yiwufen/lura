@@ -72,6 +72,7 @@ export async function buildRunReport(opts: {
   out.push('');
 
   // ── 节点时间线：每节点逐 attempt（成功 = 制品与耗时；失败 = kind 与缺失明细）
+  // fanout 实例行带实例名轨标识（§8.17-8：多轨同 attempt 失败行否则不可区分）
   out.push('── 节点时间线 ──');
   for (const [node, fact] of state.nodeFacts) {
     const insts = [...state.insts.entries()]
@@ -80,20 +81,21 @@ export async function buildRunReport(opts: {
     out.push(`${node}（${fact.attempts} 次尝试）`);
     for (const [inst, s] of insts) {
       const rec = byInst.get(inst) ?? {};
+      const track = s.slot !== undefined ? `${inst} ` : '';
       if (s.phase === 'succeeded' && rec.registered) {
         const files = rec.registered.blobs.map((b) => b.p).join('、');
         const secs = rec.exited ? `${rec.exited.wall_s}s` : '-';
         const usage = s.usage ? `  用量 ${fmtTokens(s.usage.tokens)}` : '';
-        out.push(`  #${s.attempt} ✓ 交付 ${secs}${usage}  制品：${files || '(git 信道，分支上)'}`);
+        out.push(`  ${track}#${s.attempt} ✓ 交付 ${secs}${usage}  制品：${files || '(git 信道，分支上)'}`);
       } else if (rec.failed) {
         const missing = rec.contract && !rec.contract.ok ? `缺失：${rec.contract.missing.join('；')}` : '';
         const plugin = rec.exited?.detail?.reason ? `；插件 reason=${rec.exited.detail.reason}` : '';
-        out.push(`  #${s.attempt} ✗ ${rec.failed.kind}${missing ? `（${missing}）` : ''}${plugin}${rec.failed.retry ? '（已安排重试）' : ''}`);
+        out.push(`  ${track}#${s.attempt} ✗ ${rec.failed.kind}${missing ? `（${missing}）` : ''}${plugin}${rec.failed.retry ? '（已安排重试）' : ''}`);
       } else if (s.phase === 'running') {
         const usage = s.usage ? `（实时用量 ${fmtTokens(s.usage.tokens)}）` : '';
-        out.push(`  #${s.attempt} … 在跑${usage}（supervisor 中断后未收敛，resume 可续跑）`);
+        out.push(`  ${track}#${s.attempt} … 在跑${usage}（supervisor 中断后未收敛，resume 可续跑）`);
       } else {
-        out.push(`  #${s.attempt} ${s.phase}`);
+        out.push(`  ${track}#${s.attempt} ${s.phase}`);
       }
     }
   }

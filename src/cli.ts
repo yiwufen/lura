@@ -8,6 +8,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultHome, initProject } from './repo/project.ts';
+import { git } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
 import { installPresets, modelPatchPath, nodePatchPath } from './nodespec/install.ts';
@@ -350,13 +351,17 @@ function cmdStatus(args: Args): number {
       process.stdout?.write?.(`no runs for project '${slug}' at ${eventsDir}\n`);
       return 0;
     }
-    for (const f of readdirSync(eventsDir).filter((f) => f.endsWith('.jsonl')).sort()) {
+    for (const f of readdirSync(eventsDir).filter((f) => f.endsWith('.jsonl')).sort().reverse()) {
       const state = fold(new EventLog(join(eventsDir, f)).readAll());
       const id = f.slice(0, -'.jsonl'.length);
       const phases = [...state.insts.values()].map((s) => s.phase);
       const done = phases.filter((p) => p === 'succeeded' || p === 'failed').length;
+      // v4（§8.12 观察）：任务文本 + 门禁/孤儿标记让多 run 可定位（run id 的 base36 时间序仅可排序）
+      const task = state.run?.task ? `  「${state.run.task.length > 24 ? `${state.run.task.slice(0, 24)}…` : state.run.task}」` : '';
+      const marks =
+        `${state.gates.length > 0 ? '  ⏸门禁待确认' : ''}${state.orphans.length > 0 ? `  ⚠${state.orphans.length} 在跑未收敛` : ''}`;
       process.stdout?.write?.(
-        `${id}  ${state.run?.graph ?? '?'}  ${state.terminal?.status ?? state.run?.status ?? '?'}  ${done}/${state.insts.size} inst${state.orphans.length > 0 ? `  ⚠${state.orphans.length} 在跑未收敛` : ''}\n`,
+        `${id}  ${state.run?.graph ?? '?'}  ${state.terminal?.status ?? state.run?.status ?? '?'}  ${done}/${state.insts.size} inst${marks}${task}\n`,
       );
     }
     return 0;
@@ -482,6 +487,66 @@ async function cmdGc(args: Args): Promise<number> {
   return 0;
 }
 
+/**
+ * fetch（v4，design §7.5「一条便捷命令」，§8.13-3 素材）：把 run 的 mainline 拉进用户工作副本。
+ * 动作 = git fetch + 快进合并（git 能做的全用 git）；不可快进时停下给手工指引——
+ * 合并策略是用户侧 git 语义，运行时不代决。默认取最新 delivered run。
+ */
+async function cmdFetch(args: Args): Promise<number> {
+  const slug = args.flags.get('project');
+  const into = args.flags.get('into');
+  if (!slug || !into) {
+    process.stdout?.write?.('usage: fetch --project <slug> --into <本地仓库路径> [--run <id>] [--home <dir>]\n');
+    return 2;
+  }
+  const home = args.flags.get('home') ?? defaultHome();
+  const root = join(home, 'projects', slug);
+  const repoDir = join(root, 'repo.git');
+  const eventsDir = join(root, 'events');
+  if (!existsSync(repoDir)) {
+    throw new Error(`project '${slug}' not initialized at ${root}`);
+  }
+  if (!existsSync(join(into, '.git'))) {
+    throw new Error(`--into ${into} 不是 git 工作副本（须为含 .git 的用户仓库）`);
+  }
+
+  let runId = args.flags.get('run') ?? null;
+  if (runId === null) {
+    for (const f of readdirSync(eventsDir).filter((f) => f.endsWith('.jsonl')).sort().reverse()) {
+      const state = fold(new EventLog(join(eventsDir, f)).readAll());
+      if (state.terminal?.status === 'delivered') {
+        runId = f.slice(0, -'.jsonl'.length);
+        break;
+      }
+    }
+    if (runId === null) throw new Error(`project '${slug}' 没有 delivered run——无可拉取的 mainline`);
+  } else {
+    const file = join(eventsDir, `${runId}.jsonl`);
+    if (!existsSync(file)) throw new Error(`no event log for run '${runId}' at ${file}`);
+    const state = fold(new EventLog(file).readAll());
+    if (state.terminal?.status !== 'delivered') {
+      throw new Error(`run '${runId}' 未 delivered（${state.terminal?.status ?? state.run?.status ?? '?'}）——只拉取成功交付的 mainline`);
+    }
+  }
+
+  const mainline = `refs/heads/run/${runId}/mainline`;
+  const sha = await revParse(repoDir, mainline);
+  if (sha === null) throw new Error(`run '${runId}' 无 mainline ref（检查 status --run ${runId}）`);
+
+  await git(['fetch', repoDir, mainline], { cwd: into });
+  try {
+    await git(['merge', '--ff-only', 'FETCH_HEAD'], { cwd: into });
+    process.stdout?.write?.(`已快进：run ${runId} 的 mainline（${sha.slice(0, 10)}）已落入 ${into}\n`);
+    return 0;
+  } catch {
+    process.stdout?.write?.(
+      `已 fetch run ${runId} 的 mainline（${sha.slice(0, 10)}）到 FETCH_HEAD，但当前分支无法快进（已分叉或有未提交变更）。\n` +
+        `手工处理：在 ${into} 里 git merge FETCH_HEAD（或按你的工作流 cherry-pick / rebase）。\n`,
+    );
+    return 1;
+  }
+}
+
 async function main(): Promise<void> {
   const [cmd, ...rest] = process.argv.slice(2);
   const args = parseArgs(rest);
@@ -492,10 +557,11 @@ async function main(): Promise<void> {
   else if (cmd === 'confirm') code = await cmdConfirm(args);
   else if (cmd === 'status') code = cmdStatus(args);
   else if (cmd === 'report') code = await cmdReport(args);
+  else if (cmd === 'fetch') code = await cmdFetch(args);
   else if (cmd === 'gc') code = await cmdGc(args);
   else if (cmd === 'presets') code = cmdPresetsInstall(args);
   else {
-    process.stdout?.write?.('commands: init | run | resume | confirm | status | report | gc | presets install\n');
+    process.stdout?.write?.('commands: init | run | resume | confirm | fetch | status | report | gc | presets install\n');
     code = 2;
   }
   process.exit(code);
