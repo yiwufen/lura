@@ -295,6 +295,7 @@ dsh-orchestra run --project <slug> --task <text> [--source <path>] [--graph <nam
 dsh-orchestra status --project <slug> [--run <id>]     # fold 展示：run 列表或单 run 节点态、mainline、实时用量（⚡增强标记）
 dsh-orchestra resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N]   # 崩溃恢复（含协议残留归因）
 dsh-orchestra confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fake] [--jobs N]   # 人工门禁放行续跑（v4，resume 同路径）；--abort 显式放弃（终态 aborted）
+dsh-orchestra fetch --project <slug> --into <本地仓库路径> [--run <id>]   # 最后一公里便捷命令（v4）：mainline fetch + 快进合并；不可快进给手工指引；默认最新 delivered run
 dsh-orchestra report --project <slug> --run <id>       # 交付报告 / 失败归因（C端可读，含 token 成本）
 dsh-orchestra gc --project <slug> [--dry-run]          # worktree prune / ref 保留策略 / 镜像 label / 缓存 LRU
 ```
@@ -579,6 +580,20 @@ M14 = T14.1 ref 分层 + T14.2 缓存/镜像 + T14.3 预算执行 + T14.4 磁盘
 4. **磁盘回收演示（T14.4，§1 v4 验收②，CLI 级实际输出）**：玩具仓库 4 成功 + 1 失败 run（失败注入 `testing=red-always` 反馈预算耗尽）→ `gc --dry-run` 预览（12 条实例分支「将回收」、成功 run mainline/artifacts 与失败 run 全量「保留」逐条带原因）→ `gc` 实清 + 对象库压实 → **repo.git 568KB → 118KB（-79%）**，refs 28 → 17（残留 = 4×mainline + 失败 run 8 refs + main + 4×artifacts）。`--cache-limit` 与镜像段在 demo 中分别给出「缓存目录未使用」与无 label 镜像零动作的正确空态输出。
 5. **CLI gc 面定稿**：四段输出（worktree/ref/缓存/镜像）全 dry-run 先行；usage 增 `--cache-limit <MiB>`。
 
+### 8.21 M15 收口实测结论（2026-09-03）——deploy preset、C端文案与 v4 全段收口
+
+M15 = T15.1 deployer + T15.2 文案/fetch + T15.3 Windows 评估 + T15.4 gate demo 与真模型冒烟。主包 156 离线测试绿（155 + fetch e2e）。**v4 全段收口：M13–M15 全收口，§1 v4 行验收达成**（断电重放恢复演示 §8.19-6、磁盘回收演示 §8.20-4）。
+
+1. **deployer@1.0.0 与 daemon 探活（T15.1，ADR-009 决策 8）**：consumes `[patch, test-report]` / produces `[deploy-record]`；`environment.daemons` 声明式守护要求（静态 PATH 检查 + run 前异步探活 `<exe> info`，真实模式 fail-fast / FAKE 不消费，DaemonProber 可注入零 docker 依赖）；`ORCH_RUN` env 全节点注入（镜像 label `org.dsh-orchestra.run` 的数据源）。内置图升版 **dev-flow@1.3.0**（deploy 节点 + `interrupts: testing->deploy, manual-confirm` 示范落点），1.2.0 钉进夹具（v3 回归语义）。**ADR-009 决策 9（实现发现的设计矛盾）**：design §6.1 样例边 `[coding, testing] -> deploy, when: verdict:green` 在 ADR-007 单成员 when 规则下静态不可求值（coding 非 verdict 触发端）且运行时永假（exitHolds 全员判定）——细化为「有 verdict 成员全体满足 / 无 verdict 成员不参与 / 至少一成员有 verdict」，静态与运行时同步，单成员边行为不变（v2 回归零损）。
+2. **C端文案与 fetch（T15.2）**：report 时间线 fanout 实例行带实例名轨标识（§8.17-8 清偿——多轨同 attempt 失败行此前不可区分）；status 列表倒序最新在前 + 任务文本截断定位 + ⏸门禁待确认标记（§8.12 观察清偿）；`fetch` 便捷命令（design §7.5 / §8.13-3 refspec 心智负担清偿）：git fetch mainline + 快进合并，默认最新 delivered，不可快进给手工指引（合并策略是用户侧 git 语义），CLI 九命令面定稿。
+3. **R6 Windows 评估定稿（T15.3，不做改造）**：平台耦合点盘点（证据在代码）——① 进程组：`process.kill(-pid)` 负 pid 组杀（process.ts 墙钟超时/优雅关闭、resume.ts 孤儿收敛），Windows 无进程组（等价物 Job Object）；② 信号：SIGTERM→SIGKILL 序列与 130/143 退出码语义，Windows terminate API 不同形；③ unix domain socket：节点代理协议下行 ctrl.sock（108 字符上限已带 /tmp 回落，但 Windows 须整体换 named pipe）；④ PATH 分隔符：`pathEnvChecker`/dockerOps 的 `split(':')` 在 Windows 应为 `;`；⑤ dsh 上游（0.1.1-rc.2）沙箱后端 bwrap/Landlock/Seatbelt/fs-fence 全部无 Windows 方言——**前置阻塞**。定稿：不做原生 Windows；**WSL2 为 supported 形态**（本项目全程 WSL2 开发与实测即实证）；若未来重评原生，改造面 = ①~④ + dsh 上游 Windows 沙箱方言出现。
+4. **FAKE 全链 gate demo（T15.4 前半，发货图 × 发货模板 × CLI 级）**：run dev-flow@1.3.0 → `⏸门禁待确认`（status 列表带任务定位）→ confirm → **6/6 节点 delivered**（deploy-record 溯源 = test-report:testing-1 + patch:coding-i1a1、coding-i2a1 双轨）→ fetch 快进最后一公里（用户副本 HEAD == mainline tip）→ gc 分层回收（6 条实例分支清、mainline+artifacts 保）。断电重放与磁盘回收两验收 demo 见 §8.19/§8.20。
+5. **真模型冒烟（T15.4 后半，run `rmtl14wdywjgn`，flash 档 D-5 授权内，dev-flow@1.3.0 含 confirm 交互，玩具仓库 `~/toy/deploykit` greet 工具库任务）**：
+   - **全链 delivered**：requirement(83.2k) → architecture(94.3k，自主分解 2 工作包 greet-core/greet-docs) → 双轨并行 coding（i1a1 182.8k / i2a1 172.3k，fan-in 干净合并）→ testing(215.5k，verdict green) → **人工门禁暂停（run 命令退出码 0，interrupt_fired 恰 1 条）→ `confirm` 放行 → deploy-1(217.3k) delivered**。总耗 965.4k tok（run 级汇总行 v4 新面实时可见），墙钟 449s（含门禁人工间隔 ~2min），6/6 实例全单次尝试。
+   - **deploy-record 质量实测**：npm pack 产出 `greet-1.0.0.tgz`（sha256 + 逐文件 digest 清单）；verification 引用 testing-1 test-report verdict=green 并复跑 npm test 佐证；**docker 不适用的诚实论证**（CLI 可用但仓库无 Dockerfile、纯 JS 库制品无容器形态 → 跳过镜像构建、无 label 需求）——镜像面 `docker images --filter label=org.dsh-orchestra.run` 零条目，回收契约零泄漏。completion 纪律全执行（不 git commit、产物落 .dsh-outputs）。
+   - **最后一公里**：fetch 快进落库 → 用户仓 `node --test` 12/12 + 4 项对抗探针全过（中英文姓名 / 空 / 非字符串 TypeError）；report 时间线双轨行带轨标识（§8.17-8 修复在真跑生效）；resume 幂等；gc 清 6 实例分支无残留。
+   - 观察（备忘）：deploy 墙钟 85.6s 中包含 npm pack 与逐文件 sha256——deployer 的成本形态以确定性工作为主，1M max_tokens 档位充裕。
+
 ---
 
 ## 9. 风险清单
@@ -590,7 +605,7 @@ M14 = T14.1 ref 分层 + T14.2 缓存/镜像 + T14.3 预算执行 + T14.4 磁盘
 | R3 | dsh 单进程内存足迹未知 → 并发上限拍脑袋 | **M3 实测 + v3 复核**：单实例 ≈217MB；4 实例并行峰值 967MB（折算 ≈240MB/实例，§8.16-5）——默认并发 = min(8, floor(总内存×50%÷300MB), cpus−1)（ADR-008 决策 10）；`--jobs` 可调 |
 | R4 | preset 目录容忍 node-spec.yml 假设未证 | **M3 已落定**：headless 不消费 preset 目录，模板+sidecar 全落 `~/.dsh-orchestra/presets`（§8.4-2），共存问题消解 |
 | R5 | worktree `.env` 被节点会话读取（launch-environment 的 project-env 层） | 属项目配置既定语义；在文档中明示；编排自身变量不走 `.env` 走进程 env |
-| R6 | Windows C端 | v1 目标 Linux/WSL；dsh 有 pwsh 路径，跨平台改造后置（路径/进程组语义差异已知） |
+| R6 | Windows C端 | **v4 评估定稿（§8.21-3）：不做原生支持，WSL2 为 supported 形态**（本机全程 WSL2 实证）；dsh 上游沙箱无 Windows 方言是前置阻塞 |
 | R7 | 会话日志只增不删 | 我们的 GC 不碰 `~/.dsh/sessions`；提供 report 指引（属用户数据） |
 | R8 | 多 run 并发同项目 | ref 命名空间按 run 隔离 ✓；events 按 run 分文件；worktree 目录名含 run id |
 
