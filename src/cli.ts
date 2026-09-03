@@ -12,7 +12,7 @@ import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
 import { installPresets, modelPatchPath, nodePatchPath } from './nodespec/install.ts';
 import { enhancedProfileReady, setupOrchestraProfile } from './nodespec/profile.ts';
-import { gcWorktrees } from './gc.ts';
+import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadBuiltinGraph } from './graph/builtin.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
 import { runGraph, abortRun, type RunResult } from './scheduler/loop.ts';
@@ -417,11 +417,11 @@ async function cmdReport(args: Args): Promise<number> {
   return 0;
 }
 
-/** gc（T4.1 最小形态）：worktree 层回收——无引用/终态残留/孤儿与失败 attempt；ref 不动 */
+/** gc（v4 全量）：worktree 层（T4.1）+ ref 分层回收（ADR-009 决策 6）+ 缓存 LRU + 镜像 label prune——dry-run 先行、明细输出 */
 async function cmdGc(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   if (!slug) {
-    process.stdout?.write?.('usage: gc --project <slug> [--dry-run] [--home <dir>]\n');
+    process.stdout?.write?.('usage: gc --project <slug> [--dry-run] [--cache-limit <MiB>] [--home <dir>]\n');
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
@@ -430,11 +430,39 @@ async function cmdGc(args: Args): Promise<number> {
   if (!existsSync(repoDir)) {
     throw new Error(`project '${slug}' not initialized at ${root}`);
   }
-  const r = await gcWorktrees({ root, repoDir, dryRun: args.flags.has('dry-run') });
-  const verb = args.flags.has('dry-run') ? '将回收' : '已回收';
-  for (const name of r.removed) process.stdout?.write?.(`${verb}: ${name}\n`);
-  for (const k of r.kept) process.stdout?.write?.(`保留: ${k.name}（${k.why}）\n`);
+  const dryRun = args.flags.has('dry-run');
+  const verb = dryRun ? '将回收' : '已回收';
+  const r = await gcWorktrees({ root, repoDir, dryRun });
+  for (const name of r.removed) process.stdout?.write?.(`${verb} worktree: ${name}\n`);
+  for (const k of r.kept) process.stdout?.write?.(`保留 worktree: ${k.name}（${k.why}）\n`);
   if (r.removed.length === 0 && r.kept.length === 0) process.stdout?.write?.('无可回收 worktree\n');
+
+  const rr = await gcRefs({ root, repoDir, dryRun });
+  for (const ref of rr.removed) process.stdout?.write?.(`${verb} ref: ${ref}\n`);
+  for (const k of rr.kept) process.stdout?.write?.(`保留 ref: ${k.ref}（${k.why}）\n`);
+  if (rr.removed.length === 0 && rr.kept.length === 0) process.stdout?.write?.('无可回收 ref\n');
+  if (rr.compacted) process.stdout?.write?.('对象库已压实（git gc --prune=now）\n');
+
+  const cacheLimitMiB = args.flags.get('cache-limit');
+  const c = gcCache({
+    home,
+    dryRun,
+    ...(cacheLimitMiB !== undefined ? { limitBytes: Number(cacheLimitMiB) * 1024 * 1024 } : {}),
+  });
+  if (c.absent) process.stdout?.write?.('缓存目录未使用（~/.dsh-orchestra/caches/ 不存在）\n');
+  else {
+    for (const e of c.removed) {
+      process.stdout?.write?.(`${verb} 缓存: ${e.name}（${(e.bytes / 1024 / 1024).toFixed(1)} MiB）\n`);
+    }
+    process.stdout?.write?.(
+      `缓存余额: ${(c.keptBytes / 1024 / 1024).toFixed(1)} MiB / 限额 ${(c.limitBytes / 1024 / 1024).toFixed(0)} MiB\n`,
+    );
+  }
+
+  const im = await gcImages({ home, dryRun });
+  if (im.skipped) process.stdout?.write?.(`${im.skipped}\n`);
+  for (const id of im.removed) process.stdout?.write?.(`${verb} 镜像: ${id}\n`);
+  for (const k of im.kept) process.stdout?.write?.(`保留 镜像: ${k.id}（${k.why}）\n`);
   return 0;
 }
 
