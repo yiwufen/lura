@@ -291,16 +291,19 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 
 ```
 dsh-orchestra init <git-url|本地路径> [--name <slug>] [--home <dir>]        # 注册项目（bare 建立或本地 file:// clone；脏状态警告）
 dsh-orchestra presets install [--home <dir>] [--presets <src-dir>]          # 节点模板装入 <home>/presets + dsh 运行资产 + orchestra-node profile（v1.5）
-dsh-orchestra run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--jobs N] [--fake] [--inject <node>=<mode>[,...]] [--no-plugin]   # --no-plugin 强制黑盒（v1.5 降级演示）
+dsh-orchestra run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--budget <tokens>] [--jobs N] [--fake] [--inject <node>=<mode>[,...]] [--no-plugin]   # --no-plugin 强制黑盒（v1.5 降级演示）；无 --graph = 默认路径两段式（v5：compose@1 先行，ADR-010）
 dsh-orchestra status --project <slug> [--run <id>]     # fold 展示：run 列表或单 run 节点态、mainline、实时用量（⚡增强标记）
 dsh-orchestra resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N]   # 崩溃恢复（含协议残留归因）
 dsh-orchestra confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fake] [--jobs N]   # 人工门禁放行续跑（v4，resume 同路径）；--abort 显式放弃（终态 aborted）
 dsh-orchestra fetch --project <slug> --into <本地仓库路径> [--run <id>]   # 最后一公里便捷命令（v4）：mainline fetch + 快进合并；不可快进给手工指引；默认最新 delivered run
-dsh-orchestra report --project <slug> --run <id>       # 交付报告 / 失败归因（C端可读，含 token 成本）
+dsh-orchestra report --project <slug> --run <id>       # 交付报告 / 失败归因（C端可读，含 token 成本与图采纳行）
 dsh-orchestra gc --project <slug> [--dry-run]          # worktree prune / ref 保留策略 / 镜像 label / 缓存 LRU
 ```
 
-- `--graph <name>` 内置名解析为**发包 latest 语义**：裸名（默认 `dev-flow`）= graphs 目录内最高版本、`@1.x` = 区间内最高、`@1.0.0` = 精确 pin；无命中错误列出可用版本。值存在为文件即按路径加载（同一 loader）。解析只定文件，run 事件记录的是加载后的图 id，审计不受解析影响。
+- `--graph <name>` 内置名解析为**发包 latest 语义**：裸名 = graphs 目录内最高版本、`@1.x` = 区间内最高、`@1.0.0` = 精确 pin；无命中错误列出可用版本。值存在为文件即按路径加载（同一 loader）。解析只定文件，run 事件记录的是加载后的图 id，审计不受解析影响。
+- **默认路径两段式（v5，ADR-010 决策 5/6）**：`run` 不带 `--graph` 时第一跳 = 内置 `compose`（composer 制订初始计划）——graph 制品过同一套静态验证后经 `graph_adopted` 冻结为执行图续跑；不合法 = contract 打回重写，耗尽 = 诚实地板归因 compose 节点。v4 前的缺省 `dev-flow` 行为改为须显式 `--graph dev-flow`。
+- **resume/confirm 图回查三级优先（v5）**：显式 `--graph` > run 登记树内的采纳图制品（`graph_adopted` 既存——现场构图无内置名可查）> 日志 graph id 回查内置。
+- `--budget <tokens>`（v5，ADR-010 决策 3）：run 级预算，仅作为 composer 的输入事实注入（job 事实行 + `ORCH_RUN_BUDGET` env），不执法——执法在节点级（ADR-009 决策 7 立场不变）。
 
 ---
 
@@ -609,6 +612,20 @@ M15 = T15.1 deployer + T15.2 文案/fetch + T15.3 Windows 评估 + T15.4 gate de
 6. **gc 用户级分层策略复现**：hellokit（delivered run）dry-run 列 7 条实例分支回收 + mainline/artifacts 保留 → 实清 + 对象压实 repo.git 744KB→176KB、实例 refs 8→1；**gc 后 fetch 仍可达**（mainline 保留面正确）。logkit（4 run 混合：delivered FAKE + aborted + 失败 FAKE + 失败真跑）dry-run 分层正确——delivered 清实例分支保 mainline/artifacts、非成功终态全部保留（最近 5 内归因价值）→ 实清 6 条、保留 17 条。worktree/缓存段空态正确。
 7. **C端全命令面核验**：status 列表倒序最新在前 + 任务文本 24 字符截断 + ⏸/⚠ 标记（本段修正后语义）；resume 对 interrupted 等价放行（FAKE `rmtl805ved2dl` → delivered 6/6）；confirm --abort → aborted 终态下游不物化、resume/confirm 对终态幂等（FAKE `rmtl80anbsto4`）；fetch 幂等（已到 tip 重放仍快进提示）；init/presets install 重装后六 preset 落装、增强模式（profile orchestra-node）就绪。
 8. 观察（备忘非问题）：① arch interfaces 内部一致性（§8.17-7 复核约定）——hellokit arch.yml 冻结面自洽（目录六项与真实交付一致、readme 的 loud/quiet 示例与冻结语义吻合），本轮无再现；② 真跑三轮总耗 ≈7.98M tok（3.23M+2.59M+2.16M，flash）——比历史单轮（M15 冒烟 965.4k）高的主因是本轮任务形状触发更多整文件写步骤，成本观察见 1；③ 门禁人工间隔体感：等待信息与 ⏸ 提示已足够，无需额外 C 端提示。
+
+### 8.23 M16 收口实测结论（2026-09-03，v5 composer 契约与默认路径接线）
+
+T16.1–T16.4 落地 ADR-010 两段式（preset 双发货 + 内置图 compose@1.0.0 + graph_adopted 事件/折叠 + CLI 默认路径 + FAKE 四模式 + 离线矩阵八条）。164 测试绿（156 既有零回归 + 8 新增）。实测固化的结论：
+
+1. **采纳 = 重放推导动作（两段式断电位形的定稿）**：采纳检查在派发循环顶部按 fold 态触发（当前图含产 `graph` 制品的节点 + 该节点有已登记且 phase 仍 succeeded 的实例 + 无在跑），不在 handleExit 内联——由此「登记与裁决间断电」不成为特殊窗口：resume 重放天然重裁，幂等（矩阵⑥两时点实证：compose 执行中断电 → crash 重试后采纳；采纳后断电 → 按登记树重载采纳图收敛 delivered）。被否决的登记实例经 `attempt_failed` 翻 failed，重裁判定键 = phase（零新增持久字段，不变量 6 保持）。
+2. **`graph_adopted` 进 fold 双写**：`state.adopted`（graph/inst/path 三元组，resume 重载来源）+ `state.run.graph` 切换为采纳图 id——status/report 的图身份、CLI 图回查都从同一推导读，审计面单源。采纳恰一次（矩阵①断言）；run 终态 why 以采纳图为对象（"图 single@1.0.0 全部 1 个节点成功交付"）。
+3. **mainline 推导零改动兼容两段**：compose 节点无 git 信道产出（graph/routing-decision 皆 file），集成线候选只含采纳图生产者分支——advanceMainline 既有「候选须包含全部生产分支」判定天然排除 compose 实例分支，无需任何两段特判。
+4. **compose@1 retry 含 crash（T4.5 教训泛化）**：初稿只声明 contract 重试（打回重写），矩阵⑥设计时发现断电/中断的孤儿收敛按 crash 走图语义——无 crash 通道则 compose 阶段任何中断在 resume 时直接判死 run。定稿 `compose: { max: 2, on: [crash, contract] }`；同理 FAKE 桩产的单节点图内嵌 `deliver: { max: 1, on: [crash] }`（composer 的构图纪律应包含此教训，人格文本已述间接）。
+5. **打回重写语义与既有失败矩阵零摩擦**：图制品不合法 = `attempt_failed(kind=contract)` + retry 全新 attempt（compose-2）——contract 不退避（ADR-009 决策 7）、耗尽走诚实地板且 why 含静态验证拒绝原文（"graph broken@1.0.0 rejected (2 errors)…"，可读归因到 compose 节点）。rejectWhy 三分支：制品不可读（收集残缺）/ 无注册表（配置错）/ 验证拒绝（质量错）。
+6. **CLI 默认路径语义变化（用户级影响）**：`run` 无 `--graph` 从「dev-flow latest」改为「compose 两段式」——§8.22 时代依赖旧行为的脚本须显式 `--graph dev-flow`。resume/confirm 图回查三级优先（显式 --graph > 登记树采纳图 > 内置回查）：现场构图无内置名，`git show <artifacts-ref>:<path>` 重载走同一 loader（矩阵⑥第二时点按此收敛）。`--budget` 只注入事实不执法（`ORCH_RUN_BUDGET` env + job 机器事实行；未声明 = 显式陈述"无预算约束"，不注入 env）。
+7. **四信号双通道落位**：任务文本（job 既有）+ Node Spec 清单（job 事实行，注册表搬运：`- composer@1.0.0（consumes []，produces [graph, routing-decision]）` 逐行）+ 资源档位/预算（`ORCH_CONCURRENCY`/`ORCH_MEM_GB`/`ORCH_RUN_BUDGET` env 与 job 机器事实行同源）。composer 识别键 = `produces 含 'graph'`（契约类型约定，非节点名/preset 名特判——任意产图制品的节点都走同一采纳面，为 M17 对账与未来重规划留同型通道）。
+8. **发现修正一（既有测试竞态）**：`node-protocol` 半写兜底测试（墙钟 1s 杀挂死进程）在全量套件并行负载下与桩进程启动+写协议行赛跑——先杀后写时 `exited.detail.reason` 为空，该形态不属该测试语义（其语义 = 杀之前插件已写 completed）。收紧为墙钟 2s，语义不变（仍挂死被杀 + 残留行归因），单跑/全量多轮稳定。
+9. **FAKE 决策记录成对产出**：compose-* 四模式的 graph 与 routing-decision 制品成对落 `.dsh-outputs/`（evidence: graph requires routing-decision——契约层已保证伴随）；routing-decision 含三维 rationale + 否决项，为 M18 report 呈现与重跑建议预置数据面。
 
 ---
 
