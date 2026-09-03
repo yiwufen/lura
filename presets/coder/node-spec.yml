@@ -27,4 +27,4 @@ evidence:
   patch: { requires: test-report }
 environment:
   requires: [dsh]
-budget: { wall_clock_s: 1800, max_attempts: 2 }
+budget: { wall_clock_s: 1800, max_attempts: 2, max_tokens: 1200000 }

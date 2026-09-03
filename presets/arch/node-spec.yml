@@ -29,4 +29,4 @@ completion: |-
   沙箱也不允许写 git 元数据（worktree 的 .git 指向检出之外），commit 必然失败，失败后的排查是纯浪费。
 environment:
   requires: [dsh]
-budget: { wall_clock_s: 900 }
+budget: { wall_clock_s: 900, max_tokens: 600000 }

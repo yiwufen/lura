@@ -366,6 +366,15 @@ function cmdStatus(args: Args): number {
     const usage = s.usage ? ` 用量 ${fmtTokens(s.usage.tokens)}` : '';    const enhanced = s.enhancedBy ? ' ⚡' : '';
     out.push(`  ${inst}: ${s.phase} (attempt ${s.attempt})${wt}${enhanced}${usage}`);
   }
+  // v4 run 级 token 汇总（node_usage 推导，只展示不执法——ADR-009 决策 7）
+  const usageInsts = [...state.insts.values()].filter((s) => s.usage);
+  if (usageInsts.length > 0) {
+    const sum: Record<string, number> = {};
+    for (const s of usageInsts) {
+      for (const [k, v] of Object.entries(s.usage!.tokens)) sum[k] = (sum[k] ?? 0) + v;
+    }
+    out.push(`  用量合计 ${fmtTokens(sum)}（覆盖 ${usageInsts.length}/${state.insts.size} 实例）`);
+  }
   for (const r of state.routes) {
     out.push(`  routed ${r.from} -> ${r.to} on ${r.on} with [${r.with.join(', ')}]`);
   }

@@ -28,6 +28,8 @@ export interface ResumeOptions {
   presetsDir?: string;
   /** 强制黑盒（v1.5）：与 runGraph 同语义 */
   noPlugin?: boolean;
+  /** 重试退避基值 ms（v4）：透传 runGraph */
+  backoffBaseMs?: number;
   signal?: AbortSignal;
 }
 
@@ -155,6 +157,7 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     home: opts.home,
     presetsDir: opts.presetsDir,
     noPlugin: opts.noPlugin,
+    backoffBaseMs: opts.backoffBaseMs,
     signal: opts.signal,
   });
 }

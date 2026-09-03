@@ -65,6 +65,8 @@ export interface RunGraphOptions {
   signal?: AbortSignal;
   /** 每次物化后、spawn 前回调（测试断言 inputs/检出内容用） */
   onSpawned?: (info: { inst: string; node: string; worktree: string }) => void;
+  /** 重试退避基值 ms（v4，ADR-009 决策 7）：同 kind 连续失败翻倍封顶 5min；默认 30s，测试可注入小值 */
+  backoffBaseMs?: number;
 }
 
 export interface RunResult {
@@ -265,6 +267,34 @@ const gateKey = (l: { from: string; to: string }): string => `${l.from}->${l.to}
 const gateFired = (state: FoldState, l: { from: string; to: string }): boolean =>
   state.gates.some((f) => f.from === l.from && f.to === l.to);
 
+/** 重试退避上限（v4，ADR-009 决策 7） */
+export const BACKOFF_CAP_MS = 300_000;
+
+/**
+ * 重试退避的最早可派发时刻（v4，ADR-009 决策 7）：就绪 attempt 之前的同（节点,轨）失败序列
+ * 从尾向前数同 kind 连续段——30s 起翻倍封顶 5min；contract 失败不退避（确定性失败，
+ * 立即重试无害）；中间夹成功（如 verdict 红重臂）即断链。锚点 = 最近 attempt_failed 事件时刻
+ * （推导源全在既有事件，零新增持久字段）。返回 0 = 可立即派发。
+ */
+export function retryBackoffMs(state: FoldState, s: { node: string; slot?: number; attempt: number }, baseMs: number): number {
+  if (s.attempt <= 1) return 0;
+  const bucket = [...state.insts.values()]
+    .filter((x) => x.node === s.node && (x.slot ?? undefined) === (s.slot ?? undefined) && x.attempt < s.attempt)
+    .sort((a, b) => b.attempt - a.attempt);
+  let kind: InstState['failedKind'] | undefined;
+  let n = 0;
+  let anchor = 0;
+  for (const x of bucket) {
+    if (x.phase !== 'failed' || x.failedKind === undefined) break;
+    if (kind === undefined) kind = x.failedKind;
+    if (x.failedKind !== kind) break;
+    n++;
+    if (anchor === 0) anchor = Date.parse(x.failedAt ?? '0');
+  }
+  if (n === 0 || kind === 'contract') return 0;
+  return anchor + Math.min(baseMs * 2 ** (n - 1), BACKOFF_CAP_MS);
+}
+
 /**
  * 路由触发（ADR-007）：预算内即发 routed（谓词原文进事件）；
  * 超限 ⇒ goto 节点升级单跳（升级路由自身同样受预算约束）或诚实地板。
@@ -339,6 +369,9 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   // 保留 50% 内存，另受 CPU 与上限 8 约束；--jobs 显式覆盖优先（线性图就绪节点数天然低于槽位，行为不变）
   const memSlots = Math.floor(totalmem() / 2 / (300 * 1024 * 1024));
   const jobs = opts.jobs ?? Math.max(1, Math.min(8, memSlots, cpus().length - 1));
+  // FAKE 模式默认 10ms：桩的失败注入是瞬时的（退避面向真实供应商/进程故障的恢复时间），
+  // 离线测试不必等真退避——显式传值仍可覆盖（backoff.test 以 400ms 验证语义）
+  const backoffBaseMs = opts.backoffBaseMs ?? (opts.fake ? 10 : 30_000);
   const eventsDir = join(opts.root, 'events');
   mkdirSync(eventsDir, { recursive: true });
   const log = new EventLog(join(eventsDir, `${run}.jsonl`));
@@ -860,14 +893,21 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       const cur = readyByKey.get(key);
       if (!cur || s.attempt > (state.insts.get(cur)?.attempt ?? 0)) readyByKey.set(key, instName);
     }
+    let backoffPendingUntil = 0;
     for (const instName of readyByKey.values()) {
-      if (opts.signal?.aborted) break; // 收到关闭信号：不再派新节点
+      if (opts.signal?.aborted) break;
       if (inflight.size >= jobs) break;
       const s0 = state.insts.get(instName)!;
       // fanout 轨间可并行；同一（节点, 轨）仍单在途实例（attempt 间零共享状态，不变量 7）
       if (
         [...inflight.values()].some((f) => f.inst === instName || (f.node === s0.node && f.slot === s0.slot))
       ) {
+        continue;
+      }
+      // 重试退避（v4，ADR-009 决策 7）：同 kind 连续失败的重试延迟派发（contract 不退避）
+      const until = retryBackoffMs(state, s0, backoffBaseMs);
+      if (Date.now() < until) {
+        backoffPendingUntil = backoffPendingUntil === 0 ? until : Math.min(backoffPendingUntil, until);
         continue;
       }
       // interrupt 人工门禁（v4，ADR-009 决策 2/3）：① 就绪判定已含 when 先行，此处查表于
@@ -896,6 +936,11 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     }
 
     if (inflight.size === 0) {
+      // v4 重试退避等待：就绪实例仅被退避挂起 ⇒ 睡到最早可派发时刻再扫描，非死锁、非终态
+      if (backoffPendingUntil > Date.now()) {
+        await sleep(backoffPendingUntil - Date.now());
+        continue;
+      }
       // v4 人工门禁暂停（ADR-009 决策 3）：就绪实例仅被本轮触发的门禁挂起 ⇒ 暂停等待确认，非死锁；
       // confirm/resume 再入后事件既存即放行（新调用的 gatesFiredHere 为空）
       let pendingGate: { from: string; to: string } | null = null;
