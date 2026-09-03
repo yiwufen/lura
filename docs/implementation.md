@@ -569,6 +569,16 @@ M12 已收口：主包 138 离线测试全绿（M11 136 + CLI 级 gate demo 2）
 6. **gate demo（T13.4，CLI 级四流，实际输出）**：`run` → `awaiting-confirm: 人工门禁：edge coding->testing（manual-confirm）已触发…confirm 放行续跑（resume 等价）`（退出码 0）；`status` → `gate coding -> testing on manual-confirm（已触发；confirm 放行 / resume 等价）`；`confirm` → `delivered: 图 gate-demo@1.0.0 全部 3 个节点成功交付`；`confirm --abort` → `aborted: 用户显式放弃（confirm --abort）…` + status `terminal: aborted`。断电重放演示（§1 v4 验收①）：fanout 4 spawned 中 kill -9 → `resume` → `delivered`（demo 走 jobs=2，run `rmtkzdy2040i8`）。非内置图的 confirm/resume/abort 均需 `--graph` 重传（既有规则）。
 7. **观察（备忘非问题）**：全量套件在高负载下偶发时序抖动（本轮两次，分别是 parallel 并行证明断言与 node-protocol 半写兜底归因——均单跑/复跑绿，且首次抖动出现在 FAKE 纯度修复之前），与既有已知抖动同源（parallel.test 断言注释自述「全量套件 IO 抖动下不稳」），非本段引入；后续若再现频繁可考虑 `--test-concurrency` 收敛。
 
+### 8.20 M14 收口实测结论（2026-09-03）——GC 全量与预算执行
+
+M14 = T14.1 ref 分层 + T14.2 缓存/镜像 + T14.3 预算执行 + T14.4 磁盘回收演示。主包 154 离线测试绿（147 + gc-refs 两例 + gc-cache/gc-images + backoff 三例）。
+
+1. **ref 分层回收（T14.1，ADR-009 决策 6）**：`gcRefs` 按 run 分组（for-each-ref 两命名空间）+ 事件日志 fold 定状态——成功 run 清实例分支、保 mainline+artifacts（长期）；失败/aborted run 按日志 mtime 保最近 5 个、更早整 run 清；非终态一律不碰（不与活跃 supervisor/待 resume/confirm 竞争）；无日志 run 整清（无日志即无状态）。实清后 `git gc --prune=now` 压实对象库（ref 删除不回收对象空间；unreachable 定义天然保护保留面）。
+2. **缓存 LRU 与镜像 prune（T14.2）**：`gcCache` 超限按 atime 从旧到新清顶层条目（默认 10 GiB，`--cache-limit <MiB>` 覆盖；relatime 挂载下 atime 一天一更——缓存是性能面非正确性面，启发式足够）。`gcImages` 只碰带 `org.dsh-orchestra.run` label 的镜像，跨项目查事件日志判 run 终态（未终态保留、无日志不保留），无 docker 跳过并说明；`DockerOps` 可注入（测试零 docker 依赖）。**实测发现**：`docker images --format {{.Label}}` 不存在（docker 29.x 亦报模板错——那是 `docker ps` 的特性），改为两步法 `--filter label=...` 列 ID + `docker inspect` 读 label（全版本稳健）；demo 首跑即抓到该错并优雅跳过——错误面本身就是「跳过并说明」设计的实证。
+3. **预算执行（T14.3，ADR-009 决策 7）**：重试退避 = 同（节点,轨）失败序列从尾向前数同 kind 连续段（30s 起翻倍封顶 5min；contract 确定性失败不退避；中间夹成功即断链——verdict 红重臂不受罚），推导源全在既有事件（fold 增 `InstState.failedKind/failedAt`，零新增持久字段），锚点 = 最近 attempt_failed 事件时刻；派发段退避门 + 无在跑时睡到最早可派发时刻（非死锁非终态）。**FAKE 模式默认退避 10ms**（桩失败瞬时注入，退避面向真实供应商/进程故障恢复时间）——实测教训：默认 30s 曾使 resume 类测试各等 30s（套件 +2min），按 fake 旗标分化默认值后恢复秒级且语义更诚实。run 级 token 汇总进 status 单 run 视图（`用量合计`行，node_usage 推导只展示不执法；report 既有成本段不变）。preset max_tokens 落值：req/arch 600k、coder 1.2M、tester 800k、conflict-resolver 1M——M6 软着陆机制自 v1.5 建成以来首次在生产 preset 配值。
+4. **磁盘回收演示（T14.4，§1 v4 验收②，CLI 级实际输出）**：玩具仓库 4 成功 + 1 失败 run（失败注入 `testing=red-always` 反馈预算耗尽）→ `gc --dry-run` 预览（12 条实例分支「将回收」、成功 run mainline/artifacts 与失败 run 全量「保留」逐条带原因）→ `gc` 实清 + 对象库压实 → **repo.git 568KB → 118KB（-79%）**，refs 28 → 17（残留 = 4×mainline + 失败 run 8 refs + main + 4×artifacts）。`--cache-limit` 与镜像段在 demo 中分别给出「缓存目录未使用」与无 label 镜像零动作的正确空态输出。
+5. **CLI gc 面定稿**：四段输出（worktree/ref/缓存/镜像）全 dry-run 先行；usage 增 `--cache-limit <MiB>`。
+
 ---
 
 ## 9. 风险清单

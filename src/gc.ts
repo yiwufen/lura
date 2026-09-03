@@ -253,16 +253,22 @@ export function dockerOps(): DockerOps | null {
   const onPath = path.split(':').some((d) => d.length > 0 && existsSync(join(d, 'docker')));
   if (!onPath) return null;
   return {
+    // 两步法（docker images 的 --format 不支持 {{.Label}}——docker 29.x 实测模板报错，那是 ps 的特性）：
+    // 先按 label 过滤列 ID（全版本支持），再逐个 inspect 读 label 值
     async images() {
-      const out = await dockerExec(['images', '--no-trunc', '--format', '{{.ID}}\t{{.Label "org.dsh-orchestra.run"}}']);
-      return out
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .map((l) => {
-          const [id = '', run = ''] = l.split('\t');
-          return { id, run };
-        });
+      const out = await dockerExec(['images', '--filter', 'label=org.dsh-orchestra.run', '--no-trunc', '--format', '{{.ID}}']);
+      const ids = out.split('\n').map((l) => l.trim()).filter(Boolean);
+      const listed: { id: string; run: string }[] = [];
+      for (const id of ids) {
+        let run = '';
+        try {
+          run = (await dockerExec(['inspect', '--format', '{{index .Config.Labels "org.dsh-orchestra.run"}}', id])).trim();
+        } catch {
+          // label 读不到按无值处理（不碰）
+        }
+        listed.push({ id, run });
+      }
+      return listed;
     },
     async rmi(id) {
       await dockerExec(['rmi', id]);
