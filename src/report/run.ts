@@ -68,6 +68,10 @@ export async function buildRunReport(opts: {
   out.push(`交付报告 · run ${runId}`);
   out.push(`任务：${state.run?.task ?? '(未记录)'}`);
   out.push(`图：${state.run?.graph ?? '?'}    状态：${status}    总时长：${wall}`);
+  // v5 两段式（ADR-010）：run 图身份经 graph_adopted 切换——compose 阶段与采纳来源在此可见
+  if (state.adopted) {
+    out.push(`图采纳：${state.adopted.inst} 登记的图制品（${state.adopted.path}）→ ${state.adopted.graph}`);
+  }
   if (state.terminal?.mainline) out.push(`mainline：${state.terminal.mainline}`);
   out.push('');
 

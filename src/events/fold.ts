@@ -62,6 +62,9 @@ export interface FoldState {
   routes: { from: string; to: string; on: string; with: string[]; seq: number }[];
   /** 已触发的人工门禁（v4，ADR-009）：既存 = 该边 run 内已确认（一次性门禁），fold 推导 awaiting */
   gates: { from: string; to: string; on: string; seq: number }[];
+  /** 已采纳的执行图（v5，ADR-010 决策 6）：graph_adopted 推导——run 图身份随之切换，
+   * resume 按 path 从 run 登记树重载采纳图（现场构图无内置名可回查） */
+  adopted: { graph: string; inst: string; path: string } | null;
   nodeFacts: Map<string, NodeFact>;
   terminal: { status: 'delivered' | 'failed' | 'aborted'; mainline?: string; why: string } | null;
 }
@@ -79,6 +82,7 @@ export function fold(events: Envelope[]): FoldState {
     registrations: new Map(),
     routes: [],
     gates: [],
+    adopted: null,
     nodeFacts: new Map(),
     terminal: null,
   };
@@ -167,6 +171,10 @@ export function fold(events: Envelope[]): FoldState {
         break;
       case 'interrupt_fired':
         state.gates.push({ from: ev.edge.from, to: ev.edge.to, on: ev.on, seq: ev.seq });
+        break;
+      case 'graph_adopted':
+        if (state.run) state.run.graph = ev.graph;
+        state.adopted = { graph: ev.graph, inst: ev.inst, path: ev.path };
         break;
       case 'run_terminal':
         if (state.run) state.run.status = ev.status;

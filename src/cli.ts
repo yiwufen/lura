@@ -17,11 +17,12 @@ import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadBuiltinGraph } from './graph/builtin.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
 import { checkDaemonsAlive } from './graph/validate.ts';
+import { artifactsRef } from './repo/refs.ts';
 import { runGraph, abortRun, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
 import { fmtTokens } from './scheduler/nodeevents.ts';
 import { EventLog } from './events/log.ts';
-import { fold } from './events/fold.ts';
+import { fold, type FoldState } from './events/fold.ts';
 import { buildRunReport } from './report/run.ts';
 
 interface Args {
@@ -56,6 +57,38 @@ function loadGraphArg(nameOrPath: string, registry: Registry): FrozenGraph {
     return loadGraph(readFileSync(nameOrPath, 'utf8'), registry, { ctx: nameOrPath });
   }
   return loadBuiltinGraph(nameOrPath, registry);
+}
+
+/**
+ * resume/confirm 的图回查（v5，ADR-010 决策 6 扩展）：优先级 = 显式 --graph（用户重传）>
+ * 采纳图制品（graph_adopted 既存——现场构图无内置名可查，从 run 登记树重载）> 日志 graph id 回查内置。
+ */
+async function resolveRunGraph(
+  repoDir: string,
+  runId: string,
+  graphArg: string | undefined,
+  state: FoldState,
+  registry: Registry,
+): Promise<FrozenGraph> {
+  if (graphArg !== undefined) return loadGraphArg(graphArg, registry);
+  if (state.adopted) {
+    const content = await git(['show', `${artifactsRef(runId)}:${state.adopted.path}`], { gitDir: repoDir });
+    return loadGraph(content, registry, { ctx: `采纳图制品 ${state.adopted.path}` });
+  }
+  try {
+    return loadBuiltinGraph(state.run!.graph, registry);
+  } catch (e: unknown) {
+    throw new Error(
+      `run '${runId}' used graph '${state.run!.graph}' which is not a builtin; pass --graph <name|path> (${(e as Error).message})`,
+    );
+  }
+}
+
+/** --budget（v5，ADR-010 决策 3）：run 级预算 tokens——仅 composer 输入事实，不执法 */
+function parseBudget(raw: string): number {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0) throw new Error(`--budget 须为正整数 token 数（得到 '${raw}'）`);
+  return n;
 }
 
 /** --inject coding=contract-missing,testing=red-first@2 → { coding: 'contract-missing', ... }（仅 --fake 下生效） */
@@ -145,7 +178,7 @@ async function cmdRun(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const task = args.flags.get('task');
   if (!slug || !task) {
-    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--fake] [--inject <node>=<mode>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
+    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
@@ -162,8 +195,12 @@ async function cmdRun(args: Args): Promise<number> {
   const presetsDir = args.flags.get('presets');
   // 注册表默认与 --home 同根（一个 home 一个布局）；显式 --presets 仍可指到任意目录
   const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
-  // 默认图裸名 = latest（builtin 目录内最高版本），图 id 落事件供审计
-  const graph = loadGraphArg(args.flags.get('graph') ?? 'dev-flow', registry);
+  // 默认路径（v5，ADR-010 决策 5）：无 --graph 时第一跳 = 内置 compose（composer 制订初始计划，
+  // 两段式换图见 scheduler）；显式 --graph = 用户已决策，composer 不介入
+  const graphArg = args.flags.get('graph');
+  const graph = graphArg !== undefined ? loadGraphArg(graphArg, registry) : loadBuiltinGraph('compose', registry);
+  const budgetArg = args.flags.get('budget');
+  const runBudgetTokens = budgetArg !== undefined ? parseBudget(budgetArg) : undefined;
   const fake = parseFake(args);
   const noPlugin = args.flags.has('no-plugin');
   if (!fake) {
@@ -190,6 +227,8 @@ async function cmdRun(args: Args): Promise<number> {
     home,
     presetsDir: registry.dir,
     noPlugin,
+    registry,
+    ...(runBudgetTokens !== undefined ? { runBudgetTokens } : {}),
     signal: rig.signal,
   });
   rig.detach();
@@ -223,19 +262,8 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
 
   const presetsDir = args.flags.get('presets');
   const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
-  const graphArg = args.flags.get('graph');
-  let graph: FrozenGraph;
-  if (graphArg !== undefined) {
-    graph = loadGraphArg(graphArg, registry);
-  } else {
-    try {
-      graph = loadBuiltinGraph(state.run.graph, registry);
-    } catch (e: unknown) {
-      throw new Error(
-        `run '${runId}' used graph '${state.run.graph}' which is not a builtin; pass --graph <name|path> to resume (${(e as Error).message})`,
-      );
-    }
-  }
+  // v5（ADR-010 决策 6）：采纳图从 run 登记树重载（现场构图无内置名）；未采纳回查内置
+  const graph = await resolveRunGraph(repoDir, runId, args.flags.get('graph'), state, registry);
   const fake = parseFake(args);
   const noPlugin = args.flags.has('no-plugin');
   if (!fake) {
@@ -255,6 +283,7 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
     home,
     presetsDir: registry.dir,
     noPlugin,
+    registry,
     signal: rig.signal,
   });
   rig.detach();
@@ -293,19 +322,8 @@ async function cmdConfirm(args: Args): Promise<number> {
   }
   const presetsDir = args.flags.get('presets');
   const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
-  const graphArg = args.flags.get('graph');
-  let graph: FrozenGraph;
-  if (graphArg !== undefined) {
-    graph = loadGraphArg(graphArg, registry);
-  } else {
-    try {
-      graph = loadBuiltinGraph(state.run.graph, registry);
-    } catch (e: unknown) {
-      throw new Error(
-        `run '${runId}' used graph '${state.run.graph}' which is not a builtin; pass --graph <name|path> to abort (${(e as Error).message})`,
-      );
-    }
-  }
+  // v5（ADR-010 决策 6）：与 resume 同一图回查语义（abort 不执行图，但 ctx 形态一致）
+  const graph = await resolveRunGraph(repoDir, runId, args.flags.get('graph'), state, registry);
   const gate = state.gates[0];
   const why = gate
     ? `用户显式放弃（confirm --abort）：人工门禁 edge ${gate.from}->${gate.to}（${gate.on}）待确认`

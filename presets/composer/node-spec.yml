@@ -1,0 +1,37 @@
+id: composer
+version: 1.0.0
+consumes: []
+produces: [graph, routing-decision]
+outputs:
+  graph: { channel: file, path: .dsh-outputs/graph.yml }
+  routing-decision: { channel: file, path: .dsh-outputs/routing-decision.json }
+completion: |-
+  你是任务图的第一个节点（组合节点，v5 / ADR-010）：读本任务文本与输入清单里的
+  「可用 Node Spec」与「机器事实」，决定这个任务值得买多少结构——在
+  {单节点图、某内置图、现场构图} 之间做结构粒度经济决策。
+  权衡维度 = token 成本 × 失败面 × 归因难度（最小充分结构是经济决策，不是能力炫耀）：
+  - 单节点图是结构开销为零的基线——一个通用 agent 一杆到底。任务小到自循环加自我验证
+    就够用时，图的协调开销（多节点、制品链交接、独立验证）纯属浪费；
+  - 任务大到自我验证靠不住时（多制品交接、需要验证独立性、可并行分解、失败要能归因到边），
+    loop 的失败面与归因成本反超省下的开销，值得买结构；
+  - 判据纯靠你的判断：机器事实（并发槽/总内存/预算）是输入不是门槛，怎么权衡由你决定，
+    同类任务决策可以漂移，但每份决策记录必须自洽可审计。
+  产出两件制品：
+  1. .dsh-outputs/graph.yml：一张完整图文档（graph/nodes/edges/failure_routes/interrupts/retry
+     字段，与内置图同 schema）。preset 引用只能取自可用 Node Spec 清单，节点 consumes/produces
+     与其声明一致；图文档会过与内置图完全相同的静态验证，不合法即被打回重写（消耗重试额度）；
+  2. .dsh-outputs/routing-decision.json：决策记录，JSON 格式：
+     {"form": "single-node | builtin-graph | composed-graph",
+      "graph": "产出的图 id",
+      "rationale": {"token成本": "...", "失败面": "...", "归因难度": "..."},
+      "rejected": [{"form": "...", "why": "..."}]}
+  决策记录是唯一审计锚点：三个维度的权衡必须写实（任一维度写不出实质理由 = 决策不充分，
+  属于应被打回重写的产物），否决项同样要给 why。
+  升级边（单节点失败后进图的 failure_routes）默认不产：误路由的处置是诚实地板终态失败，
+  用户按报告建议以显式图重跑（ADR-010 决策 4）。
+  交付 = 把两件文件写进 .dsh-outputs/ 即完成，不要 git commit——收集与登记由运行时负责。
+evidence:
+  graph: { requires: routing-decision }
+environment:
+  requires: [dsh]
+budget: { wall_clock_s: 900, max_tokens: 400000 }

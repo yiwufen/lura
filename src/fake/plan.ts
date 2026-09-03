@@ -18,7 +18,15 @@ export type FakeMode =
   /** v3：冲突解决节点——解冲突标记、add、提交合并（现场直送的消费者侧） */
   | 'resolve-conflict'
   /** v3：fanout source 桩——file 输出写结构化 work_packages 清单（N 的来源） */
-  | 'arch-plan';
+  | 'arch-plan'
+  /** v5（ADR-010）：composer 桩——产单节点图制品（generalist 一杆到底基线形态） */
+  | 'compose-single'
+  /** v5：composer 桩——产三节点线性流图制品（requirement→coding→testing） */
+  | 'compose-flow'
+  /** v5：composer 桩——产不合法图制品（静态验证必拒——打回重写路径） */
+  | 'compose-invalid'
+  /** v5：composer 桩——首轮不合法、第二轮起单节点图（打回后重写通过路径） */
+  | 'compose-invalid-first';
 
 /** 行为串解析（v2/v3）：'red-first@2' = 红两轮再绿；'arch-plan@3' = 写 3 项工作包；其余原样透传 */
 export function parseBehavior(raw: string): { mode: FakeMode; redRounds?: number; pkgCount?: number } {

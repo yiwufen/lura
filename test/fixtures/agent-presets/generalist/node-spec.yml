@@ -1,0 +1,9 @@
+id: generalist
+version: 1.0.0
+consumes: []
+produces: [patch]
+outputs:
+  patch: { channel: git }
+completion: "一杆到底完成整个任务，内环自验证通过且全部提交到实例分支"
+environment: {}
+budget: { wall_clock_s: 1800 }
