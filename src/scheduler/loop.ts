@@ -3,7 +3,8 @@ import { basename, join } from 'node:path';
 import { cpus, tmpdir, totalmem } from 'node:os';
 import { parse as parseYaml } from 'yaml';
 import type { FrozenGraph, FrozenGraphNode } from '../graph/loader.ts';
-import { resolveInputs } from '../graph/loader.ts';
+import { loadGraph, resolveInputs } from '../graph/loader.ts';
+import type { Registry } from '../nodespec/registry.ts';
 import type { FailureRouteDecl } from '../graph/schema.ts';
 import { fold, type FoldState, type InstState } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
@@ -59,6 +60,12 @@ export interface RunGraphOptions {
   presetsDir?: string;
   /** 强制黑盒（v1.5）：禁用 orchestra-node 增强探测——降级演示与对照用 */
   noPlugin?: boolean;
+  /** preset 注册表（v5，ADR-010）：compose 阶段图制品采纳（同 loader 静态验证）与
+   * composer job 的 Node Spec 清单注入用；非 compose 图可缺省 */
+  registry?: Registry;
+  /** run 级预算 tokens（v5，ADR-010 决策 3）：仅作为 composer 的输入事实注入（不执法）；
+   * 未声明 = 无预算约束 */
+  runBudgetTokens?: number;
   /** 优雅关闭（implementation §4）：abort 后停派发、SIGTERM 全部在跑进程组后返回 interrupted；
    * 不落任何节点事件——被终止的 attempt 保持孤儿态（spawned 无 exited），
    * 与 kill -9 同路径，由 resume 统一收敛，run 不终态 */
@@ -364,7 +371,9 @@ export async function failAttemptNow(
 
 export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   const run = opts.runId ?? genRunId();
-  const g = opts.graph;
+  // 两段式（v5，ADR-010 决策 6）：compose 阶段图制品过静态验证后在此换 g——
+  // 两段各是冻结图，切换发生在段间；dispatch/handleExit 闭包读的是同一绑定
+  let g = opts.graph;
   // 并发槽内存档位（v3，ADR-008 决策 10）：R3 实测单实例峰值 RSS ≈217MB——按 300MB/实例预算、
   // 保留 50% 内存，另受 CPU 与上限 8 约束；--jobs 显式覆盖优先（线性图就绪节点数天然低于槽位，行为不变）
   const memSlots = Math.floor(totalmem() / 2 / (300 * 1024 * 1024));
@@ -687,6 +696,10 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         fanoutFact = { index: s.slot, total: fanoutSlots(state, node.name).length, sourceTreePath: src.treePath };
       }
     }
+    // composer 输入面（v5，ADR-010 决策 3）：Node Spec 清单（注册表数据搬运）+ 机器事实
+    // （四信号的后三样；任务文本即第一信号）。权衡在 composer，运行时只陈述事实
+    const isComposer = node.spec.produces.includes('graph');
+    const memGb = Math.round(totalmem() / 1024 ** 3);
     const job = composeJob({
       graph: g,
       node: node.name,
@@ -696,6 +709,24 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       inputs: jobInputs,
       ...(fanoutFact !== undefined ? { fanout: fanoutFact } : {}),
       ...(mergeQueue.length > 0 ? { mergeQueue } : {}),
+      ...(isComposer && opts.registry
+        ? {
+            roster: [...opts.registry.specs.values()].map((sp) => ({
+              preset: `${sp.id}@${sp.version}`,
+              consumes: [...sp.consumes],
+              produces: [...sp.produces],
+            })),
+          }
+        : {}),
+      ...(isComposer
+        ? {
+            decisionFacts: {
+              concurrency: jobs,
+              memGb,
+              ...(opts.runBudgetTokens !== undefined ? { budgetTokens: opts.runBudgetTokens } : {}),
+            },
+          }
+        : {}),
     });
 
     // 节点代理协议（v1.5）：上行文件与下行 socket 地址经 env 交付——插件侧零路径知识（协议公理 2）。
@@ -711,7 +742,14 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     let exe: NodeExecutable;
     let env: Record<string, string | undefined> | undefined;
     if (opts.fake) {
-      const behavior = parseBehavior(opts.fake.behaviors?.[node.name] ?? 'ok');
+      // 零注入默认行为按结构角色分化（识别键同为契约类型，非节点名）：产 graph 制品 →
+      // compose-single、被 fanout source 引用 → arch-plan——通用假制品缺结构化字段时下游
+      // 解析必败（采纳/实例数解析），默认路径 --fake 必须开箱即用（用户级 CLI 首跑实测发现）
+      const isFanoutSource = g.nodes.some((n) => n.fanout !== undefined && node.spec.produces.includes(n.fanout.source));
+      const behavior = parseBehavior(
+        opts.fake.behaviors?.[node.name] ??
+          (isComposer ? 'compose-single' : isFanoutSource ? 'arch-plan' : 'ok'),
+      );
       const plan: FakePlan = {
         preset: `${node.spec.id}@${node.spec.version}`,
         node: node.name,
@@ -755,6 +793,16 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         ORCH_FANOUT_INDEX: String(s.slot),
         ORCH_FANOUT_TOTAL: String(total),
         ORCH_PORT_OFFSET: String((s.slot - 1) * 1000),
+      };
+    }
+    // composer 机器事实注入（v5，ADR-010 决策 3）：env 是机器可读通道，与 job 事实行同源；
+    // 预算未声明不注入（无约束 ≠ 零预算）
+    if (node.spec.produces.includes('graph')) {
+      env = {
+        ...env,
+        ORCH_CONCURRENCY: String(jobs),
+        ORCH_MEM_GB: String(memGb),
+        ...(opts.runBudgetTokens !== undefined ? { ORCH_RUN_BUDGET: String(opts.runBudgetTokens) } : {}),
       };
     }
     // ORCH_RUN（v4，ADR-009 决策 8）：节点构建镜像时打 org.dsh-orchestra.run=<runId> label 的数据源（回收契约）
@@ -815,6 +863,56 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         status: 'interrupted',
         why: 'supervisor 收到关闭信号；run 未终态，可用 resume 续跑',
       };
+    }
+
+    // ── 图采纳（v5，ADR-010 决策 6）：当前图含产 graph 制品的节点（compose 阶段）且其有
+    // 已登记未裁决的实例 ⇒ 读登记制品过同一 loader 的静态验证。采纳是重放推导动作：
+    // 登记与裁决间断电，resume 幂等重裁；被裁决否决的实例（phase 翻 failed）不再重裁。
+    // 在跑实例收尾后才换图（compose@1 单节点天然满足；一般形态下保守等待）
+    if (state.adopted === null && inflight.size === 0) {
+      const composer = g.nodes.find((n) => n.spec.produces.includes('graph'));
+      if (composer) {
+        const pending = [...state.insts.entries()].find(
+          ([, s]) => s.node === composer.name && s.phase === 'succeeded' && (s.regSeq ?? 0) > 0,
+        );
+        if (pending) {
+          const [instName, s] = pending;
+          const out = composer.spec.outputs['graph']!;
+          const treePath = `${instName}/${basename(out.path as string)}`;
+          let content: string | null = null;
+          try {
+            content = await git(['show', `${artifactsRef(run)}:${treePath}`], { gitDir: opts.repoDir });
+          } catch {
+            // 制品不可读：走契约失败（登记树里没有 = 收集残缺）
+          }
+          let adopted: FrozenGraph | null = null;
+          let rejectWhy: string;
+          if (content === null) {
+            rejectWhy = `graph 制品 ${treePath} 在登记树不可读`;
+          } else if (!opts.registry) {
+            rejectWhy = '采纳需要 preset 注册表（--presets / registry 未提供）';
+          } else {
+            try {
+              adopted = loadGraph(content, opts.registry, { ctx: `graph 制品 ${treePath}` });
+            } catch (e) {
+              rejectWhy = (e as Error).message;
+            }
+          }
+          if (adopted === null) {
+            const failed = await failAttempt(
+              { inst: instName, node: composer.name, attempt: s.attempt },
+              'contract',
+              `graph 制品未过静态验证：${rejectWhy}`,
+            );
+            if (failed) return failed;
+            continue; // 重扫：打回重写的重试已排程（contract 不退避）
+          }
+          log.append({ type: 'graph_adopted', graph: adopted.id, inst: instName, path: treePath });
+          g = adopted;
+          ctx.graph = adopted;
+          continue; // 以采纳图重扫就绪：compose 节点退场，phase-2 节点成为执行对象
+        }
+      }
     }
 
     // ① 就绪扫描：为满足 seq 规则且无在途尝试的节点发 node_ready（implementation §6.9；fanout 轨级泛化 ADR-008）

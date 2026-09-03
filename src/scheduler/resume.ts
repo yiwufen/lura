@@ -10,6 +10,7 @@
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import type { FrozenGraph } from '../graph/loader.ts';
+import type { Registry } from '../nodespec/registry.ts';
 import { fold } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import { removeWorktree } from '../repo/worktree.ts';
@@ -28,6 +29,8 @@ export interface ResumeOptions {
   presetsDir?: string;
   /** 强制黑盒（v1.5）：与 runGraph 同语义 */
   noPlugin?: boolean;
+  /** preset 注册表（v5，ADR-010）：compose 阶段尚未采纳时 resume 重裁图制品用 */
+  registry?: Registry;
   /** 重试退避基值 ms（v4）：透传 runGraph */
   backoffBaseMs?: number;
   signal?: AbortSignal;
@@ -157,6 +160,7 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     home: opts.home,
     presetsDir: opts.presetsDir,
     noPlugin: opts.noPlugin,
+    registry: opts.registry,
     backoffBaseMs: opts.backoffBaseMs,
     signal: opts.signal,
   });

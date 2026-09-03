@@ -15,6 +15,21 @@ export interface JobInput {
   treePath?: string;
 }
 
+/** 可用 Node Spec 清单（v5，ADR-010 决策 3）：composer 的构图素材面——注册表数据搬运（指针纪律） */
+export interface RosterEntry {
+  preset: string;
+  consumes: readonly string[];
+  produces: readonly string[];
+}
+
+/** 机器事实（v5，ADR-010 决策 3）：并发槽/总内存/run 级预算——输入不是门槛，权衡在 composer 判断 */
+export interface DecisionFacts {
+  concurrency: number;
+  memGb: number;
+  /** 未声明 = 无预算约束（不注入该键） */
+  budgetTokens?: number;
+}
+
 export function composeJob(opts: {
   graph: FrozenGraph;
   node: string;
@@ -26,6 +41,9 @@ export function composeJob(opts: {
   fanout?: { index: number; total: number; sourceTreePath: string };
   /** 冲突解决节点的剩余合并清单（v3，ADR-008 决策 5）：现场直送覆盖到首个冲突为止 */
   mergeQueue?: string[];
+  /** Node Spec 清单 + 机器事实（v5，ADR-010 决策 3）：产 graph 制品的节点（composer）的输入面 */
+  roster?: readonly RosterEntry[];
+  decisionFacts?: DecisionFacts;
 }): { text: string; sha: string; inputs: Readonly<Record<string, JobInput>> } {
   const target = opts.graph.nodes.find((n) => n.name === opts.node);
   if (!target) throw new Error(`composeJob: no such node '${opts.node}'`);
@@ -52,6 +70,19 @@ export function composeJob(opts: {
     lines.push(
       `- 合并任务：本目录已带合并中的冲突现场，解决冲突后提交合并；` +
         `随后逐一合并剩余分支：${opts.mergeQueue.join('、')}（每遇冲突就地解决再提交，全部合并完成后才算交付）`,
+    );
+  }
+  if (opts.roster !== undefined) {
+    lines.push('可用 Node Spec（构图素材面，产出图的 preset 引用只允许从中解析）：');
+    for (const r of opts.roster) {
+      lines.push(`- ${r.preset}（consumes [${r.consumes.join(', ')}]，produces [${r.produces.join(', ')}]）`);
+    }
+  }
+  if (opts.decisionFacts !== undefined) {
+    const f = opts.decisionFacts;
+    lines.push(
+      `机器事实（结构粒度决策的输入信号，权衡由你判断）：并发槽 ${f.concurrency}、总内存 ${f.memGb} GB、` +
+        `run 级预算 ${f.budgetTokens !== undefined ? `${f.budgetTokens} tokens` : '未声明（无预算约束）'}`,
     );
   }
   lines.push(`- 工作区：分支 ${opts.branch}，基线 ${opts.base}`);

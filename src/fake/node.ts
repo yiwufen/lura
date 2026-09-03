@@ -32,6 +32,52 @@ function verdictOf(plan: FakePlan): 'green' | 'red' {
   return 'green';
 }
 
+/** v5 composer 桩的图制品（ADR-010）：单节点基线 / 三节点线性流 / 不合法图（验证必拒） */
+const COMPOSE_SINGLE_GRAPH =
+  'graph: single@1.0.0\n' +
+  'nodes:\n' +
+  '  deliver: { preset: generalist@1.x, produces: [patch] }\n' +
+  'retry:\n' +
+  '  deliver: { max: 1, on: [crash] }\n';
+const COMPOSE_FLOW_GRAPH =
+  'graph: flow@1.0.0\n' +
+  'nodes:\n' +
+  '  requirement: { preset: req-analyst@1.x, produces: [spec] }\n' +
+  '  coding: { preset: coder@1.x, consumes: [spec], produces: [patch] }\n' +
+  '  testing: { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }\n' +
+  'edges:\n' +
+  '  - { from: requirement, to: coding }\n' +
+  '  - { from: [requirement, coding], to: testing }\n';
+const COMPOSE_INVALID_GRAPH =
+  'graph: broken@1.0.0\nnodes:\n  deliver: { preset: ghost@1.x, produces: [patch] }\nedges:\n  - { from: missing, to: deliver }\n';
+
+/** composer 桩按注入决策产图：invalid / invalid-first 首轮给坏图，flow 给线性流，缺省单节点 */
+function composeGraphOf(plan: FakePlan): string {
+  if (plan.mode === 'compose-invalid') return COMPOSE_INVALID_GRAPH;
+  if (plan.mode === 'compose-invalid-first' && plan.attempt === 1) return COMPOSE_INVALID_GRAPH;
+  if (plan.mode === 'compose-flow') return COMPOSE_FLOW_GRAPH;
+  return COMPOSE_SINGLE_GRAPH;
+}
+
+/** composer 桩的决策记录（ADR-010：三维理由 + 否决项——审计锚点制品） */
+function composeDecisionOf(plan: FakePlan): string {
+  const flow = plan.mode === 'compose-flow';
+  return `${JSON.stringify(
+    {
+      form: flow ? 'builtin-graph' : 'single-node',
+      graph: flow ? 'flow@1.0.0' : 'single@1.0.0',
+      rationale: {
+        token成本: `fake ${plan.node}#${plan.attempt} 权衡`,
+        失败面: `fake ${plan.node}#${plan.attempt} 权衡`,
+        归因难度: `fake ${plan.node}#${plan.attempt} 权衡`,
+      },
+      rejected: [{ form: flow ? 'single-node' : 'builtin-graph', why: `fake ${plan.node}#${plan.attempt} 否决理由` }],
+    },
+    null,
+    2,
+  )}\n`;
+}
+
 function contentFor(plan: FakePlan, name: string): string {
   if (name === plan.verdictOutput) {
     return `${JSON.stringify({ verdict: verdictOf(plan), summary: `fake ${plan.node}#${plan.attempt}` }, null, 2)}\n`;
@@ -40,6 +86,10 @@ function contentFor(plan: FakePlan, name: string): string {
   if (plan.mode === 'arch-plan') {
     const n = plan.pkgCount ?? 3;
     return `work_packages:\n${Array.from({ length: n }, (_, i) => `  - pkg-${i + 1}\n`).join('')}`;
+  }
+  // v5：composer 桩——图制品与决策记录按注入决策成对产出（ADR-010）
+  if (plan.mode.startsWith('compose-')) {
+    return name === 'graph' ? composeGraphOf(plan) : composeDecisionOf(plan);
   }
   const cwd = process.cwd();
   let inputs = '';

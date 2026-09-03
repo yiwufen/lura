@@ -1,0 +1,12 @@
+id: composer
+version: 1.0.0
+consumes: []
+produces: [graph, routing-decision]
+outputs:
+  graph: { channel: file, path: .dsh-outputs/graph.yml }
+  routing-decision: { channel: file, path: .dsh-outputs/routing-decision.json }
+completion: "结构粒度经济决策：产图制品与三维理由决策记录，图过静态验证"
+evidence:
+  graph: { requires: routing-decision }
+environment: {}
+budget: { wall_clock_s: 900 }

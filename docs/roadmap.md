@@ -24,7 +24,7 @@
 | **v2** | 反馈闭环 | 条件边求值器、verdict 路由（测试红→回编码） | 注入一个必然失败的改动，图自动回路由收敛 | v1 |
 | **v3** | 并行与拓扑经济 | `fanout` 实例数动态（显式 N 来源）、fan-in git 合并（含冲突条件边）、并发槽与资源档位 | 3 实例并行编码 → 合并 → 验证；冲突走解决路由演示 | v2 |
 | **v4** | 生产化 | interrupt 边、resume 硬化、GC（worktree/ref/镜像/缓存）、预算执行、C端报告文案 | 断电重放恢复演示；磁盘回收演示 | v3（N1 已在 v1.5 就绪） |
-| **v5** | 组合节点 + 评估 | loop-还是图经济路由器、现场构图（过静态验证）、图重版本对账、可靠性统计 | 同一任务在路由器下分别选择 loop / dev-flow 并解释理由 | v4 |
+| **v5** | 组合节点 + 评估 | composer 结构粒度决策（单节点图/内置图/现场构图，ADR-010）、图重版本对账、可靠性统计与演化数据面 | composer 对不同粒度任务分别产出单节点图 / dev-flow，routing-decision 制品给出理由 | v4 |
 
 **顺序理由**：v1 立契约与状态（一切的地基，design.md D2/D3 的兑现）；v1.5 插入插件因它是纯增强层，赶在 v2 反馈闭环之前使预算语义就绪；v2 是第一种非平凡拓扑（条件边），v3 在其上加基数，v4 收生产化债务，v5 才允许智能构图——严守"复杂性只花在契约与验证"。
 
@@ -284,13 +284,52 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.9 v5 阶段分解（M16–M18，组合节点与评估）——任务级扩排（2026-09-03）
+
+> 设计依据 design ADR-010（v5 组合节点：结构粒度经济决策）：不设 loop 概念——composer 与经济路由器合一，选择空间 = 产一张图（单节点图 = 结构开销为零的基线）；判据 = 纯模型判断（原则进人格，不设硬规则/打分表，机器事实是输入不是门槛；routing-decision 制品是唯一审计锚点，「理由不充分 = 打回重写」）；输入四信号（任务文本/Node Spec 清单/资源档位/run 预算）+ 历史统计可选（有则附、无则照跑）；升级边默认不产（合法形态、误路由走诚实地板 + report 重跑建议，不做 D-7 消歧）；仅无显式图时路由（--graph = 用户已决策）+ composer 诚实失败（无静默回退）；两段式执行（无 --graph 先跑内置单节点图 compose@1，图制品过同一套静态验证，graph_adopted 事件冻结续跑；不合法 = contract 重试打回）。v2 条件边求值器 / v3 实例轨与 fan-in / v4 interrupt 与回收原样复用。
+
+### M16 · composer 契约与默认路径接线（离线 + FAKE）——当前状态：已收口（2026-09-03，164 测试绿；composer/generalist preset + compose@1.0.0 发货；采纳=重放推导动作断电位形定稿（矩阵⑥两时点实证）；mainline 推导零改动兼容两段；CLI 默认路径改 compose 两段式 + 图回查三级优先；实测结论见 implementation.md §8.23）
+
+| 任务 | 依赖 |
+|---|---|
+| T16.0 design.md 修订（ADR-010 + §1.4-2/§4/§6.4/§6.6/§15/§16-1/§16-5/§16-6 增补与关闭）+ 本节扩排，先行 docs commit | — |
+| T16.1 composer preset（consumes []/produces [graph, routing-decision]；人格 = 粒度经济原则，完成标准含三维理由硬标准）+ generalist preset（单节点图执行者，consumes []/produces [patch]，D-1 名单延伸）+ 内置单节点图 compose@1 | T16.0 |
+| T16.2 run 两段式接线：无 --graph → compose@1 先行；graph_adopted 观测事件；图制品验证通过后冻结为执行图；resume 图回查扩展（内置 or run 命名空间图制品）；四信号注入（job 拼 Node Spec 清单 + env 资源档位/run 预算） | T16.1 |
+| T16.3 打回重写语义：图制品不合法 = contract 失败重试（既有矩阵）；exhausted = 诚实地板；report 归因 composer 节点 | T16.2 |
+| T16.4 FAKE 桩扩展（composer 决策可注入：单节点图/内置图/不合法图）+ 离线 e2e 矩阵：①默认路径 → 单节点图 delivered ②默认路径 → dev-flow delivered ③不合法图打回后重写通过 ④屡次不合法 → 诚实终态 ⑤--graph 显式跳过 composer ⑥compose 阶段前后断电 resume 收敛；既有 156 测试零回归 | T16.2/T16.3 |
+
+**验收**：全部矩阵离线绿；既有 156 测试零回归。
+
+### M17 · 图重版本对账（离线 + FAKE）——当前状态：未开始
+
+| 任务 | 依赖 |
+|---|---|
+| T17.1 对账机制：图版本身份 + 节点等价判据（preset@range 命中同版本且 consumes/produces 同型）+ 复用 = 登记重指旧制品（reuse 观测事件，零重烧） | M16 |
+| T17.2 CLI 入口（对既有 run 以新图重规划，入口形态实现时定稿回写）；类型不匹配 = 不复用（诚实） | T17.1 |
+| T17.3 离线 e2e 矩阵：改图重跑半程复用（已完成节点无新 attempt 断言）+ 不匹配不复用 + 重规划中断 resume 收敛 | T17.2 |
+
+**验收**：全部矩阵离线绿；零回归。
+
+### M18 · 演化数据面、C端与 v5 收口（gate + 冒烟）——当前状态：未开始
+
+| 任务 | 依赖 |
+|---|---|
+| T18.1 演化数据面：events fold 统计（per preset@ver/graph 的 token 成本、成功率、轮次）→ composer 可选注入（有则附） | M17 |
+| T18.2 C端：report 呈现 routing-decision（选中形态/三维理由/否决项）；单节点图失败给 --graph dev-flow 重跑建议 | T18.1 |
+| T18.3 gate demo（FAKE 确定性）：§1 v5 行验收——不同粒度任务分别产单节点图 / dev-flow 并附理由 + 对账复用演示 | T18.2 |
+| T18.4 真模型冒烟（flash，D-5 常设授权内）：composer 真决策一轮 + 主图 delivered；文档回写（implementation §8.23+、roadmap §3.9 收口标记与 §1 状态、design 如有实测偏差修订） | T18.3 |
+
+**验收**：即 §1 v5 行（composer 对不同粒度任务分别产出单节点图 / dev-flow，routing-decision 制品给出理由）+ 真模型一轮 delivered。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
 - **v2**：已扩排任务级分解，见 §3.6（设计定稿 design ADR-007：谓词封闭词汇/反馈预算 max/when 出口谓词/with 证据回带/exhausted 终态定界）；**已收口（2026-09-01，M7–M9 全收口，结论见 implementation §8.9–8.11；收口后用户级测试见 §8.12）**；
 - **v3**：已扩排任务级分解，见 §3.7（设计定稿 design ADR-008：fanout `{source,count}` 显式 N 来源 / 实例轨 / 派发时试合并 / 冲突现场直送+回注 / mainline 集成线 / 并发内存档位 / `ORCH_*` 注入）；**已收口（2026-09-02，M10–M12 全收口，结论见 implementation §8.14–8.16；真模型并行轮 N=4 全实证；收口后用户级测试见 §8.17——发现六：fanout 轨间可见性与包间构建依赖，ADR-008 决策 11 定稿：需求层反链自检/验证借用合法/分支继承非法，arch@1.1.0 + coder@2.1.0 落地，真模型效果验证轮 `rmtkulkm4h5zs` 通过（§8.17-7））**；
 - **v4**：已扩排任务级分解，见 §3.8（设计定稿 design ADR-009：interrupt `manual-confirm` 人工门禁 / 派发时触发 / interrupted 非终态 + confirm 放行；回收细则定稿——成功 run 保 mainline+artifacts、失败 run 保最近 5 个、镜像 label `org.dsh-orchestra.run`、缓存 10 GiB LRU；预算档位定值 + run 级汇总不执法 + 重试退避；deploy preset 最小形态 + daemon 存活检查 + fan-in 出环边 when 求值细化）；**已收口（2026-09-03，M13–M15 全收口，结论见 implementation §8.19–8.21；断电重放恢复演示（§8.19-6）与磁盘回收演示（§8.20-4）两验收达成；真模型轮 dev-flow@1.3.0 含 confirm 交互 delivered `rmtl14wdywjgn`（§8.21-5）；收口后用户级测试见 §8.22——真模型三轮两败一成（logkit/bkit budget-exhausted 诚实地板观察 + hellokit `rmtl7zv4sasjo` 全链 delivered 2162.3k tok 含门禁 confirm/deploy npm pack + docker 诚实跳过/fetch 最后一公里/gc 分层），发现修正一：status ⏸门禁标记对终态 run 残留（cli.ts 收紧为非终态∧无在跑∧有门禁））**；
-- **v5**：composer preset（读 Node Spec 清单 → 产图制品 → 过静态验证）；图重版本对账（已完成节点制品按类型复用）；可靠性统计与演化层数据面。
+- **v5**：已扩排任务级分解，见 §3.9（设计定稿 design ADR-010：不设 loop 概念——composer 与经济路由器合一、选择空间 = 产一张图，单节点图 = 结构开销为零的基线；纯模型判断（原则进人格，routing-decision 制品是唯一审计锚点）；四信号 + 历史统计可选；升级边默认不产（不做 D-7 消歧）；仅无显式图时路由 + composer 诚实失败；两段式 compose@1 → graph_adopted）；M16 已收口（2026-09-03，结论见 implementation §8.23；**收口后用户级测试见 §8.24——发现修正二：FAKE 零注入默认行为按结构角色分化（compose-single/arch-plan）+ composer 档位 400k/900s→800k/1800s（真 composer 尽调型超档实证）；真模型全链 delivered 486.0k tok ≈ dev-flow 全链 22%（单节点基线粒度经济首个真跑实证）；C端观察两条（confirm 忘 --fake 真跑收尾实例 / spec 自验证解读边界）**）。
 
 ---
 
@@ -339,4 +378,4 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
-*文档版本：v1.6（v4 收口后用户级测试回写 §8.22；§3.8 v4 全段收口与 §8 决策已拍板）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.9（M16 收口后用户级测试：FAKE 零注入修正 + composer 档位再评估 + 真模型两段式全链 delivered，结论见 implementation §8.24）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§4 顺序推进，阶段 gate 按 §7 执行。*

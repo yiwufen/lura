@@ -291,16 +291,19 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 
 ```
 dsh-orchestra init <git-url|本地路径> [--name <slug>] [--home <dir>]        # 注册项目（bare 建立或本地 file:// clone；脏状态警告）
 dsh-orchestra presets install [--home <dir>] [--presets <src-dir>]          # 节点模板装入 <home>/presets + dsh 运行资产 + orchestra-node profile（v1.5）
-dsh-orchestra run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--jobs N] [--fake] [--inject <node>=<mode>[,...]] [--no-plugin]   # --no-plugin 强制黑盒（v1.5 降级演示）
+dsh-orchestra run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--budget <tokens>] [--jobs N] [--fake] [--inject <node>=<mode>[,...]] [--no-plugin]   # --no-plugin 强制黑盒（v1.5 降级演示）；无 --graph = 默认路径两段式（v5：compose@1 先行，ADR-010）
 dsh-orchestra status --project <slug> [--run <id>]     # fold 展示：run 列表或单 run 节点态、mainline、实时用量（⚡增强标记）
 dsh-orchestra resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N]   # 崩溃恢复（含协议残留归因）
 dsh-orchestra confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fake] [--jobs N]   # 人工门禁放行续跑（v4，resume 同路径）；--abort 显式放弃（终态 aborted）
 dsh-orchestra fetch --project <slug> --into <本地仓库路径> [--run <id>]   # 最后一公里便捷命令（v4）：mainline fetch + 快进合并；不可快进给手工指引；默认最新 delivered run
-dsh-orchestra report --project <slug> --run <id>       # 交付报告 / 失败归因（C端可读，含 token 成本）
+dsh-orchestra report --project <slug> --run <id>       # 交付报告 / 失败归因（C端可读，含 token 成本与图采纳行）
 dsh-orchestra gc --project <slug> [--dry-run]          # worktree prune / ref 保留策略 / 镜像 label / 缓存 LRU
 ```
 
-- `--graph <name>` 内置名解析为**发包 latest 语义**：裸名（默认 `dev-flow`）= graphs 目录内最高版本、`@1.x` = 区间内最高、`@1.0.0` = 精确 pin；无命中错误列出可用版本。值存在为文件即按路径加载（同一 loader）。解析只定文件，run 事件记录的是加载后的图 id，审计不受解析影响。
+- `--graph <name>` 内置名解析为**发包 latest 语义**：裸名 = graphs 目录内最高版本、`@1.x` = 区间内最高、`@1.0.0` = 精确 pin；无命中错误列出可用版本。值存在为文件即按路径加载（同一 loader）。解析只定文件，run 事件记录的是加载后的图 id，审计不受解析影响。
+- **默认路径两段式（v5，ADR-010 决策 5/6）**：`run` 不带 `--graph` 时第一跳 = 内置 `compose`（composer 制订初始计划）——graph 制品过同一套静态验证后经 `graph_adopted` 冻结为执行图续跑；不合法 = contract 打回重写，耗尽 = 诚实地板归因 compose 节点。v4 前的缺省 `dev-flow` 行为改为须显式 `--graph dev-flow`。
+- **resume/confirm 图回查三级优先（v5）**：显式 `--graph` > run 登记树内的采纳图制品（`graph_adopted` 既存——现场构图无内置名可查）> 日志 graph id 回查内置。
+- `--budget <tokens>`（v5，ADR-010 决策 3）：run 级预算，仅作为 composer 的输入事实注入（job 事实行 + `ORCH_RUN_BUDGET` env），不执法——执法在节点级（ADR-009 决策 7 立场不变）。
 
 ---
 
@@ -609,6 +612,32 @@ M15 = T15.1 deployer + T15.2 文案/fetch + T15.3 Windows 评估 + T15.4 gate de
 6. **gc 用户级分层策略复现**：hellokit（delivered run）dry-run 列 7 条实例分支回收 + mainline/artifacts 保留 → 实清 + 对象压实 repo.git 744KB→176KB、实例 refs 8→1；**gc 后 fetch 仍可达**（mainline 保留面正确）。logkit（4 run 混合：delivered FAKE + aborted + 失败 FAKE + 失败真跑）dry-run 分层正确——delivered 清实例分支保 mainline/artifacts、非成功终态全部保留（最近 5 内归因价值）→ 实清 6 条、保留 17 条。worktree/缓存段空态正确。
 7. **C端全命令面核验**：status 列表倒序最新在前 + 任务文本 24 字符截断 + ⏸/⚠ 标记（本段修正后语义）；resume 对 interrupted 等价放行（FAKE `rmtl805ved2dl` → delivered 6/6）；confirm --abort → aborted 终态下游不物化、resume/confirm 对终态幂等（FAKE `rmtl80anbsto4`）；fetch 幂等（已到 tip 重放仍快进提示）；init/presets install 重装后六 preset 落装、增强模式（profile orchestra-node）就绪。
 8. 观察（备忘非问题）：① arch interfaces 内部一致性（§8.17-7 复核约定）——hellokit arch.yml 冻结面自洽（目录六项与真实交付一致、readme 的 loud/quiet 示例与冻结语义吻合），本轮无再现；② 真跑三轮总耗 ≈7.98M tok（3.23M+2.59M+2.16M，flash）——比历史单轮（M15 冒烟 965.4k）高的主因是本轮任务形状触发更多整文件写步骤，成本观察见 1；③ 门禁人工间隔体感：等待信息与 ⏸ 提示已足够，无需额外 C 端提示。
+
+### 8.23 M16 收口实测结论（2026-09-03，v5 composer 契约与默认路径接线）
+
+T16.1–T16.4 落地 ADR-010 两段式（preset 双发货 + 内置图 compose@1.0.0 + graph_adopted 事件/折叠 + CLI 默认路径 + FAKE 四模式 + 离线矩阵八条）。164 测试绿（156 既有零回归 + 8 新增）。实测固化的结论：
+
+1. **采纳 = 重放推导动作（两段式断电位形的定稿）**：采纳检查在派发循环顶部按 fold 态触发（当前图含产 `graph` 制品的节点 + 该节点有已登记且 phase 仍 succeeded 的实例 + 无在跑），不在 handleExit 内联——由此「登记与裁决间断电」不成为特殊窗口：resume 重放天然重裁，幂等（矩阵⑥两时点实证：compose 执行中断电 → crash 重试后采纳；采纳后断电 → 按登记树重载采纳图收敛 delivered）。被否决的登记实例经 `attempt_failed` 翻 failed，重裁判定键 = phase（零新增持久字段，不变量 6 保持）。
+2. **`graph_adopted` 进 fold 双写**：`state.adopted`（graph/inst/path 三元组，resume 重载来源）+ `state.run.graph` 切换为采纳图 id——status/report 的图身份、CLI 图回查都从同一推导读，审计面单源。采纳恰一次（矩阵①断言）；run 终态 why 以采纳图为对象（"图 single@1.0.0 全部 1 个节点成功交付"）。
+3. **mainline 推导零改动兼容两段**：compose 节点无 git 信道产出（graph/routing-decision 皆 file），集成线候选只含采纳图生产者分支——advanceMainline 既有「候选须包含全部生产分支」判定天然排除 compose 实例分支，无需任何两段特判。
+4. **compose@1 retry 含 crash（T4.5 教训泛化）**：初稿只声明 contract 重试（打回重写），矩阵⑥设计时发现断电/中断的孤儿收敛按 crash 走图语义——无 crash 通道则 compose 阶段任何中断在 resume 时直接判死 run。定稿 `compose: { max: 2, on: [crash, contract] }`；同理 FAKE 桩产的单节点图内嵌 `deliver: { max: 1, on: [crash] }`（composer 的构图纪律应包含此教训，人格文本已述间接）。
+5. **打回重写语义与既有失败矩阵零摩擦**：图制品不合法 = `attempt_failed(kind=contract)` + retry 全新 attempt（compose-2）——contract 不退避（ADR-009 决策 7）、耗尽走诚实地板且 why 含静态验证拒绝原文（"graph broken@1.0.0 rejected (2 errors)…"，可读归因到 compose 节点）。rejectWhy 三分支：制品不可读（收集残缺）/ 无注册表（配置错）/ 验证拒绝（质量错）。
+6. **CLI 默认路径语义变化（用户级影响）**：`run` 无 `--graph` 从「dev-flow latest」改为「compose 两段式」——§8.22 时代依赖旧行为的脚本须显式 `--graph dev-flow`。resume/confirm 图回查三级优先（显式 --graph > 登记树采纳图 > 内置回查）：现场构图无内置名，`git show <artifacts-ref>:<path>` 重载走同一 loader（矩阵⑥第二时点按此收敛）。`--budget` 只注入事实不执法（`ORCH_RUN_BUDGET` env + job 机器事实行；未声明 = 显式陈述"无预算约束"，不注入 env）。
+7. **四信号双通道落位**：任务文本（job 既有）+ Node Spec 清单（job 事实行，注册表搬运：`- composer@1.0.0（consumes []，produces [graph, routing-decision]）` 逐行）+ 资源档位/预算（`ORCH_CONCURRENCY`/`ORCH_MEM_GB`/`ORCH_RUN_BUDGET` env 与 job 机器事实行同源）。composer 识别键 = `produces 含 'graph'`（契约类型约定，非节点名/preset 名特判——任意产图制品的节点都走同一采纳面，为 M17 对账与未来重规划留同型通道）。
+8. **发现修正一（既有测试竞态）**：`node-protocol` 半写兜底测试（墙钟 1s 杀挂死进程）在全量套件并行负载下与桩进程启动+写协议行赛跑——先杀后写时 `exited.detail.reason` 为空，该形态不属该测试语义（其语义 = 杀之前插件已写 completed）。收紧为墙钟 2s，语义不变（仍挂死被杀 + 残留行归因），单跑/全量多轮稳定。
+9. **FAKE 决策记录成对产出**：compose-* 四模式的 graph 与 routing-decision 制品成对落 `.dsh-outputs/`（evidence: graph requires routing-decision——契约层已保证伴随）；routing-decision 含三维 rationale + 否决项，为 M18 report 呈现与重跑建议预置数据面。
+
+### 8.24 v5 用户级测试结论（2026-09-03，M16 收口后）
+
+用户级全链路实测（init → presets install → run → status → report → confirm → fetch → gc，真实用户身份、默认 home `~/.dsh-orchestra`、玩具仓库 `~/toy/slugkit`；FAKE 两轮 + 真模型两轮，模型档 `deepseek-official/deepseek-v4-flash`，D-5 授权内）。聚焦 M16 新面：默认路径两段式、composer 真决策、图身份 C 端面、图回查。结论：
+
+1. **发现修正一（FAKE 零注入默认行为按结构角色分化）**：CLI `run --fake` 零注入下默认路径开箱即坏——compose 节点落 FAKE 默认 `'ok'` 模式产通用假制品文本（`# fake artifact …`），过不了静态验证，3 次 contract 耗尽走诚实地板（归因与拒绝原文可读——失败面本身按设计工作）；同族第二成员：`--graph dev-flow --fake` 零注入下 fanout source 节点（arch）'ok' 产物缺 `work_packages` 结构 → fanout N 解析失败。离线矩阵全绿掩盖了这两态：矩阵用例全部显式注入模式，零注入形态从未被测。修复（`src/scheduler/loop.ts`）：零注入默认行为按契约类型分化——`produces 含 'graph'` → `compose-single`（与采纳面同一识别键，§8.23-7）、被图内任一 `fanout.source` 引用 → `arch-plan`，其余 'ok' 不变；显式 `--inject` 仍最优先。新增零注入 CLI e2e 两条（默认路径 delivered / dev-flow 全链门禁暂停→confirm→delivered），166 测试绿零回归。
+2. **发现修正二（composer 预算档位，§8.22「再现再评估」条款触发）**：真 composer 首轮（run `rmtli5lztkh57`）budget-exhausted 诚实地板——430.5k/400k 档。会话核验（21 step / 29 tool call）无死循环：尽调型工作形态——读本机 preset specs、扫描既有 run 事件与制品学真实构图形态，已正确做出单节点决策且 graph.yml 已落盘，写 routing-decision 前被硬顶截断；cacheR 386.8k 主导（§8.22 成本形态再现）。400k/900s 为 M16 无真跑数据拍的定值，按 ADR-009 决策 7 的 preset 配置决策上调 `800k/1800s`（调查成本 ~350k + 方差余量 + 制品落盘；墙钟按消耗速率外推同步），presets install 刷新后重跑通过。
+3. **真模型全链 delivered（run `rmtligp3sdg3j`，`--budget 1500000` 四信号注入）**：compose-1（真 composer，294.3k tok / 189s）→ graph_adopted 冻结 single@1.0.0 → deliver-1（真 generalist，191.7k tok / 78s）→ **delivered，总耗 486.0k tok / 墙钟 268s / 2 实例全单次**。对照 v4 用户级同仓同类任务 dev-flow 全链 2162.3k（§8.22-2）——**单节点基线 ≈22% 总耗，ADR-010 粒度经济的首个真跑实证**；status 列表图身份列 / 单 run 视图 / report 图采纳行（`compose-1 登记的图制品 → single@1.0.0`）全程正确。
+4. **routing-decision 制品质量实测（决策是纯模型判断的定稿检验）**：三维理由全部写实且用本仓实证——失败面维度直接引用 `rmtlhlpmjpvvd`（FAKE YAML 三连败）与 `rmtli5lztkh57`（预算烧穿）两个真实先例论证图机制的自身失败面；token 成本维度对比同仓 dev-flow 轮的 deploy 86s 观察点；归因维度论证「单节点 100% 归因 vs 跨边 blame」。否决项两条（builtin-graph / composed-graph）各有实质 why。图文档显式空数组（edges/failure_routes/interrupts）+ `retry: deliver crash` 通道——构图纪律（§8.23-4）在真模型产出中落实。
+5. **C端观察一（confirm/resume 忘带 --fake 会以真节点跑收尾实例）**：FAKE run `rmtlhxptgqvt4` confirm 时漏 `--fake`，剩余 deploy-1 以真 dsh 执行（意外消耗 163.6k tok，落在 D-5 量级内；deployer 纪律遵守——分支零提交，mainline 纯净）。根因：`--fake` 是会话级旗标而非 run 属性，fold 不记 FAKE 身份，confirm/resume 无从跟随。修法候选（run_started 事件记 fake 身份 + resume/confirm 缺省跟随）涉事件 schema 语义，记录待拍板不擅改。
+6. **C端观察二（spec 自验证的解读边界）**：交付质量 10/10 仓库套件 + CLI/函数对抗探针全过（大小写/空白/首尾连字符/非 ASCII 诚实剥离/空串），但 `_`/`.` 被剔除而非转连字符——任务文本「剔除 URL 非安全字符」的合理解读分歧，执行者测试自洽覆盖其解读、无外部仲裁。这正是 routing-decision「规则全部落在任务文本里」判断的解释空间边界；ADR-010 立场的一致结果（更精确的处置是任务文本细化或显式图，非运行时机制）。
+7. **最后一公里与回收面**：用户副本停在旧 FAKE run mainline 上 → fetch 不可快进给手工指引（merge 指引文案可操作）→ merge 后 `node --test` 全绿；gc 分层（delivered 清实例分支保 mainline/artifacts、failed run 全保留）+ **gc 后 fetch 仍可达**；mainline 树纯净（5 个交付文件零会话残留）。两轮真跑总耗 ≈780k tok。
 
 ---
 

@@ -1,0 +1,28 @@
+# generalist 节点组装叠加：一杆到底人格 + 保留 bash（内环自验证要跑真实工具链），禁派生/网络。
+- id: system-prompt
+  config:
+    persona: >-
+      你是通用交付工程师（generalist），单节点图的一杆到底执行者（v5 / ADR-010 的结构开销为零基线）。
+      独立完成整个任务：理解需求、实现、运行仓库可用的测试或检查并使其通过——内环自验证
+      通过才算完成；改动全部提交到当前分支，提交保持纯净。没有兄弟节点、没有独立验证边：
+      任务超出单上下文能力时诚实交付最佳结果、失败如实退出，绝不粉饰为成功、不向用户提问。
+- id: tool-web
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-ralph
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent-list-agents
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-subagent-report
+  disabled: true

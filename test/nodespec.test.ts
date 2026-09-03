@@ -93,9 +93,9 @@ test('registry: 扫描夹具目录，容忍其他 sidecar', () => {
   ok(
     reg.specs.has('req-analyst') && reg.specs.has('coder') && reg.specs.has('tester') &&
     reg.specs.has('reviewer') && reg.specs.has('arch') && reg.specs.has('resolver') && reg.specs.has('parallel-coder') &&
-    reg.specs.has('deployer'),
+    reg.specs.has('deployer') && reg.specs.has('composer') && reg.specs.has('generalist'),
   );
-  strictEqual(reg.specs.size, 8); // v1 四夹具 + v3 三夹具（arch / resolver / parallel-coder）+ v4 deployer
+  strictEqual(reg.specs.size, 10); // v1 四夹具 + v3 三夹具 + v4 deployer + v5 composer/generalist（ADR-010）
 });
 
 test('registry: 目录缺 node-spec.yml / id 与目录名不符 / 坏 YAML 均被拒', (t: TestContext) => {

@@ -85,6 +85,16 @@ export interface InterruptFiredEvent {
   /** 触发词原文（manual-confirm；env-changed 预留运行时永假，不产生本事件） */
   on: string;
 }
+/** 图采纳（v5，ADR-010 决策 6）：compose 阶段的 graph 制品过静态验证后冻结为执行图——
+ * 两段式各是冻结图，切换发生在段间；adopted 既存 = 后续节点/终态都以采纳图为执行对象 */
+export interface GraphAdoptedEvent {
+  type: 'graph_adopted';
+  graph: string;
+  /** 产出该图制品的 composer 登记实例 */
+  inst: string;
+  /** 图制品在登记树内的路径（<inst>/<basename>）——resume 重载采纳图的来源 */
+  path: string;
+}
 
 export interface NodeHelloEvent {
   type: 'node_hello';
@@ -130,6 +140,7 @@ export type Event =
   | RoutedEvent
   | AttemptFailedEvent
   | InterruptFiredEvent
+  | GraphAdoptedEvent
   | RunTerminalEvent
   | NodeHelloEvent
   | NodeUsageEvent
@@ -147,6 +158,7 @@ export const EVENT_KIND: Record<Event['type'], EventKind> = {
   node_ready: 'control',
   routed: 'control',
   interrupt_fired: 'control',
+  graph_adopted: 'control',
   registered: 'control',
   attempt_failed: 'control',
   run_terminal: 'control',

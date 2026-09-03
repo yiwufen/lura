@@ -1,0 +1,11 @@
+# v5 默认路径第一跳（ADR-010 决策 6）：composer 制订初始计划——产 graph + routing-decision 制品；
+# 图制品经同一 loader 过同一套静态验证，通过即 graph_adopted 冻结为执行图续跑；
+# contract 重试 = 打回重写，crash 重试 = 断电/中断的 resume 收敛通道（T4.5 教训同适用于 compose 阶段）；
+# 耗尽 = 诚实地板（无静默回退）
+graph: compose@1.0.0
+nodes:
+  compose:
+    preset: composer@1.x
+    produces: [graph, routing-decision]
+retry:
+  compose: { max: 2, on: [crash, contract] }
