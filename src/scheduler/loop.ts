@@ -586,6 +586,12 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     }
 
     // ── 检出物化：单 git 生产者 = 分支出芽（v1/v2 路径）；多分支 = 出芽 + 依序试合并（ADR-008 决策 3/5）──
+    // v4 断电硬化：同一 inst 曾物化过（worktree_added 已落而断电于 spawn/试合并前）——
+    // 先清残留 worktree 与出芽分支再重新物化（attempt 间零共享状态；conflict 回注重派发同路径）
+    if (s.worktree) {
+      await removeWorktree(opts.repoDir, s.worktree.path, { force: true }).catch(() => undefined);
+      await git(['update-ref', '-d', `refs/heads/${s.worktree.branch}`], { gitDir: opts.repoDir }).catch(() => undefined);
+    }
     let sproutBase = base;
     if (gitBranches.length === 1) sproutBase = gitBranches[0]!.branch;
     else if (gitBranches.length >= 2 && isResolver) sproutBase = gitBranches[0]!.branch;

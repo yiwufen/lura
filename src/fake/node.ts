@@ -191,24 +191,27 @@ async function main(): Promise<void> {
   }
 
   if (Object.values(plan.outputs).some((o) => o.channel === 'git')) {
+    // 交付纯度（与真实 coder 纪律同构，M4 收口备注）：file 信道产物（.dsh-outputs/ 等）
+    // 永不进分支——显式 add git 信道文件；断电重试后轨间 attempt 混合，若 file 产物随 add -A
+    // 入分支且内容含 attempt 序号，fan-in 会把它当真实冲突（v4 断电矩阵实测发现）
     if (plan.mode === 'fanout-clean') {
       // v3：每轨写互异文件——fan-in 试合并干净路径（ADR-008）
       writeFileSync(
         join(process.cwd(), `slot-${plan.slot ?? 0}.txt`),
         `node: ${plan.node} slot: ${plan.slot ?? 0} attempt: ${plan.attempt}\n`,
       );
-      await runGit(['add', '-A']);
+      await runGit(['add', `slot-${plan.slot ?? 0}.txt`]);
       await runGit(['commit', '-m', `fake(${plan.node}#i${plan.slot ?? 0}a${plan.attempt})`]);
     } else if (plan.mode === 'fanout-conflict') {
-      // v3：全轨写同文件异内容——fan-in 试合并冲突注入（ADR-008）
+      // v3：全轨写同文件异内容——fan-in 试合并冲突注入路径（ADR-008）
       writeFileSync(join(process.cwd(), 'shared.txt'), `slot ${plan.slot ?? 0}\n`);
-      await runGit(['add', '-A']);
+      await runGit(['add', 'shared.txt']);
       await runGit(['commit', '-m', `fake(${plan.node}#i${plan.slot ?? 0}a${plan.attempt})`]);
     } else if (plan.mode === 'resolve-conflict') {
       await resolveConflictScene(plan);
     } else {
       writeFileSync(join(process.cwd(), '.dsh-fake-change.txt'), `${plan.node}#${plan.attempt}\n`);
-      await runGit(['add', '-A']);
+      await runGit(['add', '.dsh-fake-change.txt']);
       await runGit(['commit', '-m', `fake(${plan.node}#${plan.attempt})`]);
     }
   }

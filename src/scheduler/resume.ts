@@ -2,6 +2,9 @@
  * T4.2 崩溃恢复（implementation §4）：事件日志是唯一权威，重放 fold 重建调度态。
  * 孤儿 attempt（spawned 无 exited）先确认进程组死透，再按 crash 走 failAttemptNow——
  * 与在路径径同一图语义（retry/exhausted/failRun），收敛后交 runGraph 续跑。
+ * v4 断电硬化（ADR-009 背景）：exited 已落而收集登记未落（断电于退出与 contract 验证/登记之间）
+ * 的 attempt 不在孤儿定义内（有 exited）但同样卡死重放（phase running 永不收敛）——
+ * 同走 failAttemptNow（crash 语义：收集不完整 = 交付未发生）。
  * 已知残余风险：pid 复用可能误伤无关进程组（窗口小，v1 接受，§8.5 记录）。
  */
 import { join } from 'node:path';
@@ -111,6 +114,27 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
       },
       kind,
       `孤儿 attempt 收敛：supervisor 中断后重放（pid=${pid ?? '?'}，design §10.6）` +
+        (facts.sawHello ? `；插件残留 reason=${facts.lastTurn?.reason ?? '-'}` : ''),
+    );
+    if (s.worktree) {
+      await removeWorktree(opts.repoDir, s.worktree.path, { force: true }).catch(() => undefined);
+    }
+    if (failed) return failed;
+  }
+
+  // 未收集 attempt（v4 硬化）：进程已退出但收集/登记未落——无需杀进程，
+  // 尾部残留仍可归因；attempt 间零共享状态 ⇒ 重试全新物化
+  for (const [inst, s] of state.insts) {
+    if (s.phase !== 'running' || s.exitedCode === undefined) continue;
+    const facts = s.worktree
+      ? new NodeEventTail(join(s.worktree.path, '.node-agent', 'events.jsonl'), inst).facts()
+      : { sawHello: false, impl: null as string | null, lastTurn: null };
+    const failed = await failAttemptNow(
+      ctx,
+      { inst, node: s.node, attempt: s.attempt, ...(s.slot !== undefined ? { slot: s.slot } : {}) },
+      refineFailureKind('crash', facts),
+      `未收集 attempt 收敛：supervisor 断电于退出（exit=${s.exitedCode}）与收集登记之间——` +
+        `交付未发生，按 crash 走图语义（design §10.6 / ADR-009 v4 硬化）` +
         (facts.sawHello ? `；插件残留 reason=${facts.lastTurn?.reason ?? '-'}` : ''),
     );
     if (s.worktree) {
