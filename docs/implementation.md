@@ -223,10 +223,11 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 {"type":"registered","inst":"code-1","commit":"<sha>","blobs":[{"p":"test-report.json","sha":"..."}]}
 {"type":"routed","from":"testing","to":"coding","on":"verdict:fail","with":["test-report@..."]}
 {"type":"attempt_failed","inst":"code-1","kind":"crash|timeout|contract","retry":true}
-{"type":"run_terminal","status":"delivered|failed","mainline":"run/r1/mainline@<sha>","why":"..."}
+{"type":"interrupt_fired","edge":{"from":"testing","to":"deploy"},"on":"manual-confirm"}
+{"type":"run_terminal","status":"delivered|failed|aborted","mainline":"run/r1/mainline@<sha>","why":"..."}
 ```
 
-fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。
+fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 增补（ADR-009）：`interrupt_fired`（control，人工门禁触发，既存 = 该边 run 内已确认的一次性门禁）；`run_terminal.status` 增 `aborted`（confirm --abort 显式放弃，schema 加法兼容）。
 
 ### 6.6 失败判定矩阵（实现视角）
 
@@ -293,6 +294,7 @@ dsh-orchestra presets install [--home <dir>] [--presets <src-dir>]          # �
 dsh-orchestra run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--jobs N] [--fake] [--inject <node>=<mode>[,...]] [--no-plugin]   # --no-plugin 强制黑盒（v1.5 降级演示）
 dsh-orchestra status --project <slug> [--run <id>]     # fold 展示：run 列表或单 run 节点态、mainline、实时用量（⚡增强标记）
 dsh-orchestra resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N]   # 崩溃恢复（含协议残留归因）
+dsh-orchestra confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fake] [--jobs N]   # 人工门禁放行续跑（v4，resume 同路径）；--abort 显式放弃（终态 aborted）
 dsh-orchestra report --project <slug> --run <id>       # 交付报告 / 失败归因（C端可读，含 token 成本）
 dsh-orchestra gc --project <slug> [--dry-run]          # worktree prune / ref 保留策略 / 镜像 label / 缓存 LRU
 ```
@@ -552,6 +554,20 @@ M12 已收口：主包 138 离线测试全绿（M11 136 + CLI 级 gate demo 2）
 2. **已评估并放弃的设计变量**：可写根判定为 canonical 前缀包含 ⇒ 理论上把 spawn cwd 上移到 worktree 与 repo.git 的公共祖先，两者落入同一单根，git 信道可在 workspace-write 下 commit。放弃理由：会话 cwd 不再是 worktree（job 文本相对路径语义变化，节点以 worktree 为工作目录的全部人格假设需重写）+ 可写面从「worktree + repo.git 元数据」扩到 home 全域（events 日志、其他 run 的 worktree 与 refs 全部暴露给会话）——收敛收益为负。
 3. **处置定稿（用户拍板）：维持 `danger-full-access` + 风险面记录**。风险面：git 信道节点（`src/scheduler/loop.ts` 按输出信道判定注入）文件沙箱全放开——模型可写文件系统任意路径（含 home 外）、可写 run 存储区（events/refs/worktrees）、可执行任意进程。接受理由：本机单用户运行场景；节点产物仍经收集契约验证 + 制品登记 + mainline 集成线，破坏面不进交付历史；git 信道节点结构性需要 cwd 外写（§8.5-1，worktree 元数据物理位置决定，非配置可解）。
 4. **开放跟踪项**：dsh 上游 `SandboxExecutionPolicy` 增多可写根字段后，注入改为精确白名单（worktree + `repo.git/worktrees/<inst>`）并移除 env 注入。探测方法：dsh 升级时复核 `P/dsh-sandbox/lib/types/index.d.ts` 的 policy 结构即可。
+
+### 8.19 M13 收口实测结论（2026-09-03）——interrupt 人工门禁 + resume 断电硬化
+
+背景：v4 设计定稿先行（T13.0，ADR-009 八项决策，用户拍板于 v4 开工计划批准），M13 = T13.1 图语言封闭词汇 → T13.2 执行语义 → T13.3 断电硬化 → T13.4 gate demo。主包 147 离线测试绿（138 既有零回归 + gate 5 + blackout 4）。
+
+1. **图语言（T13.1）**：interrupts `on` 封闭词汇（`manual-confirm` 生产 / `env-changed` 预留解析合法运行时永假——conflict 在 v2 的先例同型）；v1 时代自由文本（如 `deploy-target-changed`）不再合法（parse 拒绝，图升版不搞同义兼容）。静态规则：只挂数据边 leg（`hasEdgeLeg` 只匹配数据边 ⇒ 路由 goto 天然不可挂）、同腿重复声明拒绝、与出环 `when` 共存合法（求值序 when 先、gate 后）。
+2. **执行语义（T13.2）**：gate 检查在派发段（就绪判定已含 when 先行）、fan-in 试合并与 worktree 物化**之前**——被拦消费者不 spawn、不消耗 attempt、不触发试合并。触发 ⇒ `interrupt_fired` control 事件；已 spawn 实例自然收尾；无在跑且无就绪可派发 ⇒ 派发循环退出，run 处 interrupted 非终态（`awaitingConfirm` 标记，CLI 退出码 0——图声明的预期暂停，区别于信号中止 130/143）。**一次性门禁**：`gatesFiredHere` 瞬态集合区分「本轮触发待确认」（持续拦截直到本次调用退出）与「事件既存」（confirm/resume 再入即放行）——重臂后再次通过不重复拦，`interrupt_fired` 全 run 恒一条（gate.test 用例三以 red-first@1 重臂实证）。`confirm` 放行 = 与 resume 同一条续跑路径（`resumeCore` 提取，ADR-009 决策 4 的「无二义」落为代码事实：deliberate 动作即确认）；`confirm --abort` ⇒ run 终态 `aborted`（事件枚举加法），下游 cancelled = 不再物化，resume 幂等返回既有终态。
+3. **断电硬化发现两处真实漏洞（T13.3 的价值所在，均 v1 起潜伏）**：
+   - **未收集 attempt**：断电于 `exited` 已落而 `registered`/`attempt_failed` 未落之间——该 attempt 有 exited 事件故不属孤儿定义（`orphans = phase running ∧ exitedCode undefined`），phase 卡 running 永不收敛，v4 前重放此态必落 `scheduler deadlock` 抛错。修复：resume 增未收集 attempt 收敛（进程已退出无需杀、协议尾部仍归因、按 crash 走图语义 retry/诚实终态）；
+   - **物化残留**：断电于 `worktree_added` 已落而 `spawned` 未落之间——重派发 `addWorktree` 撞在盘残留目录/分支抛错。修复：dispatch 对同一 inst 曾物化过的先清残留 worktree + 出芽分支再重新物化（attempt 间零共享状态；conflict 回注重派发同一路径）。
+4. **FAKE 桩交付纯度修复（断电矩阵实测发现）**：桩 git 信道原 `git add -A` 把 file 信道产物（`.dsh-outputs/test-report.json`，内容含 attempt 序号）一并提交进分支——正常流程全轨同 attempt 内容一致、git 对相同变更干净合并不暴露；断电重试后轨间 attempt 混合（如 i1a2/i2a2/i3a1）内容互异，fan-in 把它当**真实冲突**（黑盒测试 blackout.test 复现：`merge_checked ok=false conflictWith=coding-i3a1`）。修复：显式 add git 信道文件（slot-N.txt / shared.txt / .dsh-fake-change.txt），`.dsh-outputs/` 永不进分支——与真实 coder@2.x 纪律（M4 收口备注「交付纯度」）同构。此发现反证了「桩 = 契约参考实现」的纪律价值：桩的偏差会以最意外的形态在别处爆雷。
+5. **断电矩阵（blackout.test，四窗口）**：① exited/registered 之间（真实跑到 coding-1 spawned 后手写补 `exited{code:0}`——等价于 supervisor 观察到干净退出后、收集登记前断电）→ 收敛 crash 重试 delivered；② 物化/spawn 之间（重写事件文件抹掉 spawned，真实残留 worktree 在盘）→ 同 inst 重派发清残留收敛；③ 真 SIGKILL fanout 半程（CLI 子进程、jobs=2、≥2 轨在途时 kill -9 supervisor，FAKE 子进程自然跑完但无人收集）→ CLI `resume` 收敛 delivered、孤儿全收敛、worktree 全回收；④ 真 SIGKILL 试合并前后（merge_checked 已落时 kill）→ 同收敛。KILL 时点由测试轮询事件文件定位（真实现场，非手造）。
+6. **gate demo（T13.4，CLI 级四流，实际输出）**：`run` → `awaiting-confirm: 人工门禁：edge coding->testing（manual-confirm）已触发…confirm 放行续跑（resume 等价）`（退出码 0）；`status` → `gate coding -> testing on manual-confirm（已触发；confirm 放行 / resume 等价）`；`confirm` → `delivered: 图 gate-demo@1.0.0 全部 3 个节点成功交付`；`confirm --abort` → `aborted: 用户显式放弃（confirm --abort）…` + status `terminal: aborted`。断电重放演示（§1 v4 验收①）：fanout 4 spawned 中 kill -9 → `resume` → `delivered`（demo 走 jobs=2，run `rmtkzdy2040i8`）。非内置图的 confirm/resume/abort 均需 `--graph` 重传（既有规则）。
+7. **观察（备忘非问题）**：全量套件在高负载下偶发时序抖动（本轮两次，分别是 parallel 并行证明断言与 node-protocol 半写兜底归因——均单跑/复跑绿，且首次抖动出现在 FAKE 纯度修复之前），与既有已知抖动同源（parallel.test 断言注释自述「全量套件 IO 抖动下不稳」），非本段引入；后续若再现频繁可考虑 `--test-concurrency` 收敛。
 
 ---
 

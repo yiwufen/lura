@@ -248,7 +248,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 > 设计依据 design ADR-009（v4 生产化：interrupt 人工门禁、回收细则与预算执行）：interrupt `on` 封闭词汇（manual-confirm 生产 / env-changed 预留永假）、消费者派发时触发（试合并与物化之前）、在跑自然收尾后 run 停 interrupted 非终态、`confirm` 放行（resume 等价）、一次性门禁（interrupt_fired 事件推导）；回收细则定稿（成功 run 保 mainline+artifacts、失败 run 保最近 5 个、镜像 label `org.dsh-orchestra.run`、缓存 10 GiB LRU）；预算档位定值 + run 级只汇总不执法 + 同 kind 连续失败退避；deploy preset 最小形态 + daemon 存活检查。v2 条件边求值器 / v3 实例轨与 fan-in 原样复用。
 
-### M13 · interrupt 边与 resume 硬化（离线 + FAKE）——当前状态：进行中（T13.0 扩排即本 commit）
+### M13 · interrupt 边与 resume 硬化（离线 + FAKE）——当前状态：已收口（2026-09-03，147 测试绿；断电矩阵发现并修复两处 v1 起潜伏窗口漏洞（未收集 attempt/物化残留）+ FAKE 桩交付纯度修复；CLI 级 gate demo 四流；实测结论见 implementation.md §8.19）
 
 | 任务 | 依赖 |
 |---|---|
