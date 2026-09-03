@@ -224,9 +224,13 @@ test('validate: 出环边带 when 出口谓词则环合法', () => {
   ok(r.ok, r.errors.join('\n'));
 });
 
-test('validate: when 挂在非 verdict 触发端被拒（谓词不可求值）', () => {
+test('validate: when 边无可求值成员被拒；fan-in 出环边混合成员合法（ADR-009 决策 9）', () => {
+  // from 全部非触发端 ⇒ 不可求值
   const r = validate(BASE.replace('- { from: requirement, to: coding }', '- { from: requirement, to: coding, when: verdict:green }'));
-  ok(r.errors.some((e) => e.includes(`when 'verdict:green' unevaluable`) && e.includes("'requirement' is not the trigger")), r.errors.join('\n'));
+  ok(r.errors.some((e) => e.includes(`when 'verdict:green' unevaluable`)), r.errors.join('\n'));
+  // fan-in 出环边：非验证生产者（coding）混验证者（testing）——v4 起合法（无 verdict 成员不参与求值）
+  const mixed = validate(withReviewer('  - { from: requirement, to: coding }\n  - { from: [requirement, coding], to: testing }\n  - { from: [coding, testing], to: reviewer, when: verdict:green }'));
+  ok(mixed.ok, mixed.errors.join('\n'));
 });
 
 test('validate: verdict 载体不可定位被拒——with 无触发端输出类型', () => {

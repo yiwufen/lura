@@ -55,10 +55,15 @@ export function isAbandoned(state: FoldState, node: string): boolean {
   );
 }
 
-/** 出口谓词求值（when = verdict:green|red）：全体 from 成员的最新 verdict 满足才成立 */
+/** 出口谓词求值（when = verdict:green|red；v4 细化 ADR-009 决策 9）：
+ * 有 verdict 事实的成员（验证者）全体满足才成立，无 verdict 的成员不参与
+ * （fan-in 出环边：非验证生产者对验证结论没有发言权）；至少一个成员有 verdict
+ * ——验证未发生则边不满足。单成员边行为与 v2 等价。 */
 export function exitHolds(state: FoldState, from: readonly string[], when: string): boolean {
   const want = when === 'verdict:green' ? 'green' : 'red';
-  return from.every((p) => state.nodeFacts.get(p)?.verdict === want);
+  const verdicts = from.map((p) => state.nodeFacts.get(p)?.verdict);
+  if (!verdicts.some((v) => v !== undefined)) return false;
+  return verdicts.every((v) => v === undefined || v === want);
 }
 
 /** 消费者节点的 conflict 路由（v3，ADR-008）：edge 形态、scope.to = 消费者 */

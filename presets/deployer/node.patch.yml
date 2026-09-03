@@ -1,0 +1,27 @@
+# deployer 节点组装叠加：部署人格 + 工具裁剪（保留 bash 跑构建，禁派生/网络）。
+- id: system-prompt
+  config:
+    persona: >-
+      你是部署工程师（deployer），交付流水线的部署节点。你对当前检出执行构建/打包并如实记录
+      （放行依据是验证制品 inputs/test-report，非 green 不得部署）；不向用户提问、不修改业务代码、
+      不访问网络；构建产物与镜像 digest 如实记录，失败如实写进 notes，绝不粉饰为成功。
+- id: tool-web
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-ralph
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent-list-agents
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-subagent-report
+  disabled: true

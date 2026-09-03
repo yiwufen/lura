@@ -415,7 +415,7 @@ while run 未终态:
 **条件边求值器（v2，ADR-007）**：声明式谓词、封闭词汇、supervisor 内纯函数求值（插件零参与）——
 
 - 路由谓词（`failure_routes[].on`，挂边或挂节点由谓词决定）：`verdict:red`（挂边，引用边 `to` 端交付红 verdict）、`kind:<crash|timeout|contract|budget-exhausted>`（挂节点，升级时刻求值）、`exhausted`（挂节点，重试耗尽）、`conflict`（挂边，v3 起由**消费者派发时的 fan-in 试合并**生产——试合并冲突即触发，消费者不被 spawn、不消耗 attempt；词汇 v2 已预留，图语言零改动）；
-- 出口谓词（正向边 `when`）：`verdict:green|red`，求值于边生产者最新 verdict；
+- 出口谓词（正向边 `when`）：`verdict:green|red`，求值于边生产者最新 verdict（**v4 细化，ADR-009 决策 9**：有 verdict 事实的成员全体满足、无 verdict 的成员不参与、至少一个成员有 verdict——fan-in 出环边如 `[coding, testing] -> deploy` 中非验证生产者对验证结论没有发言权）；
 - 词汇统一：图数据与 `routed` 事件记同一谓词原文（`routed on=verdict:red`）；v1 的 `on: fail` 词汇废除；
 - 反馈预算：成环路由必填 `max`；触发超限 ⇒ goto 节点按升级路由处置（节点作用域路由或诚实地板）；
 - 诚实地板延伸到路由事实：verdict:red 而图未声明任何路由认领 ⇒ run 终态失败（未收敛的交付不许 delivered）。
@@ -702,7 +702,8 @@ while run 未终态:
 5. **静态规则**：interrupts 只能挂数据边 leg（不得引用路由 goto）；同边重复声明拒绝；与出环边 `when` 允许共存（求值序 when 先、gate 后）。
 6. **回收细则**（§16-2 关闭，细则见 §7.6）：成功 run——`run/<id>/mainline` + `run/<id>/artifacts` 长期保留（交付历史与证据），实例分支 gc 时清（已并入 mainline 无独立价值）；失败 run——全量保留最近 5 个（归因价值），更早整 run 清（含 mainline）；镜像 label 规范 `org.dsh-orchestra.run=<runId>`，gc 清该 label 且 run 已终态的悬空镜像（镜像=缓存可重建，不设跨 run 保留）；共享缓存 `~/.dsh-orchestra/caches/` 默认限额 10 GiB、超限 LRU、可配置覆盖；全部 gc 动作 dry-run 先行 + 明细输出。
 7. **预算执行**：墙钟档位正式化现值（req/arch 900s、tester 1200s、coder 1800s、conflict-resolver 1800s）；max_tokens 档位落值 req/arch 600k、coder 1.2M（单轨）、tester 800k、conflict-resolver 1M（v3 实测单实例 300–500k 加余量，软线 80% 既有机制直接生效）；**run 级预算只汇总展示、不执法**（node_usage 事件 fold 汇总进 status/report——执法已在节点级完备，run 级硬限是新机制，超复杂性预算）；同 kind 连续失败的重试退避 = 30s 起指数递增封顶 5min（contract 失败不退避，立即重试）。
-8. **deploy preset 最小形态**（D-1 欠账清偿）：consumes `[patch, test-report]`、produces `[deploy-record]`；构建/打包动作在节点内环完成，deploy-record 为文本制品（目标、digest/产物清单、验证引用）；构建镜像时打 `org.dsh-orchestra.run` label（回收契约）；`environment` 检查扩展 daemon 存活探测（PATH 可执行存在性 → 探活如 `docker info` 退出码）。
+8. **deploy preset 最小形态**（D-1 欠账清偿）：consumes `[patch, test-report]`、produces `[deploy-record]`；构建/打包动作在节点内环完成，deploy-record 为文本制品（目标、digest/产物清单、验证引用）；构建镜像时打 `org.dsh-orchestra.run` label（回收契约），label 值经 `ORCH_RUN` env 注入；`environment` 检查扩展 daemon 存活探测（`environment.daemons` 声明：PATH 存在性 + run 前 `<exe> info` 探活，真实模式 fail-fast、FAKE 不消费）。
+9. **fan-in 出环边 when 求值细化**（v4 实现发现：design §6.1 样例边 `[coding, testing] -> deploy, when: verdict:green` 在 ADR-007 单成员规则下不可求值——coding 非 verdict 触发端）：when 边的可求值性 = from 成员中**至少一个**是 verdict 路由触发端；求值 = 有 verdict 事实的成员全体满足、无 verdict 的成员不参与（非验证生产者对验证结论没有发言权）。运行时与静态规则同步泛化；单成员边行为不变（v2 回归语义无损）。
 
 **理由**：interrupt 是六项运行时资产最后落地的一项（v1 图语言预留、v4 执行化），语义全部落在"查表 + 事件"既有模式上——gate 查表与路由查表同型，interrupted 与 SIGINT 中止共用 resume 路径，aborted 是事件枚举加法；回收细则把"动 ref"从禁区变为分层的、可预览的策略；预算档位把 M6 机制配上实测值，并显式拒绝 run 级执法的新机制。
 

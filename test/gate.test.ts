@@ -6,6 +6,8 @@ import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
 import { loadGraph } from '../src/graph/loader.ts';
+import { loadBuiltinGraph } from '../src/graph/builtin.ts';
+import { repoPresetsDir } from '../src/nodespec/install.ts';
 import { runGraph, abortRun, type RunResult } from '../src/scheduler/loop.ts';
 import { resumeRun } from '../src/scheduler/resume.ts';
 import { EventLog } from '../src/events/log.ts';
@@ -183,8 +185,7 @@ function sh(
   });
 }
 
-test('cli v4: run 暂停 awaiting-confirm（退出码 0）→ confirm 续跑 delivered → abort 幂等', async (t: TestContext) => {
-  const root = tmpRoot(t);
+test('cli v4: run 暂停 awaiting-confirm（退出码 0）→ confirm 续跑 delivered → abort 幂等', async (t: TestContext) => {  const root = tmpRoot(t);
   const src = join(root, 'src');
   await makeSrcRepo(src, { 'README.md': '# gate cli\n' });
   const home = join(root, 'home');
@@ -230,4 +231,32 @@ test('cli v4: run 暂停 awaiting-confirm（退出码 0）→ confirm 续跑 del
   ]);
   strictEqual(abortRes.code, 0, abortRes.stderr + abortRes.stdout);
   ok(abortRes.stdout.includes('delivered'), abortRes.stdout);
+});
+
+test('e2e v4: 内置图 dev-flow@1.3.0 全链——fanout 并行 → 测试绿 → 人工门禁暂停 → confirm → deploy delivered', async (t: TestContext) => {
+  const p = await setup(t);
+  // 发货模板注册表（1.3.0 引用 coder@2.x / conflict-resolver / deployer，夹具无此形态）；PATH 检查桩掉
+  const graph = loadBuiltinGraph('dev-flow@1.3.0', loadRegistry(repoPresetsDir()), { checkEnv: () => [] });
+  const behaviors = { architecture: 'arch-plan@2', coding: 'fanout-clean' };
+
+  const paused = await runGraph({
+    root: p.root, repoDir: p.repoDir, base: p.base, graph, task: 'v4 内置图全链',
+    fake: { behaviors }, jobs: 4,
+  });
+  strictEqual(paused.status, 'interrupted', paused.why);
+  ok(paused.awaitingConfirm && paused.why.includes('testing->deploy'), paused.why);
+
+  const events = new EventLog(join(p.root, "events", `${paused.runId}.jsonl`)).readAll();
+  ok(events.some((e) => e.type === 'spawned' && e.inst === 'testing-1'), '验证节点已交付');
+  ok(!events.some((e) => e.type === 'spawned' && e.inst === 'deploy-1'), '门禁挡在 deploy 派发之前');
+
+  const done = await resumeRun({
+    root: p.root, repoDir: p.repoDir, runId: paused.runId, graph, fake: { behaviors }, jobs: 4,
+  });
+  strictEqual(done.status, 'delivered', done.why);
+
+  const final = new EventLog(join(p.root, "events", `${paused.runId}.jsonl`)).readAll();
+  ok(final.some((e) => e.type === 'registered' && e.inst === 'deploy-1'), 'deploy 交付 deploy-record');
+  const state = fold(final);
+  strictEqual(state.terminal?.status, 'delivered');
 });

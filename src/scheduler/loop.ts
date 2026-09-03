@@ -757,7 +757,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         ORCH_PORT_OFFSET: String((s.slot - 1) * 1000),
       };
     }
-    env = { ...env, NODE_AGENT_EVENTS_FILE: eventsFile, NODE_AGENT_CTRL_SOCKET: sockPath };
+    // ORCH_RUN（v4，ADR-009 决策 8）：节点构建镜像时打 org.dsh-orchestra.run=<runId> label 的数据源（回收契约）
+    env = { ...env, NODE_AGENT_EVENTS_FILE: eventsFile, NODE_AGENT_CTRL_SOCKET: sockPath, ORCH_RUN: run };
 
     const launched = launchNode(exe, {
       cwd: wtPath,

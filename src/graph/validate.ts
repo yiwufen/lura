@@ -328,10 +328,11 @@ export function validateGraph(
   for (const e of doc.edges) {
     if (e.when === undefined) continue;
     const label = edgeLabel(e);
-    for (const f of e.from) {
-      if (nodeNames.has(f) && !verdictTriggers.has(f)) {
-        errors.push(`${label}: when '${e.when}' unevaluable — from node '${f}' is not the trigger of any verdict route`);
-      }
+    // v4 细化（ADR-009 决策 9）：可求值 = from 成员中至少一个 verdict 路由触发端；
+    // 非触发端成员无 verdict 事实、不参与求值（fan-in 出环边的非验证生产者）
+    const hasTrigger = e.from.some((f) => nodeNames.has(f) && verdictTriggers.has(f));
+    if (!hasTrigger) {
+      errors.push(`${label}: when '${e.when}' unevaluable — no from node is the trigger of any verdict route (ADR-009 决策 9)`);
     }
   }
   const seenTriggerPred = new Set<string>();
@@ -394,9 +395,10 @@ export function validateGraph(
     if (!nodeNames.has(node)) errors.push(`retry: unknown node '${node}'`);
   }
 
-  // ⑩ 环境要求本机检查（design §6.2 第五条）
+  // ⑩ 环境要求本机检查（design §6.2 第五条）；daemons（v4，ADR-009 决策 8）此处同做 PATH 检查，
+  // 存活探测在 run 前预检（checkDaemonsAlive——probe 是子进程调用，不进同步 loader）
   for (const [name, spec] of resolved) {
-    for (const exe of spec.environment.requires) {
+    for (const exe of [...spec.environment.requires, ...(spec.environment.daemons ?? [])]) {
       if (!checkEnv(exe)) {
         errors.push(`node '${name}' (${spec.id}@${spec.version}): environment requires '${exe}' not found on PATH`);
       }
@@ -404,4 +406,35 @@ export function validateGraph(
   }
 
   return { ok: errors.length === 0, errors };
+}
+
+/** daemon 探活（可注入便于测试）：默认 `<exe> info` 退出码 0 */
+export type DaemonProber = (exe: string) => Promise<boolean>;
+
+async function probeInfo(exe: string): Promise<boolean> {
+  const { execFile } = await import('node:child_process');
+  return new Promise((resolve) => {
+    execFile(exe, ['info'], { timeout: 5000 }, (err) => resolve(!err));
+  });
+}
+
+/**
+ * run 前 daemon 存活预检（v4，ADR-009 决策 8）：PATH 存在 ≠ 守护进程活着——
+ * 真实节点派发前 fail-fast（FAKE 路径不消费，桩不依赖宿主守护进程）。
+ */
+export async function checkDaemonsAlive(
+  specs: readonly NodeSpec[],
+  probe: DaemonProber = probeInfo,
+): Promise<string | null> {
+  const seen = new Set<string>();
+  for (const spec of specs) {
+    for (const exe of spec.environment.daemons ?? []) {
+      if (seen.has(exe)) continue;
+      seen.add(exe);
+      if (!(await probe(exe))) {
+        return `environment daemons '${exe}' not alive ('${exe} info' failed) — 启动守护进程后重试`;
+      }
+    }
+  }
+  return null;
 }

@@ -289,7 +289,7 @@ test('e2e v3: 并行中途中断 → resume 收敛 → 冲突路径续跑 delive
   ok(await gitOk(['merge-base', '--is-ancestor', `run/${result.runId}/coding-i3a1`, mainlineSha!], { gitDir: p.repoDir }));
 });
 
-/** T12.2 gate demo（§1 v3 行验收）：发包图 dev-flow@1.2.0 + 发包模板（安装后）+ CLI 注入，全链路确定性演示 */
+/** T12.2 gate demo（§1 v3 行验收）：v3 发包图钉夹具（1.3.0 起 builtin 含人工门禁，v3 语义钉住回归）+ 发包模板 + CLI 注入 */
 test('e2e v3 gate demo: CLI 级——dev-flow@1.2.0 发包图 × 发包模板，并行合并与冲突解决两轮', async (t: TestContext) => {
   const root = tmpRoot(t);
   const src = join(root, 'src');
@@ -297,6 +297,7 @@ test('e2e v3 gate demo: CLI 级——dev-flow@1.2.0 发包图 × 发包模板，
   const home = join(root, 'home');
   installPresets({ home });
   const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');
+  const V3_GRAPH = join(import.meta.dirname, 'fixtures', 'graphs', 'dev-flow@1.2.0.yml');
 
   const sh = (args: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }> =>
     new Promise((resolve) => {
@@ -310,6 +311,7 @@ test('e2e v3 gate demo: CLI 级——dev-flow@1.2.0 发包图 × 发包模板，
   // 前半：3 实例并行编码 → 合并 → 验证 delivered
   const clean = await sh([
     'run', '--project', 'gate-clean', '--task', 'gate demo 并行', '--source', src, '--home', home,
+    '--graph', V3_GRAPH,
     '--fake', '--inject', 'architecture=arch-plan@3,coding=fanout-clean',
   ]);
   strictEqual(clean.code, 0, clean.stderr + clean.stdout);
@@ -319,6 +321,7 @@ test('e2e v3 gate demo: CLI 级——dev-flow@1.2.0 发包图 × 发包模板，
   // 后半：注入冲突 → conflict 解决路由 → 重验证 delivered
   const conflict = await sh([
     'run', '--project', 'gate-conflict', '--task', 'gate demo 冲突', '--source', src, '--home', home,
+    '--graph', V3_GRAPH,
     '--fake', '--inject', 'architecture=arch-plan@3,coding=fanout-conflict,resolve=resolve-conflict',
   ]);
   strictEqual(conflict.code, 0, conflict.stderr + conflict.stdout);

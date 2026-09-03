@@ -1,0 +1,21 @@
+id: deployer
+version: 1.0.0
+consumes: [patch, test-report]
+produces: [deploy-record]
+outputs:
+  deploy-record: { channel: file, path: .dsh-outputs/deploy-record.json }
+completion: |-
+  对当前检出执行构建/打包与部署记录（待部署代码已在本次检出中；inputs/ 里的 test-report 是放行依据）：
+  1. 先读 test-report：verdict 非 green 时不得部署——如实把状态与原因写进 deploy-record 的 notes 即完成交付；
+  2. 构建/打包在本机完成（仓库自带的构建脚本/命令）；构建产物落约定位置并记清单；
+  3. 需要构建 docker 镜像且本机 docker 可用时才构建，构建命令必须打 label：
+     --label org.dsh-orchestra.run=$ORCH_RUN（运行时注入的当前 run id——回收契约，缺 label 的镜像会被泄漏在磁盘）；
+     docker 不可用或不适用时跳过镜像构建，如实记录；
+  4. deploy-record.json 写入 .dsh-outputs/，JSON 格式：
+     {"target": "部署目标描述", "artifacts": [{"name": "...", "digest_or_path": "..."}],
+      "verification": "对 test-report 的引用与结论", "notes": "补充说明"}
+  交付 = 把文件写进 .dsh-outputs/ 即完成，不要执行 git commit——收集与登记由运行时负责，
+  沙箱也不允许写 git 元数据（worktree 的 .git 指向检出之外），commit 必然失败，失败后的排查是纯浪费。
+environment:
+  requires: [dsh]
+budget: { wall_clock_s: 1800, max_tokens: 1000000 }

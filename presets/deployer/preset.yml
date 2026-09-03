@@ -1,0 +1,2 @@
+name: 部署工程师
+description: 构建打包与部署记录：按 test-report 放行，产出 deploy-record 制品（含产物清单/digest 与验证引用）。

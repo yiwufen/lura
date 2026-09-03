@@ -30,7 +30,8 @@ export interface NodeSpec {
   outputs: Readonly<Record<string, OutputConvention>>;
   completion: string;
   evidence: Readonly<Record<string, EvidenceRule>>;
-  environment: { requires: readonly string[] };
+  /** daemons（v4，ADR-009 决策 8）：须存活的守护进程（PATH 检查 + run 前探活 `<exe> info`） */
+  environment: { requires: readonly string[]; daemons?: readonly string[] };
   /** v1 中图 retry 声明是重试权威（design §10.5 诚实地板），max_attempts 仅解析不决策 */
   budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number };
 }
@@ -178,20 +179,30 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
     }
   }
 
-  let environment: { requires: readonly string[] } = { requires: [] };
+  let environment: { requires: readonly string[]; daemons?: readonly string[] } = { requires: [] };
   if (doc.environment !== undefined) {
     if (!isRecord(doc.environment)) {
       errors.push('environment: must be a mapping');
     } else {
       for (const key of Object.keys(doc.environment)) {
-        if (key !== 'requires') errors.push(`environment.${key}: unknown field (allowed: requires)`);
+        if (!['requires', 'daemons'].includes(key)) {
+          errors.push(`environment.${key}: unknown field (allowed: requires, daemons)`);
+        }
       }
       const req = doc.environment.requires;
       if (req !== undefined) {
         if (!Array.isArray(req) || req.some((x) => typeof x !== 'string' || x.length === 0 || x.includes('/'))) {
           errors.push('environment.requires: must be an array of executable names (no path separators)');
         } else {
-          environment = { requires: [...req] };
+          environment = { ...environment, requires: [...req] };
+        }
+      }
+      const dae = doc.environment.daemons;
+      if (dae !== undefined) {
+        if (!Array.isArray(dae) || dae.some((x) => typeof x !== 'string' || x.length === 0 || x.includes('/'))) {
+          errors.push('environment.daemons: must be an array of executable names (no path separators)');
+        } else {
+          environment = { ...environment, daemons: [...dae] };
         }
       }
     }

@@ -15,6 +15,7 @@ import { enhancedProfileReady, setupOrchestraProfile } from './nodespec/profile.
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadBuiltinGraph } from './graph/builtin.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
+import { checkDaemonsAlive } from './graph/validate.ts';
 import { runGraph, abortRun, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
 import { fmtTokens } from './scheduler/nodeevents.ts';
@@ -166,6 +167,8 @@ async function cmdRun(args: Args): Promise<number> {
   const noPlugin = args.flags.has('no-plugin');
   if (!fake) {
     checkRealAssets(home, registry, graph);
+    const daemonErr = await checkDaemonsAlive(graph.nodes.map((n) => n.spec));
+    if (daemonErr !== null) throw new Error(daemonErr);
     const enhanced = !noPlugin && enhancedProfileReady();
     process.stdout?.write?.(
       enhanced
@@ -234,7 +237,11 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
   }
   const fake = parseFake(args);
   const noPlugin = args.flags.has('no-plugin');
-  if (!fake) checkRealAssets(home, registry, graph);
+  if (!fake) {
+    checkRealAssets(home, registry, graph);
+    const daemonErr = await checkDaemonsAlive(graph.nodes.map((n) => n.spec));
+    if (daemonErr !== null) throw new Error(daemonErr);
+  }
 
   const rig = attachSignal();
   const result = await resumeRun({

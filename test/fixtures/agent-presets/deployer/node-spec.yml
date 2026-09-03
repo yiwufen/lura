@@ -1,0 +1,9 @@
+id: deployer
+version: 1.0.0
+consumes: [patch, test-report]
+produces: [deploy-record]
+outputs:
+  deploy-record: { channel: file, path: .dsh-outputs/deploy-record.json }
+completion: "构建打包完毕，deploy-record 写入约定位置"
+environment: {}
+budget: { wall_clock_s: 900 }
