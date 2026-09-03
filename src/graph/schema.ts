@@ -97,10 +97,21 @@ export interface FailureRouteDecl {
   max?: number;
 }
 
-/** v4 语义预留（roadmap §4）：v1 只做 schema 与边引用校验，不执行 */
+/**
+ * interrupt 触发词汇（v4，ADR-009 封闭）：manual-confirm = 人工门禁（生产）；
+ * env-changed = 词汇预留（解析合法、运行时永假——与 conflict 在 v2 的先例同型）。
+ */
+export interface InterruptTrigger {
+  raw: string;
+  kind: 'manual-confirm' | 'env-changed';
+}
+
+export const INTERRUPT_TRIGGERS: readonly string[] = ['manual-confirm', 'env-changed'];
+
+/** v4 执行语义见 ADR-009：消费者派发时触发（when 先、试合并与物化之前），一次性门禁 */
 export interface InterruptDecl {
   edge: { from: string; to: string };
-  on: string;
+  on: InterruptTrigger;
 }
 
 export interface RetryDecl {
@@ -391,8 +402,15 @@ export function parseGraph(text: string, ctx?: string): GraphDoc {
           if (!['edge', 'on'].includes(key)) errors.push(`${inf}.${key}: unknown field (allowed: edge, on)`);
         }
         const leg = parseEdgeRef(r.edge, `${inf}.edge`, errors);
-        if (typeof r.on !== 'string' || r.on.trim().length === 0) errors.push(`${inf}.on: required non-empty condition name`);
-        if (leg && typeof r.on === 'string') interrupts.push({ edge: leg, on: r.on });
+        let trigger: InterruptTrigger | undefined;
+        if (typeof r.on !== 'string' || r.on.trim().length === 0) {
+          errors.push(`${inf}.on: required trigger from {manual-confirm | env-changed}`);
+        } else if (!(INTERRUPT_TRIGGERS as readonly string[]).includes(r.on)) {
+          errors.push(`${inf}.on: unknown trigger '${r.on}' (closed vocabulary: manual-confirm | env-changed, ADR-009)`);
+        } else {
+          trigger = { raw: r.on, kind: r.on as InterruptTrigger['kind'] };
+        }
+        if (leg && trigger) interrupts.push({ edge: leg, on: trigger });
       });
     }
   }

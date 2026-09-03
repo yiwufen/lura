@@ -140,9 +140,17 @@ test('validate: 多错误全量收集（非 fail-fast）', () => {
   ok(r.errors.some((e) => e.includes(`retry: unknown node 'ghost-node'`)));
 });
 
-test('validate: interrupts 悬空边被拒（语义 v4 预留，引用校验 v1 生效）', () => {
-  const r = validate(`${BASE}interrupts:\n  - { edge: coding->requirement, on: model-config-changed }\n`);
-  ok(r.errors.some((e) => e.includes('interrupts[0]') && e.includes('no such edge leg')), r.errors.join('\n'));
+test('validate: interrupts 规则（v4，ADR-009）——悬空腿/重复腿被拒，合法门禁通过', () => {
+  // 悬空腿：coding->requirement 不是任何数据边的腿
+  const r1 = validate(`${BASE}interrupts:\n  - { edge: coding->requirement, on: manual-confirm }\n`);
+  ok(r1.errors.some((e) => e.includes('interrupts[0]') && e.includes('no such data edge leg')), r1.errors.join('\n'));
+  // 同腿重复声明
+  const dup = `${BASE}interrupts:\n  - { edge: coding->testing, on: manual-confirm }\n  - { edge: coding->testing, on: env-changed }\n`;
+  const r2 = validate(dup);
+  ok(r2.errors.some((e) => e.includes('duplicate interrupt')), r2.errors.join('\n'));
+  // 合法：coding->testing 是 fan-in 边的腿；env-changed 预留词解析合法
+  const r3 = validate(`${BASE}interrupts:\n  - { edge: coding->testing, on: manual-confirm }\n`);
+  ok(r3.ok, r3.errors.join('\n'));
 });
 
 test('validate: 环境要求——PATH 命中通过、缺失被拒、注入检查器可覆盖', (t: TestContext) => {

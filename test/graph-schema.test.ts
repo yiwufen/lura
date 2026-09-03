@@ -119,7 +119,12 @@ test('graph-schema: 路由 max 反馈预算与 when 出口谓词形态', () => {
 
 test('graph-schema: interrupts 与 retry 形态校验', () => {
   const head = 'graph: g@1.0.0\nnodes:\n  a: { preset: p, produces: [x] }\n  b: { preset: q, consumes: [x], produces: [y] }\nedges:\n  - { from: a, to: b }\n';
-  throws(() => parseGraph(`${head}interrupts:\n  - { edge: a->b, on: '' }\n`), /on: required non-empty/);
+  throws(() => parseGraph(`${head}interrupts:\n  - { edge: a->b, on: '' }\n`), /on: required trigger/);
+  // v4 封闭词汇（ADR-009）：未知触发词拒绝；v1 时代的自由文本（如 deploy-target-changed）不再合法
+  throws(() => parseGraph(`${head}interrupts:\n  - { edge: a->b, on: deploy-target-changed }\n`), /unknown trigger 'deploy-target-changed'/);
+  const gated = parseGraph(`${head}interrupts:\n  - { edge: a->b, on: manual-confirm }\n  - { edge: a->b, on: env-changed }\n`);
+  strictEqual(gated.interrupts[0]?.on.kind, 'manual-confirm');
+  strictEqual(gated.interrupts[1]?.on.kind, 'env-changed');
   throws(() => parseGraph(`${head}retry:\n  a: { max: -1 }\n`), /max: must be an integer >= 0/);
   throws(() => parseGraph(`${head}retry:\n  a: { max: 1, on: [verdict] }\n`), /on: must be an array from/);
 });

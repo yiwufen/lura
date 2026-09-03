@@ -376,11 +376,17 @@ export function validateGraph(
     }
   });
 
-  // ⑧ interrupts 边引用（语义 v4 预留）
+  // ⑧ interrupts（v4，ADR-009）：数据边腿引用（路由 goto 不可挂——hasEdgeLeg 只匹配数据边）/
+  // 同腿重复拒绝；词汇封闭在 parse 层；与出环 when 共存合法（求值序 when 先、gate 后）
+  const seenGateLeg = new Set<string>();
   doc.interrupts.forEach((r, i) => {
+    const base = `interrupts[${i}] (edge ${r.edge.from}->${r.edge.to})`;
     if (!hasEdgeLeg(r.edge.from, r.edge.to)) {
-      errors.push(`interrupts[${i}] (edge ${r.edge.from}->${r.edge.to}): no such edge leg`);
+      errors.push(`${base}: no such data edge leg (interrupts attach to data edges only, ADR-009)`);
     }
+    const key = `${r.edge.from}->${r.edge.to}`;
+    if (seenGateLeg.has(key)) errors.push(`${base}: duplicate interrupt on this edge leg`);
+    seenGateLeg.add(key);
   });
 
   // ⑨ retry 节点引用（max/on 形态在 parse 层校验）
