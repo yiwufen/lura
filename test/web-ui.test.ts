@@ -158,6 +158,16 @@ test('web-ui graph SVG：全部文本过 escapeHtml（innerHTML 注入防护）'
   assert.ok(svg.includes('&lt;x&gt;&amp;&quot;'), 'usage 文本已转义');
 });
 
+test('web-ui graph SVG：节点带 data-node 锚点 + 选中态 gsel 只落命中节点（刀 2b 交互锚）', () => {
+  const agg = new Map<string, Parameters<typeof graphSVG>[1]>([['a', { tracks: 1, attempt: 1 }]]);
+  const svg = graphSVG(mkDoc(['a', 'b'], [{ from: 'a', to: 'b' }]), agg, { gates: [], routes: [] }, 'b');
+  assert.ok(svg.includes('data-node="a"') && svg.includes('data-node="b"'), '全部节点带 data-node');
+  assert.ok(svg.includes('class="gnode gsel" data-node="b"'), '选中节点追加 gsel');
+  assert.ok(!svg.includes('gsel" data-node="a"'), '未选中节点无 gsel');
+  const plain = graphSVG(mkDoc(['a'], []), new Map(), { gates: [], routes: [] });
+  assert.ok(plain.includes('class="gnode" data-node="a"'), '无叠加无选中时裸 class');
+});
+
 test('web-ui 路由：会话式壳三路由 + 未知回退 + 解码', () => {
   assert.deepEqual(parseHash(''), { view: 'welcome' });
   assert.deepEqual(parseHash('#/'), { view: 'welcome' });

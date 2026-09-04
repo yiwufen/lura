@@ -277,6 +277,29 @@ pre {
 #graph-view .groute-label { font: 10px ui-monospace, Consolas, monospace; fill: var(--dsw-alias-label-tertiary); }
 #graph-view .groute-label-on { font: 600 10px ui-monospace, Consolas, monospace; fill: var(--dsw-static-red-400); }
 
+/* 节点交互（刀 2b）：指针 + 选中态（蓝描边加粗 + 光晕，与 ready 的细蓝边可区分） */
+#graph-view .gnode { cursor: pointer; }
+#graph-view .gnode:hover rect { stroke: var(--dsw-alias-label-secondary); }
+#graph-view .gnode.gsel rect { stroke: var(--dsw-static-blue-400); stroke-width: 2.4; filter: drop-shadow(0 0 6px rgba(96, 165, 250, 0.55)); }
+
+/* ---- 节点详情抽屉（刀 2b） ---- */
+.nodeDrawer {
+  position: fixed; top: 0; right: 0; bottom: 0; width: 420px; max-width: 92vw; z-index: 25;
+  background: var(--dsw-alias-bg-layer-2); border-left: 1px solid var(--dsw-alias-border-l2);
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.35); padding: 16px 20px 24px; overflow-y: auto;
+}
+.nodeDrawer.off { display: none; }
+.nodeDrawer .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.nodeDrawer h3 { margin: 0; font-size: 15px; }
+.nodeDrawer .sub { margin-top: 2px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+.instCard {
+  border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px;
+  background: var(--dsw-alias-bg-base); padding: 10px 12px; margin-top: 10px; font-size: 12.5px;
+}
+.instCard .kv { margin: 3px 0; }
+.instCard .mono { word-break: break-all; }
+.instCard .muted { word-break: break-all; }
+
 /* ---- 发起 run 弹层 ---- */
 .launchMask {
   position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;

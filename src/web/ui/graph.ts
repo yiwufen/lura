@@ -112,7 +112,12 @@ function overlayClass(phase: string | undefined): string {
   return '';
 }
 
-export function graphSVG(doc: GraphDoc, overlay: Map<string, NodeOverlay>, fired: GraphFired): string {
+export function graphSVG(
+  doc: GraphDoc,
+  overlay: Map<string, NodeOverlay>,
+  fired: GraphFired,
+  selected?: string | null,
+): string {
   const pos = layoutGraph(doc);
   const layers = Object.values(pos).map((p) => p.layer);
   const rows = Object.values(pos).map((p) => p.row);
@@ -219,7 +224,8 @@ export function graphSVG(doc: GraphDoc, overlay: Map<string, NodeOverlay>, fired
     );
   });
 
-  // 节点：名 + preset（fanout 声明）+ 叠加行（轨数/attempt/token），着色 class 随聚合相位
+  // 节点：名 + preset（fanout 声明）+ 叠加行（轨数/attempt/token），着色 class 随聚合相位。
+  // data-node 是刀 2b 交互锚点（view 层事件委托按它命中节点）；gsel = 选中态（跨 refresh 由 view 层持有）。
   for (const [name, decl] of Object.entries(doc.nodes)) {
     const o = overlay.get(name);
     const cls = o === undefined ? '' : overlayClass(o.phase);
@@ -230,7 +236,7 @@ export function graphSVG(doc: GraphDoc, overlay: Map<string, NodeOverlay>, fired
     if (o?.token !== undefined) parts.push(o.token);
     const overlayLine = parts.length > 0 ? truncate(parts.join(' · '), 20) : '';
     svg.push(
-      `<g class="gnode${cls.length > 0 ? ` ${cls}` : ''}">`,
+      `<g class="gnode${cls.length > 0 ? ` ${cls}` : ''}${selected === name ? ' gsel' : ''}" data-node="${escapeHtml(name)}">`,
       `<rect x="${r(x(name))}" y="${r(y(name))}" width="${NODE_W}" height="${NODE_H}" rx="7" />`,
       `<text class="gname" x="${r(x(name) + 9)}" y="${r(y(name) + 19)}">${escapeHtml(name)}</text>`,
       `<text class="gpreset" x="${r(x(name) + 9)}" y="${r(y(name) + 34)}">${escapeHtml(presetLine)}</text>`,

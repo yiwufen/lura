@@ -48,6 +48,8 @@ export interface RunDetail {
     usage?: string;
     failedKind?: string;
     exitReason?: string;
+    /** worktree 绝对路径（worktree_added 事件留存；FAKE/未物化实例缺省）——节点会话定位用 */
+    worktree?: string;
   }[];
 }
 

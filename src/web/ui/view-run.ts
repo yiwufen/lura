@@ -6,7 +6,10 @@ import { aggregateInsts, graphSVG } from './graph.ts';
 /**
  * `#/p/:slug/r/:id` run 会话（M20 T20.3 起寄宿于壳层内容区）：fold 全量 JSON 的呈现面 +
  * SSE 通知驱动的防抖 refetch（+5s 保险轮询兜底）；终态即停订阅。
- * 门禁下游 phase=ready 如实呈现（§8.28-2 相位事实）。节点点击/会话查看 = 刀 2b/2c。
+ * 门禁下游 phase=ready 如实呈现（§8.28-2 相位事实）。
+ * 刀 2b：图节点可点选（事件委托挂 graphBox 容器，refresh 重建 SVG 不丢监听；选中态由本视图
+ * 持有并随每次重绘传入 graphSVG）→ 右侧抽屉呈现实例明细（attempt/slot/相位/用量/worktree）。
+ * 节点会话视图 = 刀 2c。
  */
 export function renderRun(main: HTMLElement, slug: string, runId: string): () => void {
   const errBox = el('div', {});
@@ -21,6 +24,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   const artViewBox = el('div', {});
 
   const headBar = el('div', { class: 'contentHead' }, [el('h1', { class: 'mono' }, [runId])]);
+  const drawer = el('div', { class: 'nodeDrawer off' });
 
   main.append(
     headBar,
@@ -48,6 +52,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         artViewBox,
       ],
     ),
+    drawer,
   );
 
   let alive = true;
@@ -55,9 +60,28 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let actioning = false; // 动作 POST 在途：refresh 不重绘动作区，防按钮闪回
   let arts: ArtifactsResp | null = null;
   let openedPath: string | null = null;
+  let selectedNode: string | null = null; // 刀 2b 选中节点（跨 refresh 持有；再点同节点取消）
+  let lastD: RunDetail | null = null;
+  let lastG: GraphResp | null = null;
 
   const events = new RunEvents(eventsUrl(slug, runId), () => void refresh());
   const guard = setInterval(() => void refresh(), 5_000);
+
+  graphBox.addEventListener('click', (ev) => {
+    const hit = (ev.target as Element).closest('g.gnode');
+    const name = hit?.getAttribute('data-node') ?? null;
+    if (name === null || lastD === null) return;
+    selectedNode = selectedNode === name ? null : name;
+    renderGraph(lastD, lastG);
+    renderDrawer(lastD, lastG);
+  });
+  const onKey = (ev: KeyboardEvent): void => {
+    if (ev.key !== 'Escape' || selectedNode === null || lastD === null) return;
+    selectedNode = null;
+    renderGraph(lastD, lastG);
+    renderDrawer(lastD, lastG);
+  };
+  window.addEventListener('keydown', onKey);
 
   function renderHead(d: RunDetail, g: GraphResp | null): void {
     const kv = el('div', { class: 'kv' }, [
@@ -118,8 +142,57 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         gates: d.gates.map((x) => ({ from: x.from, to: x.to })),
         routes: d.routes.map((x) => ({ from: x.from, to: x.to, on: x.on })),
       },
+      selectedNode,
     );
     graphBox.replaceChildren(legend, holder);
+  }
+
+  /** 刀 2b：选中节点的实例明细抽屉（fanout 多轨/重试多 attempt 逐实例成卡） */
+  function renderDrawer(d: RunDetail, g: GraphResp | null): void {
+    if (selectedNode === null) {
+      drawer.classList.add('off');
+      drawer.replaceChildren();
+      return;
+    }
+    drawer.classList.remove('off');
+    const close = el('button', {}, ['关闭']);
+    close.addEventListener('click', () => {
+      selectedNode = null;
+      renderGraph(d, g);
+      renderDrawer(d, g);
+    });
+    const decl = g?.graph?.nodes[selectedNode];
+    const insts = d.insts.filter((i) => i.node === selectedNode);
+    const cards: HTMLElement[] = [];
+    for (const i of insts) {
+      cards.push(
+        el('div', { class: 'instCard' }, [
+          el('div', { class: 'kv' }, [
+            el('span', { class: 'mono' }, [i.inst]),
+            el('span', { class: `badge ${phaseClass(i.phase)}` }, [i.phase]),
+          ]),
+          el('div', { class: 'kv muted' }, [
+            `attempt ${i.attempt}${i.slot !== undefined ? ` · 轨 ${i.slot}` : ''}（fanout 展开）`,
+          ]),
+          ...(i.branch !== undefined ? [el('div', { class: 'kv mono muted' }, [i.branch])] : []),
+          ...(i.usage !== undefined ? [el('div', { class: 'kv' }, [`token ${i.usage}`])] : []),
+          ...(i.failedKind !== undefined ? [el('div', { class: 'kv' }, [`失败种类 ${i.failedKind}`])] : []),
+          ...(i.exitReason !== undefined ? [el('div', { class: 'kv muted' }, [i.exitReason])] : []),
+          ...(i.worktree !== undefined ? [el('div', { class: 'kv muted mono' }, [i.worktree])] : []),
+        ]),
+      );
+    }
+    drawer.replaceChildren(
+      el('div', { class: 'head' }, [el('h3', { class: 'mono' }, [selectedNode]), close]),
+      el(
+        'div',
+        { class: 'sub' },
+        [decl !== undefined ? `${decl.preset.raw}${decl.fanout !== undefined ? ' · fanout' : ''}` : '（图数据不可读，节点声明缺失）'],
+      ),
+      ...(insts.length === 0
+        ? [el('div', { class: 'muted', style: 'margin-top:12px' }, ['该节点尚无实例——未调度（上游 when 未过/门禁未放行）或未物化'])]
+        : cards),
+    );
   }
 
   function renderActions(d: RunDetail): void {
@@ -330,8 +403,11 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       ]);
       if (!alive) return;
       errBox.replaceChildren();
+      lastD = d;
+      lastG = g;
       renderHead(d, g);
       renderGraph(d, g);
+      renderDrawer(d, g);
       renderActions(d);
       renderDecision(d);
       renderInsts(d);
@@ -354,5 +430,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     alive = false;
     events.close();
     clearInterval(guard);
+    window.removeEventListener('keydown', onKey);
   };
 }

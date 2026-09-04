@@ -765,6 +765,13 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 5. **验收结果**：17/17 全绿零控制台报错（FAKE 零 token）——A 壳层（品牌行/发起钮/搜索/分组折叠/选中态/收起展开）、B 图门禁（分层图/门禁徽标/等待行）、C confirm 动作至 delivered（SSE→refetch）、D 侧栏收起 56px rail、E 发起弹层全链（FAKE 勾选→图选择[空 value 修复后]→POST→跳新 run）、F 图工坊占位、G FAKE 降级（节点会话入口尚未建，T20.5）。驱动自备门禁夹具（避免每轮消耗共享夹具）+ 等待 .dot-gate 行出现再点击（避开侧栏 5s 轮询竞态）。截图 7 张存证（welcome/gated/delivered/collapsed/launch/new-run/studio）。
 6. **诚实边界**：视觉抽检（welcome/run-gated/collapsed 三截图）确认分层布局、状态着色、门禁徽标、图例齐全；小字号与灰徽章对比度留待刀 2b/2c 精修（后续刀直接触碰这些视图）。节点会话视图（T20.5）未建——G 项验收的是「FAKE inst 无会话」的入口语义而非视图本体。
 
+### 8.37 M20 刀 4 实测（2026-09-04，T20.4 交互图刀 2b）
+
+1. **形态**：graph.ts 增量两处——节点 `<g>` 带 `data-node` 属性（escapeHtml）作交互锚点、`graphSVG` 第四参 `selected?: string | null` 把 `gsel` 类写进 SVG（选中态纯函数化，view 层持有跨 refresh）；view-run 接线三件——事件委托挂 graphBox 容器（refresh `innerHTML` 重建 SVG 不丢监听，`closest('g.gnode')` 命中）、右侧固定抽屉 `.nodeDrawer`（420px）逐实例成卡（inst id + 相位徽标 / attempt·轨 slot / 分支 / token / 失败种类 / 归因 / worktree 路径 break-all）、Escape/再点同节点/关闭钮三路取消。api.ts insts 类型补 `worktree?`（server 侧 T20.2 已透出）。**未物化节点诚实降级**：门禁态 deploy（ready）卡上无 worktree 行；图数据不可读时抽屉 preset 行如实标「节点声明缺失」。
+2. **测试**：web-ui.test.ts +1 用例（data-node 全节点命中 / gsel 只落选中节点 / 无叠加无选中时裸 class），全量 **206 绿零回归**。
+3. **浏览器验收 14/14 零控制台报错**（自备门禁夹具，FAKE 零 token）：点选 requirement → 抽屉开（标题/preset 行/实例卡/相位徽标/attempt 行/worktree 路径行）；**选中跨 refresh 持久**（5.6s 保险轮询重建 SVG 后 gsel 与抽屉均在）；deploy ready 卡无 worktree；Escape 清选中；toggle 再点取消；confirm 至 delivered 后 fanout 节点 3 实例卡带轨号、resolve 未物化「尚无实例」+ conflict-resolver preset 行。截图 08-node-drawer / 09-node-fanout。视觉抽检：抽屉与壳层风格协调（同 token 圆角卡片）、选中蓝描边光晕与 ready 细蓝边可区分；worktree 长路径容器内 break-all 换行。
+4. **边界**：节点会话入口按钮未落——刀 2c（T20.5）接线，本刀不放假按钮（诚实纪律）。
+
 ---
 
 ## 9. 风险清单
