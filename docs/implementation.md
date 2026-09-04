@@ -716,6 +716,21 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 
 ---
 
+### 8.32 M20 重排与 web 重做调研事实（2026-09-04，T20.0 文档先行，纯文档零代码）
+
+用户评估 M19 三视图 web 不符合要求（页面式结构 ≠ 会话式监督心智），需求：工作区栏与 dsh web 一致、会话 = 图运行时图示且节点可点开看运行会话、流程图创建 = 特殊工作区聊天式呈现 agent 制作调整中的图。经用户批准「路径 B：vanilla TS 克隆」（否决整仓 fork 与引 React，ADR-012 决策 1），v6 阶段重排：**新 M20 = web 重做，原图注册处顺延 M21、聊天构图顺延 M22**（ADR-012 决策 4；本文档既有各节中的 M20/M21 字样为当时历史编号，按本条映射读取）。本刀产出：design ADR-012 + §6.4/§15/§16-10/§18 修订、roadmap v1.14（§1/§3.10/§4/§8 D-11）与本节。**本节其余内容 = 调研实证事实，M20 后续刀（T20.1/T20.2）的直接输入。**
+
+1. **dsh web 源码与可克隆性**：完整可读 monorepo 在 `~/deepseek-harness`（MIT，Copyright DeepSeek；本机 npm 安装版 `@deepseek-ai/dsh` v0.1.1-rc.2 为 minified 产物，源码仓为 rc.5——存在版本差）。栈 = React 18 + Vite 6 + CSS Modules + zustand + cordis 插件壳（~35 个运行时加载的 ui-* 插件包，`packages/client` ≈4.4 万行）。克隆目标件：`ui-layout/AppFrame.tsx`（侧栏+内容网格骨架）、`ui-workspace/WorkspaceBrowser.tsx + tree.ts`（分组会话树纯函数推导：徽标 running/blank/completed/pending、相对时间分桶、Ungrouped 兜底）、`ui-sidebar/SidebarRoot.tsx`（槽位组合 + 收起动效）、`ui-conversation/`（聊天视图骨架与气泡结构）。**判定**：tree.ts 类纯函数与 CSS 可手工移植（MIT 保留版权声明）；cordis 壳/双面契约/构建链（pnpm + tsc -b + tsdown + vite）不可移植——故「一致」= 结构与交互级，非代码同源。
+2. **节点内运行会话的数据落点（dsh 自身持久化，web 只读）**：
+   - 归档态：`~/.dsh/sessions/<projectKey>--/<sessionId>/session.jsonl.zstd`。首行为 header（`{type:'session', version, id, createdAt, cwd?, parentSession?, delegationDepth, agentPreset?}`）；**projectKey 规则**（`packages/session/session-persistence-jsonl/src/format.ts`，T20.1 复刻依据）：`/ \ :` 连续分隔符折叠为单个 `-`、`[A-Za-z0-9._-]` 外字符（含 `~`）按 `~XXXX` 大写十六进制转义、前导 `-` 剥离（空 = `root`）、`--` 包裹、**251 截断（有损，可碰撞）**——因此反查必须解出首帧 header 后按 `header.cwd` 与 worktree 路径**精确匹配**，禁止目录名前缀近似。会话按规范化 cwd 分目录 ⇒ run 的 worktree 路径（事件日志 `worktree_added.path`，fold 已有、run 详情 JSON 未序列化——T20.2 补）即反查键；worktree 终态被删不影响（路径字符串留存事件历史）。
+   - 运行态：会话结束前在 worktree cwd 内有明文 `*-session.jsonl`（NDJSON，同一事件格式）——尾读面；会话结束移档为 zstd。**明文文件的确切命名 pattern 与生命周期时点待 T20.2 实测核对**（dsh 源码 `session-persistence-jsonl` 写入侧）。
+   - **zstd 多帧**：每次 flush 追加一帧，档案 = 帧拼接；Node ≥24 `node:z` 的 `zstdDecompressSync` 只解首帧——须按 magic `28 B5 2F FD` 扫描切帧逐帧解压再拼接（dsh 参考实现 `zstd-public-decoder.ts`）。零依赖纪律不破（node 内置）。
+   - **事件词表（渲染子集）**：surface 事件仅三类 `user/message`、`assistant/message`、`tool/result`（携带 `surfaceOp: append | {op:'replace'…}` 与 `sourceEventSeqs`）；非 surface 事件（`request/header`、`request/context`、`session/end-seed`、chunk 行等）为 log-only。chunk 打包形态：delta 连跑可打包为 `text-chunks`/`reasoning-chunks`/`tool-call-chunks` 存储行（`packChunkRuns`），读取布局无关（一律 decode）——T20.1 折叠器需处理。事件行有 `seq` 连续性约束（gap = corrupt）；header `version` ≠ 已知格式版本 = 拒读提示（不静默）。
+3. **与机制层的分工（ADR-012 决策 3 边界）**：`.node-agent/events.jsonl`（hello/turn/usage/tool，随 worktree 回收销毁）保持机制层观测流不动，**不**为 web 持久化它；web 会话查看 = 展示层只读 `~/.dsh/sessions`。FAKE 节点无 dsh 会话（诚实降级占位）；用户清理过 sessions 目录 = 诚实不可用。
+4. **遗留拍板项状态**：构图会话执行路径提案已入 design §16-10（倾向 A：dsh 轻路径；M22/T22.0 前置）；§8.27-6 compose-flow 漂移维持开放（处置候选见 §8.31-4）。
+
+---
+
 ## 9. 风险清单
 
 | # | 风险 | 缓解 |
