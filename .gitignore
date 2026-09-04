@@ -3,3 +3,4 @@ node_modules/
 *.log
 packages/node-plugin/dist/
 dist/
+*.tgz

@@ -1,5 +1,6 @@
 import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { packageRoot } from '../pkgroot.ts';
 import { defaultHome } from '../repo/project.ts';
 import { loadRegistry } from './registry.ts';
 
@@ -13,7 +14,7 @@ import { loadRegistry } from './registry.ts';
 
 /** 仓库随包模板目录（presets/） */
 export function repoPresetsDir(): string {
-  return join(import.meta.dirname, '..', '..', 'presets');
+  return join(packageRoot(), 'presets');
 }
 
 /** 冒烟档模型（roadmap D-5）：凭据沿用 ~/.dsh 原位，仅覆盖默认模型选择 */

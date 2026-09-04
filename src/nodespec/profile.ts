@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { packageRoot } from '../pkgroot.ts';
 
 export const ORCHESTRA_PROFILE = 'orchestra-node';
 
@@ -21,7 +22,7 @@ export function orchestraProfileDir(): string {
 
 /** 仓库随包的协议参考实现（packages/node-plugin；发布态换成 npm 包名） */
 export function repoNodePluginDir(): string {
-  return join(import.meta.dirname, '..', '..', 'packages', 'node-plugin');
+  return join(packageRoot(), 'packages', 'node-plugin');
 }
 
 /** 探测：协议实现已在 profile 装配（bundles 由 dsh 启动时叠加） */
