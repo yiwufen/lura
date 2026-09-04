@@ -1,0 +1,128 @@
+/**
+ * fetch 封装 + API 类型对齐（契约权威 = src/web/server.ts 与 test/web.test.ts，本文件不另立契约）。
+ * 零 DOM 依赖（全局 fetch，Node 24 同样可用），纯模块可被 node:test import。
+ */
+
+export interface RunSummary {
+  run: string;
+  graph: string;
+  status: string;
+  done: number;
+  total: number;
+  awaitingGate: boolean;
+  orphans: number;
+  task: string | null;
+}
+
+export interface ProjectsResp {
+  home: string;
+  projects: { slug: string; runs: RunSummary[] }[];
+}
+
+export interface GraphsResp {
+  graphs: { id: string; nodes: number }[];
+}
+
+export interface RunDetail {
+  summary: RunSummary;
+  run: { id: string; status: string; graph: string; base: string; task?: string; fake?: boolean } | null;
+  adopted: { graph: string; inst: string; path: string } | null;
+  decision: unknown;
+  gates: { from: string; to: string; on: string; seq: number }[];
+  routes: { from: string; to: string; on: string; with: string[]; seq: number }[];
+  orphans: string[];
+  terminal: { status: string; mainline?: string; why: string } | null;
+  durationS: number;
+  tokens: { total: string; covered: number; of: number };
+  insts: {
+    inst: string;
+    node: string;
+    attempt: number;
+    slot?: number;
+    phase: string;
+    branch?: string;
+    usage?: string;
+    failedKind?: string;
+    exitReason?: string;
+  }[];
+}
+
+export interface GraphResp {
+  available: boolean;
+  source?: string;
+  graphId: string;
+  reason?: string;
+}
+
+export interface ArtifactsResp {
+  ref: string;
+  items: { path: string; type: string }[];
+  metas: Record<string, { preset?: string; inputs?: Record<string, string> } | null>;
+}
+
+export interface PostRunBody {
+  task: string;
+  graph?: string;
+  fake?: boolean;
+  budget?: number;
+  inject?: string;
+  jobs?: number;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, init);
+  const text = await res.text();
+  let body: unknown = null;
+  try {
+    body = text.length > 0 ? (JSON.parse(text) as unknown) : null;
+  } catch {
+    body = null;
+  }
+  if (!res.ok) {
+    const msg =
+      body !== null && typeof body === 'object' && 'error' in body
+        ? String((body as { error: unknown }).error)
+        : `${res.status} ${res.statusText}`;
+    throw new Error(msg);
+  }
+  return body as T;
+}
+
+const runBase = (slug: string, runId: string): string =>
+  `/api/projects/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runId)}`;
+
+export const api = {
+  projects: () => request<ProjectsResp>('/api/projects'),
+  graphs: () => request<GraphsResp>('/api/graphs'),
+  runs: (slug: string) =>
+    request<{ slug: string; runs: RunSummary[] }>(`/api/projects/${encodeURIComponent(slug)}/runs`),
+  postRun: (slug: string, body: PostRunBody) =>
+    request<{ ok: boolean; pid: number }>(`/api/projects/${encodeURIComponent(slug)}/runs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  detail: (slug: string, runId: string) => request<RunDetail>(runBase(slug, runId)),
+  graph: (slug: string, runId: string) => request<GraphResp>(`${runBase(slug, runId)}/graph`),
+  artifacts: (slug: string, runId: string) => request<ArtifactsResp>(`${runBase(slug, runId)}/artifacts`),
+  artifactText: async (slug: string, runId: string, path: string): Promise<string> => {
+    const encoded = path.split('/').map(encodeURIComponent).join('/');
+    const res = await fetch(`${runBase(slug, runId)}/artifacts/${encoded}`);
+    if (!res.ok) throw new Error(`制品读取失败：${res.status}`);
+    return res.text();
+  },
+  confirm: (slug: string, runId: string, abort: boolean) =>
+    request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(abort ? { abort: true } : {}),
+    }),
+  resume: (slug: string, runId: string) =>
+    request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/resume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }),
+};
+
+export const eventsUrl = (slug: string, runId: string): string => `${runBase(slug, runId)}/events`;

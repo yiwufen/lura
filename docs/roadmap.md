@@ -336,7 +336,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 > 设计依据 design §18 + ADR-011（v6 用户面）：web = 界面层非机制层——零新事件类型、零新状态、六项资产不动；读面 = EventLog/fold/git 纯函数复用 + SSE 增量尾读 + 客户端 refetch（前端不复制 fold）；动作面 = spawn CLI 子进程（不进程内复用 cli.ts）；前端 vanilla TS 零框架、esbuild 产物随包发（`dependencies` 保持为零）、无 dist 体积硬预算；仅绑定 127.0.0.1。图注册处 `<home>/graphs/`（M20）、独立构图会话 B 架构（M21）。监督回路顺序 = 读懂（图可视化）→ 判断（执行叠加）→ 纠偏（门禁/重跑）→ 沉淀（图库）。**用户拍板（D-10）：web 先行**，M19 内部三刀拆分（server+API → 前端最小闭环 → 图可视化），每刀独立可验收。
 
-### M19 · web 核心（离线 + FAKE）——当前状态：进行中（2026-09-04 刀 1 收口：T19.1 文档 + T19.2 server/API 落地——web.test.ts 8 用例、全量 180 测试零回归；curl 端到端门禁流（POST run → 图数据/制品/SSE → confirm → delivered + mainline）与 dist/cli.js 形态（含 spawn 动作）实测通过；刀 2 前端最小闭环 / 刀 3 图可视化待做）
+### M19 · web 核心（离线 + FAKE）——当前状态：进行中（2026-09-04 刀 1+2 收口：刀 1 = T19.1 文档 + T19.2 server/API（web.test.ts 8 用例、curl 端到端门禁流、dist 形态实测，§8.28）；刀 2 = T19.3 前端最小闭环——`src/web/ui/` 十文件 vanilla TS（hash 路由三视图 / SSE 防抖 refetch / 发起表单 FAKE 默认勾选 / 门禁放行 / 制品树溯源内容）+ esbuild browser 构建入 dist/web（index.html copy loader）+ serveStatic isFile 守卫，API 契约零改动；web-ui 纯函数 4 用例 + dist-web 冒烟，全量 185 绿零回归；浏览器全流程 10/10（headless CDP：发起→门禁→confirm→delivered→制品审阅；SSE→refetch 822ms 实证，§8.29）；刀 3 图可视化待做）
 
 | 任务 | 依赖 |
 |---|---|

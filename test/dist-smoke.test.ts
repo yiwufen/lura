@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { test } from 'node:test';
 import { existsSync, writeFileSync } from 'node:fs';
-import { ok, strictEqual } from 'node:assert';
+import { ok, strictEqual, match } from 'node:assert/strict';
 import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
 
@@ -51,5 +51,27 @@ test(
     ]);
     strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
     ok(runRes.stdout.includes('delivered'), runRes.stdout);
+  },
+);
+
+test(
+  'dist 安装形态: web 前端资产静态服务',
+  { skip: !existsSync(DIST_CLI) && 'dist 未构建（npm run build 后可测安装形态）' },
+  async (t: TestContext) => {
+    ok(existsSync(join(import.meta.dirname, '..', 'dist', 'web', 'index.html')), 'index.html 随包');
+    const mainJs = join(import.meta.dirname, '..', 'dist', 'web', 'main.js');
+    ok(existsSync(mainJs), 'main.js 随包');
+    const { startWebServer } = await import('../src/web/server.ts');
+    const home = join(tmpRoot(t), 'home');
+    const { port, close } = await startWebServer({ home, port: 0 });
+    t.after(() => close());
+    const idx = await fetch(`http://127.0.0.1:${port}/`);
+    strictEqual(idx.status, 200);
+    match(idx.headers.get('content-type')!, /text\/html/);
+    ok((await idx.text()).includes('./main.js'), '首页引用前端 bundle');
+    const js = await fetch(`http://127.0.0.1:${port}/main.js`);
+    strictEqual(js.status, 200);
+    match(js.headers.get('content-type')!, /text\/javascript/);
+    ok((await js.text()).length > 1000, 'bundle 内容非空');
   },
 );

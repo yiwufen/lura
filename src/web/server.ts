@@ -6,7 +6,7 @@
  * 仅绑定 127.0.0.1（本机单用户，绑定边界即安全边界）。
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultHome } from '../repo/project.ts';
 import { artifactsRef } from '../repo/refs.ts';
@@ -401,7 +401,8 @@ export function startWebServer(opts: {
       existsSync(webDir) &&
       safeSegment(rel.replace(/\\/g, '/')) &&
       !rel.includes('\\') &&
-      existsSync(file)
+      existsSync(file) &&
+      statSync(file).isFile()
     ) {
       const ext = file.slice(file.lastIndexOf('.'));
       res.writeHead(200, { 'Content-Type': types[ext] ?? 'application/octet-stream' });

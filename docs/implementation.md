@@ -683,6 +683,17 @@ web.test.ts 8 用例 + 全量 180 绿零回归；curl 端到端门禁流（POST 
 5. **溯源 meta 透出**：制品端点的 metas 直接透出登记时运行时写的 `.meta/<inst>.json`——`preset` 字段带版本形态（`req-analyst@1.0.0`），inputs 为 `类型:实例` 指针串。
 6. **测试夹具事实**：web.test.ts 双路径——读侧用 runGraph in-process 预置 run（root 必须传 `initProject` 返回的 `proj.root`，事件文件在其 events/ 下，与 CLI 内部路径计算一致；误传 tmp 根则事件落错位、列表空）；动作侧走 POST → spawn CLI 子进程（`node src/cli.ts`，PATH 继承含 dsh 存在性桩）。两路径共用发包 `presets/` 注册表（与 fixtures 相比更接近用户真实契约面，coder@2.1.0 等与内置图一致）。
 
+### 8.29 M19 刀 2 实测（2026-09-04，T19.3 前端最小闭环）
+
+`src/web/ui/` 十文件（vanilla TS 零框架，strip-only 纪律全程遵守）+ esbuild 第二命令（browser 侧）+ serveStatic `statSync().isFile()` 守卫；测试 185 绿零回归（web-ui 纯函数 4 用例 + dist-web 静态冒烟 1 用例，既有 180 不动）；浏览器全流程 10/10 通过（FAKE 级零 token）。API 契约零改动——前端是对刀 1 端点的纯消费（类型对齐 `api.ts`，不另立文档防双源漂移）。
+
+1. **构建产物形态**：`dist/web/main.js` 19.5KB（minified；无体积硬预算，观察信息）+ `index.html` 264B 经 `--loader:.html=copy` 原样复制；`files: [dist]` 白名单自然随包，CI 测试步前移的 `npm run build` 自动覆盖前端资产；serveStatic 零改动即可服务（`/`→index.html、`/main.js`→text/javascript）。服务入口不变：`dsh-orchestra web`（dist 形态实测）。
+2. **浏览器全流程（10/10）**：本会话 browser-use 后端不可用（IAB/extension/CDP 皆缺），降级为本机 `chromium_headless_shell` + 原生 WebSocket 直驱 CDP（真实 DOM 事件：fill/click）：项目列表 → 发起表单（FAKE 复选**默认勾选**——防烧护栏，§8.24-5 方向；真跑需显式取消）→ POST 后 806ms 发现新 run 自动跳转详情 → 门禁暂停态（deploy-1 `ready` 相位如实呈现，§8.28-2）→ 放行 → 终态 delivered → 制品树 + 溯源（`req-analyst@1.0.0`）+ 内容查看。**SSE→refetch 管线实证**：confirm 点击到终态呈现 822ms（<5s 保险轮询周期 ⇒ 只能由 SSE 事件驱动 200ms 防抖 refetch 达成，非轮询兜底）。
+3. **POST 202 只回 pid 的前端侧发现机制**：以「提交前后列表对比」发现新 run id（500ms 轮询）；立即失败的 run（图名/参数非法）不落事件日志、列表永不出现——15s 诚实提示「CLI 子进程可能立即失败」并刷新列表，不假装成功。
+4. **字形实测**：`⏸`（U+23F8）在无 emoji 字体的浏览器渲染为豆腐块——图标字符不可依赖，门禁标记改纯文字徽标（颜色由 b-blue 样式区分）。
+5. **serveStatic 目录路径修缮**：目录 URL 此前 `readFileSync` 抛 EISDIR→500 JSON；服务真前端后加 `statSync().isFile()` 守卫落回提示页。
+6. **浏览器验收环境事实（WSL2）**：本机 playwright 缓存的 chromium 全部缺 `libnspr4/libnss3/libasound2`；`apt download` 三包 + `dpkg -x` 解包 + `LD_LIBRARY_PATH` 指向——零 sudo 零系统变更可跑 headless shell（sudo 需密码不可用的替代路径）。
+
 ---
 
 ## 9. 风险清单
