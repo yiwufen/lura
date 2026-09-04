@@ -24,7 +24,7 @@
 | **v2** | 反馈闭环 | 条件边求值器、verdict 路由（测试红→回编码） | 注入一个必然失败的改动，图自动回路由收敛 | v1 |
 | **v3** | 并行与拓扑经济 | `fanout` 实例数动态（显式 N 来源）、fan-in git 合并（含冲突条件边）、并发槽与资源档位 | 3 实例并行编码 → 合并 → 验证；冲突走解决路由演示 | v2 |
 | **v4** | 生产化 | interrupt 边、resume 硬化、GC（worktree/ref/镜像/缓存）、预算执行、C端报告文案 | 断电重放恢复演示；磁盘回收演示 | v3（N1 已在 v1.5 就绪） |
-| **v5** | 组合节点 + 评估 | composer 结构粒度决策（单节点图/内置图/现场构图，ADR-010）、图重版本对账、可靠性统计与演化数据面 | composer 对不同粒度任务分别产出单节点图 / dev-flow，routing-decision 制品给出理由 | v4 |
+| **v5** | 组合节点 + 评估 | composer 结构粒度决策（单节点图/内置图/现场构图，ADR-010）+ C端决策呈现与误路由重跑建议；图重版本对账、演化数据面挂起（D-9 实证 gate 重启） | composer 对不同粒度任务分别产出单节点图 / dev-flow，routing-decision 制品给出理由（§8.24 真模型轮已实证） | v4 |
 
 **顺序理由**：v1 立契约与状态（一切的地基，design.md D2/D3 的兑现）；v1.5 插入插件因它是纯增强层，赶在 v2 反馈闭环之前使预算语义就绪；v2 是第一种非平凡拓扑（条件边），v3 在其上加基数，v4 收生产化债务，v5 才允许智能构图——严守"复杂性只花在契约与验证"。
 
@@ -287,6 +287,8 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 ## 3.9 v5 阶段分解（M16–M18，组合节点与评估）——任务级扩排（2026-09-03）
 
 > 设计依据 design ADR-010（v5 组合节点：结构粒度经济决策）：不设 loop 概念——composer 与经济路由器合一，选择空间 = 产一张图（单节点图 = 结构开销为零的基线）；判据 = 纯模型判断（原则进人格，不设硬规则/打分表，机器事实是输入不是门槛；routing-decision 制品是唯一审计锚点，「理由不充分 = 打回重写」）；输入四信号（任务文本/Node Spec 清单/资源档位/run 预算）+ 历史统计可选（有则附、无则照跑）；升级边默认不产（合法形态、误路由走诚实地板 + report 重跑建议，不做 D-7 消歧）；仅无显式图时路由（--graph = 用户已决策）+ composer 诚实失败（无静默回退）；两段式执行（无 --graph 先跑内置单节点图 compose@1，图制品过同一套静态验证，graph_adopted 事件冻结续跑；不合法 = contract 重试打回）。v2 条件边求值器 / v3 实例轨与 fan-in / v4 interrupt 与回收原样复用。
+>
+> **2026-09-04 范围剃刀评估（D-9，用户拍板）**：M17 与 T18.1 挂起（各带实证重启条件）、M18 收窄为 C端补齐 + fake 身份跟随 + 文档回写——判据三问（需求是否实测实证 / 收益是否已被覆盖 / 不做是否有界）逐任务过刀，依据与证据见 implementation §8.25。
 
 ### M16 · composer 契约与默认路径接线（离线 + FAKE）——当前状态：已收口（2026-09-03，164 测试绿；composer/generalist preset + compose@1.0.0 发货；采纳=重放推导动作断电位形定稿（矩阵⑥两时点实证）；mainline 推导零改动兼容两段；CLI 默认路径改 compose 两段式 + 图回查三级优先；实测结论见 implementation.md §8.23）
 
@@ -300,7 +302,10 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 **验收**：全部矩阵离线绿；既有 156 测试零回归。
 
-### M17 · 图重版本对账（离线 + FAKE）——当前状态：未开始
+### M17 · 图重版本对账（离线 + FAKE）——当前状态：挂起（2026-09-04，D-9 剃刀评估；重启条件见下，任务表原样保留备重启）
+
+> **挂起依据（implementation §8.25）**：三个动机场景（长任务半程换图 / composer 误路由重跑全量重烧 / fanout 重分解）全部为推演，§8.5–§8.24 真模型轮无一实测触发；替代方案（新 run 全量重跑）正确性完备，M17 买的是纯经济性；"零成本记账"话术低估等价判据复杂度——preset@range 同版本 + consumes/produces 同型只是类型级等价，新图可接类型相同、来源不同的上游，复用旧制品 = 用过期输入洗白 delivered，安全判据需收紧为前缀闭包（复用锚点到根的输入链全部等价），比任务表"对账"重一档且未定稿。
+> **重启条件（满足其一即恢复）**：真模型轮出现至少一次「计划修正导致的显著重烧」——以 per-run 报告数值 + incident 记录为准，不需要统计引擎（T18.1 不构成前置）。
 
 | 任务 | 依赖 |
 |---|---|
@@ -310,16 +315,19 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 **验收**：全部矩阵离线绿；零回归。
 
-### M18 · 演化数据面、C端与 v5 收口（gate + 冒烟）——当前状态：未开始
+### M18 · C端补齐与 v5 收口（D-9 收窄版）——当前状态：已收口（2026-09-04，172 测试绿零回归；T18.2 report 路由决策块 + 误路由重跑建议、T18.5 run_started 记 fake 身份 + resume/confirm 缺省跟随；分层边界实测与回归矩阵见 implementation §8.26；收口后用户级测试见 §8.27——全场景 FAKE 级零 token 通过）
+
+> 2026-09-04 剃刀评估后的存活任务与依据（implementation §8.25）：T18.2 三问全过（需求 grep 实证为零代码空白 + §8.24 用户级实测 C端缺口、无覆盖、M17 挂起后重跑建议成为误路由唯一补救）保留并升位；T18.5 为实测欠账折入（§8.24-5，已烧真钱实证）；T18.3/T18.4 收窄——粒度决策演示已被 T16.4 矩阵①② + §8.24 真跑双层证明、真模型冒烟已由 run `rmtligp3sdg3j` 等效完成；T18.1 挂起（见其重启条件）。
 
 | 任务 | 依赖 |
 |---|---|
-| T18.1 演化数据面：events fold 统计（per preset@ver/graph 的 token 成本、成功率、轮次）→ composer 可选注入（有则附） | M17 |
-| T18.2 C端：report 呈现 routing-decision（选中形态/三维理由/否决项）；单节点图失败给 --graph dev-flow 重跑建议 | T18.1 |
-| T18.3 gate demo（FAKE 确定性）：§1 v5 行验收——不同粒度任务分别产单节点图 / dev-flow 并附理由 + 对账复用演示 | T18.2 |
-| T18.4 真模型冒烟（flash，D-5 常设授权内）：composer 真决策一轮 + 主图 delivered；文档回写（implementation §8.23+、roadmap §3.9 收口标记与 §1 状态、design 如有实测偏差修订） | T18.3 |
+| T18.2 C端呈现：report 呈现 routing-decision（选中形态/三维理由/否决项）；单节点图终态失败给 `--graph dev-flow` 重跑建议（M17 挂起后为误路由唯一补救） | — |
+| T18.5 fake 身份跟随（§8.24-5 实测欠账折入，D-9 拍板）：`run_started` 事件记 fake 身份 + resume/confirm 缺省跟随（事件加法兼容） | — |
+| T18.3 回归（收窄）：T18.2/T18.5 新代码常规离线回归；不单独办 CLI 级 gate demo（粒度决策已被 T16.4 矩阵①② + §8.24 真跑双层证明） | T18.2/T18.5 |
+| T18.4 文档回写（留文档砍冒烟）：真模型冒烟不重办（`rmtligp3sdg3j` 已等效完成）；implementation §8.25+、roadmap v5 收口标记 | 全部 |
+| T18.1 演化数据面（挂起，D-9）：events fold 统计（per preset@ver/graph 的 token 成本、成功率、轮次）→ composer 可选注入。**重启条件（满足其一）**：composer 自扫尽调成本反复超档（§8.24-2 形态再现）或市场前 | — |
 
-**验收**：即 §1 v5 行（composer 对不同粒度任务分别产出单节点图 / dev-flow，routing-decision 制品给出理由）+ 真模型一轮 delivered。
+**验收（收窄版）**：report 含决策理由与重跑建议；FAKE 级回归绿且既有测试零回归。§1 v5 行验收（composer 不同粒度任务分别产单节点图 / dev-flow + routing-decision 给理由）已由 §8.24 实证满足。
 
 ---
 
@@ -329,7 +337,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 - **v2**：已扩排任务级分解，见 §3.6（设计定稿 design ADR-007：谓词封闭词汇/反馈预算 max/when 出口谓词/with 证据回带/exhausted 终态定界）；**已收口（2026-09-01，M7–M9 全收口，结论见 implementation §8.9–8.11；收口后用户级测试见 §8.12）**；
 - **v3**：已扩排任务级分解，见 §3.7（设计定稿 design ADR-008：fanout `{source,count}` 显式 N 来源 / 实例轨 / 派发时试合并 / 冲突现场直送+回注 / mainline 集成线 / 并发内存档位 / `ORCH_*` 注入）；**已收口（2026-09-02，M10–M12 全收口，结论见 implementation §8.14–8.16；真模型并行轮 N=4 全实证；收口后用户级测试见 §8.17——发现六：fanout 轨间可见性与包间构建依赖，ADR-008 决策 11 定稿：需求层反链自检/验证借用合法/分支继承非法，arch@1.1.0 + coder@2.1.0 落地，真模型效果验证轮 `rmtkulkm4h5zs` 通过（§8.17-7））**；
 - **v4**：已扩排任务级分解，见 §3.8（设计定稿 design ADR-009：interrupt `manual-confirm` 人工门禁 / 派发时触发 / interrupted 非终态 + confirm 放行；回收细则定稿——成功 run 保 mainline+artifacts、失败 run 保最近 5 个、镜像 label `org.dsh-orchestra.run`、缓存 10 GiB LRU；预算档位定值 + run 级汇总不执法 + 重试退避；deploy preset 最小形态 + daemon 存活检查 + fan-in 出环边 when 求值细化）；**已收口（2026-09-03，M13–M15 全收口，结论见 implementation §8.19–8.21；断电重放恢复演示（§8.19-6）与磁盘回收演示（§8.20-4）两验收达成；真模型轮 dev-flow@1.3.0 含 confirm 交互 delivered `rmtl14wdywjgn`（§8.21-5）；收口后用户级测试见 §8.22——真模型三轮两败一成（logkit/bkit budget-exhausted 诚实地板观察 + hellokit `rmtl7zv4sasjo` 全链 delivered 2162.3k tok 含门禁 confirm/deploy npm pack + docker 诚实跳过/fetch 最后一公里/gc 分层），发现修正一：status ⏸门禁标记对终态 run 残留（cli.ts 收紧为非终态∧无在跑∧有门禁））**；
-- **v5**：已扩排任务级分解，见 §3.9（设计定稿 design ADR-010：不设 loop 概念——composer 与经济路由器合一、选择空间 = 产一张图，单节点图 = 结构开销为零的基线；纯模型判断（原则进人格，routing-decision 制品是唯一审计锚点）；四信号 + 历史统计可选；升级边默认不产（不做 D-7 消歧）；仅无显式图时路由 + composer 诚实失败；两段式 compose@1 → graph_adopted）；M16 已收口（2026-09-03，结论见 implementation §8.23；**收口后用户级测试见 §8.24——发现修正二：FAKE 零注入默认行为按结构角色分化（compose-single/arch-plan）+ composer 档位 400k/900s→800k/1800s（真 composer 尽调型超档实证）；真模型全链 delivered 486.0k tok ≈ dev-flow 全链 22%（单节点基线粒度经济首个真跑实证）；C端观察两条（confirm 忘 --fake 真跑收尾实例 / spec 自验证解读边界）**）。
+- **v5**：已扩排任务级分解，见 §3.9（设计定稿 design ADR-010：不设 loop 概念——composer 与经济路由器合一、选择空间 = 产一张图，单节点图 = 结构开销为零的基线；纯模型判断（原则进人格，routing-decision 制品是唯一审计锚点）；四信号 + 历史统计可选；升级边默认不产（不做 D-7 消歧）；仅无显式图时路由 + composer 诚实失败；两段式 compose@1 → graph_adopted）；M16 已收口（2026-09-03，结论见 implementation §8.23；**收口后用户级测试见 §8.24——发现修正二：FAKE 零注入默认行为按结构角色分化（compose-single/arch-plan）+ composer 档位 400k/900s→800k/1800s（真 composer 尽调型超档实证）；真模型全链 delivered 486.0k tok ≈ dev-flow 全链 22%（单节点基线粒度经济首个真跑实证）；C端观察两条（confirm 忘 --fake 真跑收尾实例 / spec 自验证解读边界）**）；**2026-09-04 范围剃刀评估（D-9，implementation §8.25）**：M17 挂起（三场景皆推演零实测 + 替代方案正确性完备 + 等价判据复杂度被低估，安全判据需前缀闭包；重启条件 = 真模型轮出现计划修正导致的显著重烧）、T18.1 挂起（唯一消费者 composer 注入三重存疑：冷启动形同虚设 / §8.24-2 证明 composer 自扫能力已存在 / 未验证的统计注入是纯模型判断的新噪声锚点）、T18.3/T18.4 收窄（粒度决策已被 T16.4+§8.24 双层证明、真模型冒烟已由 `rmtligp3sdg3j` 等效完成）——v5 收口形态 = M16 + 瘦身 M18（T18.2 C端呈现 + T18.5 fake 身份跟随 + 回归 + 文档）；design §16-7 同刀关闭（市场前不固化）**。**M18 已收口（2026-09-04，结论见 implementation §8.26）：T18.2 report 渲染路由决策块（readDecision 读登记树制品，指针纪律）+ 单节点图终态失败给 `--graph dev-flow` 重跑建议；T18.5 事件加法 `run_started.fake` + CLI 三态缺省跟随（显式 --fake > 跟随记录 > 真跑；旧日志按真跑 + 提示）；回归编写期实测撞出策略/引擎分层边界（程序级 resumeRun 不传 fake 在装有 dsh 的机器会真跑，§8.26-3）——v5 整体收口：M16 + M18 落地，M17 / T18.1 挂起带实证重启条件**；**收口后用户级测试见 §8.27——T18.2 决策块/重跑建议可执行性 + T18.5 三态跟随全场景 FAKE 级通过（零 token，防烧护栏下复现 §8.24-5 事故场景）；侧发现：FAKE 桩 flow 图（compose-flow）与发行版注册表版本漂移、usage.md 进阶样例同型漂移，均待拍板**。
 
 ---
 
@@ -375,7 +383,8 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | D-6 | 版本语法（design §16-3 部分） | **按 design 图例带版本**：图节点引用 `preset@range`（`1.x` / `1.2.3` / 裸名=任意），node-spec.yml 增 `version`（semver 三段，必填）。制品类型 v1 仍用裸名，`name@schema版本` 规则留 v2/市场 |
 | D-7 | 边类型兼容规则（design §16-4 部分） | **字面 per-edge ⊇（fan-in 并集语义）**：每条边 `union(from 集合各生产者 produces) ⊇ to.consumes`；同一 from 集合内两生产者产出同类型 = 输入歧义拒绝。design §6.1 示例边已同步修正为 fan-in 集合形态 |
 | D-8 | 图节点声明形态（design §16-4 部分） | **内联声明 + 对账**：图节点写 consumes/produces，加载时与注册表命中版本的 node-spec 集合比对，不一致即拒（差异明细可读） |
+| D-9 | v5 范围奥卡姆剃刀评估（2026-09-04） | **M17 挂起**（重启条件：真模型轮出现计划修正导致的显著重烧）+ **T18.1 挂起**（重启条件：composer 自扫尽调成本反复超档或市场前）+ **M18 收窄**为 T18.2 C端呈现 + T18.5 fake 身份跟随（§8.24-5 欠账折入，修法 = run_started 记 fake 身份 + resume/confirm 缺省跟随）+ 回归 + 文档；真模型冒烟不重办（§8.24 `rmtligp3sdg3j` 已等效完成）；design §16-7 关闭为市场前不固化。判据三问与证据见 implementation §8.25 |
 
 ---
 
-*文档版本：v1.9（M16 收口后用户级测试：FAKE 零注入修正 + composer 档位再评估 + 真模型两段式全链 delivered，结论见 implementation §8.24）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.12（M18 收口（v1.11）+ 收口后用户级测试：T18.2/T18.5 全场景 FAKE 级通过、两处注册表漂移侧发现待拍板，见 implementation §8.27）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§4 顺序推进，阶段 gate 按 §7 执行。*

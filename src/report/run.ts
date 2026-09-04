@@ -40,14 +40,34 @@ async function readMeta(
   }
 }
 
+/** composer 决策记录（ADR-010 唯一审计锚点，presets/composer spec 定 schema）；读侧容忍缺失/坏 JSON */
+interface RoutingDecision {
+  form?: string;
+  graph?: string;
+  rationale?: Record<string, string>;
+  rejected?: { form?: string; why?: string }[];
+}
+
+async function readDecision(repoDir: string, ref: string, path: string): Promise<RoutingDecision | null> {
+  try {
+    const buf = await gitBuffer(['show', `${ref}:${path}`], { gitDir: repoDir });
+    return JSON.parse(new TextDecoder().decode(buf)) as RoutingDecision;
+  } catch {
+    return null;
+  }
+}
+
 export async function buildRunReport(opts: {
   repoDir: string;
   runId: string;
   events: Envelope[];
+  /** 重跑建议命令里的项目名（cmdReport 传入；缺省时建议省略 --project 段） */
+  slug?: string;
 }): Promise<string> {
   const { repoDir, runId, events } = opts;
   const state = fold(events);
   const out: string[] = [];
+  const ref = artifactsRef(runId);
 
   const byInst = new Map<string, InstEvents>();
   for (const ev of events) {
@@ -68,9 +88,22 @@ export async function buildRunReport(opts: {
   out.push(`交付报告 · run ${runId}`);
   out.push(`任务：${state.run?.task ?? '(未记录)'}`);
   out.push(`图：${state.run?.graph ?? '?'}    状态：${status}    总时长：${wall}`);
-  // v5 两段式（ADR-010）：run 图身份经 graph_adopted 切换——compose 阶段与采纳来源在此可见
+  // v5 两段式（ADR-010）：run 图身份经 graph_adopted 切换——compose 阶段与采纳来源在此可见；
+  // 决策记录（唯一审计锚点）从登记树读制品渲染——理由走文件不走事件（指针纪律）
+  let decision: RoutingDecision | null = null;
   if (state.adopted) {
     out.push(`图采纳：${state.adopted.inst} 登记的图制品（${state.adopted.path}）→ ${state.adopted.graph}`);
+    decision = await readDecision(repoDir, ref, `${state.adopted.inst}/routing-decision.json`);
+    if (decision) {
+      out.push(`路由决策（${state.adopted.inst}/routing-decision.json）：`);
+      out.push(`  选中形态：${decision.form ?? '?'}${decision.graph !== undefined ? ` → ${decision.graph}` : ''}`);
+      for (const [dim, why] of Object.entries(decision.rationale ?? {})) {
+        out.push(`  理由·${dim}：${why}`);
+      }
+      for (const r of decision.rejected ?? []) {
+        out.push(`  否决：${r.form ?? '?'}——${r.why ?? '?'}`);
+      }
+    }
   }
   if (state.terminal?.mainline) out.push(`mainline：${state.terminal.mainline}`);
   out.push('');
@@ -106,7 +139,6 @@ export async function buildRunReport(opts: {
   out.push('');
 
   // ── 制品树 + 溯源：tip 的 ls-tree；.meta 展开生产者与输入指针（搬运工写的，非生产者自述）
-  const ref = artifactsRef(runId);
   const items = await lsArtifacts(repoDir, ref).catch(() => []);
   if (items.length > 0) {
     out.push(`── 制品树（${ref}）──`);
@@ -152,6 +184,12 @@ export async function buildRunReport(opts: {
       const s = state.insts.get(inst);
       const missing = rec.contract && !rec.contract.ok ? `；缺失：${rec.contract.missing.join('；')}` : '';
       out.push(`  ${inst}（${s?.node ?? '?'} 第 ${s?.attempt ?? '?'} 次）：${rec.failed.kind}${missing}${rec.failed.retry ? '（已安排重试）' : ''}`);
+    }
+    // 重跑建议（T18.2，ADR-010 决策 4 + D-9）：升级边默认不产、M17 对账复用挂起——
+    // composer 选中单节点图后终态失败，显式图重跑是误路由唯一补救
+    if (state.adopted && decision?.form === 'single-node') {
+      const cmd = `dsh-orchestra run ${opts.slug !== undefined ? `--project ${opts.slug} ` : ''}--task "${state.run?.task ?? ''}" --graph dev-flow`;
+      out.push(`  重跑建议：单节点图诚实失败（无升级边、无对账复用）——误路由唯一补救 = 以显式图重跑：${cmd}`);
     }
     out.push('');
   }

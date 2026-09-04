@@ -162,7 +162,7 @@ usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>
 | `--source` | 项目不存在时的隐式注册源（仅本地路径）。 |
 | `--graph` | 图选择（见下）。缺省 = 内置 `compose` 两段式。 |
 | `--budget` | 正整数 token 数。**只是 composer 决策的输入事实，运行时不执法**——真正的墙钟/token 上限在每个 preset 的 `budget:` 段。 |
-| `--fake` | 桩执行（离线、不耗 token）。 |
+| `--fake` | 桩执行（离线、不耗 token）。run 级身份：记入 `run_started` 事件，后续 `resume`/`confirm` 缺省跟随（见下）。 |
 | `--inject` | 故障注入，必须伴随 `--fake`，见[高级](#高级故障注入-inject)。 |
 | `--jobs` | 并发槽位。缺省 = `max(1, min(8, 总内存/2/300MB, CPU数-1))`。 |
 | `--no-plugin` | 强制黑盒模式（不用节点代理插件）。 |
@@ -180,6 +180,8 @@ usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs
 
 续跑未终态的 run（中断、崩溃、断电后）。图回查优先级：显式 `--graph` > 采纳图制品（compose 两段式冻结的现场图，从 run 登记树重载）> 日志里的 graph id 回查内置（查不到会要求你重传 `--graph`）。
 
+执行身份缺省跟随：`--fake` 启动的 run，resume 不带 `--fake` 也以桩续跑（会打一行「fake 身份跟随」提示，此态下 `--inject` 合法）；真跑 run 同理按真跑续跑。旧版本启动的 run（`run_started` 未记录身份）按真跑处理并提示——若原为 `--fake` run 请显式传 `--fake`。
+
 中断时还在跑的实例（孤儿 attempt）统一按 crash 收敛——有 crash 重试额度的节点自动重试，无额度的按诚实地板判死。对已终态 run 幂等：直接返回既有终态。
 
 ### confirm
@@ -190,7 +192,7 @@ usage: confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fa
 
 人工门禁的处置：
 
-- 不带 `--abort`：放行并续跑（与 `resume` 同一条续跑路径——刻意动作即确认）。
+- 不带 `--abort`：放行并续跑（与 `resume` 同一条续跑路径——刻意动作即确认；执行身份同样缺省跟随 `run_started` 记录，`--fake` run 忘带旗标不会再以真节点收尾）。
 - `--abort`：显式放弃，run 终态 `aborted`（主动放弃 ≠ 失败），退出码 0；下游节点不再执行。
 
 对已终态 run 幂等。
@@ -223,7 +225,7 @@ mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
 usage: report --project <slug> --run <id> [--home <dir>]
 ```
 
-交付报告 / 失败归因的可读文案（纯读侧，不改任何状态）：头部（任务、图、状态、总时长、图采纳）、节点时间线（每次尝试的 ✓交付 / ✗失败类别 / 制品清单）、制品树与逐件溯源、token 成本、路由记录、失败归因；未终态时提示可 `resume`。
+交付报告 / 失败归因的可读文案（纯读侧，不改任何状态）：头部（任务、图、状态、总时长、图采纳、**路由决策**——composer 决策记录的选中形态、三维理由、否决项，从 run 登记树制品读出）、节点时间线（每次尝试的 ✓交付 / ✗失败类别 / 制品清单）、制品树与逐件溯源、token 成本、路由记录、失败归因（composer 选中单节点图后诚实失败时附**重跑建议**：以显式图 `--graph dev-flow` 重跑是误路由唯一补救）；未终态时提示可 `resume`。
 
 ### fetch
 

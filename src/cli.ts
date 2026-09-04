@@ -246,6 +246,30 @@ async function cmdResume(args: Args): Promise<number> {
   return resumeCore(args, slug, runId);
 }
 
+/**
+ * resume/confirm 的执行身份（v5 T18.5，§8.24-5 实测欠账）：显式 --fake >
+ * run_started 记录的 fake 身份（缺省跟随——fake run 不带旗标续跑仍走桩，
+ * 忘带不再以真节点跑收尾实例）> 真跑；旧日志未记录身份按真跑处理并提示。
+ * 跟随态下有效身份即 fake，--inject 合法（与显式 --fake 同语义）。
+ */
+function resolveRunFake(
+  args: Args,
+  runFake: boolean | undefined,
+): { behaviors: Record<string, string> } | null {
+  const inject = args.flags.get('inject');
+  if (args.flags.has('fake') || runFake === true) {
+    if (!args.flags.has('fake')) {
+      process.stdout?.write?.('fake 身份跟随：run 以 --fake 启动（run_started 记录），本次缺省以桩续跑\n');
+    }
+    return { behaviors: inject !== undefined ? parseInject(inject) : {} };
+  }
+  if (inject !== undefined) throw new Error('--inject requires --fake');
+  if (runFake === undefined) {
+    process.stdout?.write?.('提示：该 run 的 run_started 未记录 fake 身份（旧版本启动），按真跑处理；若原为 --fake run 请显式传 --fake\n');
+  }
+  return null;
+}
+
 /** resume/confirm 共用续跑体（v4，ADR-009 决策 4：崩溃恢复与放行同一条续跑路径） */
 async function resumeCore(args: Args, slug: string, runId: string): Promise<number> {
   const home = args.flags.get('home') ?? defaultHome();
@@ -264,7 +288,7 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
   const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
   // v5（ADR-010 决策 6）：采纳图从 run 登记树重载（现场构图无内置名）；未采纳回查内置
   const graph = await resolveRunGraph(repoDir, runId, args.flags.get('graph'), state, registry);
-  const fake = parseFake(args);
+  const fake = resolveRunFake(args, state.run.fake);
   const noPlugin = args.flags.has('no-plugin');
   if (!fake) {
     checkRealAssets(home, registry, graph);
@@ -454,7 +478,7 @@ async function cmdReport(args: Args): Promise<number> {
   if (!existsSync(file)) {
     throw new Error(`no event log for run '${run}' at ${file}`);
   }
-  const text = await buildRunReport({ repoDir, runId: run, events: new EventLog(file).readAll() });
+  const text = await buildRunReport({ repoDir, runId: run, events: new EventLog(file).readAll(), slug });
   process.stdout?.write?.(`${text}\n`);
   return 0;
 }

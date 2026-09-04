@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { ok, strictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
+import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { loadV2Graph } from './helpers.ts';
 import { runGraph, type RunResult } from '../src/scheduler/loop.ts';
 import { EventLog } from '../src/events/log.ts';
@@ -82,6 +83,8 @@ test('report: 失败态——归因链（节点、尝试、kind、缺失明细�
   const lineOf = (inst: string): string => text.split('\n').find((l) => l.includes(`  ${inst}（`)) ?? '';
   ok(lineOf('coding-1').includes('contract') && lineOf('coding-1').includes('已安排重试'), lineOf('coding-1'));
   ok(lineOf('coding-3').includes('contract') && !lineOf('coding-3').includes('已安排重试'), lineOf('coding-3'));
+  // 显式图失败（无 composer 采纳）不属误路由——无重跑建议
+  ok(!text.includes('重跑建议'), text);
 });
 
 test('report: 中断态——孤儿提示与 resume 指引', async (t: TestContext) => {
@@ -100,4 +103,45 @@ test('report: 中断态——孤儿提示与 resume 指引', async (t: TestConte
   ok(text.includes('状态：running'), text);
   ok(text.includes('run 未终态，1 个 attempt 在跑未收敛：requirement-1'), text);
   ok(text.includes(`resume --run ${result.runId} 可续跑`), text);
+});
+
+test('report v5: 默认路径采纳——路由决策呈现（选中形态/三维理由/否决项）；delivered 无重跑建议', async (t: TestContext) => {
+  const p = await setup(t);
+  const result = await runGraph({
+    root: p.root, repoDir: p.repoDir, base: p.base,
+    graph: loadBuiltinGraph('compose', registry), task: '小任务一杆到底',
+    fake: { behaviors: { compose: 'compose-single' } }, registry,
+  });
+  strictEqual(result.status, 'delivered', result.why);
+
+  const text = await reportOf(p, result);
+  ok(text.includes('图采纳：compose-1 登记的图制品（compose-1/graph.yml）→ single@1.0.0'), text);
+  ok(text.includes('路由决策（compose-1/routing-decision.json）：'), text);
+  ok(text.includes('选中形态：single-node → single@1.0.0'), text);
+  // 三维理由逐行（rationale entries 迭代渲染，维度名来自制品自身）
+  for (const dim of ['token成本', '失败面', '归因难度']) {
+    ok(text.includes(`理由·${dim}：fake compose#1 权衡`), text);
+  }
+  ok(text.includes('否决：builtin-graph——fake compose#1 否决理由'), text);
+  ok(!text.includes('重跑建议'), 'delivered 不给重跑建议', text);
+});
+
+test('report v5: 采纳单节点图终态失败——失败归因给 --graph dev-flow 重跑建议（误路由唯一补救）', async (t: TestContext) => {
+  const p = await setup(t);
+  const result = await runGraph({
+    root: p.root, repoDir: p.repoDir, base: p.base,
+    graph: loadBuiltinGraph('compose', registry), task: '误路由演示',
+    fake: { behaviors: { compose: 'compose-single', deliver: 'crash' } }, registry,
+  });
+  strictEqual(result.status, 'failed', result.why);
+
+  const events = new EventLog(join(p.root, 'events', `${result.runId}.jsonl`)).readAll();
+  const text = await buildRunReport({ repoDir: p.repoDir, runId: result.runId, events, slug: 'demo' });
+  ok(text.includes('── 失败归因 ──'), text);
+  ok(text.includes('deliver（2 次尝试）'), text);
+  const advice = text.split('\n').find((l) => l.includes('重跑建议')) ?? '';
+  ok(advice.includes('--graph dev-flow'), advice);
+  ok(advice.includes('--project demo'), advice);
+  ok(advice.includes('--task "误路由演示"'), advice);
+  ok(advice.includes('误路由唯一补救'), advice);
 });

@@ -46,3 +46,9 @@ test('fold: run_started.task 进推导态', () => {
   const state = fold([ev(0, { task: '写一个玩具功能' })]);
   strictEqual(state.run?.task, '写一个玩具功能');
 });
+
+test('fold: run_started.fake 进推导态（三态：true / false / 旧日志 undefined）', () => {
+  strictEqual(fold([ev(0, { fake: true })]).run?.fake, true);
+  strictEqual(fold([ev(0, { fake: false })]).run?.fake, false);
+  strictEqual(fold([ev(0, {})]).run?.fake, undefined);
+});

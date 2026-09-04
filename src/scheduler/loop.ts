@@ -402,7 +402,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     throw new Error(`runGraph: project has no base commit (empty entry); graph ${g.id} requires one`);
   }
   if (!prior) {
-    log.append({ type: 'run_started', run, graph: g.id, base, task: opts.task });
+    log.append({ type: 'run_started', run, graph: g.id, base, task: opts.task, fake: opts.fake != null });
   }
 
   const inflight = new Map<string, Inflight>();
