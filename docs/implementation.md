@@ -698,13 +698,13 @@ T16.1–T16.4 落地 ADR-010 两段式（preset 双发货 + 内置图 compose@1.
 
 ## 13. 发布流程（基于 tag 的 npm 发布）
 
-发布形态由代码事实决定：无构建步骤（Node ≥ 24 直跑 TS，strip-only），发布即源码分发；运行时资产 `graphs/`、`presets/` 由 `src/graph/builtin.ts`、`src/nodespec/install.ts` 以 `import.meta.dirname` 相对包根解析，缺目录即坏——发布物白名单 `files: [src, graphs, presets]`，缺一不可。npm 包名 `@lihangcz/dsh-orchestra`（unscoped `dsh-orchestra` 已被无关第三方占用，2026-09-03 registry 核实；scope 必须是自有账号——本机 npm 登录身份 lihangcz，GitHub 用户名 yiwufen 的 scope 无发布权；bin 名保留 `dsh-orchestra`，与包名解耦）；scoped 包经 `publishConfig.access: public` 公开发布。
+发布形态：**转译分发，非源码分发**。「Node ≥ 24 直跑 TS」只对仓库检出成立——Node 对 `node_modules` 下的文件硬禁类型剥离（`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`，无旗标可绕），npm 安装的包必然落在 node_modules，v0.1.0 纯源码发布实测装上即炸。故发布物为 tsc 转译产物：`typescript` + `@types/node` 仅作 devDependency（运行时依赖纪律不破，CI `npm ci` 后 `npm run build`，`prepublishOnly` 兜底本地直发）；构建配置 `tsconfig.build.json` 用 `noCheck` 纯转译——代码库从未过严格类型检查（76 个存量类型错误，类型卫生是独立课题），`rewriteRelativeImportExtensions` 把 `.ts` 相对导入重写为 `.js`。发布物白名单 `files: [dist, graphs, presets]`：`graphs/`、`presets/` 是 `import.meta.dirname` 相对包根解析的运行时资产，缺目录即坏。npm 包名 `@lihangcz/dsh-orchestra`（unscoped `dsh-orchestra` 已被无关第三方占用，2026-09-03 registry 核实；scope 必须是自有账号——本机 npm 登录身份 lihangcz，GitHub 用户名 yiwufen 的 scope 无发布权；bin 名保留 `dsh-orchestra`，与包名解耦）；scoped 包经 `publishConfig.access: public` 公开发布。
 
-`packages/node-plugin` 不随包发布（其 dist 不入库，需 pnpm/tsup 构建）：`presets install` 对其走既有诚实降级（警告 + 黑盒模式，profile.ts `setupOrchestraProfile`），功能不阻断；代码注释「发布态换成 npm 包名」（profile.ts `repoNodePluginDir`）是后续独立事项，本轮不做。
+**v0.1.0 首发实录（2026-09-03/04，两次 CI 抓缺 + 一次安装形态抓缺）**：① runner 无 `dsh`，四条发包 preset e2e 被静态验证如实拒绝（§6.2 第五条）——`helpers.stubDshOnPath()` 存在性桩解（pathEnvChecker 只 existsSync 不执行）；② npm 报 403 要求「granular token with bypass 2fa」——classic Automation 型 token 或 granular 绕过 2FA 二选一，secret 换 token 后 `gh run rerun` 即过（测试已绿不必重打 tag）；③ 安装形态 `dsh-orchestra` 命令挂出但运行即炸（上面 node_modules 剥离禁令），且 `loop.ts` FAKE_SCRIPT 字面量 `.ts` 在 dist 形态指向不存在文件 spawn 必 crash——仓库内 166 绿对 dist 形态完全失明，`test/dist-smoke.test.ts`（对构建产物跑 CLI e2e，无 dist 跳过）+ CI 测试步前移 `npm run build` 补此盲区；④ npm 发布日志的「bin … was invalid and removed」警告是误导性 auto-correct 提示，bin 元数据实际入库、软链正常挂出；⑤ `presets install` 对 node-plugin 的诚实降级在安装形态下如实触发（黑盒模式，不阻断），其提示文案「先 pnpm -C packages/node-plugin build」对 npm 用户无操作意义——随「发布态换 npm 包名」（profile.ts `repoNodePluginDir`）后续一并处理。
 
-流程载体 `.github/workflows/npm-release.yml`：push `v*` tag → 校验 tag 与 package.json 版本一致（tag 是发布意图唯一锚点）→ `npm ci` → `npm test`（FAKE 桩离线套件，CI 零模型调用）→ `npm publish`（`NPM_TOKEN` secret）→ `npm pack` tgz + sha256 清单建 GitHub Release（对齐 deployer preset 的发布物清单纪律，§8.21）。触发语义：Actions 取 tag 所指提交上的 workflow 文件——流程变更须先合入基线分支再打 tag。
+流程载体 `.github/workflows/npm-release.yml`：push `v*` tag → 校验 tag 与 package.json 版本一致（tag 是发布意图唯一锚点）→ `npm ci` → `npm run build` → `npm test`（FAKE 桩离线套件 + dist 形态回归，CI 零模型调用）→ `npm publish`（`NPM_TOKEN` secret）→ `npm pack` tgz + sha256 清单建 GitHub Release（对齐 deployer preset 的发布物清单纪律，§8.21）。触发语义：Actions 取 tag 所指提交上的 workflow 文件——流程变更须先合入基线分支再打 tag。
 
-发布操作序：合并流程 → 改 package.json `version` → 合入基线 → `git tag v0.x.y && git push origin v0.x.y`。前置一次性配置（2026-09-03 已完成）：npm 账号登录（lihangcz）+ automation token 写入仓库 secret（`NPM_TOKEN`）。
+发布操作序：合并流程 → 改 package.json `version` → 合入基线 → `git tag v0.x.y && git push origin v0.x.y`。前置一次性配置（2026-09-03 已完成）：npm 账号登录（lihangcz）+ CI 发布 token 写入仓库 secret（`NPM_TOKEN`，须带绕过 2FA 权限，见实录②）。
 
 ---
 

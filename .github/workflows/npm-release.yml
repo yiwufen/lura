@@ -33,7 +33,10 @@ jobs:
       - name: 安装依赖
         run: npm ci
 
-      - name: 测试（FAKE 桩离线套件）
+      - name: 构建 dist（npm 发布物形态）
+        run: npm run build
+
+      - name: 测试（FAKE 桩离线套件 + dist 形态回归）
         run: npm test
 
       - name: 发布到 npm

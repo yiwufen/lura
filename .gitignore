@@ -2,3 +2,4 @@ node_modules/
 .zcode/
 *.log
 packages/node-plugin/dist/
+dist/
