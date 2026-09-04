@@ -724,7 +724,7 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 2. **节点内运行会话的数据落点（dsh 自身持久化，web 只读）**：
    - 归档态：`~/.dsh/sessions/<projectKey>--/<sessionId>/session.jsonl.zstd`。首行为 header（`{type:'session', version, id, createdAt, cwd?, parentSession?, delegationDepth, agentPreset?}`）；**projectKey 规则**（`packages/session/session-persistence-jsonl/src/format.ts`，T20.1 复刻依据）：`/ \ :` 连续分隔符折叠为单个 `-`、`[A-Za-z0-9._-]` 外字符（含 `~`）按 `~XXXX` 大写十六进制转义、前导 `-` 剥离（空 = `root`）、`--` 包裹、**251 截断（有损，可碰撞）**——因此反查必须解出首帧 header 后按 `header.cwd` 与 worktree 路径**精确匹配**，禁止目录名前缀近似。会话按规范化 cwd 分目录 ⇒ run 的 worktree 路径（事件日志 `worktree_added.path`，fold 已有、run 详情 JSON 未序列化——T20.2 补）即反查键；worktree 终态被删不影响（路径字符串留存事件历史）。
    - 运行态：会话结束前在 worktree cwd 内有明文 `*-session.jsonl`（NDJSON，同一事件格式）——尾读面；会话结束移档为 zstd。**明文文件的确切命名 pattern 与生命周期时点待 T20.2 实测核对**（dsh 源码 `session-persistence-jsonl` 写入侧）。
-   - **zstd 多帧**：每次 flush 追加一帧，档案 = 帧拼接；Node ≥24 `node:z` 的 `zstdDecompressSync` 只解首帧——须按 magic `28 B5 2F FD` 扫描切帧逐帧解压再拼接（dsh 参考实现 `zstd-public-decoder.ts`）。零依赖纪律不破（node 内置）。
+   - **zstd 多帧**：每次 flush 追加一帧，档案 = 帧拼接；Node ≥24 `node:zlib` 的 `zstdDecompressSync` 只解首帧（**§8.34 实测修正：本机无 `node:z`，dsh 用 `node:zlib` zstd API**）——按帧结构游走切分（magic + 帧头位段 + 块头游走 + 校验和跳过，dsh 参考实现 `session-persistence-jsonl/src/zstd.ts` scanZstdFrames）逐帧解压再拼接。零依赖纪律不破（node 内置）。
    - **事件词表（渲染子集）**：surface 事件仅三类 `user/message`、`assistant/message`、`tool/result`（携带 `surfaceOp: append | {op:'replace'…}` 与 `sourceEventSeqs`）；非 surface 事件（`request/header`、`request/context`、`session/end-seed`、chunk 行等）为 log-only。chunk 打包形态：delta 连跑可打包为 `text-chunks`/`reasoning-chunks`/`tool-call-chunks` 存储行（`packChunkRuns`），读取布局无关（一律 decode）——T20.1 折叠器需处理。事件行有 `seq` 连续性约束（gap = corrupt）；header `version` ≠ 已知格式版本 = 拒读提示（不静默）。
 3. **与机制层的分工（ADR-012 决策 3 边界）**：`.node-agent/events.jsonl`（hello/turn/usage/tool，随 worktree 回收销毁）保持机制层观测流不动，**不**为 web 持久化它；web 会话查看 = 展示层只读 `~/.dsh/sessions`。FAKE 节点无 dsh 会话（诚实降级占位）；用户清理过 sessions 目录 = 诚实不可用。
 4. **遗留拍板项状态（2026-09-04 用户拍板，D-12）**：构图会话执行路径 = **A 直接调 dsh 轻路径**（design §16-10 已定稿）；§8.27-6 compose-flow 漂移 = **处置① 桩随发行版契约更新**（落地见 §8.33）。
@@ -737,6 +737,15 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 2. **矩阵注册表切换（而非 fixtures 拷贝）**：fixtures 注册表一 id 一版本（registry.ts 结构即约），无法 coder@1.x 与 @2.x 共存；compose-flow 用例改构造「发行版契约内存注册表」——逐 preset 读随包 `presets/` 的 node-spec.yml（契约字段 id/version/consumes/produces/outputs/evidence 原样），仅 environment 剥除（requires:dsh 的 PATH 检查是无 dsh 环境的拒图项，环境非契约验证对象；presets.test.ts 的 `checkEnv: () => []` 桩掉先例同义）。由构造即与发行版同步，消灭 fixtures 拷贝这一新漂移面；其余矩阵仍走 fixtures（coder@1.x 图形不变，usage.md §自建图注记仍准确）。
 3. **实测**：compose.test.ts 9/9（四节点流 delivered：采纳图 flow@1.1.0，requirement-1 / architecture-1 / coding-1 / testing-1 全 succeeded，FAKE 默认行为分化下 architecture 节点无 fanout 引用走 ok 模式）；全量 189 绿零回归。
 4. **同刀决策回写**：构图会话执行路径拍板 = A 直接调 dsh 轻路径（design §16-10 定稿、roadmap D-12、T22.0 收窄为会话机制文档定稿）。
+
+---
+
+### 8.34 M20 刀 1 实测（2026-09-04，T20.1 读面纯函数三件，`src/web/dshsessions.ts`）
+
+1. **三件纯函数**（零 fs，文件头保留 deepseek-harness MIT 归属）：`projectKey`（format.ts 规则逐字复刻）；zstd 多帧 = `scanZstdFrames` 结构游走（magic `0xFD2FB528` + 帧头描述符位段 + 块头游走 + checksum 跳过，移植自同包 zstd.ts）+ `node:zlib` `zstdDecompressSync` 逐帧解压拼接；`foldChatRows` surface 折叠（三类 surface 事件 + log-only `tool/call` 补工具名，callId 关联 result、孤儿 result 兜底行；`surfaceOp: {op:'replace'}` 按面序号处理 compaction；reasoning 块独立字段；未知事件/块宽容过闸、未知块 `[block:*]` 占位不吞）。
+2. **修正**：ADR-012/§8.32 初记「node:z」为误——本机 Node 24.19 无 `node:z` 模块，dsh 用的是 `node:zlib` 的 zstdCompress/zstdDecompress；拼接帧直解 `zstdDecompressSync` 实测只出首帧明文**且静默丢弃其余**（多帧陷阱实锤），同 commit 改正文档三处。
+3. **真实档案端到端实测（只读）**：bkit run `rmtl78apcl5su` 的 architecture-1 实例——`projectKey(worktree 路径)` 与真实会话目录名逐字一致；442,398 B 多帧档案 → 960,792 B 明文；header version 0、cwd 即该 worktree；28,756 事件折叠 19 行聊天（2 user / 8 assistant / 9 tool）；首 user 行 = job 文本（图 dev-flow@1.3.0 architecture 节点…）、末 assistant 行 = 真实交付摘要——「节点 → 其对话现场」内容形态实证。
+4. **测试**：`test/web-dshsessions.test.ts` 12 用例（projectKey 向量含 251 全碰撞演示、~XXXX 转义、多帧拼接/带 checksum 帧/撕裂帧拒绝/坏魔数拒绝、header 形状守卫、chunk 打包行展开保序、三类折叠 + 孤儿 result、surfaceOp replace、未知类型宽容、args 200 字符截断——编写期测试抓出真 bug 一枚：reasoning 块误入可见文本占位，已修）；全量 201 绿零回归（189 + 12）。
 
 ---
 

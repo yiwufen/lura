@@ -355,7 +355,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | 任务 | 依赖 |
 |---|---|
 | T20.0 文档前置：design ADR-012 + §6.4/§15/§16-10/§18 修订 + 本节扩排与重编号 + implementation §8.32 调研事实回写，先行 docs commit | — |
-| T20.1 读面纯函数三件：projectKey 复刻（对照 dsh session-persistence-jsonl/format.ts 规则：分隔符→`-`、`~XXXX` 转义、前导 `-` 剥离、`--slug--` 包裹、251 截断）；zstd 多帧切分解码（magic `28 B5 2F FD` 分帧 + Node ≥24 `node:z` 逐帧——`zstdDecompressSync` 单帧限制绕行）；surface 事件折叠（`user/message`/`assistant/message`/`tool/result` → 渲染行模型，处理 `text-chunks` 等 chunk 打包行与 seq 连续性）+ node:test 单测 | T20.0 |
+| T20.1 读面纯函数三件：projectKey 复刻（对照 dsh session-persistence-jsonl/format.ts 规则：分隔符→`-`、`~XXXX` 转义、前导 `-` 剥离、`--slug--` 包裹、251 截断）；zstd 多帧切分解码（帧结构游走切分 + Node ≥24 `node:zlib` zstd API 逐帧——`zstdDecompressSync` 单帧限制绕行）；surface 事件折叠（`user/message`/`assistant/message`/`tool/result` → 渲染行模型，处理 `text-chunks` 等 chunk 打包行与 seq 连续性）+ node:test 单测 | T20.0 |
 | T20.2 读面端点：run 详情 JSON 补 inst worktree path（fold 已有，未序列化）；`GET /api/projects/:slug/runs/:id/insts/:inst/session`——运行中读 worktree 内明文会话尾读（SSE，复用 EventTail 模式）/ 终态按 worktree 路径反查 `~/.dsh/sessions/` 归档（首帧 header + `cwd` 精确匹配）/ 诚实降级三态（FAKE 无会话、档缺失、格式版本不识别）；web.test.ts 夹具用例（假 sessions 目录树 + 明文会话文件） | T20.1 |
 | T20.3 壳骨架（刀 2a）：AppFrame 布局（侧栏 + 内容区 + 收起）+ 工作区栏（项目=工作区 → run=会话树、状态徽标 running/awaitingGate/delivered/failed、搜索、相对时间）+ 图工坊特殊工作区占位路由 + 发起表单迁入（FAKE 默认勾选保留）+ hash 嵌套路由 | T20.2 |
 | T20.4 交互图（刀 2b）：run 会话主视图 = 交互式图——graph.ts 纯函数沿用，补节点点击/选中态/实例详情抽屉（attempt/slot/相位/用量 → 节点会话入口）；门禁动作与 SSE→refetch 节奏沿用 | T20.3 |
