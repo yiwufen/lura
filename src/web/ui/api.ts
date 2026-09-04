@@ -4,6 +4,7 @@
  */
 
 import type { GraphDoc } from '../../graph/schema.ts';
+import type { ChatRow, SessionHeaderLine } from '../dshsessions.ts';
 
 export interface RunSummary {
   run: string;
@@ -76,6 +77,11 @@ export interface PostRunBody {
   jobs?: number;
 }
 
+/** 节点会话（server 折叠好的聊天行；降级形态只带原因，T20.2 契约） */
+export type SessionResp =
+  | { available: true; mode: 'live' | 'archived'; header: SessionHeaderLine; rows: ChatRow[] }
+  | { available: false; reason: string; version?: number };
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   const text = await res.text();
@@ -130,6 +136,10 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
     }),
+  session: (slug: string, runId: string, inst: string) =>
+    request<SessionResp>(`${runBase(slug, runId)}/insts/${encodeURIComponent(inst)}/session`),
 };
 
 export const eventsUrl = (slug: string, runId: string): string => `${runBase(slug, runId)}/events`;
+export const sessionStreamUrl = (slug: string, runId: string, inst: string): string =>
+  `${runBase(slug, runId)}/insts/${encodeURIComponent(inst)}/session/stream`;

@@ -7,6 +7,7 @@ import { buildShell, type Shell } from './appframe.ts';
 import { renderWelcome } from './view-welcome.ts';
 import { renderStudio } from './view-studio.ts';
 import { renderRun } from './view-run.ts';
+import { renderSession } from './view-session.ts';
 
 type Dispose = (() => void) | undefined;
 
@@ -21,6 +22,7 @@ function mount(route: Route): void {
   main.replaceChildren();
   if (route.view === 'welcome') renderWelcome(main);
   else if (route.view === 'studio') renderStudio(main);
+  else if (route.view === 'session') disposeCurrent = renderSession(main, route.slug, route.runId, route.inst);
   else disposeCurrent = renderRun(main, route.slug, route.runId);
   shell.sidebar.select(route);
   shell.sidebar.refresh();

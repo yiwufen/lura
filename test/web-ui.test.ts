@@ -4,6 +4,7 @@ import { parseHash } from '../src/web/ui/router.ts';
 import { relativeTimeLabel, dotClass } from '../src/web/ui/util.ts';
 import { escapeHtml, truncate, debounce, phaseClass } from '../src/web/ui/util.ts';
 import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
+import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
 import type { RunDetail } from '../src/web/ui/api.ts';
 
@@ -168,11 +169,36 @@ test('web-ui graph SVG：节点带 data-node 锚点 + 选中态 gsel 只落命�
   assert.ok(plain.includes('class="gnode" data-node="a"'), '无叠加无选中时裸 class');
 });
 
-test('web-ui 路由：会话式壳三路由 + 未知回退 + 解码', () => {
+test('web-ui markdown：先转义后替换——注入字符全部实体化（XSS 基础）', () => {
+  const html = renderMarkdown('**<script>alert(1)</script>** `<img onerror="x">`');
+  assert.ok(!html.includes('<script>') && !html.includes('<img'), '原文注入字符不得存活');
+  assert.ok(html.includes('<strong>&lt;script&gt;alert(1)&lt;/script&gt;</strong>'), '粗体作用于已转义文本');
+  assert.ok(html.includes('<code>&lt;img onerror=&quot;x&quot;&gt;</code>'), '行内代码内容保持转义');
+});
+
+test('web-ui markdown：围栏代码块（语言行剥除/未闭合容忍）+ 段内换行 + 列表', () => {
+  const html = renderMarkdown('要点：\n先看 `ts` 片段\n\n```ts\nconst x = 1;\n```\n\n- 功能点 A\n- 功能点 B\n\n1. 步骤一\n2. 步骤二');
+  assert.ok(html.includes('<p>要点：<br>先看 <code>ts</code> 片段</p>'), '段内单换行 → br');
+  assert.ok(html.includes('<pre><code>const x = 1;</code></pre>'), '围栏代码块，语言行 ts 剥除');
+  assert.ok(html.includes('<ul><li>功能点 A</li><li>功能点 B</li></ul>'), '无序列表聚组');
+  assert.ok(html.includes('<ol><li>步骤一</li><li>步骤二</li></ol>'), '有序列表聚组');
+  const torn = renderMarkdown('流式中\n```md\n**还没写完');
+  assert.ok(torn.includes('<pre><code>**还没写完</code></pre>'), '未闭合围栏容忍到文末且内容不替换');
+  assert.ok(renderMarkdown('普通文本').includes('<p>普通文本</p>'), '纯文本成段');
+  assert.equal(renderMarkdown(''), '', '空文本零输出');
+});
+
+test('web-ui 路由：会话式壳路由（run/节点会话/studio）+ 未知回退 + 解码', () => {
   assert.deepEqual(parseHash(''), { view: 'welcome' });
   assert.deepEqual(parseHash('#/'), { view: 'welcome' });
   assert.deepEqual(parseHash('#/studio'), { view: 'studio' });
   assert.deepEqual(parseHash('#/p/demo/r/abc123'), { view: 'run', slug: 'demo', runId: 'abc123' });
+  assert.deepEqual(parseHash('#/p/demo/r/abc123/n/requirement-1'), {
+    view: 'session', slug: 'demo', runId: 'abc123', inst: 'requirement-1',
+  });
+  assert.deepEqual(parseHash('#/p/demo/r/abc123/n/%E8%8A%82%E7%82%B9'), {
+    view: 'session', slug: 'demo', runId: 'abc123', inst: '节点',
+  }, 'inst 解码');
   assert.deepEqual(parseHash('#/xyz'), { view: 'welcome' }, '未知 hash 回退欢迎空态');
   assert.deepEqual(parseHash('#/p/demo/r/'), { view: 'welcome' }, '残缺 run 路由走统一回退');
   assert.deepEqual(parseHash('#/p/%E6%BC%94%E7%A4%BA/r/x'), { view: 'run', slug: '演示', runId: 'x' }, 'slug 解码');

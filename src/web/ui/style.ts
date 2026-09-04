@@ -299,6 +299,30 @@ pre {
 .instCard .kv { margin: 3px 0; }
 .instCard .mono { word-break: break-all; }
 .instCard .muted { word-break: break-all; }
+.instCard button { margin-top: 4px; }
+
+/* ---- 节点会话视图（刀 2c）：三事件气泡 ---- */
+.chat { display: flex; flex-direction: column; gap: 10px; max-width: 880px; margin-top: 10px; }
+.msg { font-size: 13px; line-height: 1.6; border-radius: 12px; padding: 9px 13px; }
+.msg.user { align-self: flex-end; max-width: 76%; white-space: pre-wrap; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); }
+.msg.assistant { background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l1); }
+.msg.assistant .reasoning { margin-bottom: 6px; }
+.msg.assistant .reasoning summary { cursor: pointer; font-size: 11.5px; color: var(--dsw-alias-label-tertiary); }
+.msg.assistant .reasoning .rbody { margin-top: 4px; white-space: pre-wrap; font-size: 12px; color: var(--dsw-alias-label-tertiary); border-left: 2px solid var(--dsw-alias-border-l2); padding-left: 10px; }
+.msg .mbody p { margin: 0 0 6px; }
+.msg .mbody p:last-child { margin-bottom: 0; }
+.msg .mbody pre { background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 8px 10px; overflow-x: auto; }
+.msg .mbody pre code { font: 12px ui-monospace, Consolas, monospace; background: none; padding: 0; border: none; }
+.msg .mbody code { font: 12px ui-monospace, Consolas, monospace; background: var(--dsw-alias-bg-layer-2); border-radius: 4px; padding: 1px 5px; }
+.msg .mbody ul, .msg .mbody ol { margin: 4px 0 6px; padding-left: 22px; }
+.msg .mbody strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
+.msg.assistant .usage { margin-top: 6px; font-size: 11px; }
+.msg.tool { display: flex; gap: 10px; align-items: baseline; background: none; border: none; border-left: 2px solid var(--dsw-alias-border-l3); border-radius: 0; padding: 2px 0 2px 10px; font-size: 12px; }
+.msg.tool .tname { color: var(--dsw-alias-label-secondary); flex: none; }
+.msg.tool .targs { color: var(--dsw-alias-label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52ch; }
+.msg.tool .tstate { color: var(--dsw-alias-label-tertiary); flex: none; }
+.msg.tool.terr { border-left-color: var(--dsw-static-red-400); }
+.msg.tool.terr .tstate { color: var(--dsw-static-red-400); }
 
 /* ---- 发起 run 弹层 ---- */
 .launchMask {

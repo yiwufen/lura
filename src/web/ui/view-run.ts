@@ -2,6 +2,7 @@ import { api, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp } fr
 import { el, errorBar, phaseClass } from './util.ts';
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG } from './graph.ts';
+import { hrefSession } from './router.ts';
 
 /**
  * `#/p/:slug/r/:id` run 会话（M20 T20.3 起寄宿于壳层内容区）：fold 全量 JSON 的呈现面 +
@@ -165,6 +166,10 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const insts = d.insts.filter((i) => i.node === selectedNode);
     const cards: HTMLElement[] = [];
     for (const i of insts) {
+      const openSession = el('button', {}, ['查看会话']);
+      openSession.addEventListener('click', () => {
+        location.hash = hrefSession(slug, runId, i.inst);
+      });
       cards.push(
         el('div', { class: 'instCard' }, [
           el('div', { class: 'kv' }, [
@@ -179,6 +184,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           ...(i.failedKind !== undefined ? [el('div', { class: 'kv' }, [`失败种类 ${i.failedKind}`])] : []),
           ...(i.exitReason !== undefined ? [el('div', { class: 'kv muted' }, [i.exitReason])] : []),
           ...(i.worktree !== undefined ? [el('div', { class: 'kv muted mono' }, [i.worktree])] : []),
+          el('div', { class: 'kv' }, [openSession]),
         ]),
       );
     }

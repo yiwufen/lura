@@ -772,6 +772,13 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 3. **浏览器验收 14/14 零控制台报错**（自备门禁夹具，FAKE 零 token）：点选 requirement → 抽屉开（标题/preset 行/实例卡/相位徽标/attempt 行/worktree 路径行）；**选中跨 refresh 持久**（5.6s 保险轮询重建 SVG 后 gsel 与抽屉均在）；deploy ready 卡无 worktree；Escape 清选中；toggle 再点取消；confirm 至 delivered 后 fanout 节点 3 实例卡带轨号、resolve 未物化「尚无实例」+ conflict-resolver preset 行。截图 08-node-drawer / 09-node-fanout。视觉抽检：抽屉与壳层风格协调（同 token 圆角卡片）、选中蓝描边光晕与 ready 细蓝边可区分；worktree 长路径容器内 break-all 换行。
 4. **边界**：节点会话入口按钮未落——刀 2c（T20.5）接线，本刀不放假按钮（诚实纪律）。
 
+### 8.38 M20 刀 5 实测（2026-09-04，T20.5 节点会话视图刀 2c）
+
+1. **形态**：`markdown.ts` 新纯函数模块——最小 markdown 子集（围栏代码块[首行语言标注剥除、未闭合容忍到文末=流式中途态]/行内代码[占位符保护不参与其他替换]/粗体/无序+有序列表/段内单换行 br），安全模型 = **整文先 escapeHtml 再做子集替换**（注入字符已实体化），子集外语法原样呈现。`view-session.ts` 新视图（路由 `#/p/:slug/r/:id/n/:inst`，router 增 hrefSession）：消费 server 折叠好的 ChatRow——user 气泡纯文本 pre-wrap、assistant 走 markdown + reasoning 折叠 details + usage 脚注、tool 窄条行（名称/参数/结果态，无结果与孤儿行如实）；**两形态由 server 判 mode**：live = EventSource 订阅 stream 增量快照（rows 全量替换、原生重连、坏帧跳过自愈）、archived = 归档单次全量。降级 = 诚实面板只述原因。抽屉实例卡增「查看会话」入口（刀 2b 预留位接线）；侧栏 run 行选中态对 session 子路由前缀匹配。
+2. **测试**：web-ui.test.ts +2 用例（markdown 转义优先/围栏/列表/br；路由会话子路由解析+inst 解码+回退），全量 **208 绿零回归**。
+3. **浏览器验收 17/17 零控制台报错**（种档验收法：对门禁夹具 run 的 requirement-1 worktree 在 `$DSH_HOME/sessions/<projectKey>/` 种明文 session.jsonl——header/user/tool 对/assistant[reasoning+markdown+usage]；server 以 DSH_HOME 环境变量指向夹具目录）：抽屉入口 → 会话路由 → 三事件气泡 + markdown（粗体/有序表/围栏代码块）+ reasoning 折叠 + usage + 头栏 meta（live 徽标/preset/行数）；**SSE 增量实证**（追加两行事件 → 500ms pump → 新气泡到达）；返回 run；FAKE 节点降级面板（原因点明 FAKE 身份）；confirm 至 delivered 后重进 = archived 形态。截图 10-session-live / 11-session-degrade / 12-session-archived。**驱动教训**：waitFor 表达式必须空值安全（`?.`/`!!kv &&`——视图加载竞态期 querySelector 为 null，裸 `.textContent` 把断言失败变成驱动崩溃）。
+4. **视觉抽检**（10-session-live）：三形态齐全、富文本渲染正确、无溢出重叠；助手消息为裸文本风（bg-base+细边框，Claude 式惯例）与用户气泡不对称属设计取舍非缺陷。
+
 ---
 
 ## 9. 风险清单

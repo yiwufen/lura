@@ -81,7 +81,7 @@ export function renderSidebar(): SidebarHandle {
       const section = el('div', { class: 'wbSection' }, [head]);
       if (open) {
         for (const r of p.runs) {
-          const selected = route.view === 'run' && route.slug === p.slug && route.runId === r.run;
+          const selected = (route.view === 'run' || route.view === 'session') && route.slug === p.slug && route.runId === r.run;
           const row = el(
             'div',
             { class: `wbSessionRow${selected ? ' selected' : ''}`, role: 'link', title: `${r.run} · ${r.graph}` },
