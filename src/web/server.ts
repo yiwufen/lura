@@ -21,6 +21,8 @@ import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { spawnCli } from './spawn.ts';
 import { EventTail } from './tail.ts';
+import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSION } from './dshsessions.ts';
+import { ArchiveTail, dshSessionsDir, findSessionArchive, readSessionSnapshot } from './dshsessions-io.ts';
 
 const HOST = '127.0.0.1';
 
@@ -122,9 +124,12 @@ export function startWebServer(opts: {
   home?: string;
   presetsDir?: string;
   port?: number;
+  /** dsh 会话档根（$DSH_HOME 语义；测试注夹具目录用） */
+  dshHome?: string;
 }): Promise<WebServerHandle> {
   const home = opts.home ?? defaultHome();
   const presetsDir = opts.presetsDir;
+  const sessionsDir = dshSessionsDir(opts.dshHome);
   const sseTimers = new Set<ReturnType<typeof setInterval>>();
 
   const server = createServer((req, res) => {
@@ -263,7 +268,7 @@ export function startWebServer(opts: {
               attempt: s.attempt,
               ...(s.slot !== undefined ? { slot: s.slot } : {}),
               phase: s.phase,
-              ...(s.worktree ? { branch: s.worktree.branch } : {}),
+              ...(s.worktree ? { worktree: s.worktree.path, branch: s.worktree.branch } : {}),
               ...(s.usage ? { usage: fmtTokens(s.usage.tokens) } : {}),
               ...(s.failedKind ? { failedKind: s.failedKind } : {}),
               ...(s.exitReason ? { exitReason: s.exitReason } : {}),
@@ -339,6 +344,96 @@ export function startWebServer(opts: {
             sseTimers.delete(beatTimer);
           });
           return;
+        }
+
+        // GET /runs/:id/insts/:inst/session[/stream] —— 节点内 dsh 会话只读读面（ADR-012 决策 3）
+        // 快照 = JSON（header + 已折叠聊天行；折叠只在 server，前端不复制）；运行中可订阅 stream 增量快照。
+        // 诚实降级：fake run / 无 worktree 记录 / 档缺失 / 格式版本不识别 / 档坏——一律 available:false + 原因。
+        if (req.method === 'GET' && parts[5] === 'insts' && parts.length >= 8 && parts[7] === 'session') {
+          const instName = parts[6]!;
+          const degrade = (reason: string, extra: Record<string, unknown> = {}): void => {
+            jsonResponse(res, 200, { available: false, reason, ...extra });
+          };
+          if (!safeSegment(instName)) return jsonResponse(res, 404, { error: `no inst '${instName}'` });
+          const s = state.insts.get(instName);
+          if (s === undefined) return jsonResponse(res, 404, { error: `no inst '${instName}' in run '${runId}'` });
+          const wt = s.worktree?.path;
+          if (wt === undefined) return degrade('no-worktree：实例未物化或事件日志无 worktree 记录');
+          const found = findSessionArchive(sessionsDir, wt);
+          if (found === null) {
+            // 读面不假设只查档：fake run 从不产生会话档，此处的缺失原因按 run 身份给足
+            return degrade(
+              state.run?.fake === true
+                ? 'session-not-found：FAKE 桩节点不产生 dsh 会话'
+                : `session-not-found：${sessionsDir} 下无该 worktree 的会话档（未产生或已被清理）`,
+            );
+          }
+          if (found.header.version !== KNOWN_SESSION_FORMAT_VERSION) {
+            return degrade(
+              `unsupported-version：会话格式 ${found.header.version} ≠ 已知 ${KNOWN_SESSION_FORMAT_VERSION}（dsh 升级后读面需同步）`,
+              { version: found.header.version },
+            );
+          }
+          if (parts.length === 9 && parts[8] === 'stream') {
+            res.writeHead(200, {
+              'Content-Type': 'text/event-stream; charset=utf-8',
+              'Cache-Control': 'no-cache',
+              Connection: 'keep-alive',
+            });
+            const send = (o: unknown): void => {
+              res.write(`data: ${JSON.stringify(o)}\n\n`);
+            };
+            const tail = new ArchiveTail(found.file);
+            const events: unknown[] = [];
+            let headerSeen = false;
+            let first = true;
+            const pump = (): void => {
+              let changed = false;
+              for (const line of tail.poll()) {
+                if (!headerSeen) {
+                  headerSeen = true; // 首行 header，发现阶段已读
+                  continue;
+                }
+                try {
+                  events.push(...decodeSessionLine(line));
+                  changed = true;
+                } catch {
+                  // 撕裂/坏行：呈现宽容，跳过
+                }
+              }
+              if (headerSeen && (first || changed)) {
+                first = false;
+                send({ rows: foldChatRows(events) });
+              }
+            };
+            pump();
+            const dataTimer = setInterval(pump, 500);
+            const beatTimer = setInterval(() => {
+              res.write(': ping\n\n');
+            }, 15_000);
+            sseTimers.add(dataTimer);
+            sseTimers.add(beatTimer);
+            req.on('close', () => {
+              clearInterval(dataTimer);
+              clearInterval(beatTimer);
+              sseTimers.delete(dataTimer);
+              sseTimers.delete(beatTimer);
+            });
+            return;
+          }
+          if (parts.length === 8) {
+            try {
+              const snap = readSessionSnapshot(found.file);
+              return jsonResponse(res, 200, {
+                available: true,
+                mode: state.terminal === null ? 'live' : 'archived',
+                header: snap.header,
+                rows: snap.rows,
+              });
+            } catch (e) {
+              return degrade(`unreadable：会话档解码失败（${(e as Error).message}）`);
+            }
+          }
         }
 
         // GET /runs/:id/artifacts[/path] —— 制品树 + 溯源 / 内容

@@ -208,6 +208,11 @@ export interface ParsedSessionLog {
   events: unknown[];
 }
 
+/** 单行解码：JSON.parse + chunk 打包行展开（SSE 增量折叠与全量解析共用；坏 JSON throw 交上层）。 */
+export function decodeSessionLine(line: string): unknown[] {
+  return decodeStorageRecords(JSON.parse(line));
+}
+
 /**
  * 解析会话 JSONL 全文（完整文本；撕裂尾行由尾读层处置）：首行必须为 header，
  * 其余行 JSON.parse 后经 chunk 行展开。无法解析的已提交行 = 档案损坏，throw 带行号。
@@ -220,13 +225,13 @@ export function parseSessionLog(text: string): ParsedSessionLog {
   if (header === null) throw new Error('session log: first line is not a session header');
   const events: unknown[] = [];
   for (let i = 1; i < lines.length; i++) {
-    let value: unknown;
+    let decoded: unknown[];
     try {
-      value = JSON.parse(lines[i]);
+      decoded = decodeSessionLine(lines[i]!);
     } catch (e) {
       throw new Error(`corrupt session log: unparsable line ${i + 1}`, { cause: e });
     }
-    events.push(...decodeStorageRecords(value));
+    events.push(...decoded);
   }
   return { header, events };
 }

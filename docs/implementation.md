@@ -723,7 +723,7 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 1. **dsh web 源码与可克隆性**：完整可读 monorepo 在 `~/deepseek-harness`（MIT，Copyright DeepSeek；本机 npm 安装版 `@deepseek-ai/dsh` v0.1.1-rc.2 为 minified 产物，源码仓为 rc.5——存在版本差）。栈 = React 18 + Vite 6 + CSS Modules + zustand + cordis 插件壳（~35 个运行时加载的 ui-* 插件包，`packages/client` ≈4.4 万行）。克隆目标件：`ui-layout/AppFrame.tsx`（侧栏+内容网格骨架）、`ui-workspace/WorkspaceBrowser.tsx + tree.ts`（分组会话树纯函数推导：徽标 running/blank/completed/pending、相对时间分桶、Ungrouped 兜底）、`ui-sidebar/SidebarRoot.tsx`（槽位组合 + 收起动效）、`ui-conversation/`（聊天视图骨架与气泡结构）。**判定**：tree.ts 类纯函数与 CSS 可手工移植（MIT 保留版权声明）；cordis 壳/双面契约/构建链（pnpm + tsc -b + tsdown + vite）不可移植——故「一致」= 结构与交互级，非代码同源。
 2. **节点内运行会话的数据落点（dsh 自身持久化，web 只读）**：
    - 归档态：`~/.dsh/sessions/<projectKey>--/<sessionId>/session.jsonl.zstd`。首行为 header（`{type:'session', version, id, createdAt, cwd?, parentSession?, delegationDepth, agentPreset?}`）；**projectKey 规则**（`packages/session/session-persistence-jsonl/src/format.ts`，T20.1 复刻依据）：`/ \ :` 连续分隔符折叠为单个 `-`、`[A-Za-z0-9._-]` 外字符（含 `~`）按 `~XXXX` 大写十六进制转义、前导 `-` 剥离（空 = `root`）、`--` 包裹、**251 截断（有损，可碰撞）**——因此反查必须解出首帧 header 后按 `header.cwd` 与 worktree 路径**精确匹配**，禁止目录名前缀近似。会话按规范化 cwd 分目录 ⇒ run 的 worktree 路径（事件日志 `worktree_added.path`，fold 已有、run 详情 JSON 未序列化——T20.2 补）即反查键；worktree 终态被删不影响（路径字符串留存事件历史）。
-   - 运行态：会话结束前在 worktree cwd 内有明文 `*-session.jsonl`（NDJSON，同一事件格式）——尾读面；会话结束移档为 zstd。**明文文件的确切命名 pattern 与生命周期时点待 T20.2 实测核对**（dsh 源码 `session-persistence-jsonl` 写入侧）。
+   - 运行态与终态同一直写档案（**§8.35 实测修正：dsh JSONL 后端不写 worktree 内明文文件——rc.5 源码 session-persistence-jsonl/index.ts 直写 sessions 根，logPath 唯一落点；§8.32 初记「运行态 worktree 内明文 *-session.jsonl」有误，已并档修正**）：每次 flush 追加一个完整可独立解码的 zstd 帧 ⇒ 运行态尾读 = 追增长档案、只消费结构完整帧（ArchiveTail：帧边界记忆 + 新帧增量解压 + 明文残段拼接）。
    - **zstd 多帧**：每次 flush 追加一帧，档案 = 帧拼接；Node ≥24 `node:zlib` 的 `zstdDecompressSync` 只解首帧（**§8.34 实测修正：本机无 `node:z`，dsh 用 `node:zlib` zstd API**）——按帧结构游走切分（magic + 帧头位段 + 块头游走 + 校验和跳过，dsh 参考实现 `session-persistence-jsonl/src/zstd.ts` scanZstdFrames）逐帧解压再拼接。零依赖纪律不破（node 内置）。
    - **事件词表（渲染子集）**：surface 事件仅三类 `user/message`、`assistant/message`、`tool/result`（携带 `surfaceOp: append | {op:'replace'…}` 与 `sourceEventSeqs`）；非 surface 事件（`request/header`、`request/context`、`session/end-seed`、chunk 行等）为 log-only。chunk 打包形态：delta 连跑可打包为 `text-chunks`/`reasoning-chunks`/`tool-call-chunks` 存储行（`packChunkRuns`），读取布局无关（一律 decode）——T20.1 折叠器需处理。事件行有 `seq` 连续性约束（gap = corrupt）；header `version` ≠ 已知格式版本 = 拒读提示（不静默）。
 3. **与机制层的分工（ADR-012 决策 3 边界）**：`.node-agent/events.jsonl`（hello/turn/usage/tool，随 worktree 回收销毁）保持机制层观测流不动，**不**为 web 持久化它；web 会话查看 = 展示层只读 `~/.dsh/sessions`。FAKE 节点无 dsh 会话（诚实降级占位）；用户清理过 sessions 目录 = 诚实不可用。
@@ -746,6 +746,15 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 2. **修正**：ADR-012/§8.32 初记「node:z」为误——本机 Node 24.19 无 `node:z` 模块，dsh 用的是 `node:zlib` 的 zstdCompress/zstdDecompress；拼接帧直解 `zstdDecompressSync` 实测只出首帧明文**且静默丢弃其余**（多帧陷阱实锤），同 commit 改正文档三处。
 3. **真实档案端到端实测（只读）**：bkit run `rmtl78apcl5su` 的 architecture-1 实例——`projectKey(worktree 路径)` 与真实会话目录名逐字一致；442,398 B 多帧档案 → 960,792 B 明文；header version 0、cwd 即该 worktree；28,756 事件折叠 19 行聊天（2 user / 8 assistant / 9 tool）；首 user 行 = job 文本（图 dev-flow@1.3.0 architecture 节点…）、末 assistant 行 = 真实交付摘要——「节点 → 其对话现场」内容形态实证。
 4. **测试**：`test/web-dshsessions.test.ts` 12 用例（projectKey 向量含 251 全碰撞演示、~XXXX 转义、多帧拼接/带 checksum 帧/撕裂帧拒绝/坏魔数拒绝、header 形状守卫、chunk 打包行展开保序、三类折叠 + 孤儿 result、surfaceOp replace、未知类型宽容、args 200 字符截断——编写期测试抓出真 bug 一枚：reasoning 块误入可见文本占位，已修）；全量 201 绿零回归（189 + 12）。
+
+---
+
+### 8.35 M20 刀 2 实测（2026-09-04，T20.2 读面端点，`src/web/dshsessions-io.ts` + server 接线）
+
+1. **事实修正（先于实现）**：§8.32 初记「运行态 worktree 内明文 `*-session.jsonl`」有误——rc.5 源码 `session-persistence-jsonl/index.ts` 的 JSONL 后端**不写 worktree 内任何文件**，`logPath` 唯一落点 = `~/.dsh/sessions/<projectKey>/<sessionId>/session.jsonl(.zstd)`，运行态与终态同一直写档案（每次 flush 经 temp+link 原子追加一个完整可独立解码的 zstd 帧）。运行态尾读因此 = 追增长档案：`ArchiveTail`（帧边界记忆、只消费 scanZstdFrames 判定的结构完整帧、新帧逐个解压、明文残段跨帧拼接；明文 `.jsonl` 形态退化为行尾读）。design §18/ADR-012 决策 3/roadmap T20.2/§8.32 四处并档修正。
+2. **端点形态**：`GET .../insts/:inst/session` = JSON 快照 `{available, mode: live|archived, header, rows}`（mode 按 run 终态判定）；`.../session/stream` = SSE 快照流（500ms 轮询新完整帧，到达即 server 侧折叠推送 `{rows}`，15s 心跳，断连清理——与 events SSE 同生命周期纪律）；`startWebServer` 增 `dshHome` 注入（`$DSH_HOME || ~/.dsh` 与 dsh 同约定）。**折叠只在 server 一份**（前端不复制 fold）。读面不假设：fake 短路取消，改为发现优先——fake run 无档时原因点明身份（「FAKE 桩节点不产生 dsh 会话」），种植了档也如实呈现。
+3. **诚实降级实装**：no-worktree（实例未物化，如门禁停在 ready 的 deploy）、session-not-found（含 fake 身份文案）、unsupported-version（header.version ≠ 0）、unreadable（解码 throw 兜底）；inst 未知 404。
+4. **实测**：web.test.ts 增 3 用例 11/11——fake 降级 + 详情 worktree 透出；归档快照（cwd 精确匹配排除同目录碰撞档、版本门禁、明文 .jsonl 形态、mode=live 判定、agentPreset 透出）；SSE 增量（合成两帧起步 → 追加第三帧 → 新折叠行到达）。**测试助手实锤教训一枚**：`Promise.race(reader.read(), timeout)` 超时遗留的孤儿 read 会吞掉后续唯一一次写入的 chunk——复用 pending promise 修复（M19 既有 SSE 用例因事件流密集未暴露此洞）。全量 204 绿零回归（201 + 3）。
 
 ---
 

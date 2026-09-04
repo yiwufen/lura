@@ -334,3 +334,191 @@ test('web 参数校验：非法 slug/runId 404、POST 缺 task 400', async (t) =
   });
   assert.equal(badJson.status, 400);
 });
+
+// ---------------------------------------------------------------------------------
+// 节点会话只读读面（M20 T20.2，ADR-012 决策 3）：详情 worktree 透出 + 端点三态诚实降级 + 归档/SSE
+
+/** 在假 dsh home 里造一份会话档（多帧 zstd 或明文），header.cwd = 指定 worktree；每次种植独立会话目录 */
+let plantSeq = 0;
+async function plantSession(
+  dshHome: string,
+  worktree: string,
+  lines: string[],
+  opts: { version?: number; plain?: boolean } = {},
+): Promise<string> {
+  const { mkdirSync, writeFileSync, appendFileSync } = await import('node:fs');
+  const { projectKey } = await import('../src/web/dshsessions.ts');
+  const dir = join(dshHome, 'sessions', projectKey(worktree), `session-${String(plantSeq++).padStart(6, '0')}-test`);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, opts.plain === true ? 'session.jsonl' : 'session.jsonl.zstd');
+  const header = lines[0]!.replace('"version":0', `"version":${opts.version ?? 0}`);
+  if (opts.plain === true) {
+    writeFileSync(file, `${header}\n${lines.slice(1).join('\n')}\n`);
+    return file;
+  }
+  const { zstdCompressSync } = await import('node:zlib');
+  writeFileSync(file, zstdCompressSync(Buffer.from(`${header}\n`)));
+  if (lines.length > 1) appendFileSync(file, zstdCompressSync(Buffer.from(`${lines.slice(1).join('\n')}\n`)));
+  return file;
+}
+
+const SESSION_LINES = [
+  '{"type":"session","version":0,"id":"session-00000000-test","createdAt":42,"cwd":"PLACEHOLDER","delegationDepth":0,"agentPreset":"coder@2.1.0"}',
+  '{"type":"user/message","seq":0,"time":1,"surfaceOp":"append","data":{"id":"m0","role":"user","content":[{"type":"text","text":"job 文本"}],"source":{"kind":"user"}}}',
+  '{"type":"assistant/message","seq":1,"time":2,"surfaceOp":"append","data":{"turn":1,"step":1,"message":{"id":"a1","role":"assistant","content":[{"type":"text","text":"交付摘要"}],"source":{"kind":"model"}}}}',
+];
+
+test('web 会话读面：fake run 诚实降级 + 详情透出 worktree 路径', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    insts: { inst: string; worktree?: string }[];
+  };
+  const req1 = detail.insts.find((i) => i.inst === 'requirement-1')!;
+  assert.ok(req1.worktree && req1.worktree.length > 0, '详情 JSON 透出 worktree 路径（反查键）');
+
+  const fake = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/insts/requirement-1/session`)).json()) as {
+    available: boolean;
+    reason: string;
+  };
+  assert.equal(fake.available, false);
+  assert.match(fake.reason, /FAKE 桩节点不产生 dsh 会话/, 'fake run 缺档原因点明身份');
+
+  const noInst = await j(`${ctx.api}/api/projects/demo/runs/${runId}/insts/ghost-9/session`);
+  assert.equal(noInst.status, 404);
+});
+
+test('web 会话读面：归档快照（mode/折叠行）+ cwd 精确匹配 + 版本门禁 + 明文形态', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    insts: { inst: string; worktree?: string }[];
+  };
+  const wt = detail.insts.find((i) => i.inst === 'requirement-1')!.worktree!;
+  const dshHome = join(ctx.root, 'dshhome');
+  await plantSession(dshHome, wt, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', wt) : l)));
+  // 同目录放一份 cwd 不匹配的档（模拟 251 截断碰撞），必须被精确匹配排除
+  await plantSession(
+    dshHome,
+    wt,
+    SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', `${wt}-other`) : l)),
+  ).then((f) => f);
+  const { port, close } = await startWebServer({ home: ctx.home, presetsDir: PRESETS, dshHome, port: 0 });
+  t.after(() => close());
+  const api = `http://127.0.0.1:${port}`;
+
+  const snap = (await (await j(`${api}/api/projects/demo/runs/${runId}/insts/requirement-1/session`)).json()) as {
+    available: boolean;
+    mode: string;
+    header: { id: string; agentPreset?: string };
+    rows: { kind: string; text?: string }[];
+  };
+  assert.equal(snap.available, true);
+  assert.equal(snap.mode, 'live', '门禁未放行 = run 非终态');
+  assert.equal(snap.header.agentPreset, 'coder@2.1.0');
+  assert.deepEqual(snap.rows.map((r) => r.kind), ['user', 'assistant']);
+  assert.equal(snap.rows[0]!.text, 'job 文本');
+  assert.equal(snap.rows[1]!.text, '交付摘要');
+
+  // 版本门禁：architecture-1 的档写成 version 99 → 拒读提示
+  const wt2 = detail.insts.find((i) => i.inst === 'architecture-1')!.worktree!;
+  await plantSession(dshHome, wt2, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', wt2) : l)), { version: 99 });
+  const unsupported = (await (await j(`${api}/api/projects/demo/runs/${runId}/insts/architecture-1/session`)).json()) as {
+    available: boolean;
+    reason: string;
+  };
+  assert.equal(unsupported.available, false);
+  assert.match(unsupported.reason, /unsupported-version/);
+
+  // 无档实例：coding 轨无会话 → session-not-found
+  const wt3 = detail.insts.find((i) => i.inst.startsWith('coding-'))!.worktree!;
+  void wt3;
+  const missing = (await (await j(`${api}/api/projects/demo/runs/${runId}/insts/deploy-1/session`)).json()) as {
+    available: boolean;
+    reason: string;
+  };
+  assert.equal(missing.available, false);
+  assert.match(missing.reason, /no-worktree|session-not-found/, 'deploy 未物化（门禁停在 ready）→ 无 worktree 记录');
+
+  // 明文 .jsonl 形态（dsh 压缩关闭配置）同通路
+  const wt4 = detail.insts.find((i) => i.inst.startsWith('testing-'))!.worktree!;
+  await plantSession(dshHome, wt4, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', wt4) : l)), { plain: true });
+  const plain = (await (await j(`${api}/api/projects/demo/runs/${runId}/insts/${detail.insts.find((i) => i.inst.startsWith('testing-'))!.inst}/session`)).json()) as {
+    available: boolean;
+    rows: { kind: string }[];
+  };
+  assert.equal(plain.available, true);
+  assert.equal(plain.rows.length, 2);
+});
+
+test('web 会话读面：SSE stream 增量快照（追加帧到达新折叠行）', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    insts: { inst: string; worktree?: string }[];
+  };
+  const inst = detail.insts.find((i) => i.inst === 'requirement-1')!;
+  const dshHome = join(ctx.root, 'dshhome2');
+  const file = await plantSession(dshHome, inst.worktree!, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', inst.worktree!) : l)).slice(0, 2));
+  const { port, close } = await startWebServer({ home: ctx.home, presetsDir: PRESETS, dshHome, port: 0 });
+  t.after(() => close());
+  const api = `http://127.0.0.1:${port}`;
+
+  const ac = new AbortController();
+  const res = await fetch(`${api}/api/projects/demo/runs/${runId}/insts/requirement-1/session/stream`, { signal: ac.signal });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type')!, /text\/event-stream/);
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  const frames: unknown[] = [];
+  let buf = '';
+  const drain = (): void => {
+    let idx: number;
+    while ((idx = buf.indexOf('\n\n')) >= 0) {
+      const frame = buf.slice(0, idx);
+      buf = buf.slice(idx + 2);
+      for (const l of frame.split('\n')) {
+        if (l.startsWith('data: ')) frames.push(JSON.parse(l.slice('data: '.length)));
+      }
+    }
+  };
+  // 超时不得遗留孤儿 read()——它会吞掉后来唯一一次写入的 chunk（本用例追加帧只有一次）
+  let pending: Promise<{ done: boolean; value?: Uint8Array }> | null = null;
+  const readOnce = async (): Promise<void> => {
+    pending ??= reader.read();
+    const r = await Promise.race([
+      pending,
+      new Promise<undefined>((r2) => setTimeout(() => r2(undefined), 2_000)),
+    ]);
+    if (r === undefined) return;
+    pending = null;
+    buf += dec.decode(r.value, { stream: true });
+    drain();
+  };
+  await readOnce();
+  await readOnce();
+  assert.ok(frames.length >= 1, '首帧快照到达');
+  const first = frames[0] as { rows: { kind: string; text?: string }[] };
+  assert.equal(first.rows.length, 1, '初始只落了 header + user 行');
+  assert.equal(first.rows[0]!.text, 'job 文本');
+
+  // 追加一帧（模拟 dsh flush）：assistant 行经增量尾推 + server 折叠到达
+  const { appendFileSync } = await import('node:fs');
+  const { zstdCompressSync } = await import('node:zlib');
+  appendFileSync(file, zstdCompressSync(Buffer.from(`${SESSION_LINES[2]}\n`)));
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    await readOnce();
+    const last = frames[frames.length - 1] as { rows: { kind: string; text?: string }[] };
+    if (frames.length >= 2 && last.rows.length === 2 && last.rows[1]!.text === '交付摘要') break;
+  }
+  ac.abort();
+  try {
+    await reader.cancel();
+  } catch {
+    // 已 abort
+  }
+  const last = frames[frames.length - 1] as { rows: { kind: string; text?: string }[] };
+  assert.equal(last.rows.length, 2, '追加帧后快照含 assistant 行');
+  assert.equal(last.rows[1]!.text, '交付摘要');
+});
