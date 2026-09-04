@@ -247,6 +247,35 @@ test('cli v4: run 暂停 awaiting-confirm（退出码 0）→ confirm 续跑 del
   ok(abortRes.stdout.includes('delivered'), abortRes.stdout);
 });
 
+test('cli v5: confirm 不带 --fake 缺省跟随 run_started 身份（T18.5，§8.24-5 回归）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# gate follow\n' });
+  const home = join(root, 'home');
+  const graphFile = join(root, 'gate.yml');
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(graphFile, GATE_GRAPH);
+
+  const runRes = await sh(process.execPath, [
+    CLI, 'run', '--project', 'gate-follow', '--task', '身份跟随门禁', '--source', src,
+    '--graph', graphFile, '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+  ok(runRes.stdout.includes('awaiting-confirm'), runRes.stdout);
+  const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
+  ok(runId, runRes.stdout);
+
+  // §8.24-5 事故场景：confirm 忘带 --fake。修复前在此落真跑检查（model patch missing，exit 1）；
+  // 修复后缺省跟随 run_started 记录的 fake 身份走桩收尾
+  const confirmRes = await sh(process.execPath, [
+    CLI, 'confirm', '--project', 'gate-follow', '--run', runId!,
+    '--graph', graphFile, '--home', home, '--presets', FIXTURES,
+  ]);
+  strictEqual(confirmRes.code, 0, confirmRes.stderr + confirmRes.stdout);
+  ok(confirmRes.stdout.includes('fake 身份跟随'), confirmRes.stdout);
+  ok(confirmRes.stdout.includes('delivered'), confirmRes.stdout);
+});
+
 test('cli v4/v5: dev-flow 全链零注入（--fake 开箱即用：arch 默认 arch-plan）→ 门禁暂停 → confirm → delivered', async (t: TestContext) => {
   const root = tmpRoot(t);
   const src = join(root, 'src');

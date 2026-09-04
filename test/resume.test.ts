@@ -12,6 +12,7 @@ import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
+import type { Envelope } from '../src/events/types.ts';
 
 /**
  * T4.2 resume（implementation §4）：kill supervisor → 重放 fold → 孤儿 attempt 收敛（按 crash
@@ -128,6 +129,35 @@ test('resume: 无 retry 图的孤儿 → 收敛即 failRun（诚实地板），r
   strictEqual(state.terminal?.status, 'failed', '收敛落终态，事件日志自洽');
   ok(events.some((e) => e.type === 'exited' && e.inst === 'requirement-1' && e.code === -1));
   ok(events.some((e) => e.type === 'attempt_failed' && e.inst === 'requirement-1' && !e.retry));
+});
+
+test('resume: run_started 记 fake 身份，resume 幂等不重发（T18.5）', async (t: TestContext) => {
+  const p = await setup(t);
+  const graph = loadV2Graph(registry);
+
+  const ac = new AbortController();
+  const first = await runGraph({
+    root: p.root, repoDir: p.repoDir, base: p.base, graph, task: '身份跟随',
+    fake: { behaviors: { coding: 'timeout' } },
+    signal: ac.signal,
+    onSpawned: (info) => {
+      if (info.inst === 'coding-1') ac.abort();
+    },
+  });
+  strictEqual(first.status, 'interrupted');
+  const started = new EventLog(join(p.root, 'events', `${first.runId}.jsonl`)).readAll()
+    .find((e): e is Extract<Envelope, { type: 'run_started' }> => e.type === 'run_started');
+  strictEqual(started?.fake, true, 'run_started 首跑落盘 fake 身份');
+
+  // 缺省跟随是 CLI 策略层（cli.resolveRunFake，CLI 级回归见 gate.test）；引擎层如实执行传入身份，
+  // 程序级 resumeRun 不传 fake = 真执行器路径（装有 dsh 的机器会真跑）——测试必须显式传 fake
+  const result = await resumeRun({
+    root: p.root, repoDir: p.repoDir, runId: first.runId, graph, fake: { behaviors: {} },
+  });
+  strictEqual(result.status, 'delivered', result.why);
+  const events = new EventLog(join(p.root, 'events', `${result.runId}.jsonl`)).readAll();
+  strictEqual(events.filter((e) => e.type === 'run_started').length, 1, 'resume 不重发 run_started（身份只记一次）');
+  strictEqual(fold(events).run?.fake, true);
 });
 
 test('resume: 已终态 run 幂等返回既有结果，不产生新事件', async (t: TestContext) => {

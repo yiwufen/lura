@@ -13,6 +13,9 @@ export interface RunStartedEvent {
   base: string;
   /** run 任务原文：resume 时 re-compose job 文本需要（M2 增补，implementation §6.5） */
   task?: string;
+  /** run 以 --fake 启动（v5 T18.5，§8.24-5 实测欠账）：resume/confirm 缺省跟随的依据；
+   * 缺省（旧版本日志）= 身份未记录，CLI 按真跑处理并提示 */
+  fake?: boolean;
 }
 export interface NodeReadyEvent {
   type: 'node_ready';

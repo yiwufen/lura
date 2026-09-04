@@ -53,6 +53,9 @@ export interface FoldState {
     graph: string;
     base: string;
     task?: string;
+    /** run 以 --fake 启动（run_started 推导，v5 T18.5）：resume/confirm 缺省跟随的依据；
+     * undefined = 旧版本日志未记录，按真跑处理 */
+    fake?: boolean;
   } | null;
   insts: Map<string, InstState>;
   /** spawned 但无 exited：重放时按未完成 attempt 处理（design §10.6） */
@@ -105,6 +108,7 @@ export function fold(events: Envelope[]): FoldState {
           graph: ev.graph,
           base: ev.base,
           task: ev.task,
+          fake: ev.fake,
         };
         break;
       case 'node_ready':
