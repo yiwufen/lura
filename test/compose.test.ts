@@ -1,9 +1,11 @@
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ok, strictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
-import { loadRegistry } from '../src/nodespec/registry.ts';
+import { loadRegistry, type Registry } from '../src/nodespec/registry.ts';
+import { parseNodeSpec, type NodeSpec } from '../src/nodespec/schema.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
 import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { loadGraph } from '../src/graph/loader.ts';
@@ -25,9 +27,23 @@ import type { Envelope } from '../src/events/types.ts';
  */
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'agent-presets');
+const RELEASE_PRESETS = join(import.meta.dirname, '..', 'presets');
 const registry = loadRegistry(FIXTURES);
 const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');
 const V2_GRAPH = join(import.meta.dirname, 'fixtures', 'graphs', 'dev-flow@1.1.0.yml');
+
+/** 发行版契约注册表（§8.33）：契约字段（id/version/consumes/produces/outputs/evidence）逐 preset 读随包
+ *  presets/ 的 node-spec.yml，environment 剥除（requires:dsh 的 PATH 检查是无 dsh 环境的拒图项，
+ *  环境非契约验证对象——presets.test.ts 的 checkEnv 桩掉先例同义）。由构造保证与发行版同步，零 fixtures 漂移面 */
+function releaseContractRegistry(): Registry {
+  const specs = new Map<string, NodeSpec>();
+  for (const name of readdirSync(RELEASE_PRESETS)) {
+    const file = join(RELEASE_PRESETS, name, 'node-spec.yml');
+    const spec = parseNodeSpec(readFileSync(file, 'utf8'), file);
+    specs.set(spec.id, { ...spec, environment: { requires: [] } });
+  }
+  return { dir: RELEASE_PRESETS, specs };
+}
 
 interface Proj {
   root: string;
@@ -87,21 +103,24 @@ test('e2e v5: 默认路径 → composer 产单节点图 → graph_adopted → de
   ok(reg.blobs.some((b) => b.p === 'compose-1/graph.yml'), '图制品登记');
 });
 
-test('e2e v5: 默认路径 → composer 产线性流图 → 三节点续跑 delivered（现场构图形态）', async (t: TestContext) => {
+test('e2e v5: 默认路径 → composer 产线性流图 → 四节点续跑 delivered（现场构图形态，发行版契约）', async (t: TestContext) => {
   const p = await setup(t);
+  // §8.33（§8.27-6 处置①）：flow 桩契约随发行版 presets/（coder@2.x + architecture）——
+  // 验证注册表 = 随包契约的内存形态（environment 剥除，无 dsh 环境不拒图），fixtures 语义不再覆盖该矩阵
+  const rel = releaseContractRegistry();
   const result = await runGraph({
-    root: p.root, repoDir: p.repoDir, base: p.base, graph: composeGraph(), task: '多制品交付',
-    fake: { behaviors: { compose: 'compose-flow' } }, registry,
+    root: p.root, repoDir: p.repoDir, base: p.base, graph: loadBuiltinGraph('compose', rel), task: '多制品交付',
+    fake: { behaviors: { compose: 'compose-flow' } }, registry: rel,
   });
   strictEqual(result.status, 'delivered', result.why);
 
   const events = eventsOf(p, result.runId);
   const state = fold(events);
-  strictEqual(state.adopted?.graph, 'flow@1.0.0');
-  for (const inst of ['requirement-1', 'coding-1', 'testing-1']) {
+  strictEqual(state.adopted?.graph, 'flow@1.1.0');
+  for (const inst of ['requirement-1', 'architecture-1', 'coding-1', 'testing-1']) {
     ok(state.insts.get(inst)?.phase === 'succeeded', `${inst} 在采纳图上交付`);
   }
-  ok(result.why.includes('flow@1.0.0'), result.why);
+  ok(result.why.includes('flow@1.1.0'), result.why);
 });
 
 test('e2e v5: 图制品不合法 → contract 打回重写 → 二轮通过采纳 delivered', async (t: TestContext) => {

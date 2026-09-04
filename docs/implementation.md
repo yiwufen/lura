@@ -727,7 +727,16 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
    - **zstd 多帧**：每次 flush 追加一帧，档案 = 帧拼接；Node ≥24 `node:z` 的 `zstdDecompressSync` 只解首帧——须按 magic `28 B5 2F FD` 扫描切帧逐帧解压再拼接（dsh 参考实现 `zstd-public-decoder.ts`）。零依赖纪律不破（node 内置）。
    - **事件词表（渲染子集）**：surface 事件仅三类 `user/message`、`assistant/message`、`tool/result`（携带 `surfaceOp: append | {op:'replace'…}` 与 `sourceEventSeqs`）；非 surface 事件（`request/header`、`request/context`、`session/end-seed`、chunk 行等）为 log-only。chunk 打包形态：delta 连跑可打包为 `text-chunks`/`reasoning-chunks`/`tool-call-chunks` 存储行（`packChunkRuns`），读取布局无关（一律 decode）——T20.1 折叠器需处理。事件行有 `seq` 连续性约束（gap = corrupt）；header `version` ≠ 已知格式版本 = 拒读提示（不静默）。
 3. **与机制层的分工（ADR-012 决策 3 边界）**：`.node-agent/events.jsonl`（hello/turn/usage/tool，随 worktree 回收销毁）保持机制层观测流不动，**不**为 web 持久化它；web 会话查看 = 展示层只读 `~/.dsh/sessions`。FAKE 节点无 dsh 会话（诚实降级占位）；用户清理过 sessions 目录 = 诚实不可用。
-4. **遗留拍板项状态**：构图会话执行路径提案已入 design §16-10（倾向 A：dsh 轻路径；M22/T22.0 前置）；§8.27-6 compose-flow 漂移维持开放（处置候选见 §8.31-4）。
+4. **遗留拍板项状态（2026-09-04 用户拍板，D-12）**：构图会话执行路径 = **A 直接调 dsh 轻路径**（design §16-10 已定稿）；§8.27-6 compose-flow 漂移 = **处置① 桩随发行版契约更新**（落地见 §8.33）。
+
+---
+
+### 8.33 compose-flow 桩随发行版契约更新（2026-09-04，§8.27-6 处置①落地，D-12 同刀）
+
+1. **落地形态**：`COMPOSE_FLOW_GRAPH` 升 `flow@1.1.0`——requirement(req-analyst@1.x) → architecture(arch@1.x) → coding(**coder@2.x，consumes [spec, arch]**) → testing(tester@1.x)；composer 桩决策记录身份串同步。`--inject compose=compose-flow` 自此在 `presets install` 后的 home 上静态验证通过（usage.md 注入词汇的承诺兑现），不再需要处置②的前置标注。
+2. **矩阵注册表切换（而非 fixtures 拷贝）**：fixtures 注册表一 id 一版本（registry.ts 结构即约），无法 coder@1.x 与 @2.x 共存；compose-flow 用例改构造「发行版契约内存注册表」——逐 preset 读随包 `presets/` 的 node-spec.yml（契约字段 id/version/consumes/produces/outputs/evidence 原样），仅 environment 剥除（requires:dsh 的 PATH 检查是无 dsh 环境的拒图项，环境非契约验证对象；presets.test.ts 的 `checkEnv: () => []` 桩掉先例同义）。由构造即与发行版同步，消灭 fixtures 拷贝这一新漂移面；其余矩阵仍走 fixtures（coder@1.x 图形不变，usage.md §自建图注记仍准确）。
+3. **实测**：compose.test.ts 9/9（四节点流 delivered：采纳图 flow@1.1.0，requirement-1 / architecture-1 / coding-1 / testing-1 全 succeeded，FAKE 默认行为分化下 architecture 节点无 fanout 引用走 ok 模式）；全量 189 绿零回归。
+4. **同刀决策回写**：构图会话执行路径拍板 = A 直接调 dsh 轻路径（design §16-10 定稿、roadmap D-12、T22.0 收窄为会话机制文档定稿）。
 
 ---
 
