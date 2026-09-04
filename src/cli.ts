@@ -478,7 +478,7 @@ async function cmdReport(args: Args): Promise<number> {
   if (!existsSync(file)) {
     throw new Error(`no event log for run '${run}' at ${file}`);
   }
-  const text = await buildRunReport({ repoDir, runId: run, events: new EventLog(file).readAll() });
+  const text = await buildRunReport({ repoDir, runId: run, events: new EventLog(file).readAll(), slug });
   process.stdout?.write?.(`${text}\n`);
   return 0;
 }
