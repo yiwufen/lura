@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Registry } from '../nodespec/registry.ts';
+import { packageRoot } from '../pkgroot.ts';
 import { loadGraph, type FrozenGraph, type LoadOptions } from './loader.ts';
 import { rangeMatches } from './schema.ts';
 
@@ -10,7 +11,7 @@ import { rangeMatches } from './schema.ts';
  */
 
 export function builtinGraphDir(): string {
-  return join(import.meta.dirname, '..', '..', 'graphs');
+  return join(packageRoot(), 'graphs');
 }
 
 export function builtinGraphPath(name: string): string {

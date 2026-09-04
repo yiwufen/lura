@@ -1,0 +1,400 @@
+# dsh-orchestra 用户手册
+
+面向使用者视角。命令行为以源码为准（`src/cli.ts` 及各模块），本文所有示例输出均为实测。
+
+> CLI 没有 `--help` 旗标：裸调用 `dsh-orchestra` 或输入未知命令会打印一行命令清单（退出码 2）；各命令缺必填参数时打印各自的 usage 行。
+
+## 目录
+
+- [核心概念](#核心概念)
+- [环境与安装](#环境与安装)
+- [快速上手（--fake 离线试跑）](#快速上手-fake-离线试跑)
+- [真实运行](#真实运行)
+- [命令参考](#命令参考)
+- [退出码](#退出码)
+- [内置图](#内置图)
+- [内置 preset 一览](#内置-preset-一览)
+- [自建图指南](#自建图指南)
+- [中断、恢复与人工门禁](#中断恢复与人工门禁)
+- [产物与目录布局](#产物与目录布局)
+- [故障排查](#故障排查)
+- [高级：故障注入（--inject）](#高级故障注入-inject)
+
+---
+
+## 核心概念
+
+| 概念 | 说明 |
+|---|---|
+| **project** | 一次注册对应一个交付对象。`init` 把你的仓库克隆成编排 home 下的 bare 基座仓，之后所有 run 都从基座出发，你的工作副本不被直接触碰。 |
+| **run** | 一次任务执行。事件日志（`events/<run>.jsonl`）是唯一事实来源，所有状态、报告、恢复都从日志推导；run id 是 base36 时间序字符串。 |
+| **preset 节点** | 图的节点是 dsh preset：一个带人格与工具禁用清单的 agent 角色（需求分析师、编码工程师……），外加一份 `node-spec.yml` 契约侧车（消耗/产出制品、预算、环境要求）。 |
+| **制品契约** | 节点输出只有两种信道：**file 信道**（写进工作区 `.dsh-outputs/` 约定路径的文件）与 **git 信道**（提交到节点分支的代码）。运行时按契约收集并登记，不解析模型 stdout。 |
+| **图** | 图是 YAML 数据（`graph/nodes/edges/failure_routes/interrupts/retry` 六字段），加载时过完整静态验证，执行器只跑冻结后的图。 |
+| **mainline** | run 成功后的集成线（`refs/heads/run/<id>/mainline`），`fetch` 把它快进回你的仓库。 |
+
+两个「home」不要混淆：
+
+| 路径 | 归属 | 内容 |
+|---|---|---|
+| `~/.dsh-orchestra`（`--home` 可覆盖） | 编排运行时 | projects、presets 注册表、模型配置、缓存 |
+| `$DSH_HOME`（默认 `~/.dsh`） | dsh 本体 | 模型凭据（原位沿用）、orchestra-node profile |
+
+## 环境与安装
+
+| 依赖 | 要求 | 说明 |
+|---|---|---|
+| Node.js | ≥ 24 | 运行时基线 |
+| git | 在 PATH | 基座仓、代码制品信道、fetch/gc 全部依赖 |
+| dsh | 在 PATH | 仅真实运行需要；`--fake` 离线模式不检查 |
+| pnpm | 可选 | `presets install` 顺带装配节点代理增强模式 profile；缺失或失败仅警告并保持黑盒模式 |
+| docker | 可选 | 仅 `gc` 的镜像回收使用 |
+
+```bash
+npm install -g @lihangcz/dsh-orchestra
+```
+
+安装物只有三块：`dist/`（编译产物）、`graphs/`（内置图）、`presets/`（8 个 preset 模板）。
+
+## 快速上手（--fake 离线试跑）
+
+`--fake` 用内置桩节点替代真实 dsh preset：不检查 dsh、不消耗 token，全链路（含制品收集、合并、mainline、fetch）真实执行。以下输出为实测。
+
+```bash
+# 1. 安装内置 preset 与模型配置（幂等，可重复执行）
+dsh-orchestra presets install
+# installed: arch, coder, composer, conflict-resolver, deployer, generalist, req-analyst, tester
+# presets: ~/.dsh-orchestra/presets
+# model patch: ~/.dsh-orchestra/dsh/model.patch.yml
+# node profile: 增强模式就绪（profile orchestra-node）
+
+# 2. 准备一个作为交付基座的 git 仓库，注册为项目
+git -C /path/to/your-repo add . && git -C /path/to/your-repo commit -m "当前工作"
+dsh-orchestra init /path/to/your-repo --name demo
+# project: ~/.dsh-orchestra/projects/demo
+# repo: ~/.dsh-orchestra/projects/demo/repo.git
+# base: 5ee2dae059effde7b5724bebe08be1520a9bac3e
+
+# 3. 跑一个任务（不传 --graph = 默认 compose 两段式）
+dsh-orchestra run --project demo --task "给仓库加一个 hello 函数" --fake
+# delivered: 图 single@1.0.0 全部 1 个节点成功交付
+# mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
+# run: rmtmgg0ou1kyp
+
+# 4. 看状态与报告
+dsh-orchestra status --project demo
+# rmtmgg0ou1kyp  single@1.0.0  delivered  2/2 inst  「给仓库加一个 hello 函数」
+dsh-orchestra report --project demo --run rmtmgg0ou1kyp
+
+# 5. 取回交付结果
+dsh-orchestra fetch --project demo --into /path/to/your-repo
+# 已快进：run rmtmgg0ou1kyp 的 mainline（ba16ec0f8b）已落入 /path/to/your-repo
+```
+
+第 3 步发生了什么：默认路径是**两段式**——先跑 composer 节点，它读任务与机器事实，在「单节点图 / 内置图 / 现场构图」之间做结构粒度经济决策（本例任务小，选了单节点图），产出的图制品过与内置图完全相同的静态验证后冻结为执行图，再继续执行。传 `--graph` 即跳过 composer，用户已决策。
+
+源仓库有未提交变更时，`init` 会打警告清单——未提交内容默认不参与交付，只有已提交的基线进入基座仓。
+
+## 真实运行
+
+去掉 `--fake` 即真跑。真跑前的 fail-fast 检查（不通过直接报错，不派发）：
+
+1. `presets install` 已执行（模型 patch 与各节点 `node.patch.yml` 就位）；
+2. 图里声明的 `environment.requires`（内置 preset 均要求 dsh 在 PATH）与 `environment.daemons` 探活通过。
+
+启动时打印模式行：
+
+- `增强模式：orchestra-node profile（节点代理协议…）` —— 节点代理插件就绪，用量/终态归因更准；
+- `黑盒模式：墙钟预算 + 退出码判定（v1 语义）` —— 插件缺失（或 `--no-plugin` 强制）时的完备回退，交付语义不变。
+
+模型配置：`presets install` 写入冒烟档模型 `deepseek-official/deepseek-v4-flash`（`<home>/dsh/settings.yaml`），凭据沿用 `~/.dsh` 原位，不在编排 home 里复制任何密钥。
+
+```bash
+# 完整交付流水线（需求 → 架构 → 并行编码 → 独立验证 → 部署前人工确认）
+dsh-orchestra run --project demo --task "实现用户登录接口" --graph dev-flow
+# …前置节点跑完，部署前暂停（退出码 0）：
+# awaiting-confirm: 人工门禁：edge testing->deploy（manual-confirm）已触发，在跑实例已收尾…
+# run: rmtmggnvcv1r8
+dsh-orchestra confirm --project demo --run rmtmggnvcv1r8
+# delivered: 图 dev-flow@1.3.0 全部 6 个节点成功交付
+```
+
+## 命令参考
+
+usage 行即源码原文；缺必填参数时 CLI 打印同一行并退出 2。
+
+### init
+
+```
+usage: init <git-url|本地路径> [--name <slug>] [--home <dir>]
+```
+
+注册项目：把源仓克隆为 `<home>/projects/<slug>/repo.git`（bare）。源可以是本地路径或 git URL（`https://`、`git@`、`ssh://`、`file://`）；本地源必须是已有 git 仓库。`--name` 缺省取路径/URL 尾段去 `.git`。
+
+- 输出 `project:` / `repo:` / `base:` 三行；base 是本次交付的起点 commit。
+- 源仓未提交变更会列警告清单（默认不参与交付）。
+- 基座仓自动写提交身份 `dsh-orchestra <orchestra@local>`，不依赖你的全局 git 配置。
+- 不 `init` 也能直接 `run --source <本地路径>` 隐式注册（URL 源必须先 `init`）。
+
+### presets install
+
+```
+usage: presets install [--home <dir>] [--presets <src-dir>]
+```
+
+把随包 `presets/` 8 个模板整目录复制到 `<home>/presets/`（先清空旧副本，幂等），并写 dsh 运行资产：
+
+- `<home>/dsh/settings.yaml`：冒烟档模型选择（凭据仍在 `~/.dsh` 原位）；
+- `<home>/dsh/model.patch.yml`：把 dsh settings 文档指向 orchestra 自有副本的 patch；
+- 顺带装配 orchestra-node profile 到 `$DSH_HOME/profiles/orchestra-node`（pnpm link，最多 180s）；失败仅警告，保持黑盒模式。
+
+`--presets <src-dir>` 在这里是**安装源**目录覆盖（默认随包 `presets/`）。输出 `installed:` / `presets:` / `model patch:` / `node profile:` 四行。
+
+### run
+
+```
+usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
+```
+
+| 选项 | 说明 |
+|---|---|
+| `--project` / `--task` | 必填。task 是任务原文，会作为节点任务文本送达各节点。 |
+| `--source` | 项目不存在时的隐式注册源（仅本地路径）。 |
+| `--graph` | 图选择（见下）。缺省 = 内置 `compose` 两段式。 |
+| `--budget` | 正整数 token 数。**只是 composer 决策的输入事实，运行时不执法**——真正的墙钟/token 上限在每个 preset 的 `budget:` 段。 |
+| `--fake` | 桩执行（离线、不耗 token）。 |
+| `--inject` | 故障注入，必须伴随 `--fake`，见[高级](#高级故障注入-inject)。 |
+| `--jobs` | 并发槽位。缺省 = `max(1, min(8, 总内存/2/300MB, CPU数-1))`。 |
+| `--no-plugin` | 强制黑盒模式（不用节点代理插件）。 |
+| `--presets` | preset 注册表目录（默认 `<home>/presets`）。 |
+
+`--graph` 解析语义：**参数值是存在的文件路径就按路径加载，否则按内置图名解析**——裸名取最高版本（`dev-flow`）、`@1.x` 区间内最高（`dev-flow@1.x`）、`@1.0.0` 精确（`dev-flow@1.3.0`）。内置图与你的自定义图走同一条加载与静态验证路径。
+
+结束时打印终态与 `mainline`、`run` id；`delivered` 退出 0，`failed` 退出 1，门禁暂停（`awaiting-confirm`）退出 0。
+
+### resume
+
+```
+usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]
+```
+
+续跑未终态的 run（中断、崩溃、断电后）。图回查优先级：显式 `--graph` > 采纳图制品（compose 两段式冻结的现场图，从 run 登记树重载）> 日志里的 graph id 回查内置（查不到会要求你重传 `--graph`）。
+
+中断时还在跑的实例（孤儿 attempt）统一按 crash 收敛——有 crash 重试额度的节点自动重试，无额度的按诚实地板判死。对已终态 run 幂等：直接返回既有终态。
+
+### confirm
+
+```
+usage: confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]
+```
+
+人工门禁的处置：
+
+- 不带 `--abort`：放行并续跑（与 `resume` 同一条续跑路径——刻意动作即确认）。
+- `--abort`：显式放弃，run 终态 `aborted`（主动放弃 ≠ 失败），退出码 0；下游节点不再执行。
+
+对已终态 run 幂等。
+
+### status
+
+```
+usage: status --project <slug> [--run <id>] [--home <dir>]
+```
+
+不带 `--run`：列项目全部 run（新在前），行格式：
+
+```
+<run-id>  <图>  <状态>  <完成>/<总数> inst  [⏸门禁待确认][⚠N 在跑未收敛]  「任务截断24字」
+```
+
+带 `--run`：逐实例 `phase (attempt N) [分支] ⚡用量`，run 级 token 合计、路由记录（`routed …`）、门禁（`gate …`）、`terminal:` 与 `mainline:`。例：
+
+```
+run rmtmgg0ou1kyp graph single@1.0.0 — delivered
+  compose-1: succeeded (attempt 1) [run/rmtmgg0ou1kyp/compose-1]
+  deliver-1: succeeded (attempt 1) [run/rmtmgg0ou1kyp/deliver-1]
+terminal: delivered — 图 single@1.0.0 全部 1 个节点成功交付
+mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
+```
+
+### report
+
+```
+usage: report --project <slug> --run <id> [--home <dir>]
+```
+
+交付报告 / 失败归因的可读文案（纯读侧，不改任何状态）：头部（任务、图、状态、总时长、图采纳）、节点时间线（每次尝试的 ✓交付 / ✗失败类别 / 制品清单）、制品树与逐件溯源、token 成本、路由记录、失败归因；未终态时提示可 `resume`。
+
+### fetch
+
+```
+usage: fetch --project <slug> --into <本地仓库路径> [--run <id>] [--home <dir>]
+```
+
+把 run 的 mainline 拉进你的工作副本：`git fetch` + `merge --ff-only`。`--run` 缺省取最新 delivered run；只拉 delivered 的 run（未交付的没有可取的 mainline）。不可快进（已分叉/有未提交变更）时把 mainline 留在 `FETCH_HEAD` 并打印手工处理指引，退出码 1——合并策略是你的 git 语义，运行时不代决。
+
+### gc
+
+```
+usage: gc --project <slug> [--dry-run] [--cache-limit <MiB>] [--home <dir>]
+```
+
+四层回收，逐项打印「将回收 / 保留（原因）」：
+
+1. **worktree**：终态 run 的执行 worktree；
+2. **ref**：成功 run 长期保留 `mainline` 与 `artifacts`（交付历史/证据），回收实例分支；失败/aborted run 的 ref 全量保留最近 5 个；
+3. **缓存**：`<home>/caches/` LRU，默认限额 10 GiB（`--cache-limit` 单位 MiB）；
+4. **镜像**：docker 镜像中只回收带 `org.dsh-orchestra.run` label 的（deploy 节点的构建产物按此契约登记）。
+
+`--dry-run` 只报不动；实清后跑 `git gc --prune=now` 压实对象库。
+
+## 退出码
+
+| 码 | 含义 |
+|---|---|
+| 0 | `delivered`；`awaiting-confirm`（门禁暂停是预期暂停）；`aborted`；status/report/gc/presets install/init/fetch 快进成功 |
+| 1 | `failed`；运行时异常（输出 `error: <原因>`）；fetch 不可快进 |
+| 2 | usage 错误 / 未知命令 |
+| 130 / 143 | SIGINT / SIGTERM 中断（run 未终态，可 resume） |
+
+## 内置图
+
+| 名字 | 版本 | 形态 |
+|---|---|---|
+| `compose` | 1.0.0 | 默认路径第一跳：composer 做结构粒度经济决策，产图制品 + 决策记录 |
+| `dev-flow` | 1.3.0 | 完整交付流水线：需求 → 架构 → 并行编码 → 独立验证 → 部署 + 反馈环 + 冲突路由 + 部署前人工门禁 |
+
+### dev-flow@1.3.0 细读
+
+```
+requirement(req-analyst) → architecture(arch) → coding(coder, fanout=工作包数) → testing(tester) → deploy(deployer)
+                                                    ↑ verdict:red 反馈环(max 2) | conflict → resolve(conflict-resolver)
+门禁：testing->deploy on manual-confirm
+```
+
+- **fanout**：`coding` 按 `architecture` 产出的 `work_packages` 清单展开为并行轨（每轨独立实例、独立分支，合并由流水线负责）；
+- **verdict 反馈环**：`testing` 交付 red 时，test-report 证据回带 `coding` 全轨修复，最多 2 轮；
+- **conflict 路由**：fan-in 试合并冲突时现场直送 `resolve` 节点解决；
+- **人工门禁**：部署前暂停等 `confirm`；
+- **retry**：`coding` 2 次（crash/contract），其余节点 crash 1 次。
+
+## 内置 preset 一览
+
+| preset | 版本 | 角色 | 消耗 → 产出 | 预算（墙钟 / token） |
+|---|---|---|---|---|
+| `req-analyst` | 1.0.0 | 需求分析师：通读工作区产需求规格 | — → `spec`（file） | 900s / 600k |
+| `arch` | 1.1.0 | 架构师：冻结共享接口 + 工作包分解（并行分工唯一依据） | `spec` → `arch`（file） | 900s / 600k |
+| `coder` | 2.1.0 | 编码工程师：按规格实现，git 提交交付，伴随内环测试报告 | `spec`,`arch` → `patch`（git）+ test-report | 1800s / 1.2M，2 attempts |
+| `tester` | 1.0.0 | 测试工程师：独立验证，green/red 结论（red 是路由事实不是失败） | `spec`,`patch` → `test-report`（file） | 1200s / 800k |
+| `conflict-resolver` | 1.0.0 | 冲突解决者：在冲突现场解决合并并提交剩余分支 | `patch` → `patch`（git） | 1800s / 1M |
+| `deployer` | 1.0.0 | 部署工程师：构建打包 + 部署记录，test-report 非 green 拒部署 | `patch`,`test-report` → `deploy-record`（file） | 1800s / 1M |
+| `composer` | 1.0.0 | 组合节点：结构粒度经济决策，产图 + 决策记录 | — → `graph`,`routing-decision`（file） | 1800s / 800k |
+| `generalist` | 1.0.0 | 通用交付工程师：单节点图一杆到底 | — → `patch`（git） | 1800s / 1.2M |
+
+全部 preset `requires: [dsh]`（`--fake` 模式不消费该检查）。
+
+## 自建图指南
+
+图是 YAML 数据，顶层只允许六个字段，加载时全量静态验证（preset 版本命中、类型流覆盖、DAG、成环路由必须带反馈预算、环境检查）。**制品契约（输出路径、信道、预算）不在图里声明——它来自 preset 的 `node-spec.yml`**，图只声明节点间的类型流。
+
+最小可用图（单节点，实测 delivered）：
+
+```yaml
+graph: spec-only@1.0.0
+nodes:
+  requirement: { preset: req-analyst@1.x, produces: [spec] }
+edges: []
+```
+
+字段说明：
+
+```yaml
+graph: mygraph@1.0.0        # 必填：<名>@<semver>
+
+nodes:                       # 必填，至少一个
+  <节点名>:
+    preset: <id | id@1.x | id@1.2.x | id@1.2.3>   # 版本区间，缺省 = 任意已装版本
+    consumes: [<制品类型>…]     # 上游需提供的类型
+    produces: [<制品类型>…]    # 必填非空
+    fanout: { source: <制品类型>, count: <字段名> }  # 可选：按上游制品清单里的字段数展开并行实例
+
+edges:                       # 数据流边；from 可以是数组（fan-in 汇聚）
+  - { from: [<a>, <b>], to: <c>, when: verdict:green }   # when 可选出口谓词（verdict:green / verdict:red）
+# 静态规则：每条边 from 集合的产出类型并集必须覆盖 to 的 consumes
+
+failure_routes:              # 可选，失败/异常路由
+  - { edge: a->b, on: verdict:red | conflict, goto: <节点>, with: [<制品>], max: N }
+  - { node: <n>, on: exhausted | kind:<crash|timeout|contract|budget-exhausted>, goto: <节点>, with: […], max: N }
+# 成环路由必须带 max（反馈预算）
+
+interrupts:                  # 可选，人工门禁：触发即暂停等 confirm
+  - { edge: a->b, on: manual-confirm }    # env-changed 是预留词（当前永假）
+
+retry:                       # 可选，每节点重试额度；on 省略 = 全类别
+  <节点名>: { max: 2, on: [crash, timeout, contract, budget-exhausted] }
+```
+
+进阶参考：带 fanout / 条件边 / 门禁的完整内联图样例见仓库 `test/gate.test.ts`、`test/parallel.test.ts`；完整流水线见 `graphs/dev-flow@1.3.0.yml`。
+
+用法：`dsh-orchestra run --graph /path/to/mygraph.yml …`（存在即按路径加载）。
+
+## 中断、恢复与人工门禁
+
+- **Ctrl-C / SIGTERM**：优雅停派发并终止在跑进程组；run 不终态，退出码 130/143。第二次信号立即退出。
+- **resume**：`dsh-orchestra resume --project <slug> --run <id>`；中断时在跑的实例按 crash 收敛，有 crash 重试额度的自动重试。图不用重传（compose 采纳图与内置图都能自动回查；自定义图文件如已移动需重传 `--graph`）。
+- **人工门禁**：run 打印 `awaiting-confirm`（退出码 0）后停住；`confirm` 放行续跑，`confirm --abort` 显式放弃（终态 `aborted`，退出码 0）。门禁是一次性的：verdict 红重臂后不再重复拦截。
+
+## 产物与目录布局
+
+```
+~/.dsh-orchestra/                  # 编排 home（--home 可覆盖）
+├── projects/<slug>/
+│   ├── repo.git/                  # bare 基座仓（fetch 的来源）
+│   ├── events/<run>.jsonl         # 事件日志——状态的唯一事实来源
+│   └── worktrees/                 # 节点执行 worktree（run 终态后由 gc 回收）
+├── presets/                       # preset 注册表（presets install 装入）
+├── dsh/                           # settings.yaml + model.patch.yml（编排自有的 dsh 资产）
+└── caches/                        # 节点缓存（gc LRU 回收，默认限额 10 GiB）
+```
+
+基座仓内的 run 相关 ref：
+
+```
+refs/heads/run/<id>/mainline     # 集成线——fetch 拉取的目标
+refs/heads/run/<id>/<inst>       # 各节点实例分支（如 coding-i1a1 = fanout 轨 1）
+refs/run/<id>/artifacts          # 制品树（file 信道制品 + 溯源，report 的数据源）
+```
+
+`status`/`report` 随时可跑（纯读侧，从事件日志推导）；成功 run 的 mainline 与制品树长期保留。
+
+## 故障排查
+
+所有运行时异常统一输出 `error: <原因>` 并退出 1。常见类别：
+
+| 报错 | 含义与处置 |
+|---|---|
+| `model patch missing at …; run 'presets install' first` | 真跑前先 `presets install` |
+| `preset '<id>' missing node.patch.yml at …; run 'presets install' first` | 同上 |
+| `preset '<id>' not installed (looked in <dir>)` | 图引用的 preset 不在注册表；`presets install` 或 `--presets` 指向正确目录 |
+| `graph <名>@<版本> rejected (N errors): …` | 图静态验证失败，错误全量列出（节点/边定位）：类型流缺口（`type break — …`）、环（`cycle in edges …`）、路由缺 `max`、preset 版本未命中等；按清单修图 |
+| `environment requires 'dsh' not found on PATH` | 真跑需要 dsh；或加 `--fake` 离线跑 |
+| `environment daemons '<exe>' not alive ('<exe> info' failed) — 启动守护进程后重试` | 图声明的守护进程未运行 |
+| `project '<slug>' not initialized at …; pass --source <git-url\|path> or run init first` | 先 `init`（或 run 带 `--source`） |
+| `no event log for run '<id>' at <path>` | run id 不属于该项目（`status --project <slug>` 查全部 run id） |
+| `run '<id>' used graph '…' which is not a builtin; pass --graph <name\|path>` | resume/confirm 找不到 run 用的自定义图，重传 `--graph` |
+| `project '<slug>' 没有 delivered run——无可拉取的 mainline` | fetch 只拉 delivered run |
+| `已 fetch … 但当前分支无法快进（已分叉或有未提交变更）` | 在你的仓库里手工 `git merge FETCH_HEAD`（或 cherry-pick / rebase） |
+| `节点 '<node>' 第 N 次尝试失败（<kind>）… 按诚实地板判 run 终态失败` | 重试耗尽且图未声明升级路由——不静默降级；看 `report` 的失败归因，修任务或图后重跑 |
+| `--inject requires --fake` / `--budget 须为正整数 token 数…` / `bad --inject spec …` | 参数错误，见 usage 行 |
+| `git <args> failed (exit N): …` | git 调用失败，附 stderr 尾部；多为源仓状态问题 |
+
+## 高级：故障注入（--inject）
+
+仅 `--fake` 模式下可用，用于离线验证图的路由/重试/门禁设计（测试套件同款设施）：
+
+```bash
+dsh-orchestra run --project demo --task "…" --fake \
+  --inject testing=red-first@2,architecture=arch-plan@3
+```
+
+mode 词汇（`@N` 后缀按 mode 含义不同）：`ok`、`crash`、`crash-first`、`timeout`、`contract-missing`、`red-first@N`（红 N 轮再绿）、`red-always`、`fanout-clean`、`fanout-conflict`、`resolve-conflict`、`arch-plan@N`（写 N 个工作包）、`compose-single`、`compose-flow`、`compose-invalid`、`compose-invalid-first`。

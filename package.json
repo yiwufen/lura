@@ -1,7 +1,8 @@
 {
   "name": "@lihangcz/dsh-orchestra",
-  "version": "0.1.1",
+  "version": "0.0.1",
   "description": "AI 端到端交付运行时：dsh preset 节点 + 制品契约 + git 统一基座 + 薄执行器（design.md）",
+  "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -18,15 +19,13 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && esbuild src/cli.ts src/fake/node.ts --bundle --platform=node --format=esm --target=node24 --minify --legal-comments=inline '--banner:js=/*! 内联依赖：yaml — ISC License, Copyright (c) 2018 Eemeli Aro, https://github.com/eemeli/yaml */ import{createRequire}from\"node:module\";const require=createRequire(import.meta.url);' --outdir=dist",
     "prepublishOnly": "npm run build",
     "test": "node --test 'test/*.test.ts'"
   },
-  "dependencies": {
-    "yaml": "^2.9.0"
-  },
   "devDependencies": {
     "@types/node": "^26.4.1",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
   }
 }

@@ -8,6 +8,7 @@ import type { Registry } from '../nodespec/registry.ts';
 import type { FailureRouteDecl } from '../graph/schema.ts';
 import { fold, type FoldState, type InstState } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
+import { packageRoot } from '../pkgroot.ts';
 import { addWorktree, removeWorktree } from '../repo/worktree.ts';
 import { git, gitOk } from '../repo/git.ts';
 import { artifactsRef, instBranch, mainlineBranch, revParse } from '../repo/refs.ts';
@@ -45,13 +46,11 @@ import { defaultPresetsDir } from '../nodespec/registry.ts';
  */
 
 // FAKE 桩与运行时同形态：src 态跑 .ts，dist 态（npm 发布物）跑 .js——字面量 .ts 在
-// 安装形态下指向不存在的文件，spawn exit=1（v0.1.1 前夜发现，测试探不到 dist 形态）
-const FAKE_SCRIPT = join(
-  import.meta.dirname,
-  '..',
-  'fake',
-  `node${import.meta.filename.endsWith('.ts') ? '.ts' : '.js'}`,
-);
+// 安装形态下指向不存在的文件，spawn exit=1（v0.1.1 前夜发现，测试探不到 dist 形态）。
+// bundle 后模块布局坍缩（一切皆 dist/cli.js），按包根 + 当前形态解析（pkgroot.ts）
+const FAKE_SCRIPT = import.meta.filename.endsWith('.ts')
+  ? join(packageRoot(), 'src', 'fake', 'node.ts')
+  : join(packageRoot(), 'dist', 'fake', 'node.js');
 
 export interface RunGraphOptions {
   root: string;
