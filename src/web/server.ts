@@ -58,9 +58,10 @@ interface RunSummary {
   awaitingGate: boolean;
   orphans: number;
   task: string | null;
+  updatedAt?: number;
 }
 
-function summarize(runId: string, state: ReturnType<typeof fold>): RunSummary {
+function summarize(runId: string, state: ReturnType<typeof fold>, lastT?: string): RunSummary {
   const phases = [...state.insts.values()].map((s) => s.phase);
   const done = phases.filter((p) => p === 'succeeded' || p === 'failed').length;
   const awaitingGate =
@@ -76,6 +77,8 @@ function summarize(runId: string, state: ReturnType<typeof fold>): RunSummary {
     awaitingGate,
     orphans: state.orphans.length,
     task: state.run?.task ?? null,
+    // 侧栏相对时间（M20 壳）：最近事件时刻；旧日志无事件时缺省
+    ...(lastT !== undefined ? { updatedAt: new Date(lastT).getTime() } : {}),
   };
 }
 
@@ -93,7 +96,8 @@ function listRuns(home: string, slug: string, limit: number): RunSummary[] {
   const out: RunSummary[] = [];
   for (const f of readdirSync(dir).filter((f) => f.endsWith('.jsonl')).sort().reverse()) {
     const id = f.slice(0, -'.jsonl'.length);
-    out.push(summarize(id, fold(new EventLog(join(dir, f)).readAll())));
+    const events = new EventLog(join(dir, f)).readAll();
+    out.push(summarize(id, fold(events), events.at(-1)?.t));
     if (out.length >= limit) break;
   }
   return out;
@@ -252,7 +256,7 @@ export function startWebServer(opts: {
             for (const [k, v] of Object.entries(s.usage!.tokens)) sum[k] = (sum[k] ?? 0) + v;
           }
           return jsonResponse(res, 200, {
-            summary: summarize(runId, state),
+            summary: summarize(runId, state, loaded.events.at(-1)?.t),
             run: state.run,
             adopted: state.adopted,
             decision,

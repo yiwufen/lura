@@ -1,27 +1,36 @@
+/**
+ * 入口（M20 T20.3）：壳常驻 + 路由只换内容区。视图返回 Dispose（停轮询/SSE）。
+ */
 import { CSS } from './style.ts';
 import { parseHash, type Route } from './router.ts';
-import { renderProjects } from './view-projects.ts';
-import { renderProject } from './view-project.ts';
+import { buildShell, type Shell } from './appframe.ts';
+import { renderWelcome } from './view-welcome.ts';
+import { renderStudio } from './view-studio.ts';
 import { renderRun } from './view-run.ts';
 
-/** 视图返回的清理函数：离开路由时停轮询/SSE；无副作用视图返回 undefined */
 type Dispose = (() => void) | undefined;
 
 let disposeCurrent: Dispose;
+let shell: Shell;
 
 function mount(route: Route): void {
   disposeCurrent?.();
   disposeCurrent = undefined;
-  const app = document.getElementById('app');
-  if (app === null) return;
-  app.replaceChildren();
-  let dispose: Dispose;
-  if (route.view === 'projects') dispose = renderProjects(app);
-  else if (route.view === 'project') dispose = renderProject(app, route.slug);
-  else dispose = renderRun(app, route.slug, route.runId);
-  disposeCurrent = dispose;
+  if (shell === undefined) return;
+  const main = shell.main;
+  main.replaceChildren();
+  if (route.view === 'welcome') renderWelcome(main);
+  else if (route.view === 'studio') renderStudio(main);
+  else disposeCurrent = renderRun(main, route.slug, route.runId);
+  shell.sidebar.select(route);
+  shell.sidebar.refresh();
 }
 
 document.head.appendChild(document.createElement('style')).textContent = CSS;
-window.addEventListener('hashchange', () => mount(parseHash(location.hash)));
-mount(parseHash(location.hash));
+const app = document.getElementById('app');
+if (app !== null) {
+  app.replaceChildren();
+  shell = buildShell(app);
+  window.addEventListener('hashchange', () => mount(parseHash(location.hash)));
+  mount(parseHash(location.hash));
+}

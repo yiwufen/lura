@@ -1,14 +1,14 @@
 import { api, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp } from './api.ts';
 import { el, errorBar, phaseClass } from './util.ts';
-import { hrefProject } from './router.ts';
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG } from './graph.ts';
 
 /**
- * `#/p/:slug/r/:id` run 详情：fold 全量 JSON 的呈现面 + SSE 通知驱动的防抖 refetch
- * （+5s 保险轮询兜底 SSE 断连）；终态即停订阅。门禁下游 phase=ready 如实呈现（§8.28-2 相位事实）。
+ * `#/p/:slug/r/:id` run 会话（M20 T20.3 起寄宿于壳层内容区）：fold 全量 JSON 的呈现面 +
+ * SSE 通知驱动的防抖 refetch（+5s 保险轮询兜底）；终态即停订阅。
+ * 门禁下游 phase=ready 如实呈现（§8.28-2 相位事实）。节点点击/会话查看 = 刀 2b/2c。
  */
-export function renderRun(app: HTMLElement, slug: string, runId: string): () => void {
+export function renderRun(main: HTMLElement, slug: string, runId: string): () => void {
   const errBox = el('div', {});
   const headBox = el('div', {});
   const graphBox = el('div', { id: 'graph-view' });
@@ -20,35 +20,34 @@ export function renderRun(app: HTMLElement, slug: string, runId: string): () => 
   const artsBox = el('div', {});
   const artViewBox = el('div', {});
 
-  app.append(
-    el('main', {}, [
-      el('div', { class: 'crumb' }, [
-        el('a', { href: '#/' }, ['项目']),
-        el('span', { class: 'muted' }, ['/']),
-        el('a', { class: 'mono', href: hrefProject(slug) }, [slug]),
-        el('span', { class: 'muted' }, ['/']),
-        el('span', { class: 'mono' }, [runId]),
-      ]),
-      el('header', { class: 'page' }, [el('h1', { class: 'mono' }, [runId])]),
-      errBox,
-      headBox,
-      el('h2', {}, ['图（冻结图 + 执行叠加）']),
-      // T19.4（刀 3）：graph.ts 机械生成分层 SVG，SSE→refetch 驱动叠加刷新
-      graphBox,
-      el('h2', {}, ['门禁与动作']),
-      actionsBox,
-      el('h2', {}, ['决策记录']),
-      decisionBox,
-      el('h2', {}, ['实例时间线']),
-      instsBox,
-      el('h2', {}, ['人工门禁']),
-      gatesBox,
-      el('h2', {}, ['路由']),
-      routesBox,
-      el('h2', {}, ['制品']),
-      artsBox,
-      artViewBox,
-    ]),
+  const headBar = el('div', { class: 'contentHead' }, [el('h1', { class: 'mono' }, [runId])]);
+
+  main.append(
+    headBar,
+    el(
+      'div',
+      { class: 'contentScroll' },
+      [
+        errBox,
+        headBox,
+        el('h2', {}, ['图（冻结图 + 执行叠加）']),
+        // T19.4（刀 3）：graph.ts 机械生成分层 SVG，SSE→refetch 驱动叠加刷新
+        graphBox,
+        el('h2', {}, ['门禁与动作']),
+        actionsBox,
+        el('h2', {}, ['决策记录']),
+        decisionBox,
+        el('h2', {}, ['实例时间线']),
+        instsBox,
+        el('h2', {}, ['人工门禁']),
+        gatesBox,
+        el('h2', {}, ['路由']),
+        routesBox,
+        el('h2', {}, ['制品']),
+        artsBox,
+        artViewBox,
+      ],
+    ),
   );
 
   let alive = true;

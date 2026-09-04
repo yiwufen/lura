@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHash } from '../src/web/ui/router.ts';
+import { relativeTimeLabel, dotClass } from '../src/web/ui/util.ts';
 import { escapeHtml, truncate, debounce, phaseClass } from '../src/web/ui/util.ts';
 import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
@@ -157,14 +158,16 @@ test('web-ui graph SVG：全部文本过 escapeHtml（innerHTML 注入防护）'
   assert.ok(svg.includes('&lt;x&gt;&amp;&quot;'), 'usage 文本已转义');
 });
 
-test('web-ui 路由：三路由解析 + 未知回退 + 解码', () => {
-  assert.deepEqual(parseHash(''), { view: 'projects' });
-  assert.deepEqual(parseHash('#/'), { view: 'projects' });
-  assert.deepEqual(parseHash('#/p/demo'), { view: 'project', slug: 'demo' });
+test('web-ui 路由：会话式壳三路由 + 未知回退 + 解码', () => {
+  assert.deepEqual(parseHash(''), { view: 'welcome' });
+  assert.deepEqual(parseHash('#/'), { view: 'welcome' });
+  assert.deepEqual(parseHash('#/studio'), { view: 'studio' });
   assert.deepEqual(parseHash('#/p/demo/r/abc123'), { view: 'run', slug: 'demo', runId: 'abc123' });
-  assert.deepEqual(parseHash('#/xyz'), { view: 'projects' }, '未知 hash 回退项目列表');
-  assert.deepEqual(parseHash('#/p/demo/r/'), { view: 'projects' }, '残缺 run 路由走统一回退');
-  assert.deepEqual(parseHash('#/p/%E6%BC%94%E7%A4%BA'), { view: 'project', slug: '演示' }, 'slug 解码');
+  assert.deepEqual(parseHash('#/xyz'), { view: 'welcome' }, '未知 hash 回退欢迎空态');
+  assert.deepEqual(parseHash('#/p/demo/r/'), { view: 'welcome' }, '残缺 run 路由走统一回退');
+  assert.deepEqual(parseHash('#/p/%E6%BC%94%E7%A4%BA/r/x'), { view: 'run', slug: '演示', runId: 'x' }, 'slug 解码');
+  // 旧页面式路由（#/p/:slug 项目页）随三视图壳退役，统一回退欢迎页
+  assert.deepEqual(parseHash('#/p/demo'), { view: 'welcome' });
 });
 
 test('web-ui escapeHtml：五实体转义（XSS 基础防护）', () => {
@@ -181,6 +184,23 @@ test('web-ui truncate / phaseClass', () => {
   assert.equal(phaseClass('running'), 'b-amber');
   assert.equal(phaseClass('ready'), 'b-blue');
   assert.equal(phaseClass('cancelled'), '');
+});
+
+test('web-ui 相对时间分桶 + 会话行状态点（dsh web 词表映射）', () => {
+  const now = 1_000_000_000_000;
+  assert.equal(relativeTimeLabel(now - 30_000, now), '刚刚');
+  assert.equal(relativeTimeLabel(now - 5 * 60_000, now), '5分钟');
+  assert.equal(relativeTimeLabel(now - 3 * 3_600_000, now), '3小时');
+  assert.equal(relativeTimeLabel(now - 2 * 86_400_000, now), '2天');
+  assert.equal(relativeTimeLabel(now - 40 * 86_400_000, now), '1个月');
+  assert.equal(relativeTimeLabel(now - 400 * 86_400_000, now), '1年');
+  assert.equal(dotClass('running', false), 'dot-run');
+  assert.equal(dotClass('interrupted', false), 'dot-run');
+  assert.equal(dotClass('running', true), 'dot-gate', '门禁优先于运行态');
+  assert.equal(dotClass('delivered', false), 'dot-ok');
+  assert.equal(dotClass('failed', false), 'dot-fail');
+  assert.equal(dotClass('aborted', false), 'dot-fail');
+  assert.equal(dotClass('cancelled', false), '');
 });
 
 test('web-ui debounce：窗口内合并为一次触发', async () => {

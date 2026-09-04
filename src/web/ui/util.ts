@@ -53,6 +53,43 @@ export function phaseClass(phase: string): string {
   return '';
 }
 
+/** 会话行状态点（对齐 dsh web StateDot 词表映射本系统域）：run=进行 gate=门禁 ok=绿 fail=红 */
+export function dotClass(status: string, awaitingGate: boolean): string {
+  if (awaitingGate) return 'dot-gate';
+  if (status === 'delivered' || status === 'succeeded') return 'dot-ok';
+  if (status === 'failed' || status === 'aborted') return 'dot-fail';
+  if (status === 'running' || status === 'interrupted') return 'dot-run';
+  return '';
+}
+
+/**
+ * 相对时间分桶（移植自 deepseek-harness ui-workspace/tree.ts，MIT）：now/minutes/hours/days/months/years。
+ */
+export type RelativeTimeUnit = 'now' | 'minutes' | 'hours' | 'days' | 'months' | 'years';
+
+export function relativeTime(updatedAt: number, now: number): { unit: RelativeTimeUnit; n: number } {
+  const MIN = 60_000;
+  const HOUR = 3_600_000;
+  const DAY = 86_400_000;
+  const diff = Math.max(0, now - updatedAt);
+  if (diff < MIN) return { unit: 'now', n: 0 };
+  if (diff < HOUR) return { unit: 'minutes', n: Math.floor(diff / MIN) };
+  if (diff < DAY) return { unit: 'hours', n: Math.floor(diff / HOUR) };
+  if (diff < 30 * DAY) return { unit: 'days', n: Math.floor(diff / DAY) };
+  if (diff < 365 * DAY) return { unit: 'months', n: Math.floor(diff / (30 * DAY)) };
+  return { unit: 'years', n: Math.floor(diff / (365 * DAY)) };
+}
+
+export function relativeTimeLabel(updatedAt: number, now = Date.now()): string {
+  const { unit, n } = relativeTime(updatedAt, now);
+  if (unit === 'now') return '刚刚';
+  if (unit === 'minutes') return `${n}分钟`;
+  if (unit === 'hours') return `${n}小时`;
+  if (unit === 'days') return `${n}天`;
+  if (unit === 'months') return `${n}个月`;
+  return `${n}年`;
+}
+
 export function errorBar(msg: string): HTMLElement {
   return el('div', { class: 'error' }, [msg]);
 }

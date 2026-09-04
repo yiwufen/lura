@@ -348,7 +348,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 **验收**：浏览器全流程（选项目 → 发起 fake run → 实时状态 → 门禁 confirm → 制品审阅 → 终态）；`npm test` 全绿零回归；`npm run build` 后 `dist/cli.js web` 同样可用。gate：全程 FAKE 级（零 token；web 是呈现层，真模型消耗不新增授权点）。
 
-### M20 · web 重做（离线 + FAKE）——当前状态：进行中（2026-09-04 起；T20.0 文档先行已落本 commit，ADR-012）
+### M20 · web 重做（离线 + FAKE）——当前状态：进行中（2026-09-04；T20.0 文档 + T20.1 读面纯函数[201 绿] + T20.2 读面端点[204 绿] + T20.3 壳骨架刀 2a[205 绿，浏览器 17/17] 已收，见 implementation §8.32–§8.36；余 T20.4 刀 2b 交互图 / T20.5 刀 2c 节点会话视图 / T20.6 收口）
 
 > v6 重排（ADR-012 决策 4，D-11）：本阶段为插入的新 M20；原「图注册处与图库」顺延为 M21、原「聊天构图」顺延为 M22（任务实质不变，仅编号移动）。M19 交付的 server/API 面与 `src/web/ui/graph.ts` 布局纯函数复用，三视图 UI 弃用重写。壳层蓝本 = dsh web（`~/deepseek-harness`，MIT）：AppFrame / 工作区栏（WorkspaceBrowser+tree 分组推导）/ 会话列表徽标与相对时间 / 聊天视图骨架；「一致」= 结构与交互级，不承诺逐像素；移植文件保留上游版权声明。
 

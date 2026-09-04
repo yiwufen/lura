@@ -1,22 +1,24 @@
-/** hash 路由表（roadmap T19.3 约定）：#/ = 项目列表、#/p/:slug = run 列表+发起、#/p/:slug/r/:id = run 详情 */
+/**
+ * hash 路由表（M20 T20.3，ADR-012 决策 2）：会话式壳层——
+ * `#/` = 欢迎空态、`#/p/:slug/r/:id` = run 会话（一张图的运行时）、`#/studio` = 图工坊（M22 占位）。
+ * 侧栏常驻（不随路由重建），路由只换内容区。
+ */
 
 export type Route =
-  | { view: 'projects' }
-  | { view: 'project'; slug: string }
-  | { view: 'run'; slug: string; runId: string };
+  | { view: 'welcome' }
+  | { view: 'run'; slug: string; runId: string }
+  | { view: 'studio' };
 
 export function parseHash(hash: string): Route {
   const m = /^#\/p\/([^/]+)\/r\/([^/]+)$/.exec(hash);
   if (m) return { view: 'run', slug: decodeURIComponent(m[1]!), runId: decodeURIComponent(m[2]!) };
-  const p = /^#\/p\/([^/]+)$/.exec(hash);
-  if (p) return { view: 'project', slug: decodeURIComponent(p[1]!) };
-  return { view: 'projects' };
-}
-
-export function hrefProject(slug: string): string {
-  return `#/p/${encodeURIComponent(slug)}`;
+  if (/^#\/studio$/.test(hash)) return { view: 'studio' };
+  return { view: 'welcome' };
 }
 
 export function hrefRun(slug: string, runId: string): string {
   return `#/p/${encodeURIComponent(slug)}/r/${encodeURIComponent(runId)}`;
 }
+
+export const hrefStudio = '#/studio';
+export const hrefWelcome = '#/';

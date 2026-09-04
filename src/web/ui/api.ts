@@ -14,6 +14,8 @@ export interface RunSummary {
   awaitingGate: boolean;
   orphans: number;
   task: string | null;
+  /** 最近事件时间（epoch ms）——侧栏相对时间用；旧日志缺失时缺省 */
+  updatedAt?: number;
 }
 
 export interface ProjectsResp {
