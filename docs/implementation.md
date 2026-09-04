@@ -672,6 +672,17 @@ T16.1–T16.4 落地 ADR-010 两段式（preset 双发货 + 内置图 compose@1.
 6. **侧发现一（FAKE 桩 flow 图与发行版注册表版本漂移，待拍板）**：`--inject compose=compose-flow` 对发行版注册表必失败——桩 `COMPOSE_FLOW_GRAPH` 硬编码 `coder@1.x` 且 coding 仅 consumes `[spec]`，对 coder@2.1.0（consumes `[spec, arch]`）两段均不过静态验证，3 次 contract 耗尽走诚实地板（失败归因含拒绝原文，行为本身正确）；离线矩阵全用 fixtures 注册表（coder@1.x）掩盖此态。用户面影响 = usage.md 注入词汇表中的 `compose-flow` 在 `presets install` 后的 home 上无法复现 flow 形态（本轮以 `--presets test/fixtures/agent-presets` 完成正面验证）。处置候选：桩 flow 图随发行版契约更新（coder@2.x + architecture 节点）或 usage.md 标注该 mode 的注册表前提。
 7. **侧发现二（自建图进阶样例漂移，备忘）**：照 usage.md「进阶参考」指向的 `test/gate.test.ts` 抄多节点图（coder@1.x、无 architecture 节点）在发行版注册表被 loader 两步拒绝（preset 版本不匹配 → consumes 缺 arch）——拒绝文案均可操作（用户按报错自修即可，本轮即如此收敛），但文档样例与发行版 preset 契约（coder@2.x 起 consumes 含 arch）漂移值得下次 usage.md 修订时对齐。
 
+### 8.28 M19 刀 1 实测（2026-09-04，T19.1 文档 + T19.2 server/API，v6 web 用户面）
+
+web.test.ts 8 用例 + 全量 180 绿零回归；curl 端到端门禁流（POST run[dev-flow fake] → 6/7 停门禁 → 图/制品/SSE → confirm → delivered + mainline）与 dist 形态实测通过。模块：`src/web/{server,tail,spawn}.ts` + CLI `web` 命令；架构依据 design §18 / ADR-011（界面层非机制层——零新事件类型、零新状态、六项资产不动）。
+
+1. **dist 形态**：web 模块经 cli.ts 动态 `import()` 按需引入，esbuild 无 splitting 时内联进主 bundle（dist/cli.js 216KB、约 +12K，无独立 chunk）；`spawn.ts` 的 src/dist 双形态入口（`cliEntry()` 镜像 FAKE_SCRIPT 判定）dist 态实测自举——web 的 POST run 在安装形态下 spawn `dist/cli.js` 跑 fake 全链 delivered。
+2. **门禁暂停的 fold 相位事实**：gate 挡在消费者 spawn 之前、node_ready 已落——awaiting-confirm run 的门禁下游节点 phase=`ready`（非缺失、非 running）；web 摘要 awaitingGate 判定与 cmdStatus 同源（gates>0 ∧ 非终态 ∧ 无 running 实例），详情如实呈现该相位（上游全 succeeded + deploy ready = 门禁语义的正确画像）。
+3. **图端点三形态**：采纳图（graph_adopted 后从登记树制品回读 + `parseGraph`，不做二次验证——run 时已过同一 loader，读取只 parse）；内置图（`resolveBuiltinGraphFile` 按 graph id）；显式路径图诚实降级（`available:false` + 原因文案，ADR-011 决策 6；M20 图注册处后收窄至未注册临时图）。
+4. **SSE 实测**：`EventTail` 偏移尾读（镜像 NodeEventTail 轮询模式；WSL fs.watch 不可靠先例）连接即全量重放（dev-flow 门禁 run 40 帧）+ 300ms 轮询增量尾推（confirm 续跑事件至 run_terminal 到达）+ 15s 心跳注释帧；断连清理 interval。客户端不做 fold——事件只作通知，详情以 refetch 为准（状态推导只有一份）。
+5. **溯源 meta 透出**：制品端点的 metas 直接透出登记时运行时写的 `.meta/<inst>.json`——`preset` 字段带版本形态（`req-analyst@1.0.0`），inputs 为 `类型:实例` 指针串。
+6. **测试夹具事实**：web.test.ts 双路径——读侧用 runGraph in-process 预置 run（root 必须传 `initProject` 返回的 `proj.root`，事件文件在其 events/ 下，与 CLI 内部路径计算一致；误传 tmp 根则事件落错位、列表空）；动作侧走 POST → spawn CLI 子进程（`node src/cli.ts`，PATH 继承含 dsh 存在性桩）。两路径共用发包 `presets/` 注册表（与 fixtures 相比更接近用户真实契约面，coder@2.1.0 等与内置图一致）。
+
 ---
 
 ## 9. 风险清单

@@ -342,8 +342,8 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 |---|---|
 | T19.1 文档前置：design「web 用户面」章节（§18）+ §6.4/§7.2/§15/§16-9 增补与关闭 + ADR-011 + 本节扩排，先行 docs commit | — |
 | T19.2 server + API（第一刀）：`node:http` 手写路由——读端点（projects/runs/单 run 详情 fold JSON、graph 三形态[采纳图→内置→显式路径降级]、SSE 事件流、artifacts 树与内容、内置图清单、preset 契约清单）+ 动作端点（POST run/confirm/resume = spawn CLI）+ CLI `web` 命令 + web.test.ts 离线全链路 | T19.1 |
-| T19.3 前端最小闭环（第二刀）：vanilla TS 骨架（hash 路由/fetch 封装/SSE 订阅 + 防抖 refetch）+ 项目列表 + run 列表 + 发起表单 + 基本详情（实例时间线/门禁按钮/制品查看）；esbuild 前端构建接入（产物入 dist/web） | T19.2 |
-| T19.4 图可视化（第三刀）：run 详情图 SVG——冻结图机械生成分层布局，节点（角色+preset）、数据边（when 标记）、路由回边（max）、门禁标记；执行叠加（节点着色 running/succeeded/failed、fanout 轨数、attempt、token） | T19.3 |
+| T19.3 前端最小闭环（第二刀）：vanilla TS 骨架（hash 路由/fetch 封装/SSE 订阅 + 防抖 refetch）+ 项目列表 + run 列表 + 发起表单 + 基本详情（实例时间线/门禁按钮/制品查看）；esbuild 前端构建接入（产物入 dist/web，index.html 以 copy loader 随包）。路由表：`#/`=项目列表、`#/p/:slug`=run 列表+发起、`#/p/:slug/r/:id`=run 详情；样式经 TS 注入 `<style>`（零额外 loader）；API 契约以 `src/web/server.ts` 与 `test/web.test.ts` 为权威（代码即真理，不另立文档防双源漂移） | T19.2 |
+| T19.4 图可视化（第三刀）：run 详情图 SVG——冻结图机械生成分层布局，节点（角色+preset）、数据边（when 标记）、路由回边（max）、门禁标记；执行叠加（节点着色 running/succeeded/failed、fanout 轨数、attempt、token）。布局 = 最长路径分层（节点层深 = 到入口节点的最长数据边距离，同层纵向排布；路由回边/门禁按其引用的边挂靠端点绘制） | T19.3 |
 | T19.5 收口：usage.md/README 用户面同步 + implementation 实录回写 + roadmap 收口标记 | 全部 |
 
 **验收**：浏览器全流程（选项目 → 发起 fake run → 实时状态 → 门禁 confirm → 制品审阅 → 终态）；`npm test` 全绿零回归；`npm run build` 后 `dist/cli.js web` 同样可用。gate：全程 FAKE 级（零 token；web 是呈现层，真模型消耗不新增授权点）。
