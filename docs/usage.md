@@ -10,6 +10,7 @@
 - [环境与安装](#环境与安装)
 - [快速上手（--fake 离线试跑）](#快速上手-fake-离线试跑)
 - [真实运行](#真实运行)
+- [Web 界面](#web-界面)
 - [命令参考](#命令参考)
 - [退出码](#退出码)
 - [内置图](#内置图)
@@ -118,6 +119,37 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph dev-f
 dsh-orchestra confirm --project demo --run rmtmggnvcv1r8
 # delivered: 图 dev-flow@1.3.0 全部 6 个节点成功交付
 ```
+
+## Web 界面
+
+`web` 命令起本机图形操作面——把 CLI 的拉模式文本快照升级为推模式的实时交互（仅绑定 `127.0.0.1`，无认证无远程访问，本机自用）：
+
+```bash
+dsh-orchestra web
+# web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
+```
+
+前置与 CLI 一致：项目先 `init`（或首个 run 带 `--source`），真跑/自建图前先 `presets install`——**注册表缺 preset 时从 web 发起的 run 会立即失败且不出现在列表**（CLI 子进程起不来、无事件日志；表单 15s 未发现新 run 会如实提示「CLI 子进程可能立即失败」并刷新列表）。
+
+三个视图（hash 路由，可直达、刷新、回退）：
+
+| 路由 | 视图 |
+|---|---|
+| `#/` | 项目列表 |
+| `#/p/<slug>` | run 列表 + 发起表单 |
+| `#/p/<slug>/r/<run-id>` | run 详情 |
+
+**发起表单**：任务描述 + 图下拉（内置图清单，缺省 compose 两段式）+ FAKE 复选**默认勾选**（防烧护栏：真跑需显式取消）；高级折叠里有 budget / 并发槽 / 故障注入词。提交后自动发现新 run 并跳转详情。
+
+**run 详情**自上而下：
+
+- **图（冻结图 + 执行叠加）**：从冻结图数据机械生成的只读 SVG——最长路径分层布局（层深 = 到入口的最长数据边距离），节点标 preset 与 fanout 声明，数据边标 `when` 出口谓词，人工门禁徽标与路由回边（`on/goto/max/with`）挂靠其引用边绘制；执行随事件流实时叠加：节点着色（绿=成功、黄=进行、蓝=就绪、红=失败、无实例不着色）、fanout 轨数（×N）、attempt、token。图来源三形态：采纳图制品 / 内置图可完整呈现；**显式路径图诚实降级**——只显示 id 与原因，不画假图。
+- **门禁与动作**：等待门禁时给「放行（confirm）/ 放弃（confirm --abort）」按钮，否则 resume 按钮。动作面 = spawn CLI 子进程（与命令行同一写路径；server 停止不影响在跑 run）。
+- **决策记录**（composer 的 routing-decision 制品）、**实例时间线**（相位/attempt/分支/token/失败归因）、**人工门禁**与**路由**触发记录、**制品**树（按实例分组 + `.meta` 溯源 + 点击看内容，超 512KB 截断）。
+
+**实时性**：SSE 事件流驱动自动刷新（防抖合并突发事件），5s 保险轮询兜底断连；run 终态即停订阅。
+
+**边界**：web 是呈现面不是机制层——图不可拖拽编辑（构图走构图会话），不能干预执行中的节点；`init` / `presets install` / `fetch` / `gc` 仍走 CLI。
 
 ## 命令参考
 
@@ -250,6 +282,14 @@ usage: gc --project <slug> [--dry-run] [--cache-limit <MiB>] [--home <dir>]
 
 `--dry-run` 只报不动；实清后跑 `git gc --prune=now` 压实对象库。
 
+### web
+
+```
+usage: web [--port <n>] [--home <dir>] [--presets <dir>]
+```
+
+起本机 web 界面（见[Web 界面](#web-界面)）：默认端口 8787，仅绑定 `127.0.0.1`。读侧从事件日志 fold（与 status/report 同源）；发起 / 门禁 / resume 动作 spawn CLI 子进程。Ctrl-C 优雅关闭——在跑 run 不受影响，重启 web 后可继续查看或 resume。
+
 ## 退出码
 
 | 码 | 含义 |
@@ -336,7 +376,26 @@ retry:                       # 可选，每节点重试额度；on 省略 = 全�
   <节点名>: { max: 2, on: [crash, timeout, contract, budget-exhausted] }
 ```
 
-进阶参考：带 fanout / 条件边 / 门禁的完整内联图样例见仓库 `test/gate.test.ts`、`test/parallel.test.ts`；完整流水线见 `graphs/dev-flow@1.3.0.yml`。
+进阶样例（多节点 + fanout + 反馈环 + retry，与随包 preset 契约一致，实测 delivered）：
+
+```yaml
+graph: mini-flow@1.0.0
+nodes:
+  requirement: { preset: req-analyst@1.x, produces: [spec] }
+  architecture: { preset: arch@1.x, consumes: [spec], produces: [arch] }
+  coding: { preset: coder@2.x, consumes: [spec, arch], produces: [patch], fanout: { source: arch, count: work_packages } }
+  review: { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
+edges:
+  - { from: requirement, to: architecture }
+  - { from: [requirement, architecture], to: coding }
+  - { from: [requirement, coding], to: review }
+failure_routes:
+  - { edge: coding->review, on: verdict:red, goto: coding, with: [test-report], max: 1 }
+retry:
+  coding: { max: 1, on: [crash] }
+```
+
+注意 `coder@2.x` 起 `consumes` 含 `arch`——自建图若少了 `architecture` 节点会被静态验证拒绝（错误清单会逐条指出：preset 版本未命中 / 类型流缺 `arch`），按清单补节点或调版本即可。完整流水线见 `graphs/dev-flow@1.3.0.yml`；仓库测试里的内联图（`test/gate.test.ts` 等）走 fixtures 注册表（`coder@1.x`），契约以随包 `presets/` 为准。
 
 用法：`dsh-orchestra run --graph /path/to/mygraph.yml …`（存在即按路径加载）。
 

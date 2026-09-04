@@ -68,6 +68,10 @@ dsh-orchestra confirm --project demo --run <run-id>        # 放行续跑
 # dsh-orchestra confirm --project demo --run <run-id> --abort   # 或显式放弃
 ```
 
+## Web 界面
+
+`dsh-orchestra web` 起本机图形操作面（仅绑定 `127.0.0.1:8787`）：项目列表 → 一键发起 run（FAKE 默认勾选防烧）→ run 详情实时刷新（SSE 推送）。详情页有冻结图可视化——最长路径分层布局 + 执行叠加（节点着色、fanout 轨数、门禁徽标、路由回边），门禁处直接点「放行 / 放弃」，制品树带溯源与内容查看。详见 [docs/usage.md](docs/usage.md) 的「Web 界面」章节。
+
 ## 命令一览
 
 | 命令 | 用途 |
@@ -81,6 +85,7 @@ dsh-orchestra confirm --project demo --run <run-id>        # 放行续跑
 | `report --project --run` | 交付报告（时间线、制品树与溯源、token 成本、路由决策、失败归因与误路由重跑建议） |
 | `fetch --project --into` | 把 run 的 mainline 快进回你的工作副本 |
 | `gc --project` | 回收 worktree / ref / 缓存 / 镜像（`--dry-run` 先行） |
+| `web` | 本机图形界面（图可视化 + 门禁交互 + 制品审阅） |
 
 各命令的完整参数、默认值、退出码与故障排查见 **[docs/usage.md](docs/usage.md)**。
 

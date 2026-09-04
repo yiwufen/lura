@@ -705,6 +705,15 @@ web.test.ts 8 用例 + 全量 180 绿零回归；curl 端到端门禁流（POST 
 5. **FAKE 级 usage 事实**：fake 桩不上报用量（insts[].usage 全缺省）→ 节点 token 叠加在 FAKE 级不可见；渲染逻辑由单测覆盖（token join 截断 14、叠加行截断 20、preset 行截断 22），真模型下的 token 呈现留待实际使用验证。
 6. **采纳图形态意外实证**：驱动首轮因图选项异步加载未完成落空，实际跑成默认 compose 两段式——run 详情正确渲染了采纳后的单节点图（deliver），采纳图制品回读 → parseGraph → SVG 的浏览器侧路径实证（API 侧三形态已由 web.test.ts 覆盖）。
 
+### 8.31 M19 收口（2026-09-04，T19.5 用户面同步）
+
+usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；gate 三项（浏览器全流程 FAKE 零 token / npm test 全绿 / dist 形态 web 可用）在刀 2（§8.29）与刀 3（§8.30）逐刀验证，本刀纯文档无代码变更（收口前 189 绿复跑确认）。
+
+1. **usage.md**：新增「Web 界面」章节（三视图 hash 路由 / 发起表单 FAKE 默认勾选 / run 详情七区块 / SSE 实时性 / 边界诚实说明——图不可编辑、无执行干预、init/fetch/gc 走 CLI）+ 命令参考 `### web`（usage 行逐字，默认 8787 仅回环）+ 目录条目；**注册表缺失的用户面行为**写入前置段（web 发起的 run 若 CLI 立即失败不落事件日志、不出现在列表，表单 15s 诚实提示——刀 3 实测环境首跑即踩到该路径）。
+2. **README**：命令一览加 `web` 行 + 「Web 界面」小节（三段话概括）。
+3. **§8.27-7 自建图样例对齐落地**：usage.md「进阶参考」从指向 `test/gate.test.ts`（fixtures 注册表 coder@1.x）改为自包含多节点样例 `mini-flow@1.0.0`（req → arch → coder@2.x fanout → tester + verdict 反馈环 + crash retry）——对随包 preset 契约实测 delivered（4 节点，`rmtn08hts5jyx`）；样例后附漂移提示（coder@2.x 起 consumes 含 arch，缺 architecture 节点会被静态验证逐条拒绝）与 fixtures/发行版注册表差异说明。
+4. **§8.27-6 compose-flow 漂移仍开放**（待拍板，不阻塞 M19）：处置候选 = ① 桩 flow 图随发行版契约更新（coder@2.x + architecture 节点；影响面 = 共用该桩的离线矩阵需同步 fixtures 注册表或改用发行版契约断言）② usage.md 注入词汇表标注该 mode 的注册表前提（零代码变更，桩保持 fixtures 语义）。usage.md 词汇表本刀未动。
+
 ---
 
 ## 9. 风险清单
