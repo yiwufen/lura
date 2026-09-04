@@ -660,6 +660,18 @@ T16.1–T16.4 落地 ADR-010 两段式（preset 双发货 + 内置图 compose@1.
 4. **回归矩阵（T18.3 收窄版）**：fold 三态推导（true/false/undefined）；run_started 记身份 + resume 不重发 + fold 推导；CLI confirm 不带 `--fake` 缺省跟随 delivered + 跟随提示（§8.24-5 事故场景直接回归，修复前在真跑检查处报错退出）；report 决策块全字段断言 + delivered 无建议负断言；采纳单节点图重试耗尽 failed 建议命令三要素断言；显式图失败无建议负断言。172 = 167 基线 + 3 + 2，全绿零回归。
 5. **v5 整体收口**：M16（§8.23/§8.24）+ M18（本节）；M17 / T18.1 挂起带实证重启条件（§8.25）；design §16-7 市场前不固化。CLI 用户面变更已同步 usage.md / README.md。
 
+### 8.27 v5-m18 用户级测试（2026-09-04，M18 收口后）
+
+用户级实测 T18.2/T18.5 用户面：发包形态（`npm run build` 后 `node dist/cli.js`，裸调用命令清单冒烟通过），独立 home `/tmp/m18-user-test/{home,home2}` + toy git 仓，前置 `npm test` 172 绿基线确认；全 FAKE 零 token（D-9 定真模型面由 `rmtligp3sdg3j` 等效覆盖，不重烧）。**防烧护栏（§8.26-3 教训的程序化落实）**：home2 不执行 `presets install`，confirm/resume 不带 `--fake` 的验证在其上做——跟随若失效误入真路径，`checkRealAssets` 因 model patch 缺失 fail-fast 报错而非烧 token。结论：**全场景通过**，两处侧发现（FAKE 桩/文档与发行版注册表的版本漂移，非运行时机制问题）记录待拍板。
+
+1. **T18.2 路由决策块**：默认路径零注入 delivered run（`rmtmosioououz`）report 头部完整呈现——图采纳行 + 路由决策块（`选中形态：single-node → single@1.0.0`、三维理由逐行、`否决：builtin-graph——…`），delivered 无重跑建议；`--inject compose=compose-flow`（fixtures 注册表）镜像对照 `builtin-graph → flow@1.0.0` + 否决 single-node——维度名来自制品不硬编码的对照实证。status 图身份列 single@1.0.0、compose-1/deliver-1 全 succeeded。
+2. **T18.2 重跑建议与可执行性**：采纳单节点图 + `deliver=crash` 重试耗尽（`rmtmoswq4jchz`，2 次尝试）failed → 失败归因段完整命令四要素齐全（`--project demo` / 任务原文 / `--graph dev-flow` /「误路由唯一补救」）；建议命令同形 + `--fake` 变体重跑端到端可执行（`rmtmoxd3yeyk2`：dev-flow 门禁 awaiting-confirm → confirm → delivered）。显式图失败负例（`rmtmou43dbw20`）：无图采纳 / 无决策块 / 无建议，composer 不出场。
+3. **T18.5 confirm 缺省跟随（§8.24-5 事故场景直接复现）**：home2 门禁图 `--fake` → awaiting-confirm → `confirm` **不带 `--fake`**（`rmtmovi991tfg`）→ 首行「fake 身份跟随：run 以 --fake 启动（run_started 记录），本次缺省以桩续跑」+ delivered + exit 0；run_started 恰一条 fake:true（resume/confirm 幂等不重发）。
+4. **T18.5 resume 缺省跟随（两种收尾形态）**：`coding=timeout` 挂起窗口 SIGINT（exit 130 `interrupted`，status ⚠1 在跑未收敛）→ `resume` 不带 `--fake` → 跟随提示 + 孤儿 attempt 按 crash 收敛——无 retry 自建图走诚实地板 failed（`rmtmowcmyuyn2`，语义正确）；补 `retry: coding {max:1, on:[crash]}` 后重试成功 delivered（`rmtmowyl9lbyl`）。自建图（gate@1.0.0 非内置）confirm/resume 需重传 `--graph`（报错文案指路正确）；内置图（dev-flow）confirm 免重传——图回查两级差异与 usage.md 表述一致。
+5. **T18.5 旧日志边界（三态之 undefined）**：手工删 events 首行 `fake` 字段模拟旧版本启动的 run → `confirm` 不带 `--fake` 打「旧版本启动，按真跑处理…请显式传 --fake」提示 + 真路径因 home2 无 model patch fail-fast 报错退出（零 token）。三态（true 跟随 / false 真跑 / undefined 提示）用户面全部对齐实现。
+6. **侧发现一（FAKE 桩 flow 图与发行版注册表版本漂移，待拍板）**：`--inject compose=compose-flow` 对发行版注册表必失败——桩 `COMPOSE_FLOW_GRAPH` 硬编码 `coder@1.x` 且 coding 仅 consumes `[spec]`，对 coder@2.1.0（consumes `[spec, arch]`）两段均不过静态验证，3 次 contract 耗尽走诚实地板（失败归因含拒绝原文，行为本身正确）；离线矩阵全用 fixtures 注册表（coder@1.x）掩盖此态。用户面影响 = usage.md 注入词汇表中的 `compose-flow` 在 `presets install` 后的 home 上无法复现 flow 形态（本轮以 `--presets test/fixtures/agent-presets` 完成正面验证）。处置候选：桩 flow 图随发行版契约更新（coder@2.x + architecture 节点）或 usage.md 标注该 mode 的注册表前提。
+7. **侧发现二（自建图进阶样例漂移，备忘）**：照 usage.md「进阶参考」指向的 `test/gate.test.ts` 抄多节点图（coder@1.x、无 architecture 节点）在发行版注册表被 loader 两步拒绝（preset 版本不匹配 → consumes 缺 arch）——拒绝文案均可操作（用户按报错自修即可，本轮即如此收敛），但文档样例与发行版 preset 契约（coder@2.x 起 consumes 含 arch）漂移值得下次 usage.md 修订时对齐。
+
 ---
 
 ## 9. 风险清单
