@@ -779,6 +779,13 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 3. **浏览器验收 17/17 零控制台报错**（种档验收法：对门禁夹具 run 的 requirement-1 worktree 在 `$DSH_HOME/sessions/<projectKey>/` 种明文 session.jsonl——header/user/tool 对/assistant[reasoning+markdown+usage]；server 以 DSH_HOME 环境变量指向夹具目录）：抽屉入口 → 会话路由 → 三事件气泡 + markdown（粗体/有序表/围栏代码块）+ reasoning 折叠 + usage + 头栏 meta（live 徽标/preset/行数）；**SSE 增量实证**（追加两行事件 → 500ms pump → 新气泡到达）；返回 run；FAKE 节点降级面板（原因点明 FAKE 身份）；confirm 至 delivered 后重进 = archived 形态。截图 10-session-live / 11-session-degrade / 12-session-archived。**驱动教训**：waitFor 表达式必须空值安全（`?.`/`!!kv &&`——视图加载竞态期 querySelector 为 null，裸 `.textContent` 把断言失败变成驱动崩溃）。
 4. **视觉抽检**（10-session-live）：三形态齐全、富文本渲染正确、无溢出重叠；助手消息为裸文本风（bg-base+细边框，Claude 式惯例）与用户气泡不对称属设计取舍非缺陷。
 
+### 8.39 M20 收口（2026-09-04，T20.6 用户面同步 + gate 终验）
+
+1. **用户面同步**：usage.md「Web 界面」章节按新壳重写——四路由表（welcome / run 会话 / 节点会话 `…/n/<inst>` / 图工坊占位）、工作区栏（项目分组 run 会话行 + 状态点 + 相对时间 + 搜索 + 收起）、发起弹层、run 会话增节点点选与抽屉、节点会话两形态与诚实降级（FAKE 无会话/档缺失/版本不识别）、`$DSH_HOME` 只读边界；`### web` 命令参考补节点会话读面一句；README Web 小节与命令一览同步。
+2. **gate 三项逐刀验证**：① 浏览器全流程 FAKE 零 token——收口终验 **11/11**（发起弹层全链→新 run 会话→图监督→种档节点会话 markdown 渲染→返回→门禁放行至 delivered→制品树与内容查看；零控制台报错），叠加刀 2a 17/17、刀 2b 14/14、刀 2c 17/17；② 测试全绿 208 零回归；③ dist 形态 web 可用——本轮全部浏览器验收跑在 `dist/cli.js` server + `dist/web` 静态面（M19 的 dist 盲区教训不重演）。
+3. **驱动教训两枚**（gate 终验三轮排障）：① CDP `Runtime.evaluate` 表达式经 mjs 模板字面量传递时 `\/` 被折叠为 `/` 破坏正则字面量（「Invalid regular expression flags」）——改用 `startsWith` 等字符串比较；② 发起弹层的验收等待条件必须含**选项装载完成**——`mask + 勾选框` 在弹层同步构造后立即为真，项目/图选项是异步 fetch 后追加，抢跑提交撞上必填校验（空 select 的 value 为空串），而迟滞的状态文本会误导排障方向。
+4. **阶段遗留**：无——§8.27-6 compose-flow 注册表漂移已按处置①在 §8.33 落定；节点会话读面对 dsh 会话格式的兼容面（版本 ≠0 拒读）如实呈现。下一阶段 M21（图注册处与图库）。
+
 ---
 
 ## 9. 风险清单
