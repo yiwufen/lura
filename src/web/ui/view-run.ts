@@ -2,6 +2,7 @@ import { api, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp } fr
 import { el, errorBar, phaseClass } from './util.ts';
 import { hrefProject } from './router.ts';
 import { RunEvents } from './sse.ts';
+import { aggregateInsts, graphSVG } from './graph.ts';
 
 /**
  * `#/p/:slug/r/:id` run 详情：fold 全量 JSON 的呈现面 + SSE 通知驱动的防抖 refetch
@@ -10,6 +11,7 @@ import { RunEvents } from './sse.ts';
 export function renderRun(app: HTMLElement, slug: string, runId: string): () => void {
   const errBox = el('div', {});
   const headBox = el('div', {});
+  const graphBox = el('div', { id: 'graph-view' });
   const actionsBox = el('div', {});
   const decisionBox = el('div', {});
   const instsBox = el('div', {});
@@ -30,8 +32,9 @@ export function renderRun(app: HTMLElement, slug: string, runId: string): () => 
       el('header', { class: 'page' }, [el('h1', { class: 'mono' }, [runId])]),
       errBox,
       headBox,
-      // T19.4（刀 3）图 SVG 挂点：冻结图可视化 + 执行叠加将渲染于此容器
-      el('div', { id: 'graph-view' }),
+      el('h2', {}, ['图（冻结图 + 执行叠加）']),
+      // T19.4（刀 3）：graph.ts 机械生成分层 SVG，SSE→refetch 驱动叠加刷新
+      graphBox,
       el('h2', {}, ['门禁与动作']),
       actionsBox,
       el('h2', {}, ['决策记录']),
@@ -83,6 +86,41 @@ export function renderRun(app: HTMLElement, slug: string, runId: string): () => 
         ? el('div', { class: 'task-quote' }, [d.run.task])
         : el('div', { class: 'muted' }, ['（旧日志无任务记录）']);
     headBox.replaceChildren(kv, graphLine, ...(adoptedLine !== null ? [adoptedLine] : []), taskQuote);
+  }
+
+  function renderGraph(d: RunDetail, g: GraphResp | null): void {
+    if (g === null) {
+      graphBox.replaceChildren(el('div', { class: 'muted' }, ['图数据不可读']));
+      return;
+    }
+    if (!g.available || g.graph === undefined) {
+      // 显式路径图诚实降级：只呈现 id 与原因，不画假图（ADR-011 决策 6）
+      graphBox.replaceChildren(el('div', { class: 'muted' }, [`图内容不可回读：${g.reason ?? '未知原因'}`]));
+      return;
+    }
+    const legendItems: readonly (readonly [string, string])[] = [
+      ['ok', '成功'],
+      ['run', '进行'],
+      ['ready', '就绪'],
+      ['fail', '失败'],
+    ];
+    const legend = el('div', { class: 'kv glegend' }, [
+      el('span', { class: 'muted' }, ['执行叠加：']),
+      ...legendItems.map(([k, label]) =>
+        el('span', { class: 'lgspan' }, [el('i', { class: `lg lg-${k}` }), ` ${label}`]),
+      ),
+      el('span', { class: 'muted' }, ['· 虚线弯边 = 路由回边（触发后实线红）·「门禁」= manual-confirm 人工确认']),
+    ]);
+    const holder = el('div', { class: 'gsvg-wrap' });
+    holder.innerHTML = graphSVG(
+      g.graph,
+      aggregateInsts(d.insts),
+      {
+        gates: d.gates.map((x) => ({ from: x.from, to: x.to })),
+        routes: d.routes.map((x) => ({ from: x.from, to: x.to, on: x.on })),
+      },
+    );
+    graphBox.replaceChildren(legend, holder);
   }
 
   function renderActions(d: RunDetail): void {
@@ -192,7 +230,7 @@ export function renderRun(app: HTMLElement, slug: string, runId: string): () => 
       return;
     }
     const items: (string | HTMLElement)[] = [];
-    for (const g of d.gates) items.push(el('div', {}, [`${g.from} → ${g.to}（on ${g.on}）——已确认过的一次性门禁`]));
+    for (const g of d.gates) items.push(el('div', {}, [`${g.from} → ${g.to}（on ${g.on}）——已触发的一次性门禁`]));
     gatesBox.replaceChildren(...items);
   }
 
@@ -294,6 +332,7 @@ export function renderRun(app: HTMLElement, slug: string, runId: string): () => 
       if (!alive) return;
       errBox.replaceChildren();
       renderHead(d, g);
+      renderGraph(d, g);
       renderActions(d);
       renderDecision(d);
       renderInsts(d);

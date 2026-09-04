@@ -3,6 +3,8 @@
  * 零 DOM 依赖（全局 fetch，Node 24 同样可用），纯模块可被 node:test import。
  */
 
+import type { GraphDoc } from '../../graph/schema.ts';
+
 export interface RunSummary {
   run: string;
   graph: string;
@@ -52,6 +54,7 @@ export interface GraphResp {
   source?: string;
   graphId: string;
   reason?: string;
+  graph?: GraphDoc;
 }
 
 export interface ArtifactsResp {

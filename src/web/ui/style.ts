@@ -86,4 +86,38 @@ button:disabled { opacity: 0.55; cursor: default; }
 .art-item:hover { background: var(--bg); }
 .art-item.open { background: color-mix(in srgb, var(--blue) 10%, white); }
 .art-inst { font-weight: 600; margin-top: 0.5rem; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+
+/* T19.4 图区：容器横向滚动兜底；SVG 宽超容器按宽等比缩到可见（viewBox 同比例）；
+   文本白描边光晕防边线穿过文字（paint-order） */
+#graph-view { overflow-x: auto; }
+#graph-view .gsvg { max-width: 100%; height: auto; }
+#graph-view text { paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
+.glegend { margin: 0.15rem 0 0.4rem; }
+.lgspan { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: #3b424b; }
+.lg { display: inline-block; width: 10px; height: 10px; border-radius: 3px; border: 1.5px solid var(--gray); }
+.lg-ok { border-color: var(--green); background: color-mix(in srgb, var(--green) 15%, white); }
+.lg-run { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 15%, white); }
+.lg-ready { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, white); }
+.lg-fail { border-color: var(--red); background: color-mix(in srgb, var(--red) 12%, white); }
+.gsvg-wrap { width: fit-content; min-width: 100%; }
+#graph-view .gnode rect { fill: #fff; stroke: var(--border); stroke-width: 1.2; }
+#graph-view .gnode.gn-ok rect { stroke: var(--green); stroke-width: 1.8; }
+#graph-view .gnode.gn-ok .gname { fill: var(--green); }
+#graph-view .gnode.gn-run rect { stroke: var(--amber); stroke-width: 1.8; }
+#graph-view .gnode.gn-run .gname { fill: var(--amber); }
+#graph-view .gnode.gn-ready rect { stroke: var(--blue); stroke-width: 1.8; }
+#graph-view .gnode.gn-ready .gname { fill: var(--blue); }
+#graph-view .gnode.gn-fail rect { stroke: var(--red); stroke-width: 1.8; }
+#graph-view .gnode.gn-fail .gname { fill: var(--red); }
+#graph-view .gname { font: 600 12.5px ui-monospace, Consolas, monospace; fill: #1f2328; }
+#graph-view .gpreset { font: 10px system-ui, sans-serif; fill: var(--gray); }
+#graph-view .goverlay { font: 10px ui-monospace, Consolas, monospace; fill: #3b424b; }
+#graph-view .gedge { stroke: var(--gray); stroke-width: 1.1; fill: none; marker-end: url(#arr); }
+#graph-view .gwhen { font: 10px ui-monospace, Consolas, monospace; fill: var(--blue); }
+#graph-view .ggate { font: 10px system-ui, sans-serif; fill: var(--gray); }
+#graph-view .ggate-on { font: 600 10px system-ui, sans-serif; fill: var(--blue); }
+#graph-view .groute { stroke: var(--gray); stroke-width: 1.1; stroke-dasharray: 5 4; fill: none; marker-end: url(#arr); }
+#graph-view .groute-on { stroke: var(--red); stroke-width: 1.6; fill: none; marker-end: url(#arrR); }
+#graph-view .groute-label { font: 10px ui-monospace, Consolas, monospace; fill: var(--gray); }
+#graph-view .groute-label-on { font: 600 10px ui-monospace, Consolas, monospace; fill: var(--red); }
 `;

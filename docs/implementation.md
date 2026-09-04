@@ -694,6 +694,17 @@ web.test.ts 8 用例 + 全量 180 绿零回归；curl 端到端门禁流（POST 
 5. **serveStatic 目录路径修缮**：目录 URL 此前 `readFileSync` 抛 EISDIR→500 JSON；服务真前端后加 `statSync().isFile()` 守卫落回提示页。
 6. **浏览器验收环境事实（WSL2）**：本机 playwright 缓存的 chromium 全部缺 `libnspr4/libnss3/libasound2`；`apt download` 三包 + `dpkg -x` 解包 + `LD_LIBRARY_PATH` 指向——零 sudo 零系统变更可跑 headless shell（sudo 需密码不可用的替代路径）。
 
+### 8.30 M19 刀 3 实测（2026-09-04，T19.4 图可视化）
+
+`src/web/ui/graph.ts` 单一新文件（纯函数三件：`layoutGraph` 最长路径分层 / `aggregateInsts` 节点叠加聚合 / `graphSVG` 机械 SVG 字符串生成，全部文本过 `escapeHtml`）+ view-run 接线（graphBox 三形态）+ `api.ts` GraphResp 补 `graph?: GraphDoc`（`import type` 直连 graph/schema.ts——esbuild 与 node strip-only 双侧完全擦除，dist/web/main.js 28KB 未带入 yaml）+ style.ts 图区样式。**API 契约与 server 零改动**。测试 189 绿零回归（web-ui 新增 4 用例：分层 fan-in 取最长/回边不参与、聚合相位优先级、dev-flow 样张 SVG 标记断言、escapeHtml）。
+
+1. **布局事实**：数据边 DAG 由 validate 环检测保证（分层前提成立，graph.ts 留 onStack 兜底防崩不防错）；仅被回边 goto 引用的节点（dev-flow 的 `resolve`）无数据入边 → 层 0 与 requirement 同层纵排——机械规则如实呈现，实测可读；**跨层直边穿框**：requirement→testing 直线穿过 coding 框 → 机械绕行规则（层跨度 >1 的边按两端行序定向，用二次曲线从无框侧绕开）。
+2. **视觉三轮修缮实录**（截图 + 视觉模型核验 → 修复 → 复验的循环，对呈现面有方法论价值）：① dev-flow 图 1520px 超出 960px 容器（deploy 裁剪需横滚）→ 几何收紧（NODE_W 168→150 / COL_GAP 92→72）+ `max-width:100%` 按 viewBox 等比缩放（横滚兜底）；② 回边标签被虚线穿过 → SVG 全文本白描边光晕（`paint-order: stroke`）；③ **图例字符串解构 bug**：`['ok:成功',…].map(([k, label]) => …)` 对字符串做元组解构得单字符（'o'/'k'），图例渲染成「k/u/e/a」碎片——视觉模型报"乱码"后以 CDP innerText 实锤。教训：字符串解构是合法 TS，类型系统不设防；模板数组写真元组。已修 + 浏览器断言文案完整性防回归。
+3. **门禁标记语义修正**：fold 的 gates 来源事件是 `interrupt_fired`（触发即入列），不是确认动作——「（已确认）」标签在暂停未放行时失实，改「（已触发）」；顺带修正刀 2 renderGates 同类措辞（"已确认过的一次性门禁"→"已触发的一次性门禁"，fold 无确认事件，触发是可推导的全部事实）。
+4. **浏览器全流程 25/25**（FAKE 级零 token，环境同 §8.29-6）：六节点分层正确（requirement/resolve L0 … deploy L4，实测 x 坐标逐层 +222）/ 7 条数据边（fan-in 成员展开）/ when·门禁·双回边标签齐全（`on verdict:red → coding ×max2 · with: test-report`）/ 门禁暂停态 deploy 蓝（gn-ready）前序绿 / confirm →506ms delivered 全绿（SSE→refetch 实证，<5s 保险轮询）/ resolve 未实例化不着色 / fanout ×3 叠加 / 制品区零回归；三轮截图视觉核验通过（节点框零穿越、图例色块完整）。
+5. **FAKE 级 usage 事实**：fake 桩不上报用量（insts[].usage 全缺省）→ 节点 token 叠加在 FAKE 级不可见；渲染逻辑由单测覆盖（token join 截断 14、叠加行截断 20、preset 行截断 22），真模型下的 token 呈现留待实际使用验证。
+6. **采纳图形态意外实证**：驱动首轮因图选项异步加载未完成落空，实际跑成默认 compose 两段式——run 详情正确渲染了采纳后的单节点图（deliver），采纳图制品回读 → parseGraph → SVG 的浏览器侧路径实证（API 侧三形态已由 web.test.ts 覆盖）。
+
 ---
 
 ## 9. 风险清单

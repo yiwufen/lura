@@ -2,10 +2,160 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHash } from '../src/web/ui/router.ts';
 import { escapeHtml, truncate, debounce, phaseClass } from '../src/web/ui/util.ts';
+import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
+import type { GraphDoc } from '../src/graph/schema.ts';
+import type { RunDetail } from '../src/web/ui/api.ts';
 
-/** 前端纯函数单测（M19 刀 2）：只 import 零 DOM 依赖模块——DOM 交互由浏览器验收覆盖 */
+/** 前端纯函数单测（M19 刀 2/刀 3）：只 import 零 DOM 依赖模块——DOM 交互由浏览器验收覆盖 */
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+const mkDoc = (
+  nodes: string[],
+  edges: { from: string | readonly string[]; to: string; when?: string }[],
+  rest: Partial<Pick<GraphDoc, 'failureRoutes' | 'interrupts'>> = {},
+): GraphDoc => ({
+  name: 't',
+  version: '1.0.0',
+  nodes: Object.fromEntries(
+    nodes.map((n) => [n, { preset: { id: 'p', range: '1.x', raw: 'p@1.x' }, consumes: [], produces: ['x'] }]),
+  ),
+  edges: edges.map((e) => ({
+    from: Array.isArray(e.from) ? e.from : [e.from],
+    to: e.to,
+    ...(e.when !== undefined ? { when: e.when } : {}),
+  })),
+  failureRoutes: [],
+  interrupts: [],
+  retry: {},
+  ...rest,
+});
+
+test('web-ui graph 布局：最长路径分层 + fan-in 取最长 + 回边不参与', () => {
+  const lin = layoutGraph(mkDoc(['a', 'b', 'c'], [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }]));
+  assert.equal(lin.a!.layer, 0);
+  assert.equal(lin.b!.layer, 1);
+  assert.equal(lin.c!.layer, 2);
+  // 最长路径：a→b→c 与直达边 a→c 并存，c 取最长路径层深 2（非直达的 1）
+  const dia = layoutGraph(
+    mkDoc(['a', 'b', 'c'], [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }, { from: 'a', to: 'c' }]),
+  );
+  assert.equal(dia.c!.layer, 2);
+  // fan-in：[b,c]→d 取成员最大层 +1；同层按声明顺序纵向排
+  const fan = layoutGraph(
+    mkDoc(['a', 'b', 'c', 'd'], [{ from: 'a', to: 'b' }, { from: 'a', to: 'c' }, { from: ['b', 'c'], to: 'd' }]),
+  );
+  assert.equal(fan.d!.layer, 2);
+  assert.equal(fan.b!.row, 0);
+  assert.equal(fan.c!.row, 1);
+  // failure_routes 不参与分层；仅被回边 goto 引用的节点无数据入边 → 层 0
+  const routed = layoutGraph(
+    mkDoc(['a', 'b', 'resolve'], [{ from: 'a', to: 'b' }], {
+      failureRoutes: [
+        { scope: { kind: 'edge', from: 'a', to: 'b' }, on: { raw: 'verdict:red', kind: 'verdict', value: 'red' }, goto: 'resolve', with: [] },
+      ],
+    }),
+  );
+  assert.equal(routed.b!.layer, 1);
+  assert.equal(routed.resolve!.layer, 0);
+  // 多入口：无入边节点均层 0
+  const two = layoutGraph(mkDoc(['r1', 'r2', 'x'], [{ from: 'r1', to: 'x' }]));
+  assert.equal(two.r2!.layer, 0);
+  assert.equal(two.r1!.layer, 0);
+});
+
+test('web-ui graph 聚合：相位优先级（failed 最先）/ 轨数 / attempt 最大值 / token join', () => {
+  const mk = (node: string, phase: string, over: Partial<RunDetail['insts'][number]> = {}): RunDetail['insts'][number] => ({
+    inst: `${node}-1`,
+    node,
+    attempt: 1,
+    phase,
+    ...over,
+  });
+  const m = aggregateInsts([
+    mk('coding', 'succeeded', { inst: 'coding-1', attempt: 1, usage: '12k' }),
+    mk('coding', 'succeeded', { inst: 'coding-2', slot: 1, attempt: 2, usage: '8k' }),
+    mk('coding', 'failed', { inst: 'coding-3', slot: 2, attempt: 3 }),
+    mk('deploy', 'running'),
+    mk('req', 'ready'),
+  ]);
+  assert.equal(m.get('coding')?.phase, 'failed', '任一失败即红');
+  assert.equal(m.get('coding')?.tracks, 3, '实例数 = fanout 轨数');
+  assert.equal(m.get('coding')?.attempt, 3);
+  assert.equal(m.get('coding')?.token, '12k/8k', 'usage 字符串 join（非数值不加总）');
+  assert.equal(m.get('deploy')?.phase, 'running');
+  assert.equal(m.get('req')?.phase, 'ready');
+});
+
+/** dev-flow@1.3.0 全特性样张（与 graphs/dev-flow@1.3.0.yml 同形）：刀 3 浏览器验收同款 */
+function devFlowDoc(): GraphDoc {
+  return {
+    name: 'dev-flow',
+    version: '1.3.0',
+    nodes: {
+      requirement: { preset: { id: 'req-analyst', range: '1.x', raw: 'req-analyst@1.x' }, consumes: [], produces: ['spec'] },
+      architecture: { preset: { id: 'arch', range: '1.x', raw: 'arch@1.x' }, consumes: ['spec'], produces: ['arch'] },
+      coding: { preset: { id: 'coder', range: '2.x', raw: 'coder@2.x' }, consumes: ['spec', 'arch'], produces: ['patch'], fanout: { source: 'arch', count: 'work_packages' } },
+      testing: { preset: { id: 'tester', range: '1.x', raw: 'tester@1.x' }, consumes: ['spec', 'patch'], produces: ['test-report'] },
+      resolve: { preset: { id: 'conflict-resolver', range: '1.x', raw: 'conflict-resolver@1.x' }, consumes: ['patch'], produces: ['patch'] },
+      deploy: { preset: { id: 'deployer', range: '1.x', raw: 'deployer@1.x' }, consumes: ['patch', 'test-report'], produces: ['deploy-record'] },
+    },
+    edges: [
+      { from: ['requirement'], to: 'architecture' },
+      { from: ['requirement', 'architecture'], to: 'coding' },
+      { from: ['requirement', 'coding'], to: 'testing' },
+      { from: ['coding', 'testing'], to: 'deploy', when: 'verdict:green' },
+    ],
+    failureRoutes: [
+      { scope: { kind: 'edge', from: 'coding', to: 'testing' }, on: { raw: 'verdict:red', kind: 'verdict', value: 'red' }, goto: 'coding', with: ['test-report'], max: 2 },
+      { scope: { kind: 'edge', from: 'coding', to: 'testing' }, on: { raw: 'conflict', kind: 'conflict' }, goto: 'resolve', with: [] },
+    ],
+    interrupts: [{ edge: { from: 'testing', to: 'deploy' }, on: { raw: 'manual-confirm', kind: 'manual-confirm' } }],
+    retry: {},
+  };
+}
+
+test('web-ui graph SVG：dev-flow 样张分层与标记（刀 3 验收断言）', () => {
+  const doc = devFlowDoc();
+  const pos = layoutGraph(doc);
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(pos).map(([n, p]) => [n, p.layer])),
+    { requirement: 0, resolve: 0, architecture: 1, coding: 2, testing: 3, deploy: 4 },
+    '最长路径分层：仅回边可达的 resolve 落层 0',
+  );
+  assert.ok(pos.requirement!.row === 0 && pos.resolve!.row === 1, '同层 L0 按声明顺序：requirement 上 resolve 下');
+
+  const overlay = new Map([
+    ['requirement', { phase: 'succeeded', tracks: 1, attempt: 1, token: '1k' }],
+    ['coding', { phase: 'failed', tracks: 3, attempt: 2, token: '12k/8k' }],
+  ]);
+  const svg = graphSVG(doc, overlay, { gates: [], routes: [] });
+  assert.ok(svg.includes('>requirement</text>') && svg.includes('>deploy</text>'), '节点名呈现');
+  assert.ok(svg.includes('coder@2.x · fanout'), 'preset + fanout 声明标记');
+  assert.ok(svg.includes('when verdict:green'), '数据边 when 标记');
+  assert.ok(svg.includes('门禁 manual-confirm'), '门禁纯文字标记（§8.29-4 禁 icon 字符）');
+  assert.ok(svg.includes('on verdict:red → coding ×max2 · with: test-report'), '回边标签 on/goto/max/with');
+  assert.ok(svg.includes('on conflict → resolve'), '第二条回边');
+  assert.ok(svg.includes('×3 · att2 · 12k/8k'), '执行叠加行：轨数/attempt/token');
+  assert.ok(svg.includes('gnode gn-ok') && svg.includes('gnode gn-fail'), '着色 class 随聚合相位');
+  assert.ok(!svg.includes('groute-on') && !svg.includes('ggate-on'), '未触发不高亮');
+
+  const fired = graphSVG(doc, new Map(), {
+    gates: [{ from: 'testing', to: 'deploy' }],
+    routes: [{ from: 'testing', to: 'coding', on: 'verdict:red' }],
+  });
+  assert.ok(fired.includes('groute-on'), '触发过的回边实线红（routed 事件键：from=触发端 to=goto on=raw）');
+  assert.ok(fired.includes('ggate-on') && fired.includes('（已触发）'), 'interrupt_fired 入 gates ⇒ 门禁标记点亮');
+});
+
+test('web-ui graph SVG：全部文本过 escapeHtml（innerHTML 注入防护）', () => {
+  const svg = graphSVG(mkDoc(['a'], []), new Map([['a', { tracks: 2, attempt: 1, token: '<x>&"' }]]), {
+    gates: [],
+    routes: [],
+  });
+  assert.ok(!svg.includes('<x>'), '未转义尖括号不得出现');
+  assert.ok(svg.includes('&lt;x&gt;&amp;&quot;'), 'usage 文本已转义');
+});
 
 test('web-ui 路由：三路由解析 + 未知回退 + 解码', () => {
   assert.deepEqual(parseHash(''), { view: 'projects' });
