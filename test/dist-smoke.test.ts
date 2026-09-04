@@ -1,0 +1,55 @@
+import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { test } from 'node:test';
+import { existsSync, writeFileSync } from 'node:fs';
+import { ok, strictEqual } from 'node:assert';
+import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
+import type { TestContext } from 'node:test';
+
+stubDshOnPath();
+
+/**
+ * dist 形态回归（v0.1.1 前夜发现）：npm 安装物只有 dist/ + graphs/ + presets/，
+ * 路径形态与 src 态不同（如 loop.ts FAKE_SCRIPT 的字面量 .ts 在 dist 下指向不存在文件）
+ * ——repo 内全绿探不到，必须对构建产物本身跑一条 CLI e2e。无 dist（未 npm run build）则跳过。
+ */
+const DIST_CLI = join(import.meta.dirname, '..', 'dist', 'cli.js');
+
+test(
+  'dist 安装形态: 构建产物 CLI 单节点图 --fake 端到端',
+  { skip: !existsSync(DIST_CLI) && 'dist 未构建（npm run build 后可测安装形态）' },
+  async (t: TestContext) => {
+    const root = tmpRoot(t);
+    const src = join(root, 'src');
+    await makeSrcRepo(src, { 'README.md': '# dist form\n' });
+    const home = join(root, 'home');
+
+    const sh = (args: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }> =>
+      new Promise((resolve) => {
+        execFile(process.execPath, [DIST_CLI, ...args], { timeout: 120_000 }, (err, stdout, stderr) =>
+          resolve({ code: err && typeof err.code === 'number' ? err.code : 0, stdout: String(stdout), stderr: String(stderr) }),
+        );
+      });
+
+    const installRes = await sh(['presets', 'install', '--home', home]);
+    strictEqual(installRes.code, 0, installRes.stderr + installRes.stdout);
+    ok(installRes.stdout.includes('req-analyst'), installRes.stdout);
+
+    const graphFile = join(root, 'single.yml');
+    writeFileSync(
+      graphFile,
+      'graph: dist-form@1.0.0\nnodes:\n  requirement: { preset: req-analyst@1.x, produces: [spec] }\nedges: []\n',
+    );
+    const runRes = await sh([
+      'run',
+      '--project', 'dist-smoke',
+      '--task', 'dist 形态冒烟',
+      '--source', src,
+      '--graph', graphFile,
+      '--home', home,
+      '--fake',
+    ]);
+    strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+    ok(runRes.stdout.includes('delivered'), runRes.stdout);
+  },
+);

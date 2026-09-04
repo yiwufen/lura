@@ -44,7 +44,14 @@ import { defaultPresetsDir } from '../nodespec/registry.ts';
  * 就绪判定 = seq 比较规则（implementation §6.9）；失败处置 = 查表路由，零智能（design §10.5）。
  */
 
-const FAKE_SCRIPT = join(import.meta.dirname, '..', 'fake', 'node.ts');
+// FAKE 桩与运行时同形态：src 态跑 .ts，dist 态（npm 发布物）跑 .js——字面量 .ts 在
+// 安装形态下指向不存在的文件，spawn exit=1（v0.1.1 前夜发现，测试探不到 dist 形态）
+const FAKE_SCRIPT = join(
+  import.meta.dirname,
+  '..',
+  'fake',
+  `node${import.meta.filename.endsWith('.ts') ? '.ts' : '.js'}`,
+);
 
 export interface RunGraphOptions {
   root: string;
