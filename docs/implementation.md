@@ -214,7 +214,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 ### 6.5 事件 schema（v1 草案）
 
 ```jsonc
-{"seq":0,"t":"...","type":"run_started","run":"r1","graph":"dev-flow@1.2.0","base":"<sha>","task":"<run 任务原文>"}
+{"seq":0,"t":"...","type":"run_started","run":"r1","graph":"dev-flow@1.2.0","base":"<sha>","task":"<run 任务原文>","fake":false}
 {"type":"node_ready","node":"coding","inst":"code-1","attempt":1}
 {"type":"worktree_added","inst":"code-1","path":"...","branch":"run/r1/code-1"}
 {"type":"spawned","inst":"code-1","pid":4321,"job_sha":"..."}
@@ -227,7 +227,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 {"type":"run_terminal","status":"delivered|failed|aborted","mainline":"run/r1/mainline@<sha>","why":"..."}
 ```
 
-fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 增补（ADR-009）：`interrupt_fired`（control，人工门禁触发，既存 = 该边 run 内已确认的一次性门禁）；`run_terminal.status` 增 `aborted`（confirm --abort 显式放弃，schema 加法兼容）。
+fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 增补（ADR-009）：`interrupt_fired`（control，人工门禁触发，既存 = 该边 run 内已确认的一次性门禁）；`run_terminal.status` 增 `aborted`（confirm --abort 显式放弃，schema 加法兼容）。v5 增补（M18/T18.5，§8.24-5 欠账）：`run_started` 增可选 `fake`（run 以 --fake 启动；resume/confirm 缺省跟随该记录，旧日志缺省 = 身份未记录按真跑处理并提示，schema 加法兼容）。
 
 ### 6.6 失败判定矩阵（实现视角）
 
@@ -651,6 +651,14 @@ T16.1–T16.4 落地 ADR-010 两段式（preset 双发货 + 内置图 compose@1.
 6. **design §16-7 同刀关闭**：验证节点可靠性认证的形式 → 市场前不固化（单用户本机无认证消费者；与制品类型 `name@schema版本` 同型处置，§16-3 先例；可靠性数据归 T18.1 挂起域）。
 
 收口形态：v5 = M16（已收口）+ 瘦身 M18（T18.2 + T18.5 + 回归 + 文档）；§1 v5 行验收（composer 不同粒度任务分别产单节点图 / dev-flow + routing-decision 给理由）已由 §8.24 实证满足。
+
+### 8.26 M18 收口（2026-09-04，T18.2 + T18.5，172 测试绿零回归）
+
+1. **T18.2 C端呈现落地**：`report` 头部图采纳行下渲染**路由决策块**——选中形态（form → graph）、三维理由逐行（迭代 rationale entries，维度名来自制品自身不硬编码）、否决项逐条（form——why）；数据源 = `readDecision` 从 run 登记树 `git show <inst>/routing-decision.json`（镜像 readMeta 模式，缺失/坏 JSON 容忍跳过），理由走制品不走事件（指针纪律，`graph_adopted` 事件零改动）。ADR-010 钦定的唯一审计锚点首次 C端可见（修法前 grep 实证零代码空白，§8.25-3）。**重跑建议**挂在失败归因段：判定 = 已采纳（`state.adopted`）+ 决策 `form === 'single-node'` + 终态 failed，给完整命令（`run --project <slug> --task "<原文>" --graph dev-flow`，cmdReport 传入 slug）；非 single-node / 未采纳（显式图失败不属误路由）/ 非失败一律不出现——升级边默认不产（ADR-010 决策 4）+ M17 对账挂起（D-9）后这是误路由唯一补救。
+2. **T18.5 fake 身份跟随落地**：事件加法（`run_started.fake` 可选布尔，loop 首跑 emit 点记 `opts.fake != null`；resume 日志非空不重发，身份靠 fold 读取）+ fold 推导（`FoldState.run.fake`）+ CLI 策略层三态解析 `cli.resolveRunFake`（resumeCore 一处覆盖 resume/confirm 两命令）：显式 `--fake`（现行为不变）> `run_started.fake=true` 缺省跟随为桩 + 一行跟随提示（跟随态有效身份即 fake，`--inject` 合法）> 真跑；`undefined`（旧版本日志）按真跑处理 + 一行提示（防 §8.24-5 事故在旧 run 复现）。真跑前置检查（资产/守护进程）随解析结果自然联动；引擎层（resumeRun/runGraph）零改动。
+3. **分层边界实测（回归编写期意外发现，第 8.24-5 事故的机制面复现）**：首版跟随回归误在程序级 `resumeRun` 不传 `fake`——跟随缺省是 **CLI 用户面语义**，引擎层如实执行传入身份（`undefined` = 真执行器路径），在本机（dsh 已安装、真实 home/presets patch 可解析）意外真跑 dev-flow 残部两节点（coding/testing，~9 分钟真模型执行后 delivered；tmp 项目事件随目录回收，token 消耗未计量）。结论：①「策略在 CLI、机制在引擎」的分层经实测确认——引擎不静默代决身份是正确语义，但程序级 API 调用方必须显式传 `fake`；②测试铁律重申——「涉及模型调用的测试一律不允许进测试套件」在装有 dsh 的开发机上不是理论约束，`--fake` 传参缺失即漏成真模型调用；用例已改回显式传 fake 并留注释锚点，全套回归回到离线时长（~40s）。
+4. **回归矩阵（T18.3 收窄版）**：fold 三态推导（true/false/undefined）；run_started 记身份 + resume 不重发 + fold 推导；CLI confirm 不带 `--fake` 缺省跟随 delivered + 跟随提示（§8.24-5 事故场景直接回归，修复前在真跑检查处报错退出）；report 决策块全字段断言 + delivered 无建议负断言；采纳单节点图重试耗尽 failed 建议命令三要素断言；显式图失败无建议负断言。172 = 167 基线 + 3 + 2，全绿零回归。
+5. **v5 整体收口**：M16（§8.23/§8.24）+ M18（本节）；M17 / T18.1 挂起带实证重启条件（§8.25）；design §16-7 市场前不固化。CLI 用户面变更已同步 usage.md / README.md。
 
 ---
 

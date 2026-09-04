@@ -75,10 +75,10 @@ dsh-orchestra confirm --project demo --run <run-id>        # 放行续跑
 | `init <git-url\|本地路径>` | 注册项目（建立 bare 基座仓） |
 | `presets install` | 安装内置 preset 与模型配置 |
 | `run --project --task` | 跑一个任务（默认 compose 两段式，可 `--graph` 指定） |
-| `resume --project --run` | 续跑被中断的 run（孤儿尝试按 crash 收敛） |
+| `resume --project --run` | 续跑被中断的 run（孤儿尝试按 crash 收敛；执行身份缺省跟随 `--fake` 记录） |
 | `confirm --project --run` | 人工门禁放行续跑；`--abort` 显式放弃 |
 | `status --project [--run]` | 列项目全部 run / 看单个 run 逐节点状态 |
-| `report --project --run` | 交付报告（时间线、制品树与溯源、token 成本、失败归因） |
+| `report --project --run` | 交付报告（时间线、制品树与溯源、token 成本、路由决策、失败归因与误路由重跑建议） |
 | `fetch --project --into` | 把 run 的 mainline 快进回你的工作副本 |
 | `gc --project` | 回收 worktree / ref / 缓存 / 镜像（`--dry-run` 先行） |
 
