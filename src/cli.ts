@@ -592,6 +592,32 @@ async function cmdFetch(args: Args): Promise<number> {
   }
 }
 
+/** web 用户面（v6 M19，design §18）：界面层——读面 fold/git、动作面 spawn CLI；仅绑定 127.0.0.1 */
+async function cmdWeb(args: Args): Promise<number> {
+  const portArg = args.flags.get('port') ?? '8787';
+  if (!/^\d+$/.test(portArg) || Number(portArg) < 1 || Number(portArg) > 65535) {
+    process.stdout?.write?.('usage: web [--port <n>] [--home <dir>] [--presets <dir>]\n');
+    return 2;
+  }
+  const { startWebServer } = await import('./web/server.ts');
+  const handle = await startWebServer({
+    home: args.flags.get('home') ?? defaultHome(),
+    presetsDir: args.flags.get('presets'),
+    port: Number(portArg),
+  });
+  process.stdout?.write?.(`web: http://127.0.0.1:${handle.port}（Ctrl-C 停止；在跑 run 不受影响，可 resume）\n`);
+  let exiting = false;
+  const shutdown = (): void => {
+    if (exiting) return;
+    exiting = true;
+    handle.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  await new Promise<never>(() => {}); // 服务驻留，信号退出
+}
+
 async function main(): Promise<void> {
   const [cmd, ...rest] = process.argv.slice(2);
   const args = parseArgs(rest);
@@ -605,8 +631,9 @@ async function main(): Promise<void> {
   else if (cmd === 'fetch') code = await cmdFetch(args);
   else if (cmd === 'gc') code = await cmdGc(args);
   else if (cmd === 'presets') code = cmdPresetsInstall(args);
+  else if (cmd === 'web') code = await cmdWeb(args);
   else {
-    process.stdout?.write?.('commands: init | run | resume | confirm | fetch | status | report | gc | presets install\n');
+    process.stdout?.write?.('commands: init | run | resume | confirm | fetch | status | report | gc | presets install | web\n');
     code = 2;
   }
   process.exit(code);

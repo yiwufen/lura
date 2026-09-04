@@ -1,0 +1,336 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import type { TestContext } from 'node:test';
+import { tmpRoot, makeSrcRepo, stubDshOnPath } from './helpers.ts';
+import { initProject } from '../src/repo/project.ts';
+import { loadRegistry } from '../src/nodespec/registry.ts';
+import { loadBuiltinGraph } from '../src/graph/builtin.ts';
+import { loadGraph } from '../src/graph/loader.ts';
+import { runGraph } from '../src/scheduler/loop.ts';
+import { startWebServer } from '../src/web/server.ts';
+import { packageRoot } from '../src/pkgroot.ts';
+
+/** 发包 preset 契约与内置图一致（coder 2.1.0 等），比 fixtures 更接近用户真实面 */
+stubDshOnPath();
+const PRESETS = join(packageRoot(), 'presets');
+
+interface Ctx {
+  root: string;
+  home: string;
+  repoDir: string;
+  base: string;
+  registry: ReturnType<typeof loadRegistry>;
+  api: string;
+}
+
+async function setup(t: TestContext): Promise<Ctx> {
+  const tmp = tmpRoot(t);
+  const home = join(tmp, 'home');
+  const src = await makeSrcRepo(join(tmp, 'src'), { 'README.md': 'hello\n' });
+  const proj = await initProject({ home, slug: 'demo', source: { kind: 'local', path: src.path } });
+  const registry = loadRegistry(PRESETS);
+  const { port, close } = await startWebServer({ home, presetsDir: PRESETS, port: 0 });
+  t.after(() => close());
+  return { root: proj.root, home, repoDir: proj.repoDir, base: src.head, registry, api: `http://127.0.0.1:${port}` };
+}
+
+async function until(cond: () => Promise<boolean> | boolean, ms = 30_000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (await cond()) return;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error('until: timeout');
+}
+
+const j = async (url: string, init?: RequestInit): Promise<Response> => fetch(url, init);
+
+/** 跑一个停在人工门禁的 dev-flow fake run（M19 web 读侧的标准夹具） */
+async function gatedRun(ctx: Ctx): Promise<string> {
+  const graph = loadBuiltinGraph('dev-flow@1.3.0', ctx.registry);
+  const result = await runGraph({
+    root: ctx.root,
+    repoDir: ctx.repoDir,
+    base: ctx.base,
+    graph,
+    task: 'web 门禁夹具任务',
+    jobs: 2,
+    fake: { behaviors: {} },
+    registry: ctx.registry,
+    home: ctx.home,
+    presetsDir: PRESETS,
+  });
+  assert.equal(result.awaitingConfirm, true, `dev-flow fake 应停在门禁，实得 ${result.status}/${result.why}`);
+  return result.runId;
+}
+
+test('web 读侧：projects/runs 列表与单 run 详情（fold 同源）', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+
+  const projects = (await (await j(`${ctx.api}/api/projects`)).json()) as {
+    projects: { slug: string; runs: { run: string; graph: string; status: string; done: number; total: number; awaitingGate: boolean; task: string | null }[] }[];
+  };
+  assert.equal(projects.projects.length, 1);
+  const p = projects.projects[0]!;
+  assert.equal(p.slug, 'demo');
+  assert.equal(p.runs[0]!.run, runId);
+  assert.equal(p.runs[0]!.graph, 'dev-flow@1.3.0');
+  assert.equal(p.runs[0]!.awaitingGate, true, '门禁待确认标记（对齐 status 列表语义）');
+  assert.ok(p.runs[0]!.task?.includes('门禁夹具'));
+
+  const runs = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: unknown[] };
+  assert.equal(runs.runs.length, 1);
+
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    summary: { status: string; awaitingGate: boolean };
+    gates: unknown[];
+    routes: unknown[];
+    decision: unknown;
+    insts: { inst: string; node: string; phase: string }[];
+    terminal: unknown;
+    tokens: { covered: number };
+  };
+  assert.equal(detail.summary.status, 'running');
+  assert.equal(detail.gates.length, 1, 'interrupt_fired 推导的门禁记录');
+  assert.equal(detail.decision, null, 'dev-flow 显式图无 composer 决策记录');
+  assert.ok(detail.insts.length >= 6, `dev-flow 全节点实例（fanout 轨含内），实得 ${detail.insts.length}`);
+  // 门禁语义（ADR-009）：deploy 已就绪（node_ready 落）、gate 挡在 spawn 前——无 running、上游全绿
+  assert.ok(detail.insts.every((i) => i.phase !== 'running'));
+  assert.ok(detail.insts.some((i) => i.inst === 'deploy-1' && i.phase === 'ready'), '门禁下游停在 ready');
+  assert.ok(detail.insts.filter((i) => i.node !== 'deploy').every((i) => i.phase === 'succeeded'));
+  assert.equal(detail.terminal, null);
+});
+
+test('web 图端点三形态：内置图 / 采纳图 / 显式路径图诚实降级', async (t) => {
+  const ctx = await setup(t);
+
+  // ① 内置图：graph id 可在 builtin 目录解析
+  const runId = await gatedRun(ctx);
+  const builtin = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/graph`)).json()) as {
+    available: boolean;
+    source: string;
+    graph: { nodes: Record<string, unknown>; edges: unknown[]; interrupts: unknown[] };
+  };
+  assert.equal(builtin.available, true);
+  assert.equal(builtin.source, 'builtin');
+  assert.equal(Object.keys(builtin.graph.nodes).length, 6);
+  assert.equal(builtin.graph.interrupts.length, 1);
+
+  // ② 采纳图：compose 两段式，graph_adopted 后从登记树制品回读
+  const adopted = await runGraph({
+    root: ctx.root,
+    repoDir: ctx.repoDir,
+    base: ctx.base,
+    graph: loadBuiltinGraph('compose', ctx.registry),
+    task: '采纳图夹具',
+    jobs: 1,
+    fake: { behaviors: {} },
+    registry: ctx.registry,
+    home: ctx.home,
+    presetsDir: PRESETS,
+  });
+  assert.equal(adopted.status, 'delivered');
+  const adoptedJson = (await (await j(`${ctx.api}/api/projects/demo/runs/${adopted.runId}/graph`)).json()) as {
+    available: boolean;
+    source: string;
+    graph: { nodes: Record<string, unknown> };
+    decision?: unknown;
+  };
+  assert.equal(adoptedJson.available, true);
+  assert.equal(adoptedJson.source, 'adopted');
+  assert.ok(Object.keys(adoptedJson.graph.nodes).length >= 1);
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${adopted.runId}`)).json()) as { decision: { form?: string } | null };
+  assert.ok(detail.decision !== null, 'composer 决策记录随采纳图可读');
+
+  // ③ 显式路径图：图内容非 run 持久物 → 诚实降级（ADR-011 决策 6）
+  const lone = loadGraph(
+    'graph: webonly@1.0.0\nnodes:\n  deliver: { preset: generalist@1.x, produces: [patch] }\nedges: []\n',
+    ctx.registry,
+    { ctx: 'webonly@1.0.0 (inline)' },
+  );
+  const loneRun = await runGraph({
+    root: ctx.root,
+    repoDir: ctx.repoDir,
+    base: ctx.base,
+    graph: lone,
+    task: '降级夹具',
+    jobs: 1,
+    fake: { behaviors: {} },
+    registry: ctx.registry,
+    home: ctx.home,
+    presetsDir: PRESETS,
+  });
+  assert.equal(loneRun.status, 'delivered');
+  const degraded = (await (await j(`${ctx.api}/api/projects/demo/runs/${loneRun.runId}/graph`)).json()) as {
+    available: boolean;
+    graphId: string;
+    reason: string;
+  };
+  assert.equal(degraded.available, false);
+  assert.equal(degraded.graphId, 'webonly@1.0.0');
+  assert.ok(degraded.reason.length > 0);
+});
+
+test('web 制品端点：树 + 溯源 + 内容 + 路径校验', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+
+  const tree = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/artifacts`)).json()) as {
+    ref: string;
+    items: { path: string; type: string }[];
+    metas: Record<string, { preset?: string } | null>;
+  };
+  assert.equal(tree.ref, `refs/run/${runId}/artifacts`);
+  const spec = tree.items.find((it) => it.path === 'requirement-1/spec.md');
+  assert.ok(spec, 'file 信道制品入树');
+  assert.ok(
+    String(tree.metas['requirement-1']?.preset ?? '').startsWith('req-analyst'),
+    '运行时写的溯源 meta 可读（preset 带版本）',
+  );
+
+  const content = await j(`${ctx.api}/api/projects/demo/runs/${runId}/artifacts/requirement-1/spec.md`);
+  assert.equal(content.status, 200);
+  assert.ok((await content.text()).length > 0);
+
+  const evil = await j(`${ctx.api}/api/projects/demo/runs/${runId}/artifacts/%2E%2E%2Fx`);
+  assert.equal(evil.status, 404, '路径遍历拒绝');
+  const missing = await j(`${ctx.api}/api/projects/demo/runs/${runId}/artifacts/nope.md`);
+  assert.equal(missing.status, 404);
+});
+
+test('web 动作面：POST run = spawn CLI 全链路（fake 默认 compose 两段式 delivered）', async (t) => {
+  const ctx = await setup(t);
+  const before = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: { run: string }[] };
+  assert.equal(before.runs.length, 0);
+
+  const res = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'spawn 冒烟任务', fake: true }),
+  });
+  assert.equal(res.status, 202);
+
+  await until(async () => {
+    const list = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as {
+      runs: { status: string }[];
+    };
+    return list.runs.length === 1 && list.runs[0]!.status === 'delivered';
+  });
+  const list = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: { status: string; graph: string }[] };
+  assert.equal(list.runs[0]!.status, 'delivered');
+  assert.notEqual(list.runs[0]!.graph, 'compose@1.0.0', '两段式：终态图身份已切为采纳图');
+});
+
+test('web 动作面：POST confirm 门禁放行续跑 delivered', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+
+  const res = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(res.status, 202);
+
+  await until(async () => {
+    const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+      terminal: { status: string } | null;
+    };
+    return detail.terminal?.status === 'delivered';
+  }, 30_000);
+  // fake 身份跟随（T18.5）：confirm 不带 --fake 仍以桩续跑，不会真烧
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as { run: { fake?: boolean } };
+  assert.equal(detail.run.fake, true);
+});
+
+test('web SSE：连接全量重放 + 增量尾推', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+  const url = `${ctx.api}/api/projects/demo/runs/${runId}/events`;
+
+  const ac = new AbortController();
+  const res = await fetch(url, { signal: ac.signal });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type')!, /text\/event-stream/);
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  const lines: string[] = [];
+  let buf = '';
+  const drain = (): void => {
+    let idx: number;
+    while ((idx = buf.indexOf('\n\n')) >= 0) {
+      const frame = buf.slice(0, idx);
+      buf = buf.slice(idx + 2);
+      for (const l of frame.split('\n')) {
+        if (l.startsWith('data: ')) lines.push(l.slice('data: '.length));
+      }
+    }
+  };
+
+  // ① 全量重放：门禁夹具 run 的既有事件
+  const replayDeadline = Date.now() + 10_000;
+  while (lines.length < 5 && Date.now() < replayDeadline) {
+    const { value } = await Promise.race([
+      reader.read(),
+      new Promise<{ value: undefined }>((r) => setTimeout(() => r({ value: undefined }), 2_000)),
+    ]);
+    if (value === undefined) break;
+    buf += dec.decode(value, { stream: true });
+    drain();
+  }
+  assert.ok(lines.length >= 5, `全量重放，实得 ${lines.length} 行`);
+  assert.ok(lines.some((l) => l.includes('"run_started"')));
+  assert.ok(lines.some((l) => l.includes('"interrupt_fired"')));
+
+  // ② 增量：confirm 续跑追加的事件经尾推到达
+  const confirmRes = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
+    method: 'POST',
+    body: '{}',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  assert.equal(confirmRes.status, 202);
+  const incDeadline = Date.now() + 30_000;
+  while (!lines.some((l) => l.includes('"run_terminal"')) && Date.now() < incDeadline) {
+    const { value } = await Promise.race([
+      reader.read(),
+      new Promise<{ value: undefined }>((r) => setTimeout(() => r({ value: undefined }), 2_000)),
+    ]);
+    if (value === undefined) break;
+    buf += dec.decode(value, { stream: true });
+    drain();
+  }
+  ac.abort();
+  try {
+    await reader.cancel();
+  } catch {
+    // 已 abort
+  }
+  assert.ok(lines.some((l) => l.includes('"run_terminal"')), '增量尾推到达 run_terminal');
+});
+
+test('web 静态：/ 返回页面（未构建提示页或 dist/web 首页）', async (t) => {
+  const ctx = await setup(t);
+  const res = await j(`${ctx.api}/`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type')!, /text\/html/);
+  assert.ok((await res.text()).includes('dsh-orchestra'));
+});
+
+test('web 参数校验：非法 slug/runId 404、POST 缺 task 400', async (t) => {
+  const ctx = await setup(t);
+  const badRun = await j(`${ctx.api}/api/projects/demo/runs/%2E%2Eevil`);
+  assert.equal(badRun.status, 404);
+  const noTask = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fake: true }),
+  });
+  assert.equal(noTask.status, 400);
+  const badJson = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    body: 'not-json',
+  });
+  assert.equal(badJson.status, 400);
+});
