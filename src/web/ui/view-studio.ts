@@ -1,8 +1,8 @@
 /**
  * `#/studio` 图工坊（M22，ADR-011 决策 5 / ADR-013）：聊天构图的工作区落点。
  * 两形态：无会话 = 新建表单（FAKE 默认勾选防烧）+ 历史会话列表；`#/studio/:id` = 会话视图——
- * 左聊天列（每轮 headless 会话档多档拼接，server 折叠行）+ 发送框（回合完成 = 进程退出，
- * busy 期禁发）+ 右工件列（同一静态验证徽标 + 图预览 + 决策记录折叠 + 定稿入注册处）。
+ * 布局按「对象先撞进眼睛」：当前草稿图 = 画布主列（验证徽标/定稿按钮挂画布头，错误原文贴画布下，
+ * 决策记录画布下折叠），聊天退窄侧列（每轮 headless 会话档多档拼接，server 折叠行）+ 发送框贴聊天列底。
  * 验证结果只呈现不自动打回（事实注入在 task 组装侧，ADR-013 决策 2）。
  */
 import {
@@ -138,12 +138,18 @@ function studioChatNode(r: ChatRow): HTMLElement {
 
 function renderStudioSession(main: HTMLElement, id: string): () => void {
   const errBox = el('div', {});
-  const metaBox = el('div', {});
+  const metaBox = el('div', { class: 'studioChatMeta' });
   const chatBox = el('div', { class: 'chat' });
-  const artifactBox = el('div', {});
+  const chatScroll = el('div', { class: 'studioChatScroll' }, [chatBox]);
+  const canvasHead = el('div', { class: 'studioCanvasHead' });
+  const canvasBody = el('div', { class: 'studioCanvasBody' });
+  const canvasCol = el('div', { class: 'studioCanvas' }, [errBox, canvasHead, canvasBody]);
+  const chatCol = el('div', { class: 'studioChat' }, [metaBox, chatScroll, el('div', { class: 'composerBar' }, [])]);
+
   const headTitle = el('h1', { class: 'mono', title: id }, [id]);
   const input = el('textarea', { placeholder: '下一轮消息（如：改成带测试节点的线性流 / preset 引用写错了，修回来）' }) as HTMLTextAreaElement;
   const send = el('button', { class: 'primary' }, ['发送']);
+  chatCol.querySelector('.composerBar')?.append(input, send);
   let busy = false;
   let finalized = '';
   let seenTurns = -1;
@@ -165,22 +171,14 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
       });
   });
 
-  const scroller = el('div', { class: 'contentScroll' }, [
-    errBox,
-    el('div', { class: 'gLib' }, [
-      el('div', { style: 'min-width:0' }, [metaBox, chatBox]),
-      el('div', { class: 'gLibPreview' }, [artifactBox]),
-    ]),
-  ]);
+  // 画布主列 + 聊天窄列（发送框贴聊天列底，不随聊天滚动）
   main.append(
     el('div', { class: 'contentHead' }, [
       headTitle,
       el('span', { class: 'mono muted' }, [id]),
       el('a', { class: 'muted', href: hrefStudio }, ['← 图工坊']),
     ]),
-    scroller,
-    // 发送框常驻条：不随聊天滚动（长会话输入框始终在视口内）
-    el('div', { class: 'composerBar' }, [input, send]),
+    el('div', { class: 'studioShell' }, [canvasCol, chatCol]),
   );
 
   let alive = true;
@@ -239,24 +237,23 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
     // 新轮次落地（含首帧）→ 滚到聊天末端（最新状态）
     if (s.turns !== seenTurns) {
       seenTurns = s.turns;
-      scroller.scrollTop = scroller.scrollHeight;
+      chatScroll.scrollTop = chatScroll.scrollHeight;
     }
 
+    // 画布：草稿图 = 对象。徽标/定稿挂画布头；错误原文与决策记录贴画布（它们描述的是图，不是聊天）
     const a = s.artifact;
-    const parts: HTMLElement[] = [];
+    const headParts: HTMLElement[] = [];
+    const bodyParts: HTMLElement[] = [];
     if (!a.present) {
-      parts.push(el('div', { class: 'muted' }, ['尚无图工件——首轮回合完成后出现']));
+      headParts.push(el('span', { class: 'muted' }, ['草稿图']));
+      bodyParts.push(el('div', { class: 'studioCanvasEmpty muted' }, ['尚无图工件——首轮回合完成后出现在这里。']));
     } else if (!a.valid) {
-      parts.push(
-        el('div', { class: 'kv' }, [el('span', { class: 'badge b-red' }, ['静态验证未通过'])]),
-        el('pre', { class: 'studioErrors' }, [a.errors ?? '']),
-      );
+      headParts.push(el('span', { class: 'badge b-red' }, ['静态验证未通过']));
+      bodyParts.push(el('pre', { class: 'studioErrors' }, [a.errors ?? '']));
     } else {
-      parts.push(
-        el('div', { class: 'kv' }, [
-          el('span', { class: 'badge b-green' }, ['验证通过']),
-          el('span', { class: 'mono' }, [a.graphId ?? '']),
-        ]),
+      headParts.push(
+        el('span', { class: 'badge b-green' }, ['验证通过']),
+        el('span', { class: 'mono' }, [a.graphId ?? '']),
       );
       const finalize = el('button', { class: 'primary' }, [finalized !== '' ? '已定稿' : '定稿入图库']);
       finalize.disabled = finalized !== '' || busy;
@@ -273,22 +270,23 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
             errBox.replaceChildren(errorBar(e.message));
           });
       });
-      parts.push(el('div', { class: 'kv', style: 'margin:6px 0' }, [finalize]));
+      headParts.push(finalize);
       if (s.graph !== undefined) {
         const holder = el('div', { class: 'gsvg-wrap' });
         holder.innerHTML = graphSVG(s.graph as GraphDoc, new Map(), { gates: [], routes: [] });
-        parts.push(holder);
+        bodyParts.push(holder);
       }
       if (a.decision !== undefined) {
-        parts.push(
-          el('details', { style: 'margin-top:8px' }, [
+        bodyParts.push(
+          el('details', { class: 'fold', style: 'margin-top:10px' }, [
             el('summary', { class: 'muted' }, ['构图决策记录']),
             el('pre', { class: 'studioErrors' }, [JSON.stringify(a.decision, null, 2)]),
           ]),
         );
       }
     }
-    artifactBox.replaceChildren(...parts);
+    canvasHead.replaceChildren(...headParts);
+    canvasBody.replaceChildren(...bodyParts);
   }
 
   void api

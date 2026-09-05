@@ -5,6 +5,8 @@ import { relativeTimeLabel, dotClass } from '../src/web/ui/util.ts';
 import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt, splitUsage, fmtDuration, failureKindLabel } from '../src/web/ui/util.ts';
 import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
+import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
+import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
 import type { RunDetail } from '../src/web/ui/api.ts';
 
@@ -190,8 +192,8 @@ test('web-ui markdown：围栏代码块（语言行剥除/未闭合容忍）+ �
 });
 
 test('web-ui 路由：会话式壳路由（run/节点会话/studio）+ 未知回退 + 解码', () => {
-  assert.deepEqual(parseHash(''), { view: 'welcome' });
-  assert.deepEqual(parseHash('#/'), { view: 'welcome' });
+  assert.deepEqual(parseHash(''), { view: 'dashboard' });
+  assert.deepEqual(parseHash('#/'), { view: 'dashboard' });
   assert.deepEqual(parseHash('#/studio'), { view: 'studio' });
   assert.deepEqual(parseHash('#/studio/stabc123'), { view: 'studioSession', id: 'stabc123' }, '图工坊会话子路由（M22）');
   assert.deepEqual(parseHash('#/graphs'), { view: 'graphs' }, '图库路由（M21）');
@@ -204,11 +206,41 @@ test('web-ui 路由：会话式壳路由（run/节点会话/studio）+ 未知回
   assert.deepEqual(parseHash('#/p/demo/r/abc123/n/%E8%8A%82%E7%82%B9'), {
     view: 'session', slug: 'demo', runId: 'abc123', inst: '节点',
   }, 'inst 解码');
-  assert.deepEqual(parseHash('#/xyz'), { view: 'welcome' }, '未知 hash 回退欢迎空态');
-  assert.deepEqual(parseHash('#/p/demo/r/'), { view: 'welcome' }, '残缺 run 路由走统一回退');
+  assert.deepEqual(parseHash('#/xyz'), { view: 'dashboard' }, '未知 hash 回退工作台');
+  assert.deepEqual(parseHash('#/p/demo/r/'), { view: 'dashboard' }, '残缺 run 路由走统一回退');
   assert.deepEqual(parseHash('#/p/%E6%BC%94%E7%A4%BA/r/x'), { view: 'run', slug: '演示', runId: 'x' }, 'slug 解码');
-  // 旧页面式路由（#/p/:slug 项目页）随三视图壳退役，统一回退欢迎页
-  assert.deepEqual(parseHash('#/p/demo'), { view: 'welcome' });
+  // 旧页面式路由（#/p/:slug 项目页）随三视图壳退役，统一回退工作台
+  assert.deepEqual(parseHash('#/p/demo'), { view: 'dashboard' });
+});
+
+test('web-ui partitionRuns：工作台三分组（门禁优先/未终态进行/终态最近，各自时间倒序）', () => {
+  const mk = (slug: string, run: string, status: string, awaitingGate: boolean, updatedAt?: number) => ({
+    slug,
+    runs: [{ run, graph: 'g', status, done: 1, total: 2, awaitingGate, orphans: 0, task: `任务 ${run}`, ...(updatedAt !== undefined ? { updatedAt } : {}) }],
+  });
+  const { gate, running, recent } = partitionRuns([
+    mk('a', 'r-gate', 'running', true, 100),
+    mk('b', 'r-run', 'running', false, 200),
+    mk('c', 'r-fail', 'failed', false, 300),
+    mk('c', 'r-ok', 'delivered', false, 400),
+    mk('d', 'r-abort', 'aborted', false, 500),
+    mk('e', 'r-unknown', 'thinking', false, 600),
+  ]);
+  assert.deepEqual(gate.map((x) => x.run.run), ['r-gate'], 'awaitingGate 归等待确认（即使还在 running 态）');
+  assert.deepEqual(running.map((x) => x.run.run), ['r-unknown', 'r-run'], '非终态未知相位归进行中（时间倒序）');
+  assert.deepEqual(recent.map((x) => x.run.run), ['r-abort', 'r-ok', 'r-fail'], '终态归最近（时间倒序；新失败天然靠前）');
+  assert.equal(gate[0]!.slug, 'a', '分组携带 slug（动作面按 slug+run 定位）');
+  // 空输入
+  assert.deepEqual(partitionRuns([]), { gate: [], running: [], recent: [] });
+});
+
+test('web-ui sortProjectsByActivity：项目按最近事件时间倒序（侧栏活跃优先）', () => {
+  const sorted = sortProjectsByActivity([
+    { slug: 'old', runs: [{ updatedAt: 100 }, { updatedAt: 200 }] },
+    { slug: 'fresh', runs: [{ updatedAt: 900 }] },
+    { slug: 'empty', runs: [] },
+  ]);
+  assert.deepEqual(sorted.map((p) => p.slug), ['fresh', 'old', 'empty'], '无 run 项目垫底');
 });
 
 test('web-ui escapeHtml：五实体转义（XSS 基础防护）', () => {

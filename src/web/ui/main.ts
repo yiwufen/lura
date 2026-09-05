@@ -4,7 +4,7 @@
 import { CSS } from './style.ts';
 import { parseHash, type Route } from './router.ts';
 import { buildShell, type Shell } from './appframe.ts';
-import { renderWelcome } from './view-welcome.ts';
+import { renderDashboard } from './view-dashboard.ts';
 import { renderStudio } from './view-studio.ts';
 import { renderRun } from './view-run.ts';
 import { renderSession } from './view-session.ts';
@@ -21,7 +21,7 @@ function mount(route: Route): void {
   if (shell === undefined) return;
   const main = shell.main;
   main.replaceChildren();
-  if (route.view === 'welcome') renderWelcome(main);
+  if (route.view === 'dashboard') disposeCurrent = renderDashboard(main);
   else if (route.view === 'studio') disposeCurrent = renderStudio(main);
   else if (route.view === 'studioSession') disposeCurrent = renderStudio(main, route.id);
   else if (route.view === 'graphs') renderGraphs(main, route.id);

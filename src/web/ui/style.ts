@@ -218,12 +218,36 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .wbStudioRow .title { margin-left: 4px; }
 .wbEmpty { padding: 16px 12px; color: var(--dsw-alias-label-tertiary); font-size: 13px; }
 .wbHint { padding: 2px 10px 6px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+/* 侧栏组标签（构图 / 进行中 / 项目）：低饱和小节标，给主流程让位 */
+.wbGroupLabel { padding: 10px 8px 2px; font-size: 11.5px; letter-spacing: 0.5px; color: var(--dsw-alias-label-tertiary); user-select: none; }
+
+/* ---- 工作台（#/ 落地页）---- */
+.dashLaunch { max-width: 820px; }
+.dashLaunch .launchCard { width: auto; max-width: none; padding: 16px 20px 18px; }
+.dashHint { max-width: 820px; font-size: 12.5px; margin-top: -6px; }
+.dashSection h2 { margin-bottom: 8px; }
+.dashSection { margin-top: 22px; }
+.dashRow {
+  display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px;
+  border-radius: 8px; max-width: 820px;
+}
+.dashRow:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.dashRow .slot { flex: none; width: 16px; display: inline-flex; align-items: center; justify-content: center; }
+.dashRowMain { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; color: inherit; }
+.dashRowMain .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dashRowMain .meta { flex: none; font-size: 12px; }
+.dashRow .badge { flex: none; }
+.dashRow .time { flex: none; font-size: 12px; }
+.dashRowActions { flex: none; display: inline-flex; gap: 6px; }
 
 /* ---- 内容区 ---- */
 .contentScroll { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 28px 48px; }
 .contentScroll > * + * { margin-top: 14px; }
 .contentHead { flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 14px 28px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .contentHead h1 { font-size: 16px; font-weight: 600; margin: 0; }
+/* 动作常驻内容头：状态徽标贴标题，操作按钮靠右（等门禁不用滚就能拍板） */
+.headStatus { display: inline-flex; align-items: center; gap: 6px; }
+.headActions { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
 .contentScroll h2 { font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-secondary); text-transform: uppercase; letter-spacing: 0.5px; margin: 10px 0 0; }
 .kv { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .badge {
@@ -238,7 +262,21 @@ a:hover { color: var(--dsw-alias-label-primary); }
   border-left: 3px solid var(--dsw-alias-border-l3); padding: 4px 12px; color: var(--dsw-alias-label-secondary);
   white-space: pre-wrap; word-break: break-word; max-height: 120px; overflow-y: auto;
 }
+/* 任务全文折叠（run 页 meta 内，省一屏纵向空间） */
+.task-fold { margin-top: 2px; }
+.task-fold summary { cursor: pointer; font-size: 12px; }
 .error { border: 1px solid rgba(242, 90, 90, 0.4); background: rgba(242, 90, 90, 0.1); color: var(--dsw-alias-state-error-primary); border-radius: 8px; padding: 8px 12px; }
+/* 失败终态死因块（layout 置顶：失败时它是唯一对象） */
+.outcomeFailed {
+  border: 1px solid rgba(242, 90, 90, 0.4); background: rgba(242, 90, 90, 0.08);
+  border-radius: 10px; padding: 10px 14px;
+}
+.outcomeFailed .kv { align-items: flex-start; }
+/* 参考细节折叠组（决策记录/人工门禁/路由） */
+details.fold { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 8px 14px 10px; }
+details.fold > summary { cursor: pointer; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.foldLabel { font-size: 12px; margin-top: 10px; }
+.foldLabel:first-child { margin-top: 8px; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th, td { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); white-space: nowrap; }
 th { color: var(--dsw-alias-label-tertiary); font-weight: 500; }
@@ -371,13 +409,24 @@ pre {
 /* 0 轮死会话行：可达但弱化（不与正常会话平起平坐） */
 .studioRowDead { opacity: 0.55; }
 .studioRowDead:hover { opacity: 1; }
-/* 会话视图发送框：内容区之下的常驻条（不随聊天滚动，长会话输入框始终在视口内） */
-.composerBar {
-  flex: none; display: flex; gap: 10px; align-items: flex-end;
-  padding: 12px 28px 16px; border-top: 1px solid var(--dsw-alias-border-l1);
+/* 会话视图：画布主列（草稿图 = 对象）+ 聊天窄列（发送框贴聊天列底，不随聊天滚动） */
+.studioShell { flex: 1; min-height: 0; display: flex; }
+.studioCanvas { flex: 1; min-width: 0; overflow-y: auto; padding: 16px 24px 40px; }
+.studioCanvasHead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 32px; }
+.studioCanvasBody { margin-top: 10px; }
+.studioCanvasEmpty { border: 1px dashed var(--dsw-alias-border-l2); border-radius: 10px; padding: 40px 20px; text-align: center; }
+.studioChat {
+  width: 400px; flex: none; min-width: 0; display: flex; flex-direction: column;
+  border-left: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-specific-sidebar-fill);
 }
-.composerBar textarea { flex: 1; min-height: 56px; max-height: 160px; resize: none; }
+.studioChatMeta { flex: none; padding: 10px 16px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.studioChatMeta .kv { flex-wrap: wrap; }
+.studioChatScroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; }
+.composerBar { flex: none; display: flex; gap: 10px; align-items: flex-end; }
+.composerBar textarea { flex: 1; min-height: 52px; max-height: 160px; resize: none; }
 .composerBar button { flex: none; }
+.studioChat .composerBar { border-top: 1px solid var(--dsw-alias-border-l1); padding: 10px 12px 12px; }
+.studioChat .composerBar textarea { min-height: 52px; }
 /* 组装上下文气泡：用户消息前置加粗，全文折叠 */
 .studioTask summary { cursor: pointer; font-size: 11.5px; color: var(--dsw-alias-label-tertiary); margin-top: 6px; }
 .studioTask .studioTaskYou { font-weight: 600; white-space: pre-wrap; }
@@ -397,6 +446,18 @@ pre {
 .launchCard label { display: block; font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
 .launchCard textarea { min-height: 84px; resize: vertical; }
 .launchCard .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+/* 紧凑形态（工作台内嵌）：项目/图两列 + 单行底部（演示模式 + 高级 + 发起） */
+.launchCard.dashCompact .rowPair { display: grid; grid-template-columns: 220px 1fr; gap: 12px; }
+.launchCard.dashCompact .cell { display: block; }
+.launchCard.dashCompact .cell label { display: block; font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
+.launchCard.dashCompact .row { margin-top: 10px; }
+.launchCard.dashCompact textarea { min-height: 56px; resize: vertical; }
+.launchCard.dashCompact .dashFoot { display: flex; align-items: center; gap: 14px; justify-content: flex-start; margin-top: 12px; }
+.launchCard.dashCompact .dashFoot details { margin: 0; }
+.launchCard.dashCompact .dashFoot .check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dsw-alias-label-secondary); white-space: nowrap; cursor: pointer; }
+.launchCard.dashCompact .dashFoot .check input { width: auto; }
+.launchCard.dashCompact .dashFoot .grow { flex: 1; }
+.launchCard.dashCompact .launchStatus { margin-top: 8px; }
 .launchCard .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
 .launchCard .check input { width: auto; }
 .launchCard details { margin-top: 10px; }

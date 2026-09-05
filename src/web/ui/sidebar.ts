@@ -1,7 +1,8 @@
 /**
  * 工作区浏览器（M20 T20.3；分组会话树结构移植自 dsh web WorkspaceBrowser + tree.ts + Rows，MIT）：
- * 图工坊置顶特殊工作区 → 图库（M21 注册图 + 内置图）→ 项目分组（可折叠）→ run 会话行（状态点 + 标题 + 相对时间）。
- * 数据 = api.projects()（5s 轮询 + 路由切换即刷）；搜索为客户端过滤。
+ * 进行中组（跨项目活跃 run 置顶，门禁/运行脉冲点）→ 构图组（图工坊/图库）→ 项目分组
+ * （按最近活跃排序，可折叠）→ run 会话行（状态点 + 标题 + 相对时间）。
+ * 数据 = api.projects()（5s 轮询 + 路由切换即刷）；搜索为客户端过滤（搜索态进行中组隐去）。
  */
 import { api, type ProjectsResp, type RunSummary } from './api.ts';
 import { el, dotClass, relativeTimeLabel, truncate } from './util.ts';
@@ -16,58 +17,93 @@ export interface SidebarHandle {
   destroy(): void;
 }
 
+const title = (r: RunSummary): string => (r.task !== null && r.task.length > 0 ? truncate(r.task, 26) : r.run);
+const isActive = (r: RunSummary): boolean => ['dot-run', 'dot-gate'].includes(dotClass(r.status, r.awaitingGate));
+
+/** 项目按最近活跃排序（纯函数；最近事件时间取各 run updatedAt 最大值） */
+export function sortProjectsByActivity<T extends { runs: { updatedAt?: number }[] }>(projects: T[]): T[] {
+  const latest = (p: T): number => Math.max(0, ...p.runs.map((r) => r.updatedAt ?? 0));
+  return [...projects].sort((a, b) => latest(b) - latest(a));
+}
+
 export function renderSidebar(): SidebarHandle {
   const input = el('input', { type: 'search', placeholder: '搜索 run…', 'aria-label': '搜索 run' }) as HTMLInputElement;
   const list = el('div', { class: 'wbList' });
   const studioRow = el('a', { class: 'wbStudioRow', href: hrefStudio, role: 'link' }, [
     el('span', { class: 'glyph' }, ['✦']),
-    el('span', { class: 'title' }, ['图工坊（聊天构图）']),
+    el('span', { class: 'title' }, ['图工坊 · 聊着做图']),
   ]);
   const libraryRow = el('a', { class: 'wbStudioRow', href: hrefGraphs, role: 'link' }, [
     el('span', { class: 'glyph' }, ['◇']),
-    el('span', { class: 'title' }, ['图库（注册图 / 内置图）']),
+    el('span', { class: 'title' }, ['图库 · 注册图 / 内置图']),
   ]);
 
   const node = el('div', {}, [
     el('div', { class: 'wbSearch' }, [input]),
-    el(
-      'div',
-      { class: 'wbSection' },
-      [studioRow, el('div', { class: 'wbHint' }, ['与 agent 聊天制作和调整图，定稿入图库'])],
-    ),
-    el('div', { class: 'wbSection' }, [libraryRow]),
+    el('div', { class: 'wbSection' }, [
+      el('div', { class: 'wbGroupLabel' }, ['构图']),
+      studioRow,
+      libraryRow,
+    ]),
     el('div', { class: 'wbSection' }, [list]),
   ]);
 
-  let route: Route = { view: 'welcome' };
+  let route: Route = { view: 'dashboard' };
   let data: ProjectsResp | null = null;
   /** 折叠态与排序是纯视图本地状态：重绘保留 */
   let collapsed = new Set<string>();
   let timer: ReturnType<typeof setInterval> | undefined;
 
-  function sessionTitle(r: RunSummary): string {
-    return r.task !== null && r.task.length > 0 ? truncate(r.task, 26) : r.run;
-  }
-
   function draw(): void {
+    list.replaceChildren();
     if (data === null) {
-      list.replaceChildren(el('div', { class: 'wbEmpty' }, ['…']));
+      list.append(el('div', { class: 'wbEmpty' }, ['…']));
       return;
     }
     const q = input.value.trim().toLowerCase();
-    const projects = data.projects
-      .map((p) => ({
-        slug: p.slug,
-        runs: p.runs.filter(
-          (r) => q === '' || r.run.toLowerCase().includes(q) || (r.task ?? '').toLowerCase().includes(q) || r.graph.toLowerCase().includes(q),
-        ),
-      }))
-      .filter((p) => q === '' || p.runs.length > 0); // 搜索态只留命中项目；常态零 run 项目也呈现（标注「无 run」）
+    if (q === '') {
+      // 进行中组（跨项目）：活跃 run 置顶，门禁优先于运行——打开侧栏即看到「谁在跑/谁等我」
+      const active: { slug: string; r: RunSummary }[] = [];
+      for (const p of data.projects) for (const r of p.runs) if (isActive(r)) active.push({ slug: p.slug, r });
+      active.sort((a, b) => (b.r.awaitingGate ? 1 : 0) - (a.r.awaitingGate ? 1 : 0) || (b.r.updatedAt ?? 0) - (a.r.updatedAt ?? 0));
+      if (active.length > 0) {
+        const sec = el('div', { class: 'wbSection' }, [el('div', { class: 'wbGroupLabel' }, ['进行中'])]);
+        for (const { slug, r } of active) {
+          sec.append(
+            el(
+              'a',
+              {
+                class: `wbSessionRow${(route.view === 'run' || route.view === 'session') && route.slug === slug && route.runId === r.run ? ' selected' : ''}`,
+                role: 'link',
+                href: hrefRun(slug, r.run),
+                title: `${slug} · ${r.run} · ${r.graph}`,
+              },
+              [
+                el('span', { class: 'slot' }, [el('i', { class: `dot ${dotClass(r.status, r.awaitingGate)}` })]),
+                el('span', { class: 'title' }, [title(r)]),
+                el('span', { class: 'time' }, [r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '']),
+              ],
+            ),
+          );
+        }
+        list.append(sec);
+      }
+    }
+    const projects = sortProjectsByActivity(
+      data.projects
+        .map((p) => ({
+          slug: p.slug,
+          runs: p.runs.filter(
+            (r) => q === '' || r.run.toLowerCase().includes(q) || (r.task ?? '').toLowerCase().includes(q) || r.graph.toLowerCase().includes(q),
+          ),
+        }))
+        .filter((p) => q === '' || p.runs.length > 0), // 搜索态只留命中项目；常态零 run 项目也呈现（标注「无 run」）
+    );
     if (projects.length === 0) {
-      list.replaceChildren(el('div', { class: 'wbEmpty' }, [q !== '' ? '无匹配 run' : '暂无项目——CLI `dsh-orchestra init` 创建']));
+      list.append(el('div', { class: 'wbEmpty' }, [q !== '' ? '无匹配 run' : '暂无项目——CLI `dsh-orchestra init` 创建']));
       return;
     }
-    const sections: HTMLElement[] = [];
+    const sections: HTMLElement[] = [el('div', { class: 'wbSection' }, [el('div', { class: 'wbGroupLabel' }, ['项目'])])];
     for (const p of projects) {
       const open = !collapsed.has(p.slug) || q !== '';
       const head = el('div', { class: 'wbProjectRow', ...(open ? { 'data-open': true } : {}) }, [
@@ -89,7 +125,7 @@ export function renderSidebar(): SidebarHandle {
             { class: `wbSessionRow${selected ? ' selected' : ''}`, role: 'link', href: hrefRun(p.slug, r.run), title: `${r.run} · ${r.graph}` },
             [
               el('span', { class: 'slot' }, [el('i', { class: `dot ${dotClass(r.status, r.awaitingGate)}` })]),
-              el('span', { class: 'title' }, [sessionTitle(r)]),
+              el('span', { class: 'title' }, [title(r)]),
               el('span', { class: 'time' }, [r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '']),
             ],
           );
@@ -99,7 +135,7 @@ export function renderSidebar(): SidebarHandle {
       }
       sections.push(section);
     }
-    list.replaceChildren(...sections);
+    list.append(...sections);
   }
 
   async function refresh(): Promise<void> {
