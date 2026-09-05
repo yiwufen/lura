@@ -800,6 +800,13 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 3. **挂点清单（探索结论，M22 实现直接消费）**：每轮验证 = loadGraph + loadRegistry（零新增，loader.ts:39 带编号错误清单即呈现文案）；定稿入库 = cli.ts registerGraphContent（模块私有，M22 走 spawn CLI graphs register 免提共享）；产物约定参照 presets/composer/node-spec.yml outputs（`.dsh-outputs/graph.yml`）；spawn 形态参照 exec.ts realNodeExecutable（双 --patch）与 process.ts launchNode（受管子进程需新形态：stdio pipe + 退出跟踪——既有 spawn 均为 fire-and-forget，这是 M22 唯一新进程形态）；FAKE 桩参照 fake/node.ts（env plan 注入 + 独立脚本 + esbuild 第三入口）；server 端点挂 /api/studio/... 与 /api/graphs 并列（受管子进程表仿 sseTimers 生命周期）；前端 chat 渲染从 view-session.ts 提取共用（rowNode + 快照后订阅模式）；路由/侧栏占位已就绪（router.ts studio 分支 + sidebar 置顶行）。
 4. **风险与诚实边界**：每轮全量上下文重组 token 线性增长（构图会话轮数 3–10 量级，接受）；真会话端到端冒烟 = 授权点（FAKE 矩阵先行，本刀零 token）；dsh rc.2 会话格式与 M20 读路径兼容面已实证（版本 0）。
 
+### 8.42 M22 聊天构图与图工坊（2026-09-05，T22.1–T22.3 收口）
+
+1. **刀 1 机制层**：`src/studio/session.ts`（StudioSession：每轮一次受管子进程[stdio pipe、回合完成=进程退出、墙钟 SIGTERM]，buildTaskText 纯函数上下文机械重组，readArtifact 过同一 loadGraph，turns()=档数推导磁盘零状态文件）+ `fake/graphs.ts`（三图常量单一来源，node.ts 顶层自执行不可 import 故抽出）+ `fake/studio.ts` 桩（headless 接口级模拟：argv task / env 轮次与行为序列 → 写工件 + 会话档新档明文形态 → stdout 回复退出）+ dshsessions-io `listSessionArchives`（M20 findSessionArchive 重构为取末位）+ build 第三入口。studio.test 3 用例（FAKE 全链三轮绿红绿/多档拼接/定稿入库幂等、buildTaskText 纯函数、真会话前置拒）——**实锤教训**：FAKE 桩子进程 env 不透传 dshHome 时桩会写真实 `~/.dsh/sessions`（测试「每轮一档」断言抓出，污染目录已清理）。
+2. **刀 2 web**：/api/studio 六端点（活跃表+inFlightTurns 内存态——**磁盘零状态文件的代价 = server 重启后历史会话只读、发消息 409 如实**；创建 FAKE 缺省防烧+plan 注入；定稿不合法定稿 400 带验证错误原文 → spawn CLI graphs register）；前端 chat.ts 提取（三事件气泡共用件）+ `#/studio/:id` 子路由 + 图工坊两形态视图（空态/会话视图：聊天列 SSE 快照流 + 发送框 busy 禁发 + 工件列绿红徽标/SVG/决策折叠/定稿）。web.test +1 用例（含 SSE 初始帧与增量帧——pending read 复用防 M20 孤儿教训复用）+ web-ui 子路由断言；浏览器验收 15/15（dist 形态 FAKE 桩全链：空态 FAKE 勾选 → API 建带 plan 会话 → 绿徽标+SVG+决策折叠 → UI 发轮红徽标 rejected 原文+红态无定稿钮 → 修绿 → 定稿 → 图库可见）。**FAKE 时序盲区记录**：桩回合毫秒级 < SSE 300ms 采样，busy 帧不可稳定断言（真会话 busy 数十秒无此问题）——驱动断言改为发送成功路径。视觉抽检：两栏/徽标/SVG 齐全；首条 user 气泡含机械组装 task 全文（轮次说明+素材面）——诚实呈现（档里 user 行即 task 原文），可选后续弱化。
+3. **刀 3 收口**：usage.md Web 章节图工坊转正（路由表两行 + 图工坊小节：流程/ADR-013 机制/FAKE 开关与真会话前提/边界[重启只读、token 线性、删目录即删会话]）+ README 同步。
+4. **gate（roadmap M22 验收行）**：会话产物入注册处并可被 run 引用——FAKE 全链实证（studio.test 定稿 + web 定稿落盘 + 图库清单；run 引用链 M21 cli.test 已证同名场景）✓；默认两段式路径行为不变——全量回归背书（cli v5 默认路径/compose 矩阵用例全绿）✓；每轮产物均过静态验证（无豁免）——红徽标用例即证据（invalid 轮 loadGraph 错误原文呈现、不合法定稿 400）✓。全量 220 测试绿零回归；FAKE 零 token；dist 形态 web 可用（刀 2 验收全程 dist 入口，三入口 bundle 含 fake/studio.js）。**遗留呈报**：真 dsh 会话端到端冒烟待授权（单任务级 token——双 --patch headless 真跑一轮构图对话；FAKE 矩阵已全绿为前提，授权后在真 home 实测并回写 §8.43）。
+
 ---
 
 ## 9. 风险清单
