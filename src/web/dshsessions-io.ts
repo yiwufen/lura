@@ -30,24 +30,32 @@ export interface SessionArchive {
 }
 
 /**
- * 按 worktree 路径反查会话档：扫 `<sessions>/<projectKey(wt)>/<session-*>/session.jsonl(.zstd)`，
- * 只解首帧读 header、`header.cwd` 与 worktree 路径精确匹配（projectKey 251 截断可碰撞，禁止目录名近似），
- * 多命中取 createdAt 最新。无命中 = null（档缺失/被清理/未产生，交上层诚实降级）。
+ * 按 worktree 路径反查全部会话档（M22 构图会话每轮一档 → 按序拼接呈现）：
+ * 扫 `<sessions>/<projectKey(wt)>/<session-*>/session.jsonl(.zstd)`，只解首帧读 header、
+ * `header.cwd` 与 worktree 路径精确匹配（projectKey 251 截断可碰撞，禁止目录名近似），
+ * 命中按 createdAt 升序返回（同时刻按会话目录名稳定排序）。无命中 = 空数组。
  */
-export function findSessionArchive(sessionsDir: string, worktreePath: string): SessionArchive | null {
+export function listSessionArchives(sessionsDir: string, worktreePath: string): SessionArchive[] {
   const projectDir = join(sessionsDir, projectKey(worktreePath));
-  if (!existsSync(projectDir)) return null;
-  let best: SessionArchive | null = null;
-  for (const name of readdirSync(projectDir)) {
+  if (!existsSync(projectDir)) return [];
+  const hits: SessionArchive[] = [];
+  for (const name of readdirSync(projectDir).sort()) {
     for (const suffix of ['.jsonl.zstd', '.jsonl']) {
       const file = join(projectDir, name, `session${suffix}`);
       if (!existsSync(file)) continue;
       const header = readHeader(file);
       if (header === null || header.cwd !== worktreePath) continue;
-      if (best === null || header.createdAt > best.header.createdAt) best = { file, header };
+      hits.push({ file, header });
     }
   }
-  return best;
+  hits.sort((a, b) => a.header.createdAt - b.header.createdAt || (a.file < b.file ? -1 : 1));
+  return hits;
+}
+
+/** 取最新一档（M20 节点会话语义：一 inst 一档）；多档场景（构图会话）用 listSessionArchives。 */
+export function findSessionArchive(sessionsDir: string, worktreePath: string): SessionArchive | null {
+  const hits = listSessionArchives(sessionsDir, worktreePath);
+  return hits.length > 0 ? hits[hits.length - 1]! : null;
 }
 
 /** 首行 header：zstd 只解首帧（scanZstdFrames maxFrames=1 后逐帧边界已知），明文直接读首行。 */
