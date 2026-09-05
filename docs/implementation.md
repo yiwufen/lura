@@ -793,6 +793,13 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 3. **刀 3 收口（T21.3）**：usage.md 增 `### graphs` 命令参考（usage 行逐字）+ `--graph` 解析语义改双目录 + resume 回查说明与故障排查文案更新 + 目录布局补 graphs/ + Web 界面章节补图库视图与沉淀按钮；README 命令一览与 Web 小节同步。
 4. **gate（roadmap M21 验收行）**：注册图按名/range 解析正确（graph-resolve 矩阵 + CLI 裸名 run delivered）✓；采纳图可沉淀并被下次 run 引用（cli graphs save 端到端 + web 沉淀全链）✓；显式路径图降级面收窄（web run graph registered 形态）✓。全量 216 测试绿零回归；FAKE 零 token；dist 形态 web 可用（刀 2 全程 dist 入口）。遗留：无——图工坊（M22）的定稿入库将复用 registerGraphContent 同一执法点。
 
+### 8.41 M22 构图会话调研与机制定稿（2026-09-05，T22.0 文档先行，纯文档零代码）
+
+1. **dsh 交互形态实测（零 token）**：本机 dsh（rc.2，`~/.nvm/.../bin/dsh`）是 profile 启动器（`--profile/--patch/--dump-config` + profile app 参数透传）；profiles 目录 = headless/web/orchestra-node/repro*（无 tui）；**headless = 单任务一次性**（`bundle/headless/src/startup.ts` 仅解析 task positional，多词 join 空格，空任务 usage 错）；`--resume` 对 headless 传参即 `error: unknown option '--resume'`（rc.2 实测与 rc.5 源码一致——resume 是 tui/web 的 app 层旗标）。**结论：不存在 stdin 管道多轮交互形态**，D-12 拍板的「交互式会话」按此事实落地为每轮进程形态（ADR-013 决策 1）。
+2. **ADR-013 定稿七点**（design.md 附录）：每轮受管 headless 进程（双 --patch 同 exec.ts、cwd=`<home>/studio/<sessionId>/`、回合完成=进程退出、stdout 末条即回复）/ 上下文机械重组（首条 = composer completion + roster 素材面 + 机器事实；后续 = 现状事实[图工件原文+上轮验证结果+轮次号] + 用户消息；**事实注入非指令打回**）/ 产物 `.dsh-outputs/graph.yml`(+routing-decision.json) 直读过同一 loadGraph 无豁免 / 会话档多档拼接呈现（M20 读路径全复用，取最新扩为按序枚举）/ 定稿 = spawn CLI graphs register（registerGraphContent 执法复用）/ FAKE 桩 = headless 接口级模拟（argv=task、env plan、写明文会话档新档+工件、stdout 回复退出）/ 边界（不建 git 基座、不进事件词表、无 CLI 终端形态）。design §16-10 与 §18 图工坊条目同步指向 ADR-013。
+3. **挂点清单（探索结论，M22 实现直接消费）**：每轮验证 = loadGraph + loadRegistry（零新增，loader.ts:39 带编号错误清单即呈现文案）；定稿入库 = cli.ts registerGraphContent（模块私有，M22 走 spawn CLI graphs register 免提共享）；产物约定参照 presets/composer/node-spec.yml outputs（`.dsh-outputs/graph.yml`）；spawn 形态参照 exec.ts realNodeExecutable（双 --patch）与 process.ts launchNode（受管子进程需新形态：stdio pipe + 退出跟踪——既有 spawn 均为 fire-and-forget，这是 M22 唯一新进程形态）；FAKE 桩参照 fake/node.ts（env plan 注入 + 独立脚本 + esbuild 第三入口）；server 端点挂 /api/studio/... 与 /api/graphs 并列（受管子进程表仿 sseTimers 生命周期）；前端 chat 渲染从 view-session.ts 提取共用（rowNode + 快照后订阅模式）；路由/侧栏占位已就绪（router.ts studio 分支 + sidebar 置顶行）。
+4. **风险与诚实边界**：每轮全量上下文重组 token 线性增长（构图会话轮数 3–10 量级，接受）；真会话端到端冒烟 = 授权点（FAKE 矩阵先行，本刀零 token）；dsh rc.2 会话格式与 M20 读路径兼容面已实证（版本 0）。
+
 ---
 
 ## 9. 风险清单
