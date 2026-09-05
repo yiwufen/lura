@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseHash } from '../src/web/ui/router.ts';
+import { parseHash, hrefGraphsId } from '../src/web/ui/router.ts';
 import { relativeTimeLabel, dotClass } from '../src/web/ui/util.ts';
-import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt } from '../src/web/ui/util.ts';
+import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt, splitUsage, fmtDuration, failureKindLabel } from '../src/web/ui/util.ts';
 import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
@@ -134,8 +134,9 @@ test('web-ui graph SVG：dev-flow 样张分层与标记（刀 3 验收断言）'
   const svg = graphSVG(doc, overlay, { gates: [], routes: [] });
   assert.ok(svg.includes('>requirement</text>') && svg.includes('>deploy</text>'), '节点名呈现');
   assert.ok(svg.includes('coder@2.x · fanout'), 'preset + fanout 声明标记');
-  assert.ok(svg.includes('when verdict:green'), '数据边 when 标记');
-  assert.ok(svg.includes('门禁 manual-confirm'), '门禁纯文字标记（§8.29-4 禁 icon 字符）');
+  // when/门禁 = 两行 tspan：单行宽于层间走廊（72px）会压两侧节点框
+  assert.ok(svg.includes('>when</tspan><tspan') && svg.includes('>verdict:green</tspan>'), '数据边 when 标记（两行）');
+  assert.ok(svg.includes('>门禁</tspan><tspan') && svg.includes('>manual-confirm</tspan>'), '门禁纯文字标记（§8.29-4 禁 icon 字符，两行）');
   assert.ok(svg.includes('on verdict:red → coding ×max2 · with: test-report'), '回边标签 on/goto/max/with');
   assert.ok(svg.includes('on conflict → resolve'), '第二条回边');
   assert.ok(svg.includes('×3 · att2 · 12k/8k'), '执行叠加行：轨数/attempt/token');
@@ -194,6 +195,8 @@ test('web-ui 路由：会话式壳路由（run/节点会话/studio）+ 未知回
   assert.deepEqual(parseHash('#/studio'), { view: 'studio' });
   assert.deepEqual(parseHash('#/studio/stabc123'), { view: 'studioSession', id: 'stabc123' }, '图工坊会话子路由（M22）');
   assert.deepEqual(parseHash('#/graphs'), { view: 'graphs' }, '图库路由（M21）');
+  assert.deepEqual(parseHash('#/graphs/dev-flow@1.3.0'), { view: 'graphs', id: 'dev-flow@1.3.0' }, '图库深链：直达指定图预览');
+  assert.deepEqual(parseHash(`#/graphs/${encodeURIComponent('a b@2.0')}`), { view: 'graphs', id: 'a b@2.0' }, '图库深链解码');
   assert.deepEqual(parseHash('#/p/demo/r/abc123'), { view: 'run', slug: 'demo', runId: 'abc123' });
   assert.deepEqual(parseHash('#/p/demo/r/abc123/n/requirement-1'), {
     view: 'session', slug: 'demo', runId: 'abc123', inst: 'requirement-1',
@@ -211,6 +214,34 @@ test('web-ui 路由：会话式壳路由（run/节点会话/studio）+ 未知回
 test('web-ui escapeHtml：五实体转义（XSS 基础防护）', () => {
   assert.equal(escapeHtml('<img onerror="a">&\''), '&lt;img onerror=&quot;a&quot;&gt;&amp;&#39;');
   assert.equal(escapeHtml('plain'), 'plain');
+});
+
+test('web-ui splitUsage/fmtDuration/failureKindLabel：呈现层纯函数（UX 文案结构化）', () => {
+  // fmtTokens 产物反解：总量 + 非零分项（零值不呈现）
+  const u = splitUsage('3225.5k tok（in 89.8k / out 131.4k / cacheR 3004.3k / cacheW 0）');
+  assert.equal(u.total, '3225.5k');
+  assert.deepEqual(
+    u.parts.map((p) => `${p.label} ${p.value}`),
+    ['输入 89.8k', '输出 131.4k', '缓存读 3004.3k'],
+    '零值分项（cacheW 0）不呈现',
+  );
+  const zero = splitUsage('0 tok（in 0 / out 0 / cacheR 0 / cacheW 0）');
+  assert.equal(zero.total, '0');
+  assert.equal(zero.parts.length, 0, '全零 → 无分项');
+  assert.equal(splitUsage('乱入字符串').parts.length, 0, '不识别格式原样退回 total，不抛');
+
+  assert.equal(fmtDuration(45), '45s');
+  assert.equal(fmtDuration(911), '15m11s');
+  assert.equal(fmtDuration(120), '2m', '整分不呈现零秒');
+  assert.equal(fmtDuration(3900), '1h5m');
+
+  assert.equal(failureKindLabel('budget-exhausted'), '预算耗尽（budget-exhausted）', '中文标签 + 枚举并列（可互查）');
+  assert.equal(failureKindLabel('timeout'), '超时（timeout）');
+  assert.equal(failureKindLabel('未知种类'), '未知种类', '枚举外原样透传');
+});
+
+test('web-ui hrefGraphsId：图库深链生成（run 页图不可回读跳转用）', () => {
+  assert.equal(hrefGraphsId('dev-flow@1.3.0'), '#/graphs/dev-flow%401.3.0');
 });
 
 test('web-ui truncate / phaseClass', () => {

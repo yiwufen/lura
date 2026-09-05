@@ -169,6 +169,16 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .frame[data-collapsed] .sbNewSession:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .frame[data-collapsed] .sbNewLabel { max-width: 0; overflow: hidden; white-space: nowrap; }
 .frame[data-collapsed] .sbRegion, .frame[data-collapsed] .sbFoot { display: none; }
+/* 收起态导航：图工坊/图库图标（展开态隐藏，入口在侧栏清单里） */
+.sbRailLinks { display: none; }
+.frame[data-collapsed] .sbRailLinks {
+  display: flex; flex-direction: column; gap: 4px; margin: 0 0 12px;
+}
+.sbRailLinks a {
+  width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 8px; color: var(--dsw-alias-label-secondary); font-size: 15px;
+}
+.sbRailLinks a:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 
 /* ---- 工作区浏览器（ui-workspace WorkspaceBrowser + rows）---- */
 .wbSearch { margin: 2px 2px 8px; }
@@ -199,7 +209,8 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .dot.dot-run { background: var(--dsw-static-deepseek-450); animation: dot-pulse 1.6s ease-in-out infinite; }
 .dot.dot-gate { background: var(--dsw-alias-state-warn-primary); }
 .dot.dot-ok { background: var(--dsw-alias-state-success-primary); }
-.dot.dot-fail { background: var(--dsw-alias-state-error-primary); }
+/* 失败点 = 菱形：红绿色盲靠形状而非颜色区分状态 */
+.dot.dot-fail { background: var(--dsw-alias-state-error-primary); border-radius: 2px; transform: rotate(45deg) scale(0.9); }
 @keyframes dot-pulse { 50% { opacity: 0.35; } }
 .wbStudioRow { height: 34px; color: var(--dsw-alias-label-secondary); }
 .wbStudioRow.selected { background: var(--dsw-specific-sidebar-nav-item-active); color: var(--dsw-alias-label-primary); }
@@ -245,6 +256,8 @@ pre {
 .art-item:hover { color: var(--dsw-alias-label-primary); }
 .art-item.open { color: var(--dsw-alias-label-primary); }
 .art-item::before { content: '· '; }
+/* 制品查看器滚入视口时与内容头保持间距 */
+.artView { scroll-margin-top: 16px; }
 
 /* 图视图（M19 刀 3 遗产，类名不动、重着色到暗色 token；光晕改底色防边线穿字） */
 #graph-view { overflow-x: auto; }
@@ -355,6 +368,9 @@ pre {
 }
 .check { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--dsw-alias-label-secondary); margin-right: 12px; }
 .check input { width: auto; }
+/* 0 轮死会话行：可达但弱化（不与正常会话平起平坐） */
+.studioRowDead { opacity: 0.55; }
+.studioRowDead:hover { opacity: 1; }
 /* 会话视图发送框：内容区之下的常驻条（不随聊天滚动，长会话输入框始终在视口内） */
 .composerBar {
   flex: none; display: flex; gap: 10px; align-items: flex-end;
@@ -392,5 +408,6 @@ pre {
 .welcome .glyph { font-size: 40px; color: var(--dsw-alias-brand-text); }
 .welcome h1 { font-size: 20px; font-weight: 600; color: var(--dsw-alias-label-primary); margin: 12px 0 6px; }
 .welcome p { margin: 4px 0; }
+.welcome code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); border-radius: 5px; padding: 1px 6px; }
 .studio-note { max-width: 680px; }
 `;

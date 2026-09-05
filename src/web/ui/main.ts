@@ -24,7 +24,7 @@ function mount(route: Route): void {
   if (route.view === 'welcome') renderWelcome(main);
   else if (route.view === 'studio') disposeCurrent = renderStudio(main);
   else if (route.view === 'studioSession') disposeCurrent = renderStudio(main, route.id);
-  else if (route.view === 'graphs') renderGraphs(main);
+  else if (route.view === 'graphs') renderGraphs(main, route.id);
   else if (route.view === 'session') disposeCurrent = renderSession(main, route.slug, route.runId, route.inst);
   else disposeCurrent = renderRun(main, route.slug, route.runId);
   shell.sidebar.select(route);

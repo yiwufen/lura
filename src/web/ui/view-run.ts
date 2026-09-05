@@ -1,8 +1,8 @@
-import { api, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp } from './api.ts';
-import { el, errorBar, phaseClass, truncate } from './util.ts';
+import { api, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp } from './api.ts';
+import { el, errorBar, phaseClass, truncate, splitUsage, fmtDuration, failureKindLabel } from './util.ts';
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG } from './graph.ts';
-import { hrefSession } from './router.ts';
+import { hrefGraphsId, hrefSession } from './router.ts';
 
 /**
  * `#/p/:slug/r/:id` run 会话（M20 T20.3 起寄宿于壳层内容区）：fold 全量 JSON 的呈现面 +
@@ -22,7 +22,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   const gatesBox = el('div', {});
   const routesBox = el('div', {});
   const artsBox = el('div', {});
-  const artViewBox = el('div', {});
 
   const headTitle = el('h1', { class: 'mono', title: runId }, [runId]);
   const headBar = el('div', { class: 'contentHead' }, [headTitle, el('span', { class: 'mono muted' }, [runId])]);
@@ -51,7 +50,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         routesBox,
         el('h2', {}, ['制品']),
         artsBox,
-        artViewBox,
       ],
     ),
     drawer,
@@ -65,6 +63,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let selectedNode: string | null = null; // 刀 2b 选中节点（跨 refresh 持有；再点同节点取消）
   let lastD: RunDetail | null = null;
   let lastG: GraphResp | null = null;
+  let lastLib: GraphsResp | null = null; // 图库清单（「图不可回读」时给同名图跳转）
   let saveGraphNote: string | null = null; // 沉淀动作反馈（refresh 重绘保持）
 
   const events = new RunEvents(eventsUrl(slug, runId), () => void refresh());
@@ -114,14 +113,22 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       headTitle.title = d.run.task;
       headTitle.classList.remove('mono');
     }
+    // done/total 是终态实例数；「完成」与失败态并存会自相矛盾——按失败数如实计数
+    const failed = d.insts.filter((i) => i.phase === 'failed').length;
+    const usage = splitUsage(d.tokens.total);
     const kv = el('div', { class: 'kv' }, [
       el('span', { class: `badge ${phaseClass(d.summary.status)}` }, [d.summary.status]),
       ...(d.summary.awaitingGate ? [el('span', { class: 'badge b-blue' }, ['等待门禁确认'])] : []),
-      ...(d.run?.fake === true ? [el('span', { class: 'badge' }, ['FAKE 桩'])] : []),
+      ...(d.run?.fake === true ? [el('span', { class: 'badge' }, ['演示模式（FAKE）'])] : []),
       ...(d.run?.fake === false ? [el('span', { class: 'badge b-amber' }, ['真模型'])] : []),
-      el('span', { class: 'muted' }, [`${d.summary.done}/${d.summary.total} 实例完成`]),
-      el('span', { class: 'muted' }, [`时长 ${d.durationS}s`]),
-      el('span', { class: 'muted' }, [`token ${d.tokens.total}（${d.tokens.covered}/${d.tokens.of} 实例有用量）`]),
+      el('span', { class: 'muted' }, [
+        `${d.summary.done}/${d.summary.total} 实例结束${failed > 0 ? ` · ${failed} 失败` : ''}`,
+      ]),
+      el('span', { class: 'muted' }, [`时长 ${fmtDuration(d.durationS)}`]),
+      el('span', { class: 'muted', title: `${d.tokens.covered}/${d.tokens.of} 实例上报用量` }, [
+        `token ${usage.total}`,
+        ...usage.parts.map((p) => ` · ${p.label} ${p.value}`),
+      ]),
       ...(d.orphans.length > 0 ? [el('span', { class: 'badge b-red' }, [`孤儿 ${d.orphans.length}`])] : []),
     ]);
     const graphLine = el('div', { class: 'kv' }, [
@@ -130,7 +137,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         ? el('span', { class: 'muted' }, [
             g.source === 'adopted' ? '（来源：采纳图制品）' : g.source === 'registered' ? '（来源：注册图）' : '（来源：内置图）',
           ])
-        : el('span', { class: 'muted' }, [`（${g?.reason ?? '图数据不可读'}）`]),
+        : el('span', { class: 'muted' }, ['（显式路径图，内容未随 run 存档——说明见下方「图」区）']),
     ]);
     const adoptedLine =
       d.adopted !== null
@@ -153,8 +160,30 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       return;
     }
     if (!g.available || g.graph === undefined) {
-      // 显式路径图诚实降级：只呈现 id 与原因，不画假图（ADR-011 决策 6）
-      graphBox.replaceChildren(el('div', { class: 'muted' }, [`图内容不可回读：${g.reason ?? '未知原因'}`]));
+      // 显式路径图诚实降级（ADR-011 决策 6）：不画假图；给同名图跳转替代「去 CLI」指挥。
+      // 同名判定 = 图 id 去版本后缀（@）前缀匹配——内置/注册处只会命中另一版本，须注明不保证同版。
+      const base = g.graphId.split('@')[0] ?? g.graphId;
+      const kin = lastLib?.graphs.filter((x) => x.id === g.graphId || x.id.startsWith(`${base}@`)) ?? [];
+      const kinLink =
+        kin.length > 0
+          ? el('a', { href: hrefGraphsId(kin[0]!.id) }, [
+              kin[0]!.id === g.graphId ? `在图库查看 ${kin[0]!.id}` : `图库有同名图 ${kin[0]!.id}（另一版本，结构供参考）`,
+            ])
+          : el('a', { href: '#/graphs' }, ['打开图库']);
+      graphBox.replaceChildren(
+        el('div', { class: 'kv' }, [
+          el('span', {}, ['这次 run 用的是显式路径图：run 只记录了图 id，没有存档图内容，所以这里画不出执行图。']),
+          kinLink,
+        ]),
+        el('details', { class: 'muted' }, [
+          el('summary', {}, ['为什么画不出？以后怎么看？']),
+          el('div', { class: 'muted', style: 'margin-top:6px' }, [
+            `发起 run 时用 --graph 指向本地文件（显式路径图），内容不进 run 存档；本次图 id：`,
+            el('span', { class: 'mono' }, [g.graphId]),
+            `。把它注册进图库（CLI：dsh-orchestra graphs register <文件>）后，之后的 run 即可按 id 回读图结构。${g.reason !== undefined ? `（${g.reason}）` : ''}`,
+          ]),
+        ]),
+      );
       return;
     }
     const legendItems: readonly (readonly [string, string])[] = [
@@ -168,7 +197,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       ...legendItems.map(([k, label]) =>
         el('span', { class: 'lgspan' }, [el('i', { class: `lg lg-${k}` }), ` ${label}`]),
       ),
-      el('span', { class: 'muted' }, ['· 虚线弯边 = 路由回边（触发后实线红）·「门禁」= manual-confirm 人工确认']),
+      el('span', { class: 'muted' }, ['· 虚线弯边 = 失败路由回边（触发后变实线红）·「门禁」= 该边需人工确认后才放行']),
     ]);
     const holder = el('div', { class: 'gsvg-wrap' });
     holder.innerHTML = graphSVG(
@@ -216,7 +245,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           ]),
           ...(i.branch !== undefined ? [el('div', { class: 'kv mono muted' }, [i.branch])] : []),
           ...(i.usage !== undefined ? [el('div', { class: 'kv' }, [`token ${i.usage}`])] : []),
-          ...(i.failedKind !== undefined ? [el('div', { class: 'kv' }, [`失败种类 ${i.failedKind}`])] : []),
+          ...(i.failedKind !== undefined ? [el('div', { class: 'kv' }, [`失败原因：${failureKindLabel(i.failedKind)}`])] : []),
           ...(i.exitReason !== undefined ? [el('div', { class: 'kv muted' }, [i.exitReason])] : []),
           ...(i.worktree !== undefined ? [el('div', { class: 'kv muted mono' }, [i.worktree])] : []),
           el('div', { class: 'kv' }, [openSession]),
@@ -290,13 +319,13 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   function renderDecision(d: RunDetail): void {
     if (d.decision === null || d.decision === undefined) {
       decisionBox.replaceChildren(
-        el('div', { class: 'muted' }, ['非 composer 路径（显式图 / 无采纳图）——无 routing-decision 制品']),
+        el('div', { class: 'muted' }, ['本次直接指定了图（未经 agent 现场构图），因此没有构图决策记录。']),
       );
       return;
     }
     decisionBox.replaceChildren(
       el('div', { class: 'meta-block' }, [
-        el('div', { class: 'muted' }, ['composer 路由决策（routing-decision 制品，登记树回读）']),
+        el('div', { class: 'muted' }, ['构图决策记录（agent 现场构图的产物，登记树回读）']),
         el('pre', {}, [JSON.stringify(d.decision, null, 2)]),
       ]),
     );
@@ -305,6 +334,15 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   function renderInsts(d: RunDetail): void {
     const tbody = el('tbody', {});
     for (const i of d.insts) {
+      // 失败种类与终态归因并列时恒有一列空——合并为一列；成功行的 completed 由相位徽标表达，不重复
+      const outcome =
+        i.failedKind !== undefined
+          ? failureKindLabel(i.failedKind)
+          : i.exitReason !== undefined && i.exitReason !== 'completed'
+            ? i.exitReason
+            : '';
+      // token 细分收进悬停（表格横宽的主因），格内只留总量
+      const usage = i.usage !== undefined ? splitUsage(i.usage) : null;
       tbody.append(
         el('tr', {}, [
           el('td', { class: 'mono' }, [i.inst]),
@@ -312,9 +350,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           el('td', {}, [String(i.attempt)]),
           el('td', {}, [el('span', { class: `badge ${phaseClass(i.phase)}` }, [i.phase])]),
           el('td', { class: 'mono' }, [i.branch ?? '']),
-          el('td', {}, [i.usage ?? '']),
-          el('td', {}, [i.failedKind ?? '']),
-          el('td', { class: 'muted' }, [i.exitReason ?? '']),
+          el('td', { ...(usage !== null ? { title: i.usage! } : {}) }, [usage !== null ? usage.total : '']),
+          el('td', {}, [outcome]),
         ]),
       );
     }
@@ -328,8 +365,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
             el('th', {}, ['相位']),
             el('th', {}, ['分支']),
             el('th', {}, ['token']),
-            el('th', {}, ['失败种类']),
-            el('th', {}, ['归因']),
+            el('th', {}, ['失败原因']),
           ]),
         ]),
         tbody,
@@ -376,7 +412,26 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     }
   }
 
+  /** 查看器宿主：drawArts 按打开路径就地插在所属实例组下（页尾固定会让短制品够不着视口）。
+   * refresh 周期重建树会丢内容——已取文本缓存于 openedContent，重绘时同步回填（不重取、不滚动）。 */
+  let viewerHost: HTMLElement | null = null;
+  let openedContent: string | null = null;
+
+  function renderViewerInto(host: HTMLElement, path: string, text: string): void {
+    const close = el('button', {}, ['关闭']);
+    close.addEventListener('click', () => {
+      openedPath = null;
+      openedContent = null;
+      drawArts();
+    });
+    host.replaceChildren(
+      el('div', { class: 'kv', style: 'margin:0.5rem 0' }, [el('span', { class: 'mono' }, [path]), close]),
+      el('pre', {}, [text]),
+    );
+  }
+
   function drawArts(): void {
+    viewerHost = null;
     if (arts === null) {
       artsBox.replaceChildren(el('div', { class: 'muted' }, ['…']));
       return;
@@ -406,31 +461,37 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       for (const it of items) {
         const item = el('div', { class: `art-item mono${openedPath === it.path ? ' open' : ''}` }, [it.path]);
         item.addEventListener('click', () => {
+          const refetch = openedPath !== it.path;
           openedPath = it.path;
+          openedContent = null;
           drawArts();
-          void openArtifact(it.path);
+          if (viewerHost !== null) viewerHost.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          if (refetch) void fetchArtifact(it.path);
         });
         tree.append(item);
+      }
+      if (items.some((it) => it.path === openedPath)) {
+        const host = el('div', { class: 'artView' });
+        if (openedContent !== null) renderViewerInto(host, openedPath!, openedContent);
+        else host.append(el('div', { class: 'muted', style: 'margin:0.5rem 0' }, [`读取 ${openedPath}…`]));
+        tree.append(host);
+        viewerHost = host;
       }
     }
     artsBox.replaceChildren(el('div', { class: 'muted mono' }, [arts.ref]), tree);
   }
 
-  async function openArtifact(path: string): Promise<void> {
-    artViewBox.replaceChildren(el('div', { class: 'muted' }, [`读取 ${path}…`]));
+  async function fetchArtifact(path: string): Promise<void> {
     try {
       let text = await api.artifactText(slug, runId, path);
       if (text.length > 512 * 1024) text = `${text.slice(0, 512 * 1024)}\n\n…（超过 512KB，截断展示）`;
-      if (!alive) return;
-      const close = el('button', {}, ['关闭']);
-      close.addEventListener('click', () => {
-        openedPath = null;
-        drawArts();
-        artViewBox.replaceChildren();
-      });
-      artViewBox.replaceChildren(el('div', { class: 'kv', style: 'margin:0.5rem 0' }, [el('span', { class: 'mono' }, [path]), close]), el('pre', {}, [text]));
+      if (!alive || openedPath !== path) return;
+      openedContent = text;
+      if (viewerHost !== null) renderViewerInto(viewerHost, path, text);
     } catch (e) {
-      if (alive) artViewBox.replaceChildren(errorBar((e as Error).message));
+      if (alive && openedPath === path && viewerHost !== null) {
+        viewerHost.replaceChildren(errorBar((e as Error).message));
+      }
     }
   }
 
@@ -438,14 +499,16 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     if (inFlight || !alive) return;
     inFlight = true;
     try {
-      const [d, g] = await Promise.all([
+      const [d, g, lib] = await Promise.all([
         api.detail(slug, runId),
         api.graph(slug, runId).catch((): GraphResp | null => null),
+        api.graphs().catch(() => null),
       ]);
       if (!alive) return;
       errBox.replaceChildren();
       lastD = d;
       lastG = g;
+      lastLib = lib;
       renderHead(d, g);
       renderGraph(d, g);
       renderDrawer(d, g);

@@ -27,12 +27,12 @@ function renderStudioHome(main: HTMLElement): undefined {
   const listBox = el('div', { class: 'studioList' });
   const message = el('textarea', { placeholder: '想要一张什么样的图？描述任务形态与节点分工（首条消息）' }) as HTMLTextAreaElement;
   const fake = el('input', { type: 'checkbox' }) as HTMLInputElement;
-  fake.checked = true; // 防烧护栏：默认 FAKE 桩（真会话走 composer 人格 + 真模型）
+  fake.checked = true; // 防烧护栏：默认演示模式（真会话走 composer 人格 + 真模型）
   const create = el('button', { class: 'primary' }, ['开始构图会话']);
   const card = el('div', { class: 'instCard', style: 'max-width:640px' }, [
     el('div', { class: 'kv' }, [message]),
     el('div', { class: 'kv' }, [
-      el('span', { class: 'check' }, [fake, 'FAKE 桩（默认勾选——离线可测；真会话消耗 token）']),
+      el('span', { class: 'check' }, [fake, '演示模式（离线假节点，不耗 token；取消勾选 = 真模型，对应 CLI --fake）']),
       create,
     ]),
   ]);
@@ -63,8 +63,8 @@ function renderStudioHome(main: HTMLElement): undefined {
       [
         errBox,
         el('div', { class: 'muted', style: 'margin:4px 0 10px' }, [
-          '聊天式构图：每轮消息后 agent 更新图工件，产物过与运行时完全相同的静态验证（绿/红徽标）；',
-          '验证错误原文随下一轮携带（agent 可见），修不修由你的消息主导；定稿命名入图库（graphs register）。',
+          '和 agent 聊天做图：每轮消息后它更新图，并当场过与运行时相同的静态验证——绿徽标可定稿入图库，',
+          '红徽标附错误原文（也会随下一轮带给 agent 参考）；改不改由你的消息说了算。',
         ]),
         card,
         el('h2', { style: 'margin-top:20px' }, ['会话']),
@@ -78,12 +78,21 @@ function renderStudioHome(main: HTMLElement): undefined {
     .then((data: { sessions: StudioSummary[] }) => {
       const rows: HTMLElement[] = [];
       for (const s of data.sessions) {
-        // 行标题 = 首条消息摘要（人类记忆锚点）；id 退为悬停提示。首轮失败的会话（0 轮）也呈现。
+        // 行标题 = 首条消息摘要（人类记忆锚点）；id 退为悬停提示。首轮失败的会话（0 轮）也呈现，
+        // 但降透明 + 人话说明（裸 id 与正常会话平起平坐会淹没列表）
+        const dead = s.turns === 0;
         const row = el(
           'a',
-          { class: 'gLibRow', role: 'link', href: hrefStudioSession(s.id), title: s.id },
+          {
+            class: `gLibRow${dead ? ' studioRowDead' : ''}`,
+            role: 'link',
+            href: hrefStudioSession(s.id),
+            title: s.id,
+          },
           [
-            el('span', { class: 'title' }, [s.firstMessage !== undefined && s.firstMessage.length > 0 ? s.firstMessage : s.id]),
+            el('span', { class: 'title' }, [
+              s.firstMessage !== undefined && s.firstMessage.length > 0 ? s.firstMessage : '未发出首条消息',
+            ]),
             ...(s.lastFailTurn !== undefined
               ? [el('span', { class: 'badge b-red' }, [`第 ${s.lastFailTurn} 轮失败`])]
               : []),
@@ -91,8 +100,10 @@ function renderStudioHome(main: HTMLElement): undefined {
               ? [el('span', { class: `badge ${s.valid ? 'b-green' : 'b-red'}` }, [s.valid ? `图 ${s.graphId ?? '?'} 验证通过` : '工件未过验证'])]
               : []),
             el('span', { class: 'muted' }, [
-              `${s.turns} 轮${s.busy ? ' · 进行中' : ''}${s.active ? '' : ' · 只读'}`,
-              ...(s.updatedAt !== undefined ? [` · ${relativeTimeLabel(s.updatedAt)}`] : []),
+              dead
+                ? `未完成首轮${s.active ? '' : '（server 重启前中断，死因点开看）'}${s.active ? '' : ' · 只读'}`
+                : `${s.turns} 轮${s.busy ? ' · 进行中' : ''}${s.active ? '' : ' · 只读'}`,
+              ...(s.updatedAt !== undefined && !dead ? [` · ${relativeTimeLabel(s.updatedAt)}`] : []),
             ]),
           ],
         );
@@ -271,7 +282,7 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
       if (a.decision !== undefined) {
         parts.push(
           el('details', { style: 'margin-top:8px' }, [
-            el('summary', { class: 'muted' }, ['决策记录（routing-decision）']),
+            el('summary', { class: 'muted' }, ['构图决策记录']),
             el('pre', { class: 'studioErrors' }, [JSON.stringify(a.decision, null, 2)]),
           ]),
         );

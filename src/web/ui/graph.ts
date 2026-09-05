@@ -170,8 +170,11 @@ export function graphSVG(
       const fromX = e.from.reduce((s, m) => s + x(m) + NODE_W, 0) / e.from.length;
       const fromY = e.from.reduce((s, m) => s + y(m) + NODE_H / 2, 0) / e.from.length;
       const midY = (fromY + y(e.to) + NODE_H / 2) / 2;
+      // 两行 tspan（when / 谓词）：谓词原文常宽于层间走廊（72px），单行必然压两侧节点框
+      const cx = r((fromX + x(e.to)) / 2);
       whenTexts.push(
-        `<text class="gwhen" text-anchor="middle" x="${r((fromX + x(e.to)) / 2)}" y="${r(midY - 8)}">${escapeHtml(`when ${e.when}`)}</text>`,
+        `<text class="gwhen" text-anchor="middle" x="${cx}" y="${r(midY - 20)}">` +
+          `<tspan x="${cx}" dy="0">when</tspan><tspan x="${cx}" dy="11">${escapeHtml(e.when)}</tspan></text>`,
       );
     }
   }
@@ -202,7 +205,8 @@ export function graphSVG(
   svg.push(...whenTexts);
 
   // 门禁标记：挂在 interrupt 引用边的成员线中点下方（纯文字，§8.29-4 禁 icon 字符）；
-  // 与同边的 when 标记上下分离（when 在线上方 -8、门禁在线下方 +22），防同走廊叠字
+  // 与同边的 when 标记上下分离（when 两行在线上方、门禁两行在线下方），防同走廊叠字。
+  // 「门禁」与谓词/确认态分两行：单行宽于层间走廊会压两侧节点框
   for (const it of doc.interrupts) {
     const member = doc.edges.find((e) => e.to === it.edge.to && e.from.includes(it.edge.from));
     if (member === undefined) continue;
@@ -211,8 +215,11 @@ export function graphSVG(
     const x2 = x(it.edge.to);
     const y2 = y(it.edge.to) + NODE_H / 2;
     const gateHit = fired.gates.some((g) => g.from === it.edge.from && g.to === it.edge.to);
+    const gx = r((x1 + x2) / 2);
+    const gy = r((y1 + y2) / 2) + 16;
     svg.push(
-      `<text class="${gateHit ? 'ggate-on' : 'ggate'}" text-anchor="middle" x="${r((x1 + x2) / 2)}" y="${r((y1 + y2) / 2) + 22}">${escapeHtml(`门禁 ${it.on.raw}${gateHit ? '（已触发）' : ''}`)}</text>`,
+      `<text class="${gateHit ? 'ggate-on' : 'ggate'}" text-anchor="middle" x="${gx}" y="${gy}">` +
+        `<tspan x="${gx}" dy="0">门禁</tspan><tspan x="${gx}" dy="11">${escapeHtml(`${it.on.raw}${gateHit ? '（已触发）' : ''}`)}</tspan></text>`,
     );
   }
 

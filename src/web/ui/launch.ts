@@ -15,7 +15,7 @@ export function openLaunch(prefillSlug?: string, prefillGraphId?: string): void 
   const fake = el('input', { type: 'checkbox' }) as HTMLInputElement;
   fake.checked = true; // 防烧护栏：默认 FAKE 桩（M19 刀 2 以来不变）
   const budget = el('input', { type: 'number', min: '1', placeholder: 'token 数（如 200000）——留空 = CLI 默认' }) as HTMLInputElement;
-  const inject = el('input', { type: 'text', placeholder: '如 red-first@1；node=mode 逗号分隔（仅 FAKE 桩生效）' }) as HTMLInputElement;
+  const inject = el('input', { type: 'text', placeholder: '仅演示模式生效：node=行为（逗号分隔，如 testing=timeout）' }) as HTMLInputElement;
   const jobs = el('input', { type: 'number', min: '1', placeholder: '留空 = 默认档位' }) as HTMLInputElement;
   const status = el('div', { class: 'launchStatus' }, []);
   const submit = el('button', { class: 'primary' }, ['发起']);
@@ -25,8 +25,8 @@ export function openLaunch(prefillSlug?: string, prefillGraphId?: string): void 
     el('h2', {}, ['发起 run']),
     el('div', { class: 'row' }, [el('label', {}, ['项目']), slugSel]),
     el('div', { class: 'row' }, [el('label', {}, ['任务']), task]),
-    el('div', { class: 'row' }, [el('label', {}, ['图（缺省 = composer 两段式）']), graphSel]),
-    el('div', { class: 'row check' }, [fake, 'FAKE 桩（默认勾选——防误烧真模型）']),
+    el('div', { class: 'row' }, [el('label', {}, ['图（缺省 = agent 现场构图，两段式交付）']), graphSel]),
+    el('div', { class: 'row check' }, [fake, '演示模式（离线假节点，不耗 token——默认勾选防误烧，对应 CLI --fake）']),
     el(
       'details',
       {},
@@ -73,7 +73,7 @@ export function openLaunch(prefillSlug?: string, prefillGraphId?: string): void 
       }
       // el() 不落空串属性（style 惯例），option 的空 value 必须显式设——否则 value 退化为
       // 占位文本本身、被当 --graph 参数发给 CLI 立即失败（浏览器验收实锤）
-      const composerDefault = el('option', {}, ['（composer 决策）']);
+      const composerDefault = el('option', {}, ['（agent 现场构图——缺省）']);
       composerDefault.value = '';
       graphSel.append(composerDefault);
       for (const g of graphs.graphs) {

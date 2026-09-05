@@ -614,8 +614,7 @@ export function startWebServer(opts: {
             return jsonResponse(res, 200, {
               available: false,
               graphId,
-              reason:
-                '图内容不是 run 持久物（显式路径图仅 graph id 入日志）——用 graphs register 注册该图文件后即可按 id 回读',
+              reason: '显式路径图不随 run 存档（run 只记录了图 id 与来源）',
             });
           }
         }
@@ -667,7 +666,7 @@ export function startWebServer(opts: {
             // 读面不假设只查档：fake run 从不产生会话档，此处的缺失原因按 run 身份给足
             return degrade(
               state.run?.fake === true
-                ? 'session-not-found：FAKE 桩节点不产生 dsh 会话'
+                ? 'session-not-found：演示模式节点（FAKE 桩）不产生 dsh 会话，没有可回放的内容'
                 : `session-not-found：${sessionsDir} 下无该 worktree 的会话档（未产生或已被清理）`,
             );
           }

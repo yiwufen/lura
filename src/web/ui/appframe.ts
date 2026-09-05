@@ -5,6 +5,7 @@
 import { el } from './util.ts';
 import { renderSidebar, type SidebarHandle } from './sidebar.ts';
 import { openLaunch } from './launch.ts';
+import { hrefGraphs, hrefStudio } from './router.ts';
 
 export interface Shell {
   /** 内容区挂载点（路由视图渲染于此） */
@@ -39,12 +40,18 @@ export function buildShell(root: HTMLElement): Shell {
   newRun.addEventListener('click', () => openLaunch());
 
   const sidebar = renderSidebar();
-  const foot = el('div', { class: 'sbFoot' }, ['dsh-orchestra web · 本机回环']);
+  // 收起态（rail）导航：sbRegion 整体隐藏后图工坊/图库会失联——补两个图标入口
+  const railLinks = el('div', { class: 'sbRailLinks' }, [
+    el('a', { href: hrefStudio, title: '图工坊（聊天构图）', 'aria-label': '图工坊' }, ['✦']),
+    el('a', { href: hrefGraphs, title: '图库', 'aria-label': '图库' }, ['◇']),
+  ]);
+  const foot = el('div', { class: 'sbFoot' }, ['dsh-orchestra web · 仅本机访问']);
 
   const sidebarCol = el('div', { class: 'sidebarCol' }, [
     el('div', { class: 'sbRoot' }, [
       el('div', { class: 'sbLogoRow' }, [brand, toggle]),
       newRun,
+      railLinks,
       el('div', { class: 'sbRegion' }, [sidebar.node]),
       foot,
     ]),

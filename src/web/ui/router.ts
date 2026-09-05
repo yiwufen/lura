@@ -10,7 +10,7 @@ export type Route =
   | { view: 'welcome' }
   | { view: 'run'; slug: string; runId: string }
   | { view: 'session'; slug: string; runId: string; inst: string }
-  | { view: 'graphs' }
+  | { view: 'graphs'; id?: string }
   | { view: 'studio' }
   | { view: 'studioSession'; id: string };
 
@@ -23,6 +23,8 @@ export function parseHash(hash: string): Route {
   if (r) return { view: 'run', slug: decodeURIComponent(r[1]!), runId: decodeURIComponent(r[2]!) };
   const st = /^#\/studio\/([^/]+)$/.exec(hash);
   if (st) return { view: 'studioSession', id: decodeURIComponent(st[1]!) };
+  const gl = /^#\/graphs\/([^/]+)$/.exec(hash);
+  if (gl) return { view: 'graphs', id: decodeURIComponent(gl[1]!) };
   if (/^#\/graphs$/.test(hash)) return { view: 'graphs' };
   if (/^#\/studio$/.test(hash)) return { view: 'studio' };
   return { view: 'welcome' };
@@ -37,6 +39,8 @@ export function hrefSession(slug: string, runId: string, inst: string): string {
 }
 
 export const hrefGraphs = '#/graphs';
+/** 图库深链：直达指定图的预览（run 页「图不可回读」跳转用） */
+export const hrefGraphsId = (id: string): string => `#/graphs/${encodeURIComponent(id)}`;
 export const hrefStudio = '#/studio';
 export const hrefStudioSession = (id: string): string => `#/studio/${encodeURIComponent(id)}`;
 export const hrefWelcome = '#/';

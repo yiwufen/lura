@@ -409,7 +409,7 @@ test('web 会话读面：fake run 诚实降级 + 详情透出 worktree 路径', 
     reason: string;
   };
   assert.equal(fake.available, false);
-  assert.match(fake.reason, /FAKE 桩节点不产生 dsh 会话/, 'fake run 缺档原因点明身份');
+  assert.match(fake.reason, /演示模式节点（FAKE 桩）不产生 dsh 会话/, 'fake run 缺档原因点明身份');
 
   const noInst = await j(`${ctx.api}/api/projects/demo/runs/${runId}/insts/ghost-9/session`);
   assert.equal(noInst.status, 404);

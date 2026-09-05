@@ -155,7 +155,7 @@ test('e2e v5: 屡次不合法 → 重试耗尽 → 诚实地板 failed，归因 
   ok(!events.some((e) => e.type === 'graph_adopted'), '从未采纳');
   ok(result.why.includes("节点 'compose'"), result.why);
   ok(result.why.includes('静态验证'), '拒绝理由 = 静态验证原文（可读归因）');
-  ok(result.why.includes('诚实地板'), '无静默回退 dev-flow');
+  ok(result.why.includes('run 判定失败'), '无静默回退 dev-flow');
 });
 
 test('e2e v5: 断电于 compose 执行中 → resume 孤儿收敛 crash 重试 → 采纳续跑 delivered', async (t: TestContext) => {

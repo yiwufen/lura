@@ -104,3 +104,43 @@ export function taskExcerpt(text: string, max = 40): string {
   const line = marked !== undefined ? marked.slice('用户消息：'.length) : lines.find((l) => l.length > 0) ?? '';
   return truncate(line, max);
 }
+
+/**
+ * fmtTokens 产物（如 `3225.5k tok（in 89.8k / out 131.4k / cacheR 3004.3k / cacheW 0）`）
+ * → 拆回总量 + 非零分项。格式化函数是共享契约（scheduler/nodeevents），此处只做呈现层反解，
+ * 零值分项不呈现（全零 → parts 空）。
+ */
+export function splitUsage(s: string): { total: string; parts: { label: string; value: string }[] } {
+  const m = /^([\d.]+k?) tok（in (.+?) \/ out (.+?) \/ cacheR (.+?) \/ cacheW (.+?)）$/.exec(s.trim());
+  if (m === null) return { total: s, parts: [] };
+  const raw: [string, string][] = [
+    ['输入', m[2]!],
+    ['输出', m[3]!],
+    ['缓存读', m[4]!],
+    ['缓存写', m[5]!],
+  ];
+  return { total: m[1]!, parts: raw.filter(([, v]) => v !== '0').map(([label, value]) => ({ label, value })) };
+}
+
+/** 秒 → 人读时长（45s / 15m11s / 1h5m）；零值段不呈现 */
+export function fmtDuration(s: number): string {
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rm = s % 60;
+  if (s < 3600) return rm === 0 ? `${m}m` : `${m}m${rm}s`;
+  const h = Math.floor(s / 3600);
+  const hm = Math.floor((s % 3600) / 60);
+  return hm === 0 ? `${h}h` : `${h}h${hm}m`;
+}
+
+/** 失败种类枚举 → 中文标签（保留原枚举并列，便于与 CLI/事件日志互查） */
+export function failureKindLabel(kind: string): string {
+  const map: Record<string, string> = {
+    'budget-exhausted': '预算耗尽',
+    crash: '进程崩溃',
+    timeout: '超时',
+    contract: '产物契约不符',
+  };
+  const label = map[kind];
+  return label !== undefined ? `${label}（${kind}）` : kind;
+}

@@ -44,9 +44,9 @@ export function renderSession(main: HTMLElement, slug: string, runId: string, in
     }
     metaBox.replaceChildren(
       el('div', { class: 'kv' }, [
-        el('span', { class: `badge ${s.mode === 'live' ? 'b-amber' : ''}` }, [s.mode === 'live' ? '运行中（live）' : '归档（archived）']),
+        el('span', { class: `badge ${s.mode === 'live' ? 'b-amber' : ''}` }, [s.mode === 'live' ? '运行中（实时）' : '已归档']),
         el('span', { class: 'muted' }, [
-          `会话 ${s.header.id} · 开始于 ${relativeTimeLabel(s.header.createdAt)} · ${s.rows.length} 行`,
+          `会话 ${s.header.id} · 开始于 ${relativeTimeLabel(s.header.createdAt)} · ${s.rows.length} 条消息`,
         ]),
         ...(s.header.agentPreset !== undefined ? [el('span', { class: 'badge' }, [s.header.agentPreset])] : []),
       ]),

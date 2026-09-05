@@ -77,7 +77,7 @@ test('report: 失败态——归因链（节点、尝试、kind、缺失明细�
   ok(text.includes('── 失败归因 ──'), text);
   ok(text.includes(`  ${result.why}`), text);
   ok(text.includes('expected file missing at .dsh-outputs/test-report.json'), '契约缺失明细即证据');
-  ok(text.includes('重试耗尽'), result.why);
+  ok(text.includes('重试已耗尽'), result.why);
 
   // 归因链逐 attempt：第 1/2 次带重试标记，第 3 次（耗尽）不带
   const lineOf = (inst: string): string => text.split('\n').find((l) => l.includes(`  ${inst}（`)) ?? '';

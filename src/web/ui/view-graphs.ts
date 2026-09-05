@@ -9,7 +9,7 @@ import { el, errorBar } from './util.ts';
 import { graphSVG } from './graph.ts';
 import { openLaunch } from './launch.ts';
 
-export function renderGraphs(main: HTMLElement): void {
+export function renderGraphs(main: HTMLElement, preselect?: string): void {
   const errBox = el('div', {});
   const listBox = el('div', { class: 'gLibList' });
   const previewBox = el('div', { class: 'gLibPreview' });
@@ -22,14 +22,20 @@ export function renderGraphs(main: HTMLElement): void {
       [
         errBox,
         el('div', { class: 'muted', style: 'margin:4px 0 10px' }, [
-          '注册图（<home>/graphs/，graphs register / run 沉淀）与内置图并列；改图 = 改数据文件，删除 = 删文件。',
+          '可用的交付流程图都在这里：注册图（图工坊定稿 / run 沉淀）与内置图。点一张图预览结构，或直接用它发起 run。',
+          el('details', { style: 'margin-top:4px' }, [
+            el('summary', {}, ['数据与命令行']),
+            el('div', { class: 'muted', style: 'margin-top:4px' }, [
+              '注册图存于 <home>/graphs/（CLI：graphs register 注册，run 详情「沉淀入图库」）；改图 = 改数据文件，删除 = 删文件。',
+            ]),
+          ]),
         ]),
         el('div', { class: 'gLib' }, [listBox, previewBox]),
       ],
     ),
   );
 
-  let selected: string | null = null;
+  let selected: string | null = preselect ?? null;
 
   async function load(): Promise<void> {
     let data: GraphsResp;
@@ -61,7 +67,10 @@ export function renderGraphs(main: HTMLElement): void {
     listBox.replaceChildren(
       ...(rows.length > 0 ? rows : [el('div', { class: 'wbEmpty' }, ['暂无图（CLI graphs register 注册，或 run 详情沉淀采纳图）'])]),
     );
-    if (selected !== null && data.graphs.some((g) => g.id === selected)) return;
+    if (selected !== null && data.graphs.some((g) => g.id === selected)) {
+      void openPreview(selected); // 深链进入：行选中态已随渲染落上，补预览
+      return;
+    }
     const first = data.graphs[0];
     if (first !== undefined) {
       selected = first.id;
