@@ -71,6 +71,9 @@ export const CSS = `
 /* ---- 基座 ---- */
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
+/* 滚动条全域隐藏（滚动能力保留：滚轮/触控板/键盘均可滚；本机暗色工具视觉优先，用户明示去除） */
+* { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }
 /* 高度链关键环：#app 断链则 .frame 的 100% 退化为 auto，内部滚动失效、整页滚动把侧栏带跑 */
 #app { height: 100%; }
 body {
@@ -181,13 +184,16 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .sbRailLinks a:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 
 /* ---- 工作区浏览器（ui-workspace WorkspaceBrowser + rows）---- */
+/* 高度链中间环：sbRegion(flex) → wbRoot(flex 列，可收缩) → wbList(flex:1 内部滚动) */
+.wbRoot { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .wbSearch { margin: 2px 2px 8px; }
 .wbSearch input { border-radius: 16px; height: 30px; padding: 0 12px; font-size: 13px; }
-.wbList { flex: 1; min-height: 0; overflow-y: auto; padding: 0 4px 16px 0; scrollbar-gutter: stable; }
-.wbList::-webkit-scrollbar { width: 8px; }
-.wbList::-webkit-scrollbar-thumb { background: var(--dsw-static-neutral-600); border-radius: 4px; }
+.wbList { flex: 1; min-height: 0; overflow-y: auto; padding: 0 4px 16px 0; }
 .wbSection + .wbSection { margin-top: 4px; }
 .wbSection > * + * { margin-top: 2px; }
+/* 列表节的 flex 列形态：wbList 的 flex:1/内部滚动以此为直接父层（见 sidebar.ts 注） */
+.wbSectionGrow { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.wbSectionGrow .wbList { padding-right: 4px; }
 
 .wbProjectRow, .wbSessionRow, .wbStudioRow {
   display: flex; align-items: center; gap: 6px;

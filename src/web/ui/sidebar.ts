@@ -38,14 +38,18 @@ export function renderSidebar(): SidebarHandle {
     el('span', { class: 'title' }, ['图库 · 注册图 / 内置图']),
   ]);
 
-  const node = el('div', {}, [
+  // wbRoot：补齐 sbRegion→wbList 的 flex 高度链（本层若无 flex 约束，wbList 随内容长高、
+  // 溢出被 sbRegion 裁剪——run 多时底部项与栏脚不可达，且滚动条隐藏后形似内容消失）
+  const node = el('div', { class: 'wbRoot' }, [
     el('div', { class: 'wbSearch' }, [input]),
     el('div', { class: 'wbSection' }, [
       el('div', { class: 'wbGroupLabel' }, ['构图']),
       studioRow,
       libraryRow,
     ]),
-    el('div', { class: 'wbSection' }, [list]),
+    // wbSectionGrow：wbList 的 flex:1 要落在直接 flex 父层上才生效（wbSection 缺省是 block，
+    // 列表会随内容长高、溢出被 sbRegion 裁剪——run 多时底部项不可达）
+    el('div', { class: 'wbSection wbSectionGrow' }, [list]),
   ]);
 
   let route: Route = { view: 'dashboard' };
