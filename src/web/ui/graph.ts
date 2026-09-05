@@ -150,8 +150,9 @@ export function graphSVG(
     '</defs>',
   ];
 
-  // 数据边：from 各成员右缘中点 → to 左缘中点（层深保证从左向右）；when 标于边中点上方。
+  // 数据边：from 各成员右缘中点 → to 左缘中点（层深保证从左向右）；when 标注延后到节点之后统一绘制。
   // 跨多层（span>1）的直边会穿过中间层节点框——按行序定向用二次曲线绕开（机械规则，非手工布局）。
+  const whenTexts: string[] = [];
   for (const e of doc.edges) {
     for (const f of e.from) {
       const x1 = x(f) + NODE_W;
@@ -168,13 +169,40 @@ export function graphSVG(
     if (e.when !== undefined) {
       const fromX = e.from.reduce((s, m) => s + x(m) + NODE_W, 0) / e.from.length;
       const fromY = e.from.reduce((s, m) => s + y(m) + NODE_H / 2, 0) / e.from.length;
-      svg.push(
-        `<text class="gwhen" text-anchor="middle" x="${r((fromX + x(e.to)) / 2)}" y="${r((fromY + y(e.to) + NODE_H) / 2) - 6}">${escapeHtml(`when ${e.when}`)}</text>`,
+      const midY = (fromY + y(e.to) + NODE_H / 2) / 2;
+      whenTexts.push(
+        `<text class="gwhen" text-anchor="middle" x="${r((fromX + x(e.to)) / 2)}" y="${r(midY - 8)}">${escapeHtml(`when ${e.when}`)}</text>`,
       );
     }
   }
 
-  // 门禁标记：挂在 interrupt 引用边的成员线中点下方（纯文字，§8.29-4 禁 icon 字符）
+  // 节点：名 + preset（fanout 声明）+ 叠加行（轨数/attempt/token），着色 class 随聚合相位。
+  // data-node 是刀 2b 交互锚点（view 层事件委托按它命中节点）；gsel = 选中态（跨 refresh 由 view 层持有）。
+  // 绘制序 = 边线 → 节点框 → when/门禁/回边文字：走廊窄于长标签，标注压框时靠 halo 保持可读（框不遮字）。
+  for (const [name, decl] of Object.entries(doc.nodes)) {
+    const o = overlay.get(name);
+    const cls = o === undefined ? '' : overlayClass(o.phase);
+    const presetLine = truncate(decl.preset.raw + (decl.fanout !== undefined ? ' · fanout' : ''), 22);
+    const parts: string[] = [];
+    if (o !== undefined && o.tracks > 1) parts.push(`×${o.tracks}`);
+    if (o !== undefined && o.attempt > 1) parts.push(`att${o.attempt}`);
+    if (o?.token !== undefined) parts.push(o.token);
+    const overlayLine = parts.length > 0 ? truncate(parts.join(' · '), 20) : '';
+    svg.push(
+      `<g class="gnode${cls.length > 0 ? ` ${cls}` : ''}${selected === name ? ' gsel' : ''}" data-node="${escapeHtml(name)}">`,
+      `<rect x="${r(x(name))}" y="${r(y(name))}" width="${NODE_W}" height="${NODE_H}" rx="7" />`,
+      `<text class="gname" x="${r(x(name) + 9)}" y="${r(y(name) + 19)}">${escapeHtml(name)}</text>`,
+      `<text class="gpreset" x="${r(x(name) + 9)}" y="${r(y(name) + 34)}">${escapeHtml(presetLine)}</text>`,
+      overlayLine.length > 0
+        ? `<text class="goverlay" x="${r(x(name) + 9)}" y="${r(y(name) + 46)}">${escapeHtml(overlayLine)}</text>`
+        : '',
+      `</g>`,
+    );
+  }
+  svg.push(...whenTexts);
+
+  // 门禁标记：挂在 interrupt 引用边的成员线中点下方（纯文字，§8.29-4 禁 icon 字符）；
+  // 与同边的 when 标记上下分离（when 在线上方 -8、门禁在线下方 +22），防同走廊叠字
   for (const it of doc.interrupts) {
     const member = doc.edges.find((e) => e.to === it.edge.to && e.from.includes(it.edge.from));
     if (member === undefined) continue;
@@ -184,7 +212,7 @@ export function graphSVG(
     const y2 = y(it.edge.to) + NODE_H / 2;
     const gateHit = fired.gates.some((g) => g.from === it.edge.from && g.to === it.edge.to);
     svg.push(
-      `<text class="${gateHit ? 'ggate-on' : 'ggate'}" text-anchor="middle" x="${r((x1 + x2) / 2)}" y="${r((y1 + y2) / 2) + 14}">${escapeHtml(`门禁 ${it.on.raw}${gateHit ? '（已触发）' : ''}`)}</text>`,
+      `<text class="${gateHit ? 'ggate-on' : 'ggate'}" text-anchor="middle" x="${r((x1 + x2) / 2)}" y="${r((y1 + y2) / 2) + 22}">${escapeHtml(`门禁 ${it.on.raw}${gateHit ? '（已触发）' : ''}`)}</text>`,
     );
   }
 
@@ -223,29 +251,6 @@ export function graphSVG(
       `<text class="${firedHit ? 'groute-label-on' : 'groute-label'}" text-anchor="middle" x="${r(lx)}" y="${r(ly)}">${escapeHtml(label)}</text>`,
     );
   });
-
-  // 节点：名 + preset（fanout 声明）+ 叠加行（轨数/attempt/token），着色 class 随聚合相位。
-  // data-node 是刀 2b 交互锚点（view 层事件委托按它命中节点）；gsel = 选中态（跨 refresh 由 view 层持有）。
-  for (const [name, decl] of Object.entries(doc.nodes)) {
-    const o = overlay.get(name);
-    const cls = o === undefined ? '' : overlayClass(o.phase);
-    const presetLine = truncate(decl.preset.raw + (decl.fanout !== undefined ? ' · fanout' : ''), 22);
-    const parts: string[] = [];
-    if (o !== undefined && o.tracks > 1) parts.push(`×${o.tracks}`);
-    if (o !== undefined && o.attempt > 1) parts.push(`att${o.attempt}`);
-    if (o?.token !== undefined) parts.push(o.token);
-    const overlayLine = parts.length > 0 ? truncate(parts.join(' · '), 20) : '';
-    svg.push(
-      `<g class="gnode${cls.length > 0 ? ` ${cls}` : ''}${selected === name ? ' gsel' : ''}" data-node="${escapeHtml(name)}">`,
-      `<rect x="${r(x(name))}" y="${r(y(name))}" width="${NODE_W}" height="${NODE_H}" rx="7" />`,
-      `<text class="gname" x="${r(x(name) + 9)}" y="${r(y(name) + 19)}">${escapeHtml(name)}</text>`,
-      `<text class="gpreset" x="${r(x(name) + 9)}" y="${r(y(name) + 34)}">${escapeHtml(presetLine)}</text>`,
-      overlayLine.length > 0
-        ? `<text class="goverlay" x="${r(x(name) + 9)}" y="${r(y(name) + 46)}">${escapeHtml(overlayLine)}</text>`
-        : '',
-      `</g>`,
-    );
-  }
 
   svg.push('</svg>');
   return svg.filter((s) => s.length > 0).join('');

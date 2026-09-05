@@ -1,5 +1,5 @@
 import { api, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp } from './api.ts';
-import { el, errorBar, phaseClass } from './util.ts';
+import { el, errorBar, phaseClass, truncate } from './util.ts';
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG } from './graph.ts';
 import { hrefSession } from './router.ts';
@@ -24,7 +24,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   const artsBox = el('div', {});
   const artViewBox = el('div', {});
 
-  const headBar = el('div', { class: 'contentHead' }, [el('h1', { class: 'mono' }, [runId])]);
+  const headTitle = el('h1', { class: 'mono', title: runId }, [runId]);
+  const headBar = el('div', { class: 'contentHead' }, [headTitle, el('span', { class: 'mono muted' }, [runId])]);
   const drawer = el('div', { class: 'nodeDrawer off' });
 
   main.append(
@@ -107,6 +108,12 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   }
 
   function renderHead(d: RunDetail, g: GraphResp | null): void {
+    // 标题以任务文本为主（人类记忆锚点），run id 退为旁注
+    if (d.run?.task !== undefined && d.run.task.length > 0) {
+      headTitle.textContent = truncate(d.run.task, 42);
+      headTitle.title = d.run.task;
+      headTitle.classList.remove('mono');
+    }
     const kv = el('div', { class: 'kv' }, [
       el('span', { class: `badge ${phaseClass(d.summary.status)}` }, [d.summary.status]),
       ...(d.summary.awaitingGate ? [el('span', { class: 'badge b-blue' }, ['等待门禁确认'])] : []),
@@ -205,7 +212,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
             el('span', { class: `badge ${phaseClass(i.phase)}` }, [i.phase]),
           ]),
           el('div', { class: 'kv muted' }, [
-            `attempt ${i.attempt}${i.slot !== undefined ? ` · 轨 ${i.slot}` : ''}（fanout 展开）`,
+            i.slot !== undefined ? `attempt ${i.attempt} · fanout 轨 ${i.slot}` : `attempt ${i.attempt}`,
           ]),
           ...(i.branch !== undefined ? [el('div', { class: 'kv mono muted' }, [i.branch])] : []),
           ...(i.usage !== undefined ? [el('div', { class: 'kv' }, [`token ${i.usage}`])] : []),

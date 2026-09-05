@@ -98,6 +98,12 @@ export interface StudioSummary {
   active: boolean;
   valid: boolean;
   graphId?: string;
+  /** 首条用户消息摘要（列表行标题；0 轮或无档会话缺省） */
+  firstMessage?: string;
+  /** 最近活动时间（epoch ms，相对时间呈现用） */
+  updatedAt?: number;
+  /** 最近一轮失败轮号（server 内存观测面；重启即失） */
+  lastFailTurn?: number;
 }
 
 export interface StudioSnapshot {
@@ -110,6 +116,14 @@ export interface StudioSnapshot {
   graph?: GraphDoc;
   /** 上轮结果观测（server 内存态；失败呈现，成功安静） */
   lastTurn?: { turn: number; exitCode: number | null; timedOut: boolean; stderr: string; reply: string };
+}
+
+export interface SpawnStatus {
+  exited: boolean;
+  code?: number | null;
+  signal?: string;
+  /** 死因输出（CLI error 行走 stdout；成功运行的进度行也在内） */
+  output: string;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -145,6 +159,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
+  spawnStatus: (pid: number) => request<SpawnStatus>(`/api/spawns/${pid}`),
   detail: (slug: string, runId: string) => request<RunDetail>(runBase(slug, runId)),
   graph: (slug: string, runId: string) => request<GraphResp>(`${runBase(slug, runId)}/graph`),
   graphById: (id: string) => request<GraphResp>(`/api/graphs/${encodeURIComponent(id)}`),

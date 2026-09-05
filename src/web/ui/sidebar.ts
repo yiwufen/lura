@@ -19,20 +19,14 @@ export interface SidebarHandle {
 export function renderSidebar(): SidebarHandle {
   const input = el('input', { type: 'search', placeholder: '搜索 run…', 'aria-label': '搜索 run' }) as HTMLInputElement;
   const list = el('div', { class: 'wbList' });
-  const studioRow = el('div', { class: 'wbStudioRow', role: 'link' }, [
+  const studioRow = el('a', { class: 'wbStudioRow', href: hrefStudio, role: 'link' }, [
     el('span', { class: 'glyph' }, ['✦']),
     el('span', { class: 'title' }, ['图工坊（聊天构图）']),
   ]);
-  studioRow.addEventListener('click', () => {
-    location.hash = hrefStudio;
-  });
-  const libraryRow = el('div', { class: 'wbStudioRow', role: 'link' }, [
+  const libraryRow = el('a', { class: 'wbStudioRow', href: hrefGraphs, role: 'link' }, [
     el('span', { class: 'glyph' }, ['◇']),
     el('span', { class: 'title' }, ['图库（注册图 / 内置图）']),
   ]);
-  libraryRow.addEventListener('click', () => {
-    location.hash = hrefGraphs;
-  });
 
   const node = el('div', {}, [
     el('div', { class: 'wbSearch' }, [input]),
@@ -68,7 +62,7 @@ export function renderSidebar(): SidebarHandle {
           (r) => q === '' || r.run.toLowerCase().includes(q) || (r.task ?? '').toLowerCase().includes(q) || r.graph.toLowerCase().includes(q),
         ),
       }))
-      .filter((p) => q !== '' || p.runs.length > 0);
+      .filter((p) => q === '' || p.runs.length > 0); // 搜索态只留命中项目；常态零 run 项目也呈现（标注「无 run」）
     if (projects.length === 0) {
       list.replaceChildren(el('div', { class: 'wbEmpty' }, [q !== '' ? '无匹配 run' : '暂无项目——CLI `dsh-orchestra init` 创建']));
       return;
@@ -91,17 +85,14 @@ export function renderSidebar(): SidebarHandle {
         for (const r of p.runs) {
           const selected = (route.view === 'run' || route.view === 'session') && route.slug === p.slug && route.runId === r.run;
           const row = el(
-            'div',
-            { class: `wbSessionRow${selected ? ' selected' : ''}`, role: 'link', title: `${r.run} · ${r.graph}` },
+            'a',
+            { class: `wbSessionRow${selected ? ' selected' : ''}`, role: 'link', href: hrefRun(p.slug, r.run), title: `${r.run} · ${r.graph}` },
             [
               el('span', { class: 'slot' }, [el('i', { class: `dot ${dotClass(r.status, r.awaitingGate)}` })]),
               el('span', { class: 'title' }, [sessionTitle(r)]),
               el('span', { class: 'time' }, [r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '']),
             ],
           );
-          row.addEventListener('click', () => {
-            location.hash = hrefRun(p.slug, r.run);
-          });
           section.append(row);
         }
         if (p.runs.length === 0) section.append(el('div', { class: 'wbEmpty' }, ['（无 run）']));

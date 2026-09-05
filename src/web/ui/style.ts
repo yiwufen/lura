@@ -71,6 +71,8 @@ export const CSS = `
 /* ---- 基座 ---- */
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
+/* 高度链关键环：#app 断链则 .frame 的 100% 退化为 auto，内部滚动失效、整页滚动把侧栏带跑 */
+#app { height: 100%; }
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
     'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
@@ -329,25 +331,40 @@ pre {
 .gLibList { width: 340px; flex: none; display: flex; flex-direction: column; gap: 4px; }
 .gLibRow {
   display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px;
-  border: 1px solid transparent; cursor: pointer;
+  border: 1px solid transparent; cursor: pointer; color: inherit;
 }
 .gLibRow:hover { background: var(--dsw-alias-bg-layer-2); }
 .gLibRow.selected { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l2); }
 .gLibRow .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gLibRow .badge { flex: none; font-size: 11px; }
 .gLibRow .muted { flex: none; font-size: 12px; }
-.gLibPreview { flex: 1; min-width: 0; overflow-x: auto; }
+/* 工件列粘顶：聊天滚动时验证徽标/定稿按钮始终在视口内 */
+.gLibPreview {
+  flex: 1; min-width: 0; overflow: auto;
+  position: sticky; top: 0; align-self: flex-start;
+  max-height: calc(100vh - 132px);
+}
 .gLibPreview .gsvg-wrap { margin-top: 4px; }
 
 /* ---- 图工坊（M22） ---- */
 .studioList { display: flex; flex-direction: column; gap: 4px; max-width: 720px; }
 .studioErrors {
-  font: 11.5px ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all;
+  font: 11.5px ui-monospace, Consolas, monospace; white-space: pre; word-break: normal;
   background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 8px; padding: 8px 10px; margin: 6px 0; max-height: 260px; overflow-y: auto;
+  border-radius: 8px; padding: 8px 10px; margin: 6px 0; max-height: 260px; overflow: auto;
 }
 .check { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--dsw-alias-label-secondary); margin-right: 12px; }
 .check input { width: auto; }
+/* 会话视图发送框：内容区之下的常驻条（不随聊天滚动，长会话输入框始终在视口内） */
+.composerBar {
+  flex: none; display: flex; gap: 10px; align-items: flex-end;
+  padding: 12px 28px 16px; border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.composerBar textarea { flex: 1; min-height: 56px; max-height: 160px; resize: none; }
+.composerBar button { flex: none; }
+/* 组装上下文气泡：用户消息前置加粗，全文折叠 */
+.studioTask summary { cursor: pointer; font-size: 11.5px; color: var(--dsw-alias-label-tertiary); margin-top: 6px; }
+.studioTask .studioTaskYou { font-weight: 600; white-space: pre-wrap; }
 
 /* ---- 发起 run 弹层 ---- */
 .launchMask {

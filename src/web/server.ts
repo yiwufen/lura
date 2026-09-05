@@ -19,12 +19,13 @@ import { builtinGraphDir, registeredGraphDir, resolveGraphFile } from '../graph/
 import { loadRegistry } from '../nodespec/registry.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
-import { spawnCli } from './spawn.ts';
+import { spawnCli, spawnRecord } from './spawn.ts';
 import { EventTail } from './tail.ts';
 import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSION } from './dshsessions.ts';
 import { ArchiveTail, dshSessionsDir, findSessionArchive, listSessionArchives, readSessionSnapshot } from './dshsessions-io.ts';
 import { StudioSession, newStudioSessionId, studioDir, STUDIO_ARTIFACT, readArtifact, type StudioTurnResult } from '../studio/session.ts';
 import type { ChatRow } from './dshsessions.ts';
+import { taskExcerpt } from './ui/util.ts';
 
 const HOST = '127.0.0.1';
 
@@ -159,6 +160,10 @@ export function startWebServer(opts: {
     artifact: ReturnType<typeof readArtifact>;
     graph?: unknown;
     lastTurn?: { turn: number; exitCode: number | null; timedOut: boolean; stderr: string; reply: string };
+    /** 首条用户消息摘要 + 起止时间（列表行呈现用；0 轮会话缺省） */
+    firstMessage?: string;
+    startedAt?: number;
+    updatedAt?: number;
   } | null {
     const dir = join(studioDir(home), id);
     if (!safeSegment(id) || !existsSync(dir)) return null;
@@ -179,6 +184,10 @@ export function startWebServer(opts: {
         // 理论不可达（readArtifact 刚验证过）；graph 缺省由前端按不可预览处理
       }
     }
+    const firstUser = rows.find((r) => r.kind === 'user');
+    const startedAt = archives[0]?.header.createdAt;
+    const times = rows.map((r) => r.time).filter((t) => t > 0);
+    const updatedAt = times.length > 0 ? Math.max(...times) : startedAt;
     return {
       id,
       turns: archives.length,
@@ -188,16 +197,44 @@ export function startWebServer(opts: {
       artifact,
       ...(graph !== undefined ? { graph } : {}),
       ...(lastTurns.get(id) !== undefined ? { lastTurn: lastTurns.get(id) } : {}),
+      ...(firstUser !== undefined && firstUser.kind === 'user' ? { firstMessage: taskExcerpt(firstUser.text) } : {}),
+      ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
     };
   }
 
-  /** 会话列表：活跃表 ∪ 磁盘目录（轮次与工件态现场读） */
-  function studioList(): { id: string; turns: number; busy: boolean; active: boolean; valid: boolean; graphId?: string }[] {
+  /**
+   * 会话列表：活跃表 ∪ 磁盘目录（轮次与工件态现场读）。0 轮会话也呈现——
+   * 首轮即失败的会话没有档可落（§8.43 轮内 attempt 语义），滤掉会使用户丢失死因入口；
+   * 空呈现由前端按「无徽标 + 0 轮」处理。
+   */
+  function studioList(): {
+    id: string;
+    turns: number;
+    busy: boolean;
+    active: boolean;
+    valid: boolean;
+    graphId?: string;
+    firstMessage?: string;
+    updatedAt?: number;
+    lastFailTurn?: number;
+  }[] {
     const ids = new Set<string>([...studioSessions.keys(), ...studioSessionsOnDisk()]);
-    const out: { id: string; turns: number; busy: boolean; active: boolean; valid: boolean; graphId?: string }[] = [];
+    const out: {
+      id: string;
+      turns: number;
+      busy: boolean;
+      active: boolean;
+      valid: boolean;
+      graphId?: string;
+      firstMessage?: string;
+      updatedAt?: number;
+      lastFailTurn?: number;
+    }[] = [];
     for (const id of ids) {
       const snap = studioSnapshotFor(id);
-      if (snap === null || snap.turns === 0) continue; // 无轮次的空目录不呈现
+      if (snap === null) continue;
+      const lt = snap.lastTurn;
       out.push({
         id,
         turns: snap.turns,
@@ -205,6 +242,9 @@ export function startWebServer(opts: {
         active: snap.active,
         valid: snap.artifact.valid,
         ...(snap.artifact.graphId !== undefined ? { graphId: snap.artifact.graphId } : {}),
+        ...(snap.firstMessage !== undefined ? { firstMessage: snap.firstMessage } : {}),
+        ...(snap.updatedAt !== undefined ? { updatedAt: snap.updatedAt } : {}),
+        ...(lt !== undefined && (lt.exitCode !== 0 || lt.timedOut) ? { lastFailTurn: lt.turn } : {}),
       });
     }
     out.sort((a, b) => (a.id < b.id ? 1 : -1));
@@ -285,6 +325,18 @@ export function startWebServer(opts: {
         }
       }
       return jsonResponse(res, 200, { graphs });
+    }
+    // /api/spawns/:pid —— 动作面子进程退出态查询（只读）：spawn 早死（preset 缺失等）时
+    // 呈现面据此给根因，替代「15s 未发现新 run」的泛泛提示；进程还在跑则如实报未退出
+    if (req.method === 'GET' && parts.length === 3 && parts[1] === 'spawns') {
+      const pid = Number(parts[2]);
+      const rec = Number.isInteger(pid) && pid > 0 ? spawnRecord(pid) : undefined;
+      if (rec === undefined) return jsonResponse(res, 404, { error: `no spawn record for pid '${parts[2]}'` });
+      return jsonResponse(res, 200, {
+        exited: rec.exited,
+        ...(rec.exited ? { code: rec.code, ...(rec.signal !== null ? { signal: rec.signal } : {}) } : {}),
+        output: rec.output,
+      });
     }
     // /api/graphs/:id —— 图库单图预览（注册处 → 内置 双目录解析；id 经 URL 编码）
     if (req.method === 'GET' && parts.length === 3 && parts[1] === 'graphs') {

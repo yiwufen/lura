@@ -93,3 +93,14 @@ export function relativeTimeLabel(updatedAt: number, now = Date.now()): string {
 export function errorBar(msg: string): HTMLElement {
   return el('div', { class: 'error' }, [msg]);
 }
+
+/**
+ * 构图任务文本 → 人类可读摘要：取末行「用户消息：…」（buildTaskText 机械组装的用户话术），
+ * 无标记则退回首行。server 列表与前端会话标题共用（同一函数避免双侧语义漂移）。
+ */
+export function taskExcerpt(text: string, max = 40): string {
+  const lines = text.split('\n').map((l) => l.trim());
+  const marked = lines.filter((l) => l.startsWith('用户消息：')).at(-1);
+  const line = marked !== undefined ? marked.slice('用户消息：'.length) : lines.find((l) => l.length > 0) ?? '';
+  return truncate(line, max);
+}

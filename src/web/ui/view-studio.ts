@@ -11,10 +11,11 @@ import {
   type StudioSnapshot,
   type StudioSummary,
 } from './api.ts';
-import { el, errorBar } from './util.ts';
+import { el, errorBar, relativeTimeLabel, taskExcerpt } from './util.ts';
 import { chatRowNode } from './chat.ts';
 import { graphSVG } from './graph.ts';
 import { hrefStudio, hrefStudioSession } from './router.ts';
+import type { ChatRow } from '../dshsessions.ts';
 import type { GraphDoc } from '../../graph/schema.ts';
 
 export function renderStudio(main: HTMLElement, id?: string): (() => void) | undefined {
@@ -77,18 +78,24 @@ function renderStudioHome(main: HTMLElement): undefined {
     .then((data: { sessions: StudioSummary[] }) => {
       const rows: HTMLElement[] = [];
       for (const s of data.sessions) {
+        // 行标题 = 首条消息摘要（人类记忆锚点）；id 退为悬停提示。首轮失败的会话（0 轮）也呈现。
         const row = el(
-          'div',
-          { class: 'gLibRow', role: 'link' },
+          'a',
+          { class: 'gLibRow', role: 'link', href: hrefStudioSession(s.id), title: s.id },
           [
-            el('span', { class: 'mono title' }, [s.id]),
-            el('span', { class: `badge ${s.valid ? 'b-green' : 'b-red'}` }, [s.valid ? `图 ${s.graphId ?? '?'} 验证通过` : '工件未过验证']),
-            el('span', { class: 'muted' }, [`${s.turns} 轮${s.busy ? ' · 进行中' : ''}${s.active ? '' : ' · 只读'}`]),
+            el('span', { class: 'title' }, [s.firstMessage !== undefined && s.firstMessage.length > 0 ? s.firstMessage : s.id]),
+            ...(s.lastFailTurn !== undefined
+              ? [el('span', { class: 'badge b-red' }, [`第 ${s.lastFailTurn} 轮失败`])]
+              : []),
+            ...(s.turns > 0
+              ? [el('span', { class: `badge ${s.valid ? 'b-green' : 'b-red'}` }, [s.valid ? `图 ${s.graphId ?? '?'} 验证通过` : '工件未过验证'])]
+              : []),
+            el('span', { class: 'muted' }, [
+              `${s.turns} 轮${s.busy ? ' · 进行中' : ''}${s.active ? '' : ' · 只读'}`,
+              ...(s.updatedAt !== undefined ? [` · ${relativeTimeLabel(s.updatedAt)}`] : []),
+            ]),
           ],
         );
-        row.addEventListener('click', () => {
-          location.hash = hrefStudioSession(s.id);
-        });
         rows.push(row);
       }
       listBox.replaceChildren(...(rows.length > 0 ? rows : [el('div', { class: 'wbEmpty' }, ['暂无构图会话'])]));
@@ -99,15 +106,36 @@ function renderStudioHome(main: HTMLElement): undefined {
   return undefined;
 }
 
+/**
+ * 构图任务行 → 聊天气泡：用户消息前置加粗，组装上下文全文折叠（机械重组的提示词对用户是噪音，
+ * 但保持可审计——ADR-013 诚实呈现语义不变，只是视觉降噪）。非模板文本原样走共用件。
+ */
+function studioChatNode(r: ChatRow): HTMLElement {
+  if (r.kind !== 'user') return chatRowNode(r);
+  const lines = r.text.split('\n').map((l) => l.trim());
+  const you = lines.filter((l) => l.startsWith('用户消息：')).at(-1)?.slice('用户消息：'.length);
+  if (you === undefined || you.length === 0) return chatRowNode(r);
+  const turn = /构图会话第 (\d+) 轮/.exec(r.text)?.[1];
+  return el('div', { class: 'msg user studioTask' }, [
+    el('div', { class: 'studioTaskYou' }, [you]),
+    el('details', {}, [
+      el('summary', {}, [turn !== undefined ? `第 ${turn} 轮组装上下文全文` : '组装上下文全文']),
+      el('pre', { class: 'studioErrors' }, [r.text]),
+    ]),
+  ]);
+}
+
 function renderStudioSession(main: HTMLElement, id: string): () => void {
   const errBox = el('div', {});
   const metaBox = el('div', {});
   const chatBox = el('div', { class: 'chat' });
   const artifactBox = el('div', {});
+  const headTitle = el('h1', { class: 'mono', title: id }, [id]);
   const input = el('textarea', { placeholder: '下一轮消息（如：改成带测试节点的线性流 / preset 引用写错了，修回来）' }) as HTMLTextAreaElement;
   const send = el('button', { class: 'primary' }, ['发送']);
   let busy = false;
   let finalized = '';
+  let seenTurns = -1;
 
   send.addEventListener('click', () => {
     const text = input.value.trim();
@@ -126,22 +154,22 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
       });
   });
 
+  const scroller = el('div', { class: 'contentScroll' }, [
+    errBox,
+    el('div', { class: 'gLib' }, [
+      el('div', { style: 'min-width:0' }, [metaBox, chatBox]),
+      el('div', { class: 'gLibPreview' }, [artifactBox]),
+    ]),
+  ]);
   main.append(
     el('div', { class: 'contentHead' }, [
-      el('h1', { class: 'mono' }, [id]),
+      headTitle,
+      el('span', { class: 'mono muted' }, [id]),
       el('a', { class: 'muted', href: hrefStudio }, ['← 图工坊']),
     ]),
-    el(
-      'div',
-      { class: 'contentScroll' },
-      [
-        errBox,
-        el('div', { class: 'gLib' }, [
-          el('div', { style: 'min-width:0' }, [metaBox, chatBox, el('div', { class: 'kv', style: 'margin:10px 0' }, [input]), el('div', { class: 'kv' }, [send])]),
-          el('div', { class: 'gLibPreview' }, [artifactBox]),
-        ]),
-      ],
-    ),
+    scroller,
+    // 发送框常驻条：不随聊天滚动（长会话输入框始终在视口内）
+    el('div', { class: 'composerBar' }, [input, send]),
   );
 
   let alive = true;
@@ -152,10 +180,20 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
     send.disabled = s.busy || !s.active;
     send.textContent = s.busy ? '本轮进行中…' : '发送';
     if (!s.active) input.placeholder = '该会话不在活跃表（server 重启后只读）——请开新会话继续';
+    // 标题 = 首条消息摘要（id 退为旁注，见 contentHead）
+    const firstUser = s.rows.find((r) => r.kind === 'user');
+    if (firstUser !== undefined && firstUser.kind === 'user') {
+      const excerpt = taskExcerpt(firstUser.text);
+      if (excerpt.length > 0) {
+        headTitle.textContent = excerpt;
+        headTitle.title = firstUser.text;
+        headTitle.classList.remove('mono');
+      }
+    }
     metaBox.replaceChildren(
       el('div', { class: 'kv' }, [
         el('span', { class: `badge ${s.busy ? 'b-amber' : ''}` }, [s.busy ? '本轮进行中' : '空闲']),
-        el('span', { class: 'muted' }, [`${s.turns} 轮 · ${s.rows.length} 行`]),
+        el('span', { class: 'muted' }, [`${s.turns} 轮 · ${s.rows.length} 条消息`]),
         ...(s.active ? [] : [el('span', { class: 'badge' }, ['只读'])]),
       ]),
     );
@@ -175,7 +213,23 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
         ]),
       );
     }
-    chatBox.replaceChildren(...s.rows.map(chatRowNode));
+    // 0 轮空会话：没有档、没有内存观测（重启后）——如实解释而非空白
+    const emptyHint =
+      s.turns === 0 && s.rows.length === 0
+        ? [
+          el('div', { class: 'muted', style: 'margin:4px 0 10px' }, [
+            s.active
+              ? '该会话尚无已完成轮次——首轮失败时死因见上方徽标，可直接重发一条消息重试。'
+              : '该会话尚无已完成轮次；若首轮失败且 server 已重启，死因（内存观测面）不可回看——可开新会话继续。',
+          ]),
+        ]
+        : [];
+    chatBox.replaceChildren(...emptyHint, ...s.rows.map(studioChatNode));
+    // 新轮次落地（含首帧）→ 滚到聊天末端（最新状态）
+    if (s.turns !== seenTurns) {
+      seenTurns = s.turns;
+      scroller.scrollTop = scroller.scrollHeight;
+    }
 
     const a = s.artifact;
     const parts: HTMLElement[] = [];

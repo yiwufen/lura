@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHash } from '../src/web/ui/router.ts';
 import { relativeTimeLabel, dotClass } from '../src/web/ui/util.ts';
-import { escapeHtml, truncate, debounce, phaseClass } from '../src/web/ui/util.ts';
+import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt } from '../src/web/ui/util.ts';
 import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
@@ -222,6 +222,21 @@ test('web-ui truncate / phaseClass', () => {
   assert.equal(phaseClass('running'), 'b-amber');
   assert.equal(phaseClass('ready'), 'b-blue');
   assert.equal(phaseClass('cancelled'), '');
+});
+
+test('web-ui taskExcerpt：构图任务文本 → 用户消息行（列表/标题共用摘要语义）', () => {
+  const task = [
+    '（构图会话第 2 轮。工作目录即当前目录……）',
+    '当前图（.dsh-outputs/graph.yml，维持现状即不动它）：',
+    'graph: single@1.0.0',
+    '上轮静态验证：通过（图 id single@1.0.0）',
+    '用户消息：把图改成三个节点：注册、登录、忘记密码',
+  ].join('\n');
+  assert.equal(taskExcerpt(task), '把图改成三个节点：注册、登录、忘记密码', '取末行「用户消息：」标记');
+  assert.equal(taskExcerpt(`第 1 轮\n用户消息：做个登录功能图\n（后续行）`), '做个登录功能图');
+  assert.equal(taskExcerpt('无标记文本首行\n第二行'), '无标记文本首行', '无标记退回首行');
+  assert.equal(taskExcerpt(''), '', '空文本空摘要');
+  assert.equal(taskExcerpt('x'.repeat(80)), `${'x'.repeat(40)}…`, '超长截断');
 });
 
 test('web-ui 相对时间分桶 + 会话行状态点（dsh web 词表映射）', () => {

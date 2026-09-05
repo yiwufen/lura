@@ -14,9 +14,9 @@ export function openLaunch(prefillSlug?: string, prefillGraphId?: string): void 
   const graphSel = el('select') as HTMLSelectElement;
   const fake = el('input', { type: 'checkbox' }) as HTMLInputElement;
   fake.checked = true; // 防烧护栏：默认 FAKE 桩（M19 刀 2 以来不变）
-  const budget = el('input', { type: 'number', min: '1', placeholder: '缺省 = CLI 默认' }) as HTMLInputElement;
-  const inject = el('input', { type: 'text', placeholder: '如 red-first@1；node=mode 逗号分隔' }) as HTMLInputElement;
-  const jobs = el('input', { type: 'number', min: '1', placeholder: '缺省 = 内存档位' }) as HTMLInputElement;
+  const budget = el('input', { type: 'number', min: '1', placeholder: 'token 数（如 200000）——留空 = CLI 默认' }) as HTMLInputElement;
+  const inject = el('input', { type: 'text', placeholder: '如 red-first@1；node=mode 逗号分隔（仅 FAKE 桩生效）' }) as HTMLInputElement;
+  const jobs = el('input', { type: 'number', min: '1', placeholder: '留空 = 默认档位' }) as HTMLInputElement;
   const status = el('div', { class: 'launchStatus' }, []);
   const submit = el('button', { class: 'primary' }, ['发起']);
   const cancel = el('button', {}, ['取消']);
@@ -56,6 +56,13 @@ export function openLaunch(prefillSlug?: string, prefillGraphId?: string): void 
   document.body.append(mask);
   task.focus();
 
+  // 必填错误随输入清除（错误常驻会让修正后的表单显得仍无效）
+  const clearValidation = (): void => {
+    status.querySelector('.error')?.remove();
+  };
+  task.addEventListener('input', clearValidation);
+  slugSel.addEventListener('change', clearValidation);
+
   void (async (): Promise<void> => {
     try {
       const [projects, graphs] = await Promise.all([api.projects(), api.graphs()]);
@@ -94,7 +101,7 @@ export function openLaunch(prefillSlug?: string, prefillGraphId?: string): void 
     if (jobs.value !== '') body.jobs = Number(jobs.value);
     void api
       .postRun(slug, body)
-      .then(async () => {
+      .then(async ({ pid }) => {
         const before = new Set((await api.projects()).projects.find((p) => p.slug === slug)?.runs.map((r) => r.run) ?? []);
         const deadline = Date.now() + 15_000;
         for (;;) {
@@ -107,9 +114,8 @@ export function openLaunch(prefillSlug?: string, prefillGraphId?: string): void 
             return;
           }
           if (Date.now() > deadline) {
-            status.replaceChildren(
-              errorBar('15s 内未发现新 run——CLI 子进程可能立即失败（不落事件日志）；可稍后在列表中确认'),
-            );
+            // 查子进程退出态：秒死给根因（stderr 首行），还活着则如实说在跑
+            status.replaceChildren(await deathReport(pid));
             submit.disabled = false;
             return;
           }
@@ -120,4 +126,16 @@ export function openLaunch(prefillSlug?: string, prefillGraphId?: string): void 
         submit.disabled = false;
       });
   });
+
+  /** 15s 未发现新 run → 子进程事实（退出码 + 首个 error 行 = 根因；未退出 = 仍在跑） */
+  async function deathReport(pid: number): Promise<HTMLElement> {
+    const rec = await api.spawnStatus(pid).catch(() => null);
+    if (rec === null) return errorBar('15s 内未发现新 run——CLI 子进程可能立即失败；可稍后在列表中确认');
+    if (!rec.exited) return errorBar('15s 内未发现新 run——CLI 子进程仍在运行，可稍后在列表中确认');
+    const lines = rec.output.split('\n').map((l) => l.trim());
+    const reason = lines.find((l) => l.startsWith('error:')) ?? lines.find((l) => l.length > 0);
+    return errorBar(
+      `CLI 子进程已退出（退出码 ${rec.code ?? '?'}）且 run 未出现${reason !== undefined ? `——${reason}` : '（无输出）'}`,
+    );
+  }
 }

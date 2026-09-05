@@ -200,7 +200,7 @@ test('web 制品端点：树 + 溯源 + 内容 + 路径校验', async (t) => {
   assert.equal(missing.status, 404);
 });
 
-test('web 动作面：POST run = spawn CLI 全链路（fake 默认 compose 两段式 delivered）', async (t) => {
+test('web 动作面：POST run = spawn CLI 全链路（fake 默认 compose 两段式 delivered）+ 子进程退出态可查', async (t) => {
   const ctx = await setup(t);
   const before = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: { run: string }[] };
   assert.equal(before.runs.length, 0);
@@ -211,6 +211,7 @@ test('web 动作面：POST run = spawn CLI 全链路（fake 默认 compose 两�
     body: JSON.stringify({ task: 'spawn 冒烟任务', fake: true }),
   });
   assert.equal(res.status, 202);
+  const { pid } = (await res.json()) as { pid: number };
 
   await until(async () => {
     const list = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as {
@@ -221,6 +222,32 @@ test('web 动作面：POST run = spawn CLI 全链路（fake 默认 compose 两�
   const list = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: { status: string; graph: string }[] };
   assert.equal(list.runs[0]!.status, 'delivered');
   assert.notEqual(list.runs[0]!.graph, 'compose@1.0.0', '两段式：终态图身份已切为采纳图');
+
+  // spawn 退出态（只读观测面）：正常交付 = exited + code 0
+  await until(async () => {
+    const rec = (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { exited: boolean; code?: number };
+    return rec.exited === true;
+  });
+  const rec = (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { exited: boolean; code?: number | null; output: string };
+  assert.equal(rec.code, 0, `正常交付零退出码：${rec.output.slice(0, 200)}`);
+  // 未知 pid 404
+  assert.equal((await j(`${ctx.api}/api/spawns/99999999`)).status, 404);
+
+  // 秒死 run：死因输出可查（CLI error 行走 stdout；preset/图参数问题不再只有泛泛提示）
+  const bad = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'spawn 必败任务', fake: true, graph: 'no-such-graph@9.9.9' }),
+  });
+  assert.equal(bad.status, 202);
+  const badPid = ((await bad.json()) as { pid: number }).pid;
+  await until(async () => {
+    const r = (await (await j(`${ctx.api}/api/spawns/${badPid}`)).json()) as { exited: boolean };
+    return r.exited === true;
+  }, 20_000);
+  const badRec = (await (await j(`${ctx.api}/api/spawns/${badPid}`)).json()) as { code: number | null; output: string };
+  assert.notEqual(badRec.code, 0, '未知图参数子进程非零退出');
+  assert.ok(badRec.output.includes('error:'), `死因已捕获：${badRec.output.slice(0, 200)}`);
 });
 
 test('web 动作面：POST confirm 门禁放行续跑 delivered', async (t) => {
@@ -747,4 +774,16 @@ test('web 图工坊端点（M22）：创建/快照/发消息/SSE/定稿 + 只读
   assert.equal(failed.lastTurn!.exitCode, 1, 'fail 轮非零退出');
   assert.ok(failed.lastTurn!.stderr.includes('zstd'), `stderr 死因呈现：${failed.lastTurn!.stderr}`);
   assert.equal(failed.lastTurn!.timedOut, false);
+
+  // 列表呈现：0 轮失败会话不消失（死因入口可达），首条消息摘要随行
+  const listed = (await (await j(`${ctx.api}/api/studio/sessions`)).json()) as {
+    sessions: { id: string; turns: number; firstMessage?: string; lastFailTurn?: number; valid: boolean }[];
+  };
+  const failRow = listed.sessions.find((s) => s.id === fid);
+  assert.ok(failRow !== undefined, '首轮失败的会话仍在列表（死因入口）');
+  assert.equal(failRow!.turns, 0);
+  assert.equal(failRow!.lastFailTurn, 1, '失败轮号随行');
+  const okRow = listed.sessions.find((s) => s.id === id);
+  assert.ok(okRow !== undefined, '正常会话在列');
+  assert.ok(okRow!.firstMessage!.includes('登录功能'), `首条消息摘要：${okRow!.firstMessage}`);
 });
