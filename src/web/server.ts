@@ -23,7 +23,7 @@ import { spawnCli } from './spawn.ts';
 import { EventTail } from './tail.ts';
 import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSION } from './dshsessions.ts';
 import { ArchiveTail, dshSessionsDir, findSessionArchive, listSessionArchives, readSessionSnapshot } from './dshsessions-io.ts';
-import { StudioSession, newStudioSessionId, studioDir, STUDIO_ARTIFACT, readArtifact } from '../studio/session.ts';
+import { StudioSession, newStudioSessionId, studioDir, STUDIO_ARTIFACT, readArtifact, type StudioTurnResult } from '../studio/session.ts';
 import type { ChatRow } from './dshsessions.ts';
 
 const HOST = '127.0.0.1';
@@ -142,12 +142,14 @@ export function startWebServer(opts: {
   // 产物/档幂等可恢复，server 退出不杀在跑轮（对齐 spawnCli 哲学）；busy 由 inFlightTurns 推导
   const studioSessions = new Map<string, StudioSession>();
   const inFlightTurns = new Set<string>();
+  // 轮次结果观测面（内存态，重启即失——非状态源，只呈现；§8.43：修复「失败静默无观测」）
+  const lastTurns = new Map<string, StudioTurnResult>();
 
   function studioRegistry(): ReturnType<typeof loadRegistry> {
     return loadRegistry(presetsDir ?? join(home, 'presets'));
   }
 
-  /** 会话读路径（不依赖活跃对象）：多档拼接 rows + 工件验证态（valid 时附图文档） */
+  /** 会话读路径（不依赖活跃对象）：多档拼接 rows + 工件验证态（valid 时附图文档）+ 上轮结果观测 */
   function studioSnapshotFor(id: string): {
     id: string;
     turns: number;
@@ -156,6 +158,7 @@ export function startWebServer(opts: {
     rows: ChatRow[];
     artifact: ReturnType<typeof readArtifact>;
     graph?: unknown;
+    lastTurn?: { turn: number; exitCode: number | null; timedOut: boolean; stderr: string; reply: string };
   } | null {
     const dir = join(studioDir(home), id);
     if (!safeSegment(id) || !existsSync(dir)) return null;
@@ -184,6 +187,7 @@ export function startWebServer(opts: {
       rows,
       artifact,
       ...(graph !== undefined ? { graph } : {}),
+      ...(lastTurns.get(id) !== undefined ? { lastTurn: lastTurns.get(id) } : {}),
     };
   }
 
@@ -215,10 +219,16 @@ export function startWebServer(opts: {
     }
   }
 
-  /** 发一轮（fire-and-forget——回合完成由 SSE 快照流反映） */
+  /** 发一轮（fire-and-forget——回合完成由 SSE 快照流反映；结果存 lastTurns 供观测） */
   function fireStudioTurn(s: StudioSession, message: string): void {
     inFlightTurns.add(s.id);
-    void s.send(message).finally(() => inFlightTurns.delete(s.id));
+    lastTurns.delete(s.id);
+    void s
+      .send(message)
+      .then((r) => {
+        lastTurns.set(s.id, { ...r, stderr: r.stderr.slice(0, 2000), reply: r.reply.slice(0, 2000) });
+      })
+      .finally(() => inFlightTurns.delete(s.id));
   }
 
   const server = createServer((req, res) => {
@@ -351,7 +361,18 @@ export function startWebServer(opts: {
           const pump = (): void => {
             const snap = studioSnapshotFor(id);
             if (snap === null) return;
-            const key = JSON.stringify([snap.turns, snap.busy, snap.artifact.valid, snap.artifact.graphId, snap.rows.length]);
+            const lt = snap.lastTurn;
+            const key = JSON.stringify([
+              snap.turns,
+              snap.busy,
+              snap.artifact.valid,
+              snap.artifact.graphId,
+              snap.rows.length,
+              lt?.turn ?? null,
+              lt?.exitCode ?? null,
+              lt?.timedOut ?? null,
+              lt?.stderr.length ?? null,
+            ]);
             if (key !== last) {
               last = key;
               res.write(`data: ${JSON.stringify(snap)}\n\n`);

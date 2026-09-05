@@ -725,4 +725,26 @@ test('web 图工坊端点（M22）：创建/快照/发消息/SSE/定稿 + 只读
   assert.equal(empty.status, 400);
   const missing = await j(`${ctx.api}/api/studio/sessions/stnope`);
   assert.equal(missing.status, 404);
+
+  // lastTurn 观测面（§8.43：修复「失败轮静默无观测」）：fail 轮 → 快照带死因
+  const failing = await j(`${ctx.api}/api/studio/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: '观测面用例', plan: ['fail'] }),
+  });
+  assert.equal(failing.status, 202);
+  const fid = ((await failing.json()) as { id: string }).id;
+  await until(async () => {
+    const snap = (await (await j(`${ctx.api}/api/studio/sessions/${fid}`)).json()) as {
+      busy: boolean;
+      lastTurn?: { exitCode: number | null; stderr: string };
+    };
+    return snap.busy === false && snap.lastTurn !== undefined;
+  });
+  const failed = (await (await j(`${ctx.api}/api/studio/sessions/${fid}`)).json()) as {
+    lastTurn?: { turn: number; exitCode: number | null; timedOut: boolean; stderr: string };
+  };
+  assert.equal(failed.lastTurn!.exitCode, 1, 'fail 轮非零退出');
+  assert.ok(failed.lastTurn!.stderr.includes('zstd'), `stderr 死因呈现：${failed.lastTurn!.stderr}`);
+  assert.equal(failed.lastTurn!.timedOut, false);
 });

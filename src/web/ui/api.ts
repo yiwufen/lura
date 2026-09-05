@@ -108,6 +108,8 @@ export interface StudioSnapshot {
   rows: ChatRow[];
   artifact: StudioArtifactState;
   graph?: GraphDoc;
+  /** 上轮结果观测（server 内存态；失败呈现，成功安静） */
+  lastTurn?: { turn: number; exitCode: number | null; timedOut: boolean; stderr: string; reply: string };
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

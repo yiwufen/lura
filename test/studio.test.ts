@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { zstdDecompressSync } from 'node:zlib';
 import { tmpRoot, stubDshOnPath } from './helpers.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { packageRoot } from '../src/pkgroot.ts';
@@ -14,6 +15,7 @@ import {
   readArtifact,
 } from '../src/studio/session.ts';
 import { listSessionArchives, readSessionSnapshot } from '../src/web/dshsessions-io.ts';
+import { projectKey, scanZstdFrames } from '../src/web/dshsessions.ts';
 
 /** M22 构图会话机制（ADR-013）：FAKE 桩进程级全链——轮次协议/工件验证/多档拼接/定稿入库 */
 
@@ -78,6 +80,16 @@ test('studio FAKE 全链：三轮对话（ok→invalid→fix）→ 工件验证�
   assert.ok(rows.some((r) => r.kind === 'user' && r.text.includes('登录功能')), 'task 原文入档');
   assert.ok(rows.some((r) => r.kind === 'assistant' && r.text.includes('修正')), '回复入档');
 
+  // 档格式 = 与真 dsh 同根共存的 zstd 多帧（§8.43：明文档会令真轮全根级编码检查即拒）
+  const turn1File = join(dshHome, 'sessions', projectKey(session.dir), 'studio-001', 'session.jsonl.zstd');
+  assert.ok(existsSync(turn1File), '桩档为 .jsonl.zstd');
+  assert.ok(!existsSync(join(dshHome, 'sessions', projectKey(session.dir), 'studio-001', 'session.jsonl')), '无明文档残留');
+  const frames = scanZstdFrames(readFileSync(turn1File)).frames;
+  assert.ok(frames.length >= 2, `至少两帧（header 独立帧），实得 ${frames.length}`);
+  const headerText = zstdDecompressSync(readFileSync(turn1File).subarray(frames[0]!.start, frames[0]!.end)).toString('utf8');
+  assert.equal(headerText.indexOf('\n'), headerText.length - 1, '首帧仅 header 行（唯一 \\n 在末尾——dsh 硬约束）');
+  assert.ok(headerText.includes('"version":0') && headerText.includes(`"id":"studio-001"`), headerText);
+
   // 定稿入库：spawn CLI graphs register（registerGraphContent 执法复用）
   const reg = await sh(process.execPath, [
     CLI, 'graphs', 'register', join(session.dir, '.dsh-outputs', 'graph.yml'),
@@ -140,4 +152,35 @@ test('studio 真会话前置缺失如实拒绝；无产物工件诚实呈现', a
   );
   const artifact = readArtifact(join(root, 'nowhere'), registry);
   assert.equal(artifact.present, false, '无工件 = present:false');
+});
+
+test('studio FAKE fail 行为：真轮秒死形态（stderr 死因 + exit 1 + 零落盘）', async (t) => {
+  const root = tmpRoot(t);
+  const home = join(root, 'home');
+  const dshHome = join(root, 'dsh-home');
+  mkdirSync(dshHome, { recursive: true });
+  const registry = loadRegistry(PRESETS);
+
+  const session = new StudioSession({
+    id: newStudioSessionId(),
+    home,
+    presetsDir: PRESETS,
+    registry,
+    dshHome,
+    fake: true,
+    fakePlan: ['ok', 'fail', 'ok'],
+  });
+  const r1 = await session.send('先来一轮好的');
+  assert.equal(r1.exitCode, 0);
+  assert.equal(session.turns(), 1);
+
+  const r2 = await session.send('这轮触发秒死');
+  assert.equal(r2.exitCode, 1, '非零退出');
+  assert.ok(r2.stderr.includes('.jsonl') && r2.stderr.includes('zstd'), r2.stderr);
+  assert.equal(session.turns(), 1, '失败轮不落档');
+  assert.equal(r2.artifact.graphId, 'single@1.0.0', '工件保持上轮态（产物=状态源）');
+
+  const r3 = await session.send('恢复再来一轮');
+  assert.equal(r3.exitCode, 0);
+  assert.equal(session.turns(), 2);
 });

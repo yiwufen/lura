@@ -46,6 +46,7 @@ export function listSessionArchives(sessionsDir: string, worktreePath: string): 
       const header = readHeader(file);
       if (header === null || header.cwd !== worktreePath) continue;
       hits.push({ file, header });
+      break; // 同目录双后缀并存（迁移残留）只取 zstd，防双计
     }
   }
   hits.sort((a, b) => a.header.createdAt - b.header.createdAt || (a.file < b.file ? -1 : 1));

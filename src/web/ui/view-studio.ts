@@ -159,6 +159,22 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
         ...(s.active ? [] : [el('span', { class: 'badge' }, ['只读'])]),
       ]),
     );
+    const lt = s.lastTurn;
+    if (lt !== undefined && (lt.exitCode !== 0 || lt.timedOut)) {
+      metaBox.append(
+        el('div', { class: 'kv' }, [
+          el('span', { class: 'badge b-red' }, [`第 ${lt.turn} 轮失败${lt.timedOut ? '（超时）' : `（退出码 ${lt.exitCode ?? '?'}）`}`]),
+          ...(lt.stderr.length > 0
+            ? [
+              el('details', {}, [
+                el('summary', { class: 'muted' }, ['死因（stderr）']),
+                el('pre', { class: 'studioErrors' }, [lt.stderr]),
+              ]),
+            ]
+            : []),
+        ]),
+      );
+    }
     chatBox.replaceChildren(...s.rows.map(chatRowNode));
 
     const a = s.artifact;

@@ -807,6 +807,18 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 3. **刀 3 收口**：usage.md Web 章节图工坊转正（路由表两行 + 图工坊小节：流程/ADR-013 机制/FAKE 开关与真会话前提/边界[重启只读、token 线性、删目录即删会话]）+ README 同步。
 4. **gate（roadmap M22 验收行）**：会话产物入注册处并可被 run 引用——FAKE 全链实证（studio.test 定稿 + web 定稿落盘 + 图库清单；run 引用链 M21 cli.test 已证同名场景）✓；默认两段式路径行为不变——全量回归背书（cli v5 默认路径/compose 矩阵用例全绿）✓；每轮产物均过静态验证（无豁免）——红徽标用例即证据（invalid 轮 loadGraph 错误原文呈现、不合法定稿 400）✓。全量 220 测试绿零回归；FAKE 零 token；dist 形态 web 可用（刀 2 验收全程 dist 入口，三入口 bundle 含 fake/studio.js）。**遗留呈报**：真 dsh 会话端到端冒烟待授权（单任务级 token——双 --patch headless 真跑一轮构图对话；FAKE 矩阵已全绿为前提，授权后在真 home 实测并回写 §8.43）。
 
+### 8.43 M22 收口后缺陷修复：FAKE 桩 zstd 同格式与 studio 轮次观测面（2026-09-05，真模式测试报告驱动）
+
+**背景**：用户真模型测试（约 6 次微型调用）打通真 run/真会话档/真 token 四层呈现/studio 真轮全链，暴露两个 FAKE 级永远测不到的产品级缺陷。
+
+1. **根因一（FAKE 桩明文档弄坏真 dsh 轮次）**：dsh 会话后端在首次触碰时做**全根级编码检查**（rc.5 源码 session-persistence-jsonl/src/index.ts:875-888 `ensureRootEncoding`，惰性且记忆化失败）——`$DSH_HOME/sessions` 下**任何** projectKey、任何会话子目录里存在相反后缀的 `session.*` 即抛 `encodingMismatch`，真 headless 轮死在会话创建时（loadStored → 根检查 → flush 重抛 → exit 1）；README 明文设计约束「A root belongs to one encoding——no migration, no mixed-root fallback」。**与目录/projectKey 是否相同无关**——初版桩写明文 `session.jsonl` 是实现缺陷（ADR-013 决策 6 已修订）。**修复**：桩改写与真 dsh 同格式 zstd 多帧档——首帧仅 header 行（唯一 `\n` 在末尾，dsh 硬约束）、事件行 `seq` 从 0 连续、cwd 绝对路径、`ZSTD_c_checksumFlag` 对齐写侧；读面双后缀兼容保留（plantSession plain 用例为回归护栏），`listSessionArchives` 同目录双后缀互斥防迁移残留双计。dsh 读侧为纯结构帧扫描（scanZstdFrames 同族），标准 zstdCompressSync 帧兼容。
+2. **根因二（轮次失败静默无观测）**：`fireStudioTurn` 的 `void s.send(...)` 丢弃 StudioTurnResult（exitCode/stderr 均在手）；真轮死于根因一时 UI 只回到「空闲 · 尚无工件」。**修复**：`lastTurns` 内存 Map（观测面非状态源，重启即失——与活跃表同生命周期，ADR-013 决策 7 已补记）→ 快照/SSE 帧带 `lastTurn`（stderr/reply 截断 2000）→ UI 失败红徽标「第 N 轮失败（退出码 X/超时）」+ 死因 details 折叠；成功安静不呈现。SSE pump 变更 key 纳入 lastTurn 分量。
+3. **FAKE fail 行为与 attempt 语义**：桩 plan 增 `'fail'`（stderr 死因[模拟 encodingMismatch 文案] + exit 1 + 零落盘）= 真轮秒死的 FAKE 可测形态。**语义发现**：失败轮不落档 → `turns()` 不增 → 重发仍取同一 plan 位（序列锁死）——StudioSession 增轮内 attempt 计数（内存）透传 `FAKE_STUDIO_ATTEMPT`，fail 只首试触发、重试降级 ok（忠实模拟「重试恢复」）。
+4. **数据修复实录（一次性，不进产品）**：真实 home 中招会话 `~/.dsh-orchestra/studio/stmtnzhqlk271j` 的明文档已迁移为同款两帧 zstd（3 行，读面验证 rows=2 可回放）；另清除 M22 刀 1 env 泄漏 bug 时期的 2 组 `/tmp/dsh-m0-*` 测试残留档；迁移后 `find ~/.dsh/sessions -name session.jsonl` = 0（真根干净，真轮可再跑）。
+5. **记录 A 结案（dsh 会话根回退疑云）**：rc.5 源码核实——projectKey 纯词性（无 git 参与、无上级扫描回退），并发同 cwd 各自 `session-<uuid>` 子目录互不冲突；真测试报告中的两次静默失败死因即根因一（根污染），非 dsh 回退行为。
+6. **记录 B 落档（$DSH_HOME 隔离配方）**：rc.5 源码 profiles 与 sessions 同走 `resolveDshHome()`（$DSH_HOME 优先于 ~/.dsh）；「profiles 跟随 $HOME」的真实成因 = `DSH_HOME` 属 bootstrap-only 前缀（`.env` 内无效，必须出现在 dsh 进程的导出环境）——rc.2 安装版行为差异待核。完整真模式隔离配方（实测）：`HOME` 与 `DSH_HOME` 双定向 + 软链 `.credentials.yaml`/`llm-deepseek`/`settings.yaml` + 拷贝 profiles；profile 内 node-runner 须绝对软链（相对链目录搬家即断）。
+7. **验收**：studio.test 增档格式断言（`.jsonl.zstd` 存在/无明文残留/≥2 帧/首帧单行 header/version 0）+ fail 行为用例（exit 1/档数不增/工件保持上轮态/重试恢复），web.test 增 lastTurn 观测断言（exitCode 1 + stderr 死因 + busy 消退），全量 **221 绿零回归**；浏览器 CDP 8/8（dist 形态：zstd 档下全链不回归[聊天/绿红徽标/修绿/定稿] + fail 轮失败徽标与死因折叠 + 重试恢复，零控制台报错；截图 40/41，视觉抽检通过）。**遗留呈报（不阻塞）**：真轮回归复验待授权——修复后真 headless 轮应能在含 FAKE 档的根上正常创建会话（FAKE 级档格式断言 + dsh 源码读侧兼容论证背书；与既有「真会话冒烟」授权点合并）。
+
 ---
 
 ## 9. 风险清单

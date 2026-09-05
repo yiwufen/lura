@@ -102,6 +102,8 @@ export class StudioSession {
   private readonly dshHome: string | undefined;
   private readonly fake: boolean;
   private readonly fakePlan: readonly string[];
+  /** 轮内尝试计数（失败轮不落档 → 轮号不增；FAKE 桩按 attempt 区分首试/重试——fail 只首试触发） */
+  private readonly attempts = new Map<number, number>();
 
   constructor(opts: {
     id: string;
@@ -160,6 +162,8 @@ export class StudioSession {
   private runProcess(task: string, turn: number, timeoutMs: number): Promise<StudioTurnResult> {
     // dshHome 显式注入时透传子进程（FAKE 桩写档与真 dsh 读 settings 同根）
     const baseEnv = { ...process.env, ...(this.dshHome !== undefined ? { DSH_HOME: this.dshHome } : {}) };
+    const attempt = (this.attempts.get(turn) ?? 0) + 1;
+    this.attempts.set(turn, attempt);
     const exe = this.fake
       ? {
         file: process.execPath,
@@ -167,6 +171,7 @@ export class StudioSession {
         env: {
           ...baseEnv,
           FAKE_STUDIO_TURN: String(turn),
+          FAKE_STUDIO_ATTEMPT: String(attempt),
           FAKE_STUDIO_PLAN: JSON.stringify(this.fakePlan),
         },
       }
