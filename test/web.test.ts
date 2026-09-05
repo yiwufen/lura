@@ -522,3 +522,91 @@ test('web 会话读面：SSE stream 增量快照（追加帧到达新折叠行�
   assert.equal(last.rows.length, 2, '追加帧后快照含 assistant 行');
   assert.equal(last.rows[1]!.text, '交付摘要');
 });
+
+test('web 图库与注册图（M21）：清单 source / 单图预览 / run 图 registered 形态 / save-graph 沉淀', async (t) => {
+  const { mkdirSync, writeFileSync, existsSync } = await import('node:fs');
+  const ctx = await setup(t);
+
+  // 种一张注册图（模拟 graphs register 落盘后的形态；CLI 侧执法已由 cli.test 覆盖）
+  const webonly = 'graph: webonly@1.0.0\nnodes:\n  deliver: { preset: generalist@1.x, produces: [patch] }\nedges: []\n';
+  mkdirSync(join(ctx.home, 'graphs'), { recursive: true });
+  writeFileSync(join(ctx.home, 'graphs', 'webonly@1.0.0.yml'), webonly);
+
+  // 清单：注册图 + 内置图并列，source 字段可辨
+  const graphs = (await (await j(`${ctx.api}/api/graphs`)).json()) as {
+    graphs: { id: string; source: string; nodes: number }[];
+  };
+  const reg = graphs.graphs.find((g) => g.id === 'webonly@1.0.0');
+  assert.ok(reg, '注册图进清单');
+  assert.equal(reg!.source, 'registered');
+  assert.equal(reg!.nodes, 1);
+  assert.ok(graphs.graphs.some((g) => g.id === 'compose@1.0.0' && g.source === 'builtin'), JSON.stringify(graphs));
+
+  // 单图预览（id 经 URL 编码，@ 与 . 直达）
+  const preview = (await (await j(`${ctx.api}/api/graphs/${encodeURIComponent('webonly@1.0.0')}`)).json()) as {
+    available: boolean;
+    source: string;
+    graph: { nodes: Record<string, unknown> };
+  };
+  assert.equal(preview.available, true);
+  assert.equal(preview.source, 'registered');
+  assert.ok(preview.graph.nodes.deliver !== undefined);
+  const unknown = (await (await j(`${ctx.api}/api/graphs/${encodeURIComponent('nope@1.0.0')}`)).json()) as {
+    available: boolean;
+    reason: string;
+  };
+  assert.equal(unknown.available, false);
+  assert.ok(unknown.reason.length > 0);
+
+  // run 图 registered 形态：inline 同 id 图 run（路径语义）→ 按 id 从注册处回读，降级面收窄
+  const lone = loadGraph(webonly, ctx.registry, { ctx: 'webonly inline' });
+  const run = await runGraph({
+    root: ctx.root,
+    repoDir: ctx.repoDir,
+    base: ctx.base,
+    graph: lone,
+    task: 'registered 形态夹具',
+    jobs: 1,
+    fake: { behaviors: {} },
+    registry: ctx.registry,
+    home: ctx.home,
+    presetsDir: PRESETS,
+  });
+  assert.equal(run.status, 'delivered');
+  const graphJson = (await (await j(`${ctx.api}/api/projects/demo/runs/${run.runId}/graph`)).json()) as {
+    available: boolean;
+    source: string;
+  };
+  assert.equal(graphJson.available, true);
+  assert.equal(graphJson.source, 'registered');
+
+  // save-graph：无采纳图（dev-flow 门禁 run）→ 400 如实拒绝
+  const gated = await gatedRun(ctx);
+  const bad = await j(`${ctx.api}/api/projects/demo/runs/${gated}/save-graph`, { method: 'POST' });
+  assert.equal(bad.status, 400);
+
+  // save-graph：两段式 run → 202 spawn → 沉淀文件出现并进图库清单
+  const adopted = await runGraph({
+    root: ctx.root,
+    repoDir: ctx.repoDir,
+    base: ctx.base,
+    graph: loadBuiltinGraph('compose', ctx.registry),
+    task: '沉淀夹具',
+    jobs: 1,
+    fake: { behaviors: {} },
+    registry: ctx.registry,
+    home: ctx.home,
+    presetsDir: PRESETS,
+  });
+  assert.equal(adopted.status, 'delivered');
+  const save = await j(`${ctx.api}/api/projects/demo/runs/${adopted.runId}/save-graph`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(save.status, 202);
+  const savedFile = join(ctx.home, 'graphs', 'single@1.0.0.yml');
+  await until(() => existsSync(savedFile), 20_000);
+  const after = (await (await j(`${ctx.api}/api/graphs`)).json()) as { graphs: { id: string; source: string }[] };
+  assert.ok(after.graphs.some((g) => g.id === 'single@1.0.0' && g.source === 'registered'), '沉淀图入清单');
+});

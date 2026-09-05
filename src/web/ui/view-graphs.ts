@@ -1,0 +1,102 @@
+/**
+ * `#/graphs` 图库（M21 T21.2，ADR-011 决策 4）：注册图与内置图的清单 + 预览 + 一键发起。
+ * 纯读面（api.graphs / api.graphById），预览复用 graph.ts 布局纯函数（无执行叠加）；
+ * 「用此图发起」= 打开发起弹层并预选（动作面仍是 spawn CLI）。注册图的写入口在 CLI
+ * （graphs register / graphs save）——web 是呈现面不是机制层。
+ */
+import { api, type GraphsResp } from './api.ts';
+import { el, errorBar } from './util.ts';
+import { graphSVG } from './graph.ts';
+import { openLaunch } from './launch.ts';
+
+export function renderGraphs(main: HTMLElement): void {
+  const errBox = el('div', {});
+  const listBox = el('div', { class: 'gLibList' });
+  const previewBox = el('div', { class: 'gLibPreview' });
+
+  main.append(
+    el('div', { class: 'contentHead' }, [el('h1', {}, ['图库'])]),
+    el(
+      'div',
+      { class: 'contentScroll' },
+      [
+        errBox,
+        el('div', { class: 'muted', style: 'margin:4px 0 10px' }, [
+          '注册图（<home>/graphs/，graphs register / run 沉淀）与内置图并列；改图 = 改数据文件，删除 = 删文件。',
+        ]),
+        el('div', { class: 'gLib' }, [listBox, previewBox]),
+      ],
+    ),
+  );
+
+  let selected: string | null = null;
+
+  async function load(): Promise<void> {
+    let data: GraphsResp;
+    try {
+      data = await api.graphs();
+    } catch (e) {
+      errBox.replaceChildren(errorBar((e as Error).message));
+      return;
+    }
+    const rows: HTMLElement[] = [];
+    for (const g of data.graphs) {
+      const row = el(
+        'div',
+        { class: `gLibRow${selected === g.id ? ' selected' : ''}`, role: 'link' },
+        [
+          el('span', { class: 'mono title' }, [g.id]),
+          el('span', { class: `badge${g.source === 'registered' ? ' b-blue' : ''}` }, [g.source === 'registered' ? '注册' : '内置']),
+          el('span', { class: 'muted' }, [`${g.nodes} 节点`]),
+        ],
+      );
+      row.addEventListener('click', () => {
+        selected = g.id;
+        for (const r of rows) r.classList.remove('selected');
+        row.classList.add('selected');
+        void openPreview(g.id);
+      });
+      rows.push(row);
+    }
+    listBox.replaceChildren(
+      ...(rows.length > 0 ? rows : [el('div', { class: 'wbEmpty' }, ['暂无图（CLI graphs register 注册，或 run 详情沉淀采纳图）'])]),
+    );
+    if (selected !== null && data.graphs.some((g) => g.id === selected)) return;
+    const first = data.graphs[0];
+    if (first !== undefined) {
+      selected = first.id;
+      listBox.querySelector('.gLibRow')?.classList.add('selected');
+      void openPreview(first.id);
+    }
+  }
+
+  async function openPreview(id: string): Promise<void> {
+    previewBox.replaceChildren(el('div', { class: 'muted' }, [`读取 ${id}…`]));
+    try {
+      const g = await api.graphById(id);
+      if (!g.available || g.graph === undefined) {
+        previewBox.replaceChildren(errorBar(g.reason ?? '图数据不可读'));
+        return;
+      }
+      const doc = g.graph;
+      const meta = el('div', { class: 'kv' }, [
+        el('span', { class: 'mono' }, [g.graphId]),
+        el('span', { class: `badge${g.source === 'registered' ? ' b-blue' : ''}` }, [g.source === 'registered' ? '注册图' : '内置图']),
+        el('span', { class: 'muted' }, [`${Object.keys(doc.nodes).length} 节点 · ${doc.edges.length} 数据边`]),
+        ...(doc.failureRoutes.length > 0 ? [el('span', { class: 'muted' }, [`${doc.failureRoutes.length} 路由`])] : []),
+        ...(doc.interrupts.length > 0 ? [el('span', { class: 'badge b-blue' }, ['含人工门禁'])] : []),
+      ]);
+      const launch = el('button', { class: 'primary' }, ['用此图发起 run']);
+      launch.addEventListener('click', () => {
+        openLaunch(undefined, g.graphId);
+      });
+      const holder = el('div', { class: 'gsvg-wrap' });
+      holder.innerHTML = graphSVG(doc, new Map(), { gates: [], routes: [] });
+      previewBox.replaceChildren(meta, el('div', { class: 'kv', style: 'margin:6px 0' }, [launch]), holder);
+    } catch (e) {
+      previewBox.replaceChildren(errorBar((e as Error).message));
+    }
+  }
+
+  void load();
+}

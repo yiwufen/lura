@@ -15,7 +15,7 @@ import { lsArtifacts } from '../repo/artifacts/materialize.ts';
 import { EventLog } from '../events/log.ts';
 import { fold } from '../events/fold.ts';
 import { parseGraph } from '../graph/schema.ts';
-import { builtinGraphDir, resolveBuiltinGraphFile } from '../graph/builtin.ts';
+import { builtinGraphDir, registeredGraphDir, resolveGraphFile } from '../graph/resolve.ts';
 import { loadRegistry } from '../nodespec/registry.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
@@ -116,7 +116,7 @@ function readArtifactJson(repoDir: string, ref: string, path: string): Promise<u
     .catch(() => null);
 }
 
-/** run 执行图数据三形态（ADR-011 决策 6）：采纳图制品 → 内置图按 id → 诚实降级（实现内联于 graph 路由分支） */
+/** run 执行图数据四形态（ADR-011 决策 6 + M21 注册处）：采纳图制品 → 注册图按 id → 内置图按 id → 诚实降级 */
 
 export interface WebServerHandle {
   server: Server;
@@ -162,22 +162,55 @@ export function startWebServer(opts: {
       return jsonResponse(res, 200, { home, projects });
     }
 
-    // /api/graphs 与 /api/presets（构图/发起的选单数据）
+    // /api/graphs 与 /api/presets（构图/发起的选单数据）；图清单 = 注册处 + 内置并列（M21）
     if (req.method === 'GET' && parts.length === 2 && parts[1] === 'graphs') {
-      const graphs: { id: string; nodes: number }[] = [];
-      try {
-        for (const f of readdirSync(builtinGraphDir()).filter((f) => f.endsWith('.yml')).sort()) {
+      const graphs: { id: string; nodes: number; source: string }[] = [];
+      const seen = new Set<string>();
+      for (const d of [
+        { dir: registeredGraphDir(home), source: 'registered' },
+        { dir: builtinGraphDir(), source: 'builtin' },
+      ]) {
+        let files: string[] = [];
+        try {
+          files = readdirSync(d.dir).filter((f) => f.endsWith('.yml')).sort();
+        } catch {
+          continue; // 目录不存在：该来源空清单
+        }
+        for (const f of files) {
           try {
-            const doc = parseGraph(readFileSync(join(builtinGraphDir(), f), 'utf8'));
-            graphs.push({ id: `${doc.name}@${doc.version}`, nodes: Object.keys(doc.nodes).length });
+            const doc = parseGraph(readFileSync(join(d.dir, f), 'utf8'));
+            const id = `${doc.name}@${doc.version}`;
+            // 清单去重（同 id 双目录时按注册处在先；解析该 id 会歧义报错，由详情端点如实呈现）
+            if (seen.has(id)) continue;
+            seen.add(id);
+            graphs.push({ id, nodes: Object.keys(doc.nodes).length, source: d.source });
           } catch {
-            // 目录内坏文件不影响清单其余条目
+            // 坏文件不影响清单其余条目
           }
         }
-      } catch {
-        // graphs 目录不存在：空清单
       }
       return jsonResponse(res, 200, { graphs });
+    }
+    // /api/graphs/:id —— 图库单图预览（注册处 → 内置 双目录解析；id 经 URL 编码）
+    if (req.method === 'GET' && parts.length === 3 && parts[1] === 'graphs') {
+      const id = decodeURIComponent(parts[2]!);
+      if (id.includes('/') || id.includes('\\')) {
+        return jsonResponse(res, 404, { error: `bad graph id '${id}'` });
+      }
+      try {
+        const hit = resolveGraphFile(id, [
+          { dir: registeredGraphDir(home), source: 'registered' },
+          { dir: builtinGraphDir(), source: 'builtin' },
+        ]);
+        return jsonResponse(res, 200, {
+          available: true,
+          source: hit.source,
+          graphId: id,
+          graph: parseGraph(readFileSync(hit.file, 'utf8')),
+        });
+      } catch (e) {
+        return jsonResponse(res, 200, { available: false, graphId: id, reason: (e as Error).message });
+      }
     }
     if (req.method === 'GET' && parts.length === 2 && parts[1] === 'presets') {
       const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
@@ -304,19 +337,23 @@ export function startWebServer(opts: {
             }
           }
           try {
-            const file = resolveBuiltinGraphFile(graphId);
+            // M21：注册处按 id 可取（adopted 之外的持久图身份），降级面收窄至未注册的临时路径图
+            const hit = resolveGraphFile(graphId, [
+              { dir: registeredGraphDir(home), source: 'registered' },
+              { dir: builtinGraphDir(), source: 'builtin' },
+            ]);
             return jsonResponse(res, 200, {
               available: true,
-              source: 'builtin',
+              source: hit.source,
               graphId,
-              graph: parseGraph(readFileSync(file, 'utf8')),
+              graph: parseGraph(readFileSync(hit.file, 'utf8')),
             });
           } catch {
             return jsonResponse(res, 200, {
               available: false,
               graphId,
               reason:
-                '图内容不是 run 持久物（显式路径图仅 graph id 入日志）——注册图（M20）后按 id 可取',
+                '图内容不是 run 持久物（显式路径图仅 graph id 入日志）——用 graphs register 注册该图文件后即可按 id 回读',
             });
           }
         }
@@ -474,6 +511,17 @@ export function startWebServer(opts: {
           const b = body !== null && typeof body === 'object' ? (body as Record<string, unknown>) : {};
           const args = [parts[5]!, '--project', slug, '--run', runId, '--home', home];
           if (parts[5] === 'confirm' && b.abort === true) args.push('--abort');
+          if (presetsDir !== undefined) args.push('--presets', presetsDir);
+          const pid = spawnCli(args);
+          return jsonResponse(res, 202, { ok: true, pid });
+        }
+
+        // POST /runs/:id/save-graph —— 采纳图沉淀入注册处（M21，spawn CLI graphs save，幂等）
+        if (req.method === 'POST' && parts.length === 6 && parts[5] === 'save-graph') {
+          if (state.adopted === null) {
+            return jsonResponse(res, 400, { error: '该 run 无采纳图（非 composer 两段式路径或尚未采纳），无可沉淀' });
+          }
+          const args = ['graphs', 'save', '--project', slug, '--run', runId, '--home', home];
           if (presetsDir !== undefined) args.push('--presets', presetsDir);
           const pid = spawnCli(args);
           return jsonResponse(res, 202, { ok: true, pid });

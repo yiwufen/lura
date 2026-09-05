@@ -246,8 +246,8 @@ pre {
 
 /* 图视图（M19 刀 3 遗产，类名不动、重着色到暗色 token；光晕改底色防边线穿字） */
 #graph-view { overflow-x: auto; }
-#graph-view .gsvg { max-width: 100%; height: auto; }
-#graph-view text { paint-order: stroke; stroke: var(--dsw-static-neutral-bluish-950); stroke-width: 3px; stroke-linejoin: round; }
+.gsvg { max-width: 100%; height: auto; }
+.gsvg text { paint-order: stroke; stroke: var(--dsw-static-neutral-bluish-950); stroke-width: 3px; stroke-linejoin: round; }
 .glegend { margin: 2px 0 6px; font-size: 12px; }
 .lgspan { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .lg { display: inline-block; width: 10px; height: 10px; border-radius: 3px; border: 1.5px solid var(--dsw-static-neutral-bluish-600); }
@@ -256,31 +256,31 @@ pre {
 .lg-ready { border-color: var(--dsw-static-blue-400); background: rgba(96, 165, 250, 0.12); }
 .lg-fail { border-color: var(--dsw-static-red-400); background: rgba(242, 90, 90, 0.12); }
 .gsvg-wrap { width: fit-content; min-width: 100%; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-base); padding: 8px; }
-#graph-view .gnode rect { fill: var(--dsw-alias-bg-layer-2); stroke: var(--dsw-alias-border-l3); stroke-width: 1.2; }
-#graph-view .gnode.gn-ok rect { stroke: var(--dsw-static-green-500); stroke-width: 1.8; }
-#graph-view .gnode.gn-ok .gname { fill: var(--dsw-static-green-400); }
-#graph-view .gnode.gn-run rect { stroke: var(--dsw-static-deepseek-450); stroke-width: 1.8; }
-#graph-view .gnode.gn-run .gname { fill: var(--dsw-static-deepseek-400); }
-#graph-view .gnode.gn-ready rect { stroke: var(--dsw-static-blue-400); stroke-width: 1.8; }
-#graph-view .gnode.gn-ready .gname { fill: var(--dsw-static-blue-400); }
-#graph-view .gnode.gn-fail rect { stroke: var(--dsw-static-red-400); stroke-width: 1.8; }
-#graph-view .gnode.gn-fail .gname { fill: var(--dsw-static-red-400); }
-#graph-view .gname { font: 600 12.5px ui-monospace, Consolas, monospace; fill: var(--dsw-alias-label-primary); }
-#graph-view .gpreset { font: 10px system-ui, sans-serif; fill: var(--dsw-alias-label-tertiary); }
-#graph-view .goverlay { font: 10px ui-monospace, Consolas, monospace; fill: var(--dsw-alias-label-secondary); }
-#graph-view .gedge { stroke: var(--dsw-static-neutral-bluish-600); stroke-width: 1.1; fill: none; marker-end: url(#arr); }
-#graph-view .gwhen { font: 10px ui-monospace, Consolas, monospace; fill: var(--dsw-static-blue-400); }
-#graph-view .ggate { font: 10px system-ui, sans-serif; fill: var(--dsw-alias-label-tertiary); }
-#graph-view .ggate-on { font: 600 10px system-ui, sans-serif; fill: var(--dsw-static-amber-400); }
-#graph-view .groute { stroke: var(--dsw-static-neutral-bluish-600); stroke-width: 1.1; stroke-dasharray: 5 4; fill: none; marker-end: url(#arr); }
-#graph-view .groute-on { stroke: var(--dsw-static-red-400); stroke-width: 1.6; fill: none; marker-end: url(#arrR); }
-#graph-view .groute-label { font: 10px ui-monospace, Consolas, monospace; fill: var(--dsw-alias-label-tertiary); }
-#graph-view .groute-label-on { font: 600 10px ui-monospace, Consolas, monospace; fill: var(--dsw-static-red-400); }
+.gsvg .gnode rect { fill: var(--dsw-alias-bg-layer-2); stroke: var(--dsw-alias-border-l3); stroke-width: 1.2; }
+.gsvg .gnode.gn-ok rect { stroke: var(--dsw-static-green-500); stroke-width: 1.8; }
+.gsvg .gnode.gn-ok .gname { fill: var(--dsw-static-green-400); }
+.gsvg .gnode.gn-run rect { stroke: var(--dsw-static-deepseek-450); stroke-width: 1.8; }
+.gsvg .gnode.gn-run .gname { fill: var(--dsw-static-deepseek-400); }
+.gsvg .gnode.gn-ready rect { stroke: var(--dsw-static-blue-400); stroke-width: 1.8; }
+.gsvg .gnode.gn-ready .gname { fill: var(--dsw-static-blue-400); }
+.gsvg .gnode.gn-fail rect { stroke: var(--dsw-static-red-400); stroke-width: 1.8; }
+.gsvg .gnode.gn-fail .gname { fill: var(--dsw-static-red-400); }
+.gsvg .gname { font: 600 12.5px ui-monospace, Consolas, monospace; fill: var(--dsw-alias-label-primary); }
+.gsvg .gpreset { font: 10px system-ui, sans-serif; fill: var(--dsw-alias-label-tertiary); }
+.gsvg .goverlay { font: 10px ui-monospace, Consolas, monospace; fill: var(--dsw-alias-label-secondary); }
+.gsvg .gedge { stroke: var(--dsw-static-neutral-bluish-600); stroke-width: 1.1; fill: none; marker-end: url(#arr); }
+.gsvg .gwhen { font: 10px ui-monospace, Consolas, monospace; fill: var(--dsw-static-blue-400); }
+.gsvg .ggate { font: 10px system-ui, sans-serif; fill: var(--dsw-alias-label-tertiary); }
+.gsvg .ggate-on { font: 600 10px system-ui, sans-serif; fill: var(--dsw-static-amber-400); }
+.gsvg .groute { stroke: var(--dsw-static-neutral-bluish-600); stroke-width: 1.1; stroke-dasharray: 5 4; fill: none; marker-end: url(#arr); }
+.gsvg .groute-on { stroke: var(--dsw-static-red-400); stroke-width: 1.6; fill: none; marker-end: url(#arrR); }
+.gsvg .groute-label { font: 10px ui-monospace, Consolas, monospace; fill: var(--dsw-alias-label-tertiary); }
+.gsvg .groute-label-on { font: 600 10px ui-monospace, Consolas, monospace; fill: var(--dsw-static-red-400); }
 
 /* 节点交互（刀 2b）：指针 + 选中态（蓝描边加粗 + 光晕，与 ready 的细蓝边可区分） */
-#graph-view .gnode { cursor: pointer; }
-#graph-view .gnode:hover rect { stroke: var(--dsw-alias-label-secondary); }
-#graph-view .gnode.gsel rect { stroke: var(--dsw-static-blue-400); stroke-width: 2.4; filter: drop-shadow(0 0 6px rgba(96, 165, 250, 0.55)); }
+.gsvg .gnode { cursor: pointer; }
+.gsvg .gnode:hover rect { stroke: var(--dsw-alias-label-secondary); }
+.gsvg .gnode.gsel rect { stroke: var(--dsw-static-blue-400); stroke-width: 2.4; filter: drop-shadow(0 0 6px rgba(96, 165, 250, 0.55)); }
 
 /* ---- 节点详情抽屉（刀 2b） ---- */
 .nodeDrawer {
@@ -323,6 +323,21 @@ pre {
 .msg.tool .tstate { color: var(--dsw-alias-label-tertiary); flex: none; }
 .msg.tool.terr { border-left-color: var(--dsw-static-red-400); }
 .msg.tool.terr .tstate { color: var(--dsw-static-red-400); }
+
+/* ---- 图库（M21 T21.2） ---- */
+.gLib { display: flex; gap: 16px; align-items: flex-start; }
+.gLibList { width: 340px; flex: none; display: flex; flex-direction: column; gap: 4px; }
+.gLibRow {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px;
+  border: 1px solid transparent; cursor: pointer;
+}
+.gLibRow:hover { background: var(--dsw-alias-bg-layer-2); }
+.gLibRow.selected { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l2); }
+.gLibRow .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gLibRow .badge { flex: none; font-size: 11px; }
+.gLibRow .muted { flex: none; font-size: 12px; }
+.gLibPreview { flex: 1; min-width: 0; overflow-x: auto; }
+.gLibPreview .gsvg-wrap { margin-top: 4px; }
 
 /* ---- 发起 run 弹层 ---- */
 .launchMask {

@@ -6,7 +6,7 @@ import { api } from './api.ts';
 import { el, errorBar } from './util.ts';
 import { hrefRun } from './router.ts';
 
-export function openLaunch(prefillSlug?: string): void {
+export function openLaunch(prefillSlug?: string, prefillGraphId?: string): void {
   document.querySelector('.launchMask')?.remove();
 
   const slugSel = el('select') as HTMLSelectElement;
@@ -69,7 +69,11 @@ export function openLaunch(prefillSlug?: string): void {
       const composerDefault = el('option', {}, ['（composer 决策）']);
       composerDefault.value = '';
       graphSel.append(composerDefault);
-      for (const g of graphs.graphs) graphSel.append(el('option', { value: g.id }, [`${g.id}（${g.nodes} 节点）`]));
+      for (const g of graphs.graphs) {
+        const opt = el('option', { value: g.id }, [`${g.id}（${g.nodes} 节点）`]);
+        if (g.id === prefillGraphId) opt.selected = true;
+        graphSel.append(opt);
+      }
     } catch (e) {
       status.replaceChildren(errorBar((e as Error).message));
     }

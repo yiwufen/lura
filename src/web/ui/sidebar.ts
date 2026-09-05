@@ -1,11 +1,11 @@
 /**
  * 工作区浏览器（M20 T20.3；分组会话树结构移植自 dsh web WorkspaceBrowser + tree.ts + Rows，MIT）：
- * 图工坊置顶特殊工作区 → 项目分组（可折叠）→ run 会话行（状态点 + 标题 + 相对时间）。
+ * 图工坊置顶特殊工作区 → 图库（M21 注册图 + 内置图）→ 项目分组（可折叠）→ run 会话行（状态点 + 标题 + 相对时间）。
  * 数据 = api.projects()（5s 轮询 + 路由切换即刷）；搜索为客户端过滤。
  */
 import { api, type ProjectsResp, type RunSummary } from './api.ts';
 import { el, dotClass, relativeTimeLabel, truncate } from './util.ts';
-import { hrefRun, hrefStudio, type Route } from './router.ts';
+import { hrefGraphs, hrefRun, hrefStudio, type Route } from './router.ts';
 
 export interface SidebarHandle {
   node: HTMLElement;
@@ -26,6 +26,13 @@ export function renderSidebar(): SidebarHandle {
   studioRow.addEventListener('click', () => {
     location.hash = hrefStudio;
   });
+  const libraryRow = el('div', { class: 'wbStudioRow', role: 'link' }, [
+    el('span', { class: 'glyph' }, ['◇']),
+    el('span', { class: 'title' }, ['图库（注册图 / 内置图）']),
+  ]);
+  libraryRow.addEventListener('click', () => {
+    location.hash = hrefGraphs;
+  });
 
   const node = el('div', {}, [
     el('div', { class: 'wbSearch' }, [input]),
@@ -34,6 +41,7 @@ export function renderSidebar(): SidebarHandle {
       { class: 'wbSection' },
       [studioRow, el('div', { class: 'wbHint' }, ['M22 聊天构图落地前的占位入口'])],
     ),
+    el('div', { class: 'wbSection' }, [libraryRow]),
     el('div', { class: 'wbSection' }, [list]),
   ]);
 
@@ -122,6 +130,7 @@ export function renderSidebar(): SidebarHandle {
     select(next: Route): void {
       route = next;
       studioRow.classList.toggle('selected', next.view === 'studio');
+      libraryRow.classList.toggle('selected', next.view === 'graphs');
       draw();
     },
     refresh(): void {

@@ -64,6 +64,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let selectedNode: string | null = null; // 刀 2b 选中节点（跨 refresh 持有；再点同节点取消）
   let lastD: RunDetail | null = null;
   let lastG: GraphResp | null = null;
+  let saveGraphNote: string | null = null; // 沉淀动作反馈（refresh 重绘保持）
 
   const events = new RunEvents(eventsUrl(slug, runId), () => void refresh());
   const guard = setInterval(() => void refresh(), 5_000);
@@ -84,6 +85,27 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   };
   window.addEventListener('keydown', onKey);
 
+  /** M21：采纳图沉淀入注册处（spawn CLI graphs save，幂等；202 = 子进程已起） */
+  function saveGraphBtn(): HTMLElement {
+    const btn = el('button', {}, [saveGraphNote === 'busy' ? '沉淀中…' : '沉淀入图库']);
+    if (saveGraphNote === 'busy') btn.disabled = true;
+    btn.addEventListener('click', () => {
+      saveGraphNote = 'busy';
+      renderHead(lastD!, lastG);
+      void api
+        .saveGraph(slug, runId)
+        .then(() => {
+          saveGraphNote = '已触发沉淀（graphs save 子进程，幂等）——稍后图库可见';
+          if (lastD !== null) renderHead(lastD, lastG);
+        })
+        .catch((e: Error) => {
+          saveGraphNote = `沉淀失败：${e.message}`;
+          if (lastD !== null) renderHead(lastD, lastG);
+        });
+    });
+    return btn;
+  }
+
   function renderHead(d: RunDetail, g: GraphResp | null): void {
     const kv = el('div', { class: 'kv' }, [
       el('span', { class: `badge ${phaseClass(d.summary.status)}` }, [d.summary.status]),
@@ -98,12 +120,18 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const graphLine = el('div', { class: 'kv' }, [
       el('span', { class: 'mono' }, [`图 ${g?.graphId ?? d.summary.graph}`]),
       g !== null && g.available
-        ? el('span', { class: 'muted' }, [g.source === 'adopted' ? '（来源：采纳图制品）' : '（来源：内置图）'])
+        ? el('span', { class: 'muted' }, [
+            g.source === 'adopted' ? '（来源：采纳图制品）' : g.source === 'registered' ? '（来源：注册图）' : '（来源：内置图）',
+          ])
         : el('span', { class: 'muted' }, [`（${g?.reason ?? '图数据不可读'}）`]),
     ]);
     const adoptedLine =
       d.adopted !== null
-        ? el('div', { class: 'muted' }, [`采纳切换：${d.adopted.graph}（来自 ${d.adopted.inst} 的图制品）`])
+        ? el('div', { class: 'kv' }, [
+            el('span', { class: 'muted' }, [`采纳切换：${d.adopted.graph}（来自 ${d.adopted.inst} 的图制品）`]),
+            saveGraphBtn(),
+            ...(saveGraphNote !== null ? [el('span', { class: 'muted' }, [saveGraphNote])] : []),
+          ])
         : null;
     const taskQuote =
       d.run?.task !== undefined

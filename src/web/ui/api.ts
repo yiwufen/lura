@@ -25,7 +25,7 @@ export interface ProjectsResp {
 }
 
 export interface GraphsResp {
-  graphs: { id: string; nodes: number }[];
+  graphs: { id: string; nodes: number; source: string }[];
 }
 
 export interface RunDetail {
@@ -117,6 +117,7 @@ export const api = {
     }),
   detail: (slug: string, runId: string) => request<RunDetail>(runBase(slug, runId)),
   graph: (slug: string, runId: string) => request<GraphResp>(`${runBase(slug, runId)}/graph`),
+  graphById: (id: string) => request<GraphResp>(`/api/graphs/${encodeURIComponent(id)}`),
   artifacts: (slug: string, runId: string) => request<ArtifactsResp>(`${runBase(slug, runId)}/artifacts`),
   artifactText: async (slug: string, runId: string, path: string): Promise<string> => {
     const encoded = path.split('/').map(encodeURIComponent).join('/');
@@ -132,6 +133,12 @@ export const api = {
     }),
   resume: (slug: string, runId: string) =>
     request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/resume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }),
+  saveGraph: (slug: string, runId: string) =>
+    request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/save-graph`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
