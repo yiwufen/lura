@@ -139,15 +139,18 @@ dsh-orchestra web
 | 路由 | 视图 |
 |---|---|
 | `#/` | 欢迎空态 |
+| `#/graphs` | 图库（注册图 + 内置图，M21） |
 | `#/p/<slug>/r/<run-id>` | run 会话（图监督） |
 | `#/p/<slug>/r/<run-id>/n/<inst>` | 节点会话（该实例内的 dsh 会话档） |
 | `#/studio` | 图工坊（聊天构图，建设中的占位说明） |
+
+**图库**（侧栏「图库」入口）：注册图（`<home>/graphs/`）与内置图并列成清单（来源徽标 + 节点数），点击预览图结构（分层 SVG + 元信息：节点/边/路由/门禁），「用此图发起 run」直接打开发起弹层并预选该图。注册图的写入口在 CLI（`graphs register` / run 详情沉淀按钮）——web 是呈现面。
 
 **run 会话**自上而下：
 
 - **图（冻结图 + 执行叠加，可交互)**：从冻结图数据机械生成的只读 SVG——最长路径分层布局（层深 = 到入口的最长数据边距离），节点标 preset 与 fanout 声明，数据边标 `when` 出口谓词，人工门禁徽标与路由回边（`on/goto/max/with`）挂靠其引用边绘制；执行随事件流实时叠加：节点着色（绿=成功、黄=进行、蓝=就绪、红=失败、无实例不着色）、fanout 轨数（×N）、attempt、token。图来源三形态：采纳图制品 / 内置图可完整呈现；**显式路径图诚实降级**——只显示 id 与原因，不画假图。**点击节点**：选中高亮 + 右侧抽屉列出该节点的实例明细（attempt / fanout 轨 / 相位 / 分支 / token / 失败归因 / worktree 路径），每张实例卡可「查看会话」进入节点会话视图；再点同一节点或按 Esc 取消。
 - **门禁与动作**：等待门禁时给「放行（confirm）/ 放弃（confirm --abort）」按钮，否则 resume 按钮。动作面 = spawn CLI 子进程（与命令行同一写路径；server 停止不影响在跑 run）。
-- **决策记录**（composer 的 routing-decision 制品）、**实例时间线**（相位/attempt/分支/token/失败归因）、**人工门禁**与**路由**触发记录、**制品**树（按实例分组 + `.meta` 溯源 + 点击看内容，超 512KB 截断）。
+- **决策记录**（composer 的 routing-decision 制品）、**实例时间线**（相位/attempt/分支/token/失败归因）、**人工门禁**与**路由**触发记录、**制品**树（按实例分组 + `.meta` 溯源 + 点击看内容，超 512KB 截断）。compose 两段式的 run 在「采纳切换」行有**「沉淀入图库」**按钮（= CLI `graphs save`，幂等）——把 composer 现场构的图沉淀为可复用的命名资产。
 
 **节点会话**（`…/n/<inst>`）：只读回放该实例里 dsh 智能体的工作过程——user 任务、assistant 回复（最小 markdown 渲染：代码块/列表/粗体；思考过程折叠可展开）、工具调用行（名称/参数/结果态）。运行中的实例走 SSE 增量推送（live），终态走归档全量（archived）。**诚实降级**：FAKE 桩节点不产生 dsh 会话；真跑实例若会话档缺失（未产生/被清理）或格式版本不识别，只显示原因不显示内容。会话档读取尊重 `$DSH_HOME`（缺省 `~/.dsh`），web 对其只读。
 
@@ -204,7 +207,7 @@ usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>
 | `--no-plugin` | 强制黑盒模式（不用节点代理插件）。 |
 | `--presets` | preset 注册表目录（默认 `<home>/presets`）。 |
 
-`--graph` 解析语义：**参数值是存在的文件路径就按路径加载，否则按内置图名解析**——裸名取最高版本（`dev-flow`）、`@1.x` 区间内最高（`dev-flow@1.x`）、`@1.0.0` 精确（`dev-flow@1.3.0`）。内置图与你的自定义图走同一条加载与静态验证路径。
+`--graph` 解析语义：**参数值是存在的文件路径就按路径加载，否则按图名解析（注册处 `<home>/graphs/` → 内置图，同一套语义）**——裸名取最高版本（`dev-flow`）、`@1.x` 区间内最高（`dev-flow@1.x`）、`@1.0.0` 精确。注册图与内置图走同一条加载与静态验证路径；同名同时出现在两处会以解析歧义如实报错（不静默择一）。自定义图用 `graphs register` 命名注册后即可按名引用。
 
 结束时打印终态与 `mainline`、`run` id；`delivered` 退出 0，`failed` 退出 1，门禁暂停（`awaiting-confirm`）退出 0。
 
@@ -214,7 +217,7 @@ usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>
 usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]
 ```
 
-续跑未终态的 run（中断、崩溃、断电后）。图回查优先级：显式 `--graph` > 采纳图制品（compose 两段式冻结的现场图，从 run 登记树重载）> 日志里的 graph id 回查内置（查不到会要求你重传 `--graph`）。
+续跑未终态的 run（中断、崩溃、断电后）。图回查优先级：显式 `--graph` > 采纳图制品（compose 两段式冻结的现场图，从 run 登记树重载）> 日志里的 graph id 回查注册处/内置（已注册的自定义图免重传；未注册的临时路径图会要求重传 `--graph` 或先 `graphs register`）。
 
 执行身份缺省跟随：`--fake` 启动的 run，resume 不带 `--fake` 也以桩续跑（会打一行「fake 身份跟随」提示，此态下 `--inject` 合法）；真跑 run 同理按真跑续跑。旧版本启动的 run（`run_started` 未记录身份）按真跑处理并提示——若原为 `--fake` run 请显式传 `--fake`。
 
@@ -285,6 +288,18 @@ usage: gc --project <slug> [--dry-run] [--cache-limit <MiB>] [--home <dir>]
 4. **镜像**：docker 镜像中只回收带 `org.dsh-orchestra.run` label 的（deploy 节点的构建产物按此契约登记）。
 
 `--dry-run` 只报不动；实清后跑 `git gc --prune=now` 压实对象库。
+
+### graphs
+
+```
+usage: graphs register <file.yml> [--home <dir>] [--presets <dir>]
+usage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]
+```
+
+图注册处 `<home>/graphs/` 的写入口（读侧 = web 图库或 `ls`；删除 = 删文件）：
+
+- `register`：把本地图文件注册为命名资产——过与运行时完全相同的静态验证 → 内置名保留（`compose`/`dev-flow` 等 name 级保留字，不论版本都拒）→ 同 id 拒重名（同内容重复注册幂等跳过；异内容拒绝，提示改版本或先删文件）→ 原样字节写入 `<home>/graphs/<名>@<版本>.yml`。注册后 `--graph <名>` 按名引用、resume/confirm 自动回查、web 图库可预览与一键发起。
+- `save`：把 compose 两段式 run 采纳的图制品沉淀为命名资产（composer 现场构图的可复用化）——从 run 登记树读图制品，同样过验证与重名执法；幂等同 register。非 composer 路径或尚未采纳的 run 如实拒绝。web run 详情的「沉淀入图库」按钮即此命令。
 
 ### web
 
@@ -401,12 +416,12 @@ retry:
 
 注意 `coder@2.x` 起 `consumes` 含 `arch`——自建图若少了 `architecture` 节点会被静态验证拒绝（错误清单会逐条指出：preset 版本未命中 / 类型流缺 `arch`），按清单补节点或调版本即可。完整流水线见 `graphs/dev-flow@1.3.0.yml`；仓库测试里的内联图（`test/gate.test.ts` 等）走 fixtures 注册表（`coder@1.x`），契约以随包 `presets/` 为准。
 
-用法：`dsh-orchestra run --graph /path/to/mygraph.yml …`（存在即按路径加载）。
+用法：`dsh-orchestra run --graph /path/to/mygraph.yml …`（存在即按路径加载）。要按名引用：`dsh-orchestra graphs register /path/to/mygraph.yml` 注册进 `<home>/graphs/`，之后 `--graph mygraph` 即可（详见 [graphs](#graphs)）。
 
 ## 中断、恢复与人工门禁
 
 - **Ctrl-C / SIGTERM**：优雅停派发并终止在跑进程组；run 不终态，退出码 130/143。第二次信号立即退出。
-- **resume**：`dsh-orchestra resume --project <slug> --run <id>`；中断时在跑的实例按 crash 收敛，有 crash 重试额度的自动重试。图不用重传（compose 采纳图与内置图都能自动回查；自定义图文件如已移动需重传 `--graph`）。
+- **resume**：`dsh-orchestra resume --project <slug> --run <id>`；中断时在跑的实例按 crash 收敛，有 crash 重试额度的自动重试。图不用重传（compose 采纳图、内置图与已注册的自定义图都能自动回查；未注册且文件已移动的需重传 `--graph`）。
 - **人工门禁**：run 打印 `awaiting-confirm`（退出码 0）后停住；`confirm` 放行续跑，`confirm --abort` 显式放弃（终态 `aborted`，退出码 0）。门禁是一次性的：verdict 红重臂后不再重复拦截。
 
 ## 产物与目录布局
@@ -417,6 +432,7 @@ retry:
 │   ├── repo.git/                  # bare 基座仓（fetch 的来源）
 │   ├── events/<run>.jsonl         # 事件日志——状态的唯一事实来源
 │   └── worktrees/                 # 节点执行 worktree（run 终态后由 gc 回收）
+├── graphs/                        # 图注册处（graphs register / save 写入；--graph 按名引用）
 ├── presets/                       # preset 注册表（presets install 装入）
 ├── dsh/                           # settings.yaml + model.patch.yml（编排自有的 dsh 资产）
 └── caches/                        # 节点缓存（gc LRU 回收，默认限额 10 GiB）
@@ -446,7 +462,7 @@ refs/run/<id>/artifacts          # 制品树（file 信道制品 + 溯源，repo
 | `environment daemons '<exe>' not alive ('<exe> info' failed) — 启动守护进程后重试` | 图声明的守护进程未运行 |
 | `project '<slug>' not initialized at …; pass --source <git-url\|path> or run init first` | 先 `init`（或 run 带 `--source`） |
 | `no event log for run '<id>' at <path>` | run id 不属于该项目（`status --project <slug>` 查全部 run id） |
-| `run '<id>' used graph '…' which is not a builtin; pass --graph <name\|path>` | resume/confirm 找不到 run 用的自定义图，重传 `--graph` |
+| `run '<id>' used graph '…' which is neither registered nor builtin; …` | resume/confirm 找不到 run 用的自定义图——重传 `--graph`，或先 `graphs register` 注册（之后按 id 自动回查） |
 | `project '<slug>' 没有 delivered run——无可拉取的 mainline` | fetch 只拉 delivered run |
 | `已 fetch … 但当前分支无法快进（已分叉或有未提交变更）` | 在你的仓库里手工 `git merge FETCH_HEAD`（或 cherry-pick / rebase） |
 | `节点 '<node>' 第 N 次尝试失败（<kind>）… 按诚实地板判 run 终态失败` | 重试耗尽且图未声明升级路由——不静默降级；看 `report` 的失败归因，修任务或图后重跑 |

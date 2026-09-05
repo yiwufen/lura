@@ -70,7 +70,7 @@ dsh-orchestra confirm --project demo --run <run-id>        # 放行续跑
 
 ## Web 界面
 
-`dsh-orchestra web` 起本机图形操作面（仅绑定 `127.0.0.1:8787`），dsh web 同构的工作区式壳层：左侧工作区栏按项目列出 run 会话（状态点 + 相对时间 + 搜索），一键发起 run（FAKE 默认勾选防烧）。run 会话 = 可交互的冻结图监督——分层布局 + 执行叠加（节点着色、fanout 轨数、门禁徽标、路由回边），点击节点看实例明细（attempt / 轨 / 相位 / token），并可直接点开**节点会话**只读回放该实例里智能体的工作过程（聊天气泡 + markdown，运行中 SSE 实时 / 终态归档全量）；门禁处直接点「放行 / 放弃」，制品树带溯源与内容查看。详见 [docs/usage.md](docs/usage.md) 的「Web 界面」章节。
+`dsh-orchestra web` 起本机图形操作面（仅绑定 `127.0.0.1:8787`），dsh web 同构的工作区式壳层：左侧工作区栏按项目列出 run 会话（状态点 + 相对时间 + 搜索），一键发起 run（FAKE 默认勾选防烧）。run 会话 = 可交互的冻结图监督——分层布局 + 执行叠加（节点着色、fanout 轨数、门禁徽标、路由回边），点击节点看实例明细（attempt / 轨 / 相位 / token），并可直接点开**节点会话**只读回放该实例里智能体的工作过程（聊天气泡 + markdown，运行中 SSE 实时 / 终态归档全量）；门禁处直接点「放行 / 放弃」，制品树带溯源与内容查看。**图库**视图（`#/graphs`）并列浏览注册图与内置图（结构预览 + 一键发起），compose 两段式 run 的采纳图可一键沉淀入注册处。详见 [docs/usage.md](docs/usage.md) 的「Web 界面」章节。
 
 ## 命令一览
 
@@ -85,7 +85,8 @@ dsh-orchestra confirm --project demo --run <run-id>        # 放行续跑
 | `report --project --run` | 交付报告（时间线、制品树与溯源、token 成本、路由决策、失败归因与误路由重跑建议） |
 | `fetch --project --into` | 把 run 的 mainline 快进回你的工作副本 |
 | `gc --project` | 回收 worktree / ref / 缓存 / 镜像（`--dry-run` 先行） |
-| `web` | 本机图形界面（工作区栏 + 交互图监督 + 节点会话回放 + 门禁交互 + 制品审阅） |
+| `graphs register\|save` | 图注册处：注册本地图 / 沉淀 run 采纳图（`<home>/graphs/` 命名资产） |
+| `web` | 本机图形界面（工作区栏 + 交互图监督 + 节点会话回放 + 图库 + 门禁交互 + 制品审阅） |
 
 各命令的完整参数、默认值、退出码与故障排查见 **[docs/usage.md](docs/usage.md)**。
 

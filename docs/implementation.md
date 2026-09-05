@@ -786,6 +786,13 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 3. **驱动教训两枚**（gate 终验三轮排障）：① CDP `Runtime.evaluate` 表达式经 mjs 模板字面量传递时 `\/` 被折叠为 `/` 破坏正则字面量（「Invalid regular expression flags」）——改用 `startsWith` 等字符串比较；② 发起弹层的验收等待条件必须含**选项装载完成**——`mask + 勾选框` 在弹层同步构造后立即为真，项目/图选项是异步 fetch 后追加，抢跑提交撞上必填校验（空 select 的 value 为空串），而迟滞的状态文本会误导排障方向。
 4. **阶段遗留**：无——§8.27-6 compose-flow 注册表漂移已按处置①在 §8.33 落定；节点会话读面对 dsh 会话格式的兼容面（版本 ≠0 拒读）如实呈现。下一阶段 M21（图注册处与图库）。
 
+### 8.40 M21 图注册处与图库（2026-09-05，T21.1–T21.3 三刀全收）
+
+1. **刀 1 机制（T21.1）**：`src/graph/locations.ts`（builtinGraphDir 抽锚 + registeredGraphDir=`<home>/graphs`）+ `resolve.ts`（scanGraphDir 目录扫描单一实现 / builtinGraphNames 保留字集合 / resolveGraphFile 多目录解析：精确 id 唯一命中、裸名与区间目录内取最高、**跨目录同名歧义报错列出处不遮蔽**——手动绕过放置的运行时防线 / loadNamedGraph 注册处→内置双目录同一 loader）；builtin.ts 重构为共用 scanGraphDir（既有导出与错误文案不动——测试锚定）。CLI `graphs` 子命令：register（本地文件注册）与 save（run 采纳图沉淀）共享 registerGraphContent 一处执法——同一 loadGraph 静态验证、**name 级内置名保留**（杜绝跨目录 range 混版本歧义）、同 id 幂等（同内容跳过/异内容拒绝不覆盖）、原样字节写入；loadGraphArg/resolveRunGraph/run 缺省 compose 全部贯通 home 双目录——**已注册图 resume/confirm 免重传**，报错文案改指 graphs register。测试 graph-resolve.test.ts 5 用例 + cli.test.ts 2 端到端（215 绿）。**夹具教训两枚**：注册图须自带 retry crash 通道，否则 SIGINT 孤儿收敛即诚实地板 failed（resume 免重传用例初稿根因）；fake 零注入 composer 默认 compose-single——save 断言的采纳图是 single@1.0.0 非 flow@1.1.0。
+2. **刀 2 web 图库（T21.2）**：/api/graphs 双目录并列（条目 +source，同 id 去重注册处在先）+ /api/graphs/:id 单图预览（id URL 编码、路径分隔符拒绝）+ run graph 判定插 registered（四形态 adopted→registered→builtin→降级，降级文案改指 graphs register）+ POST runs/:id/save-graph（无采纳图 400 如实拒绝，spawn CLI 幂等）；前端 view-graphs.ts（#/graphs 路由 + 侧栏图库行 + 清单来源徽标 + graphSVG 无叠加预览 + 一键发起弹层预选 openLaunch 扩展）+ run 详情采纳行「沉淀入图库」按钮（202=子进程已起反馈）。**视觉抽检实锤一枚**：图样式全部锚 `#graph-view` 容器作用域，图库预览容器无该 id → rect fill/文本样式全失效成黑块——**浏览器 DOM 断言 14/14 抓不到纯视觉回归，截图抽检抓到**；作用域改 `.gsvg`（SVG 自身类）并以 computed style 复核（fill 恢复 token 底色）。另首轮 13/14 的败因是来源标签漏 registered 分支（二分支 else 吞掉）——改三分支。web.test +1 用例（216 绿）；浏览器验收 14/14 零控制台报错，**全程 dist 形态**（图库列表/预览/一键发起预选提交/注册图 run 图视图完整呈现[降级收窄实证]/两段式沉淀按钮→spawn CLI 落盘→图库清单可见）。
+3. **刀 3 收口（T21.3）**：usage.md 增 `### graphs` 命令参考（usage 行逐字）+ `--graph` 解析语义改双目录 + resume 回查说明与故障排查文案更新 + 目录布局补 graphs/ + Web 界面章节补图库视图与沉淀按钮；README 命令一览与 Web 小节同步。
+4. **gate（roadmap M21 验收行）**：注册图按名/range 解析正确（graph-resolve 矩阵 + CLI 裸名 run delivered）✓；采纳图可沉淀并被下次 run 引用（cli graphs save 端到端 + web 沉淀全链）✓；显式路径图降级面收窄（web run graph registered 形态）✓。全量 216 测试绿零回归；FAKE 零 token；dist 形态 web 可用（刀 2 全程 dist 入口）。遗留：无——图工坊（M22）的定稿入库将复用 registerGraphContent 同一执法点。
+
 ---
 
 ## 9. 风险清单

@@ -364,7 +364,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 **验收**：浏览器全流程在 dsh web 同构壳内完成（侧栏选会话 → 图监督 → 节点会话查看 → 门禁 → 制品）；`npm test` 全绿零回归；`npm run build` 后 dist 形态可用。gate：全程 FAKE 级零 token（节点会话读面对 FAKE inst 诚实降级）；MIT 移植文件带版权声明。
 
-### M21 · 图注册处与图库（离线 + FAKE）——当前状态：未开始（v6 重排前为 M20，ADR-012 决策 4）
+### M21 · 图注册处与图库（离线 + FAKE）——当前状态：已收口（2026-09-05 三刀全收：T21.1 机制[locations/resolve 多目录解析 + CLI graphs register/save + 回查免重传，215 绿] + T21.2 web 图库与沉淀[#/graphs 图库视图 + 单图预览 + 一键发起预选 + 沉淀按钮 + run graph 四形态，216 绿，浏览器 14/14 dist 形态] + T21.3 收口[usage graphs 命令参考 + --graph/resume 语义 + Web 章节图库段 + README]，见 implementation §8.40。gate：注册图按名/range 解析正确 / 采纳图可沉淀并被下次 run 引用 / 显式路径图降级面收窄；216 测试全绿 + FAKE 零 token + dist 形态可用。遗留：无——M22 图工坊定稿入库复用同一执法点）
 
 | 任务 | 依赖 |
 |---|---|
