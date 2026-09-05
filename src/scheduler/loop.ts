@@ -365,14 +365,20 @@ export async function failAttemptNow(
       ctx,
       f.node,
       esc,
-      `节点 '${f.node}' 的升级路由（${esc.on.raw} → ${esc.goto}）预算耗尽，max=${esc.max ?? '∞'}——诚实地板（design §10.5 / ADR-007）`,
+      `节点 '${f.node}' 的失败路由（${esc.on.raw} → ${esc.goto}）重试上限已用尽（max=${esc.max ?? '∞'}）——没有更多重试机会，run 判定失败`,
     );
   }
   return failRunNow(
     ctx,
-    `节点 '${f.node}' 第 ${f.attempt} 次尝试失败（${kind}）：${detail}。` +
-      `重试耗尽且图未声明升级路由——按诚实地板判 run 终态失败（design §10.5）`,
+    `节点 '${f.node}' 第 ${f.attempt} 次尝试失败（${kindLabel(kind)}）：${detail}。` +
+      `重试已耗尽，图也没有为这种失败声明替代路由——run 判定失败`,
   );
+}
+
+/** 失败种类 → 用户面标签（枚举原文并列保留，便于与事件日志/CLI 互查） */
+function kindLabel(kind: 'crash' | 'timeout' | 'contract' | 'budget-exhausted'): string {
+  const map = { crash: '进程崩溃', timeout: '超时', contract: '产物契约不符', 'budget-exhausted': '预算耗尽' } as const;
+  return `${map[kind]} ${kind}`;
 }
 
 export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
@@ -513,15 +519,15 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       const route = verdictRouteOf(g, node);
       if (!route) {
         return failRun(
-          `节点 '${f.node}' 交付 verdict=red，但图未声明任何路由认领——未收敛的交付不许 delivered（design §10.4 / ADR-007 诚实地板）`,
+          `节点 '${f.node}' 交付自评未通过（verdict=red），且图未声明任何路由认领这种结果——未通过的交付不能按成功处理，run 判定失败`,
         );
       }
       const out = await fireRoute(
         ctx,
         f.node,
         route,
-        `反馈预算耗尽：路由 ${f.node} --${route.on.raw}--> ${route.goto} 的 max=${route.max} 已用尽，` +
-          `且 ${route.goto} 无可用升级路由——诚实地板（design §10.5 / ADR-007）`,
+        `反馈预算耗尽：${f.node} --${route.on.raw}--> ${route.goto} 的重试上限（max=${route.max}）已用尽，` +
+          `且 ${route.goto} 也没有可用的进一步路由——run 判定失败`,
       );
       if (out) return out;
     }
@@ -558,7 +564,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         const out = producers[0]!.spec.outputs[t];
         const p = latestSucceededInst(state, producers[0]!.name);
         if (!out || out.channel !== 'file' || !out.path || !p) {
-          return failRun(`冲突解决节点 '${node.name}' 的 file 输入 '${t}' 不可解析——诚实地板（ADR-008）`);
+          return failRun(`冲突解决节点 '${node.name}' 的 file 输入 '${t}' 不可解析（生产者实例缺失或产物声明不符）——run 判定失败`);
         }
         jobInputs[t] = { channel: 'file', producerInst: p.inst, treePath: `${p.inst}/${basename(out.path)}` };
       }
@@ -668,14 +674,14 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         const route = conflictRouteFor(g, node.name);
         if (!route) {
           return failRun(
-            `fan-in 试合并冲突（合并 ${outcome.conflictWith} 时）且图未声明 conflict 路由——诚实地板（design §10.5 / ADR-008）`,
+            `多个分支在合并时冲突（合并 ${outcome.conflictWith} 时），且图未声明 conflict 处理路由——无法自动解决，run 判定失败`,
           );
         }
         const out = await fireRoute(
           ctx,
           route.scope.from,
           route,
-          `conflict 路由 ${route.scope.from} --conflict--> ${route.goto} 预算耗尽——诚实地板（design §10.5 / ADR-008）`,
+          `conflict 路由 ${route.scope.from} --conflict--> ${route.goto} 的重试上限已用尽——run 判定失败`,
         );
         if (out) return out;
         conflictFiredRound = true;
@@ -976,8 +982,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         const n = await resolveFanoutN(opts.repoDir, run, state, g, node);
         if (n === null) {
           return failRun(
-            `fanout N 解析失败：节点 '${node.name}' 的 ${node.fanout.source} 制品 count 字段 '${node.fanout.count}' ` +
-              `不可解析（须为正整数或非空数组）——诚实地板（ADR-008）`,
+            `fanout 数量解析失败：节点 '${node.name}' 的 ${node.fanout.source} 制品 count 字段 '${node.fanout.count}' ` +
+              `不可解析（须为正整数或非空数组）——run 判定失败`,
           );
         }
         for (let slot = 1; slot <= n; slot++) {

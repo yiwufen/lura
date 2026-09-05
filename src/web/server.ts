@@ -1,0 +1,846 @@
+/**
+ * web 用户面 server（v6 M19，design §18 / ADR-011 决策 1–2）：
+ * 界面层非机制层——零新事件类型、零新状态、六项资产不动。
+ * 读面 = EventLog/fold/git 纯函数复用（与 status/report 同一数据路径）；
+ * 动作面 = spawn CLI 子进程；实时性 = SSE 增量尾读 + 客户端 refetch。
+ * 仅绑定 127.0.0.1（本机单用户，绑定边界即安全边界）。
+ */
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { defaultHome } from '../repo/project.ts';
+import { artifactsRef } from '../repo/refs.ts';
+import { gitBuffer } from '../repo/git.ts';
+import { lsArtifacts } from '../repo/artifacts/materialize.ts';
+import { EventLog } from '../events/log.ts';
+import { fold } from '../events/fold.ts';
+import { parseGraph } from '../graph/schema.ts';
+import { builtinGraphDir, registeredGraphDir, resolveGraphFile } from '../graph/resolve.ts';
+import { loadRegistry } from '../nodespec/registry.ts';
+import { packageRoot } from '../pkgroot.ts';
+import { fmtTokens } from '../scheduler/nodeevents.ts';
+import { spawnCli, spawnRecord } from './spawn.ts';
+import { EventTail } from './tail.ts';
+import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSION } from './dshsessions.ts';
+import { ArchiveTail, dshSessionsDir, findSessionArchive, listSessionArchives, readSessionSnapshot } from './dshsessions-io.ts';
+import { StudioSession, newStudioSessionId, studioDir, STUDIO_ARTIFACT, readArtifact, type StudioTurnResult } from '../studio/session.ts';
+import type { ChatRow } from './dshsessions.ts';
+import { taskExcerpt } from './ui/util.ts';
+
+const HOST = '127.0.0.1';
+
+/** URL 路径分量防注入：slug/runId/制品路径不接受遍历与绝对路径 */
+function safeSegment(seg: string): boolean {
+  return seg.length > 0 && !seg.startsWith('.') && !seg.startsWith('/') && !seg.includes('..');
+}
+
+function jsonResponse(res: ServerResponse, status: number, body: unknown): void {
+  const text = JSON.stringify(body);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(text);
+}
+
+async function readBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  if (chunks.length === 0) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/** run 摘要（对齐 cmdStatus 列表行语义：状态/完成数/门禁/孤儿/任务截断） */
+interface RunSummary {
+  run: string;
+  graph: string;
+  status: string;
+  done: number;
+  total: number;
+  awaitingGate: boolean;
+  orphans: number;
+  task: string | null;
+  updatedAt?: number;
+}
+
+function summarize(runId: string, state: ReturnType<typeof fold>, lastT?: string): RunSummary {
+  const phases = [...state.insts.values()].map((s) => s.phase);
+  const done = phases.filter((p) => p === 'succeeded' || p === 'failed').length;
+  const awaitingGate =
+    state.gates.length > 0 &&
+    state.terminal === null &&
+    ![...state.insts.values()].some((s) => s.phase === 'running');
+  return {
+    run: runId,
+    graph: state.run?.graph ?? '?',
+    status: state.terminal?.status ?? state.run?.status ?? '?',
+    done,
+    total: state.insts.size,
+    awaitingGate,
+    orphans: state.orphans.length,
+    task: state.run?.task ?? null,
+    // 侧栏相对时间（M20 壳）：最近事件时刻；旧日志无事件时缺省
+    ...(lastT !== undefined ? { updatedAt: new Date(lastT).getTime() } : {}),
+  };
+}
+
+function projectRoot(home: string, slug: string): string {
+  return join(home, 'projects', slug);
+}
+
+function eventsDirOf(home: string, slug: string): string {
+  return join(projectRoot(home, slug), 'events');
+}
+
+function listRuns(home: string, slug: string, limit: number): RunSummary[] {
+  const dir = eventsDirOf(home, slug);
+  if (!existsSync(dir)) return [];
+  const out: RunSummary[] = [];
+  for (const f of readdirSync(dir).filter((f) => f.endsWith('.jsonl')).sort().reverse()) {
+    const id = f.slice(0, -'.jsonl'.length);
+    const events = new EventLog(join(dir, f)).readAll();
+    out.push(summarize(id, fold(events), events.at(-1)?.t));
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function loadRun(home: string, slug: string, runId: string) {
+  const file = join(eventsDirOf(home, slug), `${runId}.jsonl`);
+  if (!existsSync(file)) return null;
+  return { file, events: new EventLog(file).readAll() };
+}
+
+/** composer 决策记录（readDecision 同型，读侧容忍缺失/坏 JSON） */
+function readArtifactJson(repoDir: string, ref: string, path: string): Promise<unknown | null> {
+  return gitBuffer(['show', `${ref}:${path}`], { gitDir: repoDir })
+    .then((buf) => JSON.parse(new TextDecoder().decode(buf)) as unknown)
+    .catch(() => null);
+}
+
+/** run 执行图数据四形态（ADR-011 决策 6 + M21 注册处）：采纳图制品 → 注册图按 id → 内置图按 id → 诚实降级 */
+
+export interface WebServerHandle {
+  server: Server;
+  port: number;
+  close: () => void;
+}
+
+export function startWebServer(opts: {
+  home?: string;
+  presetsDir?: string;
+  port?: number;
+  /** dsh 会话档根（$DSH_HOME 语义；测试注夹具目录用） */
+  dshHome?: string;
+}): Promise<WebServerHandle> {
+  const home = opts.home ?? defaultHome();
+  const presetsDir = opts.presetsDir;
+  const sessionsDir = dshSessionsDir(opts.dshHome);
+  const sseTimers = new Set<ReturnType<typeof setInterval>>();
+  // 构图会话表（M22 ADR-013）：id → 受管会话（内存态 = 真/假身份与可继续对话的唯一载体，
+  // 磁盘零状态文件——server 重启后历史会话只读呈现，继续对话 = 开新会话）；轮进程短命且
+  // 产物/档幂等可恢复，server 退出不杀在跑轮（对齐 spawnCli 哲学）；busy 由 inFlightTurns 推导
+  const studioSessions = new Map<string, StudioSession>();
+  const inFlightTurns = new Set<string>();
+  // 轮次结果观测面（内存态，重启即失——非状态源，只呈现；§8.43：修复「失败静默无观测」）
+  const lastTurns = new Map<string, StudioTurnResult>();
+
+  function studioRegistry(): ReturnType<typeof loadRegistry> {
+    return loadRegistry(presetsDir ?? join(home, 'presets'));
+  }
+
+  /** 会话读路径（不依赖活跃对象）：多档拼接 rows + 工件验证态（valid 时附图文档）+ 上轮结果观测 */
+  function studioSnapshotFor(id: string): {
+    id: string;
+    turns: number;
+    busy: boolean;
+    active: boolean;
+    rows: ChatRow[];
+    artifact: ReturnType<typeof readArtifact>;
+    graph?: unknown;
+    lastTurn?: { turn: number; exitCode: number | null; timedOut: boolean; stderr: string; reply: string };
+    /** 首条用户消息摘要 + 起止时间（列表行呈现用；0 轮会话缺省） */
+    firstMessage?: string;
+    startedAt?: number;
+    updatedAt?: number;
+  } | null {
+    const dir = join(studioDir(home), id);
+    if (!safeSegment(id) || !existsSync(dir)) return null;
+    const archives = listSessionArchives(sessionsDir, dir);
+    const rows = archives.flatMap((a) => {
+      try {
+        return readSessionSnapshot(a.file).rows;
+      } catch {
+        return []; // 坏档跳过（呈现宽容）
+      }
+    });
+    const artifact = readArtifact(dir, studioRegistry());
+    let graph: unknown;
+    if (artifact.valid) {
+      try {
+        graph = parseGraph(readFileSync(join(dir, STUDIO_ARTIFACT), 'utf8'));
+      } catch {
+        // 理论不可达（readArtifact 刚验证过）；graph 缺省由前端按不可预览处理
+      }
+    }
+    const firstUser = rows.find((r) => r.kind === 'user');
+    const startedAt = archives[0]?.header.createdAt;
+    const times = rows.map((r) => r.time).filter((t) => t > 0);
+    const updatedAt = times.length > 0 ? Math.max(...times) : startedAt;
+    return {
+      id,
+      turns: archives.length,
+      busy: inFlightTurns.has(id),
+      active: studioSessions.has(id),
+      rows,
+      artifact,
+      ...(graph !== undefined ? { graph } : {}),
+      ...(lastTurns.get(id) !== undefined ? { lastTurn: lastTurns.get(id) } : {}),
+      ...(firstUser !== undefined && firstUser.kind === 'user' ? { firstMessage: taskExcerpt(firstUser.text) } : {}),
+      ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
+    };
+  }
+
+  /**
+   * 会话列表：活跃表 ∪ 磁盘目录（轮次与工件态现场读）。0 轮会话也呈现——
+   * 首轮即失败的会话没有档可落（§8.43 轮内 attempt 语义），滤掉会使用户丢失死因入口；
+   * 空呈现由前端按「无徽标 + 0 轮」处理。
+   */
+  function studioList(): {
+    id: string;
+    turns: number;
+    busy: boolean;
+    active: boolean;
+    valid: boolean;
+    graphId?: string;
+    firstMessage?: string;
+    updatedAt?: number;
+    lastFailTurn?: number;
+  }[] {
+    const ids = new Set<string>([...studioSessions.keys(), ...studioSessionsOnDisk()]);
+    const out: {
+      id: string;
+      turns: number;
+      busy: boolean;
+      active: boolean;
+      valid: boolean;
+      graphId?: string;
+      firstMessage?: string;
+      updatedAt?: number;
+      lastFailTurn?: number;
+    }[] = [];
+    for (const id of ids) {
+      const snap = studioSnapshotFor(id);
+      if (snap === null) continue;
+      const lt = snap.lastTurn;
+      out.push({
+        id,
+        turns: snap.turns,
+        busy: snap.busy,
+        active: snap.active,
+        valid: snap.artifact.valid,
+        ...(snap.artifact.graphId !== undefined ? { graphId: snap.artifact.graphId } : {}),
+        ...(snap.firstMessage !== undefined ? { firstMessage: snap.firstMessage } : {}),
+        ...(snap.updatedAt !== undefined ? { updatedAt: snap.updatedAt } : {}),
+        ...(lt !== undefined && (lt.exitCode !== 0 || lt.timedOut) ? { lastFailTurn: lt.turn } : {}),
+      });
+    }
+    out.sort((a, b) => (a.id < b.id ? 1 : -1));
+    return out;
+  }
+
+  function studioSessionsOnDisk(): string[] {
+    try {
+      return readdirSync(studioDir(home)).filter((d) => safeSegment(d));
+    } catch {
+      return [];
+    }
+  }
+
+  /** 发一轮（fire-and-forget——回合完成由 SSE 快照流反映；结果存 lastTurns 供观测） */
+  function fireStudioTurn(s: StudioSession, message: string): void {
+    inFlightTurns.add(s.id);
+    lastTurns.delete(s.id);
+    void s
+      .send(message)
+      .then((r) => {
+        lastTurns.set(s.id, { ...r, stderr: r.stderr.slice(0, 2000), reply: r.reply.slice(0, 2000) });
+      })
+      .finally(() => inFlightTurns.delete(s.id));
+  }
+
+  const server = createServer((req, res) => {
+    void handle(req, res).catch((e: Error) => {
+      jsonResponse(res, 500, { error: e.message });
+    });
+  });
+
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', `http://${HOST}`);
+    const parts = url.pathname.split('/').filter((p) => p.length > 0);
+
+    if (parts[0] !== 'api') return serveStatic(url.pathname, res);
+
+    // /api/projects
+    if (req.method === 'GET' && parts.length === 2 && parts[1] === 'projects') {
+      const projectsDir = join(home, 'projects');
+      const projects: { slug: string; runs: RunSummary[] }[] = [];
+      if (existsSync(projectsDir)) {
+        for (const slug of readdirSync(projectsDir).sort()) {
+          if (!safeSegment(slug)) continue;
+          if (!existsSync(join(projectsDir, slug, 'repo.git'))) continue;
+          projects.push({ slug, runs: listRuns(home, slug, 50) });
+        }
+      }
+      return jsonResponse(res, 200, { home, projects });
+    }
+
+    // /api/graphs 与 /api/presets（构图/发起的选单数据）；图清单 = 注册处 + 内置并列（M21）
+    if (req.method === 'GET' && parts.length === 2 && parts[1] === 'graphs') {
+      const graphs: { id: string; nodes: number; source: string }[] = [];
+      const seen = new Set<string>();
+      for (const d of [
+        { dir: registeredGraphDir(home), source: 'registered' },
+        { dir: builtinGraphDir(), source: 'builtin' },
+      ]) {
+        let files: string[] = [];
+        try {
+          files = readdirSync(d.dir).filter((f) => f.endsWith('.yml')).sort();
+        } catch {
+          continue; // 目录不存在：该来源空清单
+        }
+        for (const f of files) {
+          try {
+            const doc = parseGraph(readFileSync(join(d.dir, f), 'utf8'));
+            const id = `${doc.name}@${doc.version}`;
+            // 清单去重（同 id 双目录时按注册处在先；解析该 id 会歧义报错，由详情端点如实呈现）
+            if (seen.has(id)) continue;
+            seen.add(id);
+            graphs.push({ id, nodes: Object.keys(doc.nodes).length, source: d.source });
+          } catch {
+            // 坏文件不影响清单其余条目
+          }
+        }
+      }
+      return jsonResponse(res, 200, { graphs });
+    }
+    // /api/spawns/:pid —— 动作面子进程退出态查询（只读）：spawn 早死（preset 缺失等）时
+    // 呈现面据此给根因，替代「15s 未发现新 run」的泛泛提示；进程还在跑则如实报未退出
+    if (req.method === 'GET' && parts.length === 3 && parts[1] === 'spawns') {
+      const pid = Number(parts[2]);
+      const rec = Number.isInteger(pid) && pid > 0 ? spawnRecord(pid) : undefined;
+      if (rec === undefined) return jsonResponse(res, 404, { error: `no spawn record for pid '${parts[2]}'` });
+      return jsonResponse(res, 200, {
+        exited: rec.exited,
+        ...(rec.exited ? { code: rec.code, ...(rec.signal !== null ? { signal: rec.signal } : {}) } : {}),
+        output: rec.output,
+      });
+    }
+    // /api/graphs/:id —— 图库单图预览（注册处 → 内置 双目录解析；id 经 URL 编码）
+    if (req.method === 'GET' && parts.length === 3 && parts[1] === 'graphs') {
+      const id = decodeURIComponent(parts[2]!);
+      if (id.includes('/') || id.includes('\\')) {
+        return jsonResponse(res, 404, { error: `bad graph id '${id}'` });
+      }
+      try {
+        const hit = resolveGraphFile(id, [
+          { dir: registeredGraphDir(home), source: 'registered' },
+          { dir: builtinGraphDir(), source: 'builtin' },
+        ]);
+        return jsonResponse(res, 200, {
+          available: true,
+          source: hit.source,
+          graphId: id,
+          graph: parseGraph(readFileSync(hit.file, 'utf8')),
+        });
+      } catch (e) {
+        return jsonResponse(res, 200, { available: false, graphId: id, reason: (e as Error).message });
+      }
+    }
+
+    // /api/studio（M22 图工坊，ADR-013）：读面 = 列表/快照/SSE（会话档多档拼接 + 工件验证态，
+    // 折叠只在 server）；创建/发消息 = 受管子进程（交互必需）；定稿 = spawn CLI graphs register
+    if (parts[1] === 'studio' && parts[2] === 'sessions') {
+      if (req.method === 'GET' && parts.length === 3) {
+        return jsonResponse(res, 200, { sessions: studioList() });
+      }
+      if (req.method === 'POST' && parts.length === 3) {
+        const body = await readBody(req);
+        if (body === null || typeof body !== 'object') return jsonResponse(res, 400, { error: 'body must be JSON' });
+        const b = body as Record<string, unknown>;
+        const message = typeof b.message === 'string' ? b.message.trim() : '';
+        if (message.length === 0) return jsonResponse(res, 400, { error: 'message required' });
+        const fake = b.fake !== false; // 防烧护栏：缺省 FAKE 桩（与发起弹层同语义）
+        const plan = Array.isArray(b.plan)
+          ? (b.plan as unknown[]).filter((x): x is string => typeof x === 'string')
+          : undefined;
+        let s: StudioSession;
+        try {
+          s = new StudioSession({
+            id: newStudioSessionId(),
+            home,
+            presetsDir: presetsDir ?? join(home, 'presets'),
+            registry: studioRegistry(),
+            dshHome: opts.dshHome,
+            fake,
+            ...(plan !== undefined ? { fakePlan: plan } : {}),
+          });
+        } catch (e) {
+          return jsonResponse(res, 400, { error: (e as Error).message });
+        }
+        studioSessions.set(s.id, s);
+        fireStudioTurn(s, message);
+        return jsonResponse(res, 202, { id: s.id });
+      }
+      if (parts.length >= 4) {
+        const id = parts[3]!;
+        if (!safeSegment(id)) return jsonResponse(res, 404, { error: `no studio session '${id}'` });
+        if (req.method === 'GET' && parts.length === 4) {
+          const snap = studioSnapshotFor(id);
+          if (snap === null) return jsonResponse(res, 404, { error: `no studio session '${id}'` });
+          return jsonResponse(res, 200, snap);
+        }
+        if (req.method === 'GET' && parts.length === 5 && parts[4] === 'stream') {
+          if (studioSnapshotFor(id) === null) return jsonResponse(res, 404, { error: `no studio session '${id}'` });
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+          });
+          let last = '';
+          const pump = (): void => {
+            const snap = studioSnapshotFor(id);
+            if (snap === null) return;
+            const lt = snap.lastTurn;
+            const key = JSON.stringify([
+              snap.turns,
+              snap.busy,
+              snap.artifact.valid,
+              snap.artifact.graphId,
+              snap.rows.length,
+              lt?.turn ?? null,
+              lt?.exitCode ?? null,
+              lt?.timedOut ?? null,
+              lt?.stderr.length ?? null,
+            ]);
+            if (key !== last) {
+              last = key;
+              res.write(`data: ${JSON.stringify(snap)}\n\n`);
+            }
+          };
+          pump();
+          const dataTimer = setInterval(pump, 300);
+          const beatTimer = setInterval(() => {
+            res.write(': ping\n\n');
+          }, 15_000);
+          sseTimers.add(dataTimer);
+          sseTimers.add(beatTimer);
+          req.on('close', () => {
+            clearInterval(dataTimer);
+            clearInterval(beatTimer);
+            sseTimers.delete(dataTimer);
+            sseTimers.delete(beatTimer);
+          });
+          return;
+        }
+        if (req.method === 'POST' && parts.length === 5 && parts[4] === 'messages') {
+          const s = studioSessions.get(id);
+          if (s === undefined) {
+            return jsonResponse(res, 409, { error: '会话不在活跃表（server 重启后历史会话只读）——请开新会话继续' });
+          }
+          if (inFlightTurns.has(id)) return jsonResponse(res, 409, { error: '本轮进行中，回合完成后发送' });
+          const body = await readBody(req);
+          const text = body !== null && typeof body === 'object' && typeof (body as Record<string, unknown>).text === 'string'
+            ? ((body as Record<string, unknown>).text as string).trim()
+            : '';
+          if (text.length === 0) return jsonResponse(res, 400, { error: 'text required' });
+          fireStudioTurn(s, text);
+          return jsonResponse(res, 202, { ok: true });
+        }
+        if (req.method === 'POST' && parts.length === 5 && parts[4] === 'finalize') {
+          const snap = studioSnapshotFor(id);
+          if (snap === null) return jsonResponse(res, 404, { error: `no studio session '${id}'` });
+          if (!snap.artifact.present) return jsonResponse(res, 400, { error: '尚无图工件，无可定稿' });
+          if (!snap.artifact.valid) {
+            return jsonResponse(res, 400, { error: `图工件未过静态验证，修正后才能定稿：${snap.artifact.errors}` });
+          }
+          if (snap.busy) return jsonResponse(res, 409, { error: '本轮进行中，回合完成后定稿' });
+          const args = ['graphs', 'register', join(studioDir(home), id, STUDIO_ARTIFACT), '--home', home];
+          if (presetsDir !== undefined) args.push('--presets', presetsDir);
+          const pid = spawnCli(args);
+          return jsonResponse(res, 202, { ok: true, pid, graphId: snap.artifact.graphId });
+        }
+      }
+    }
+    if (req.method === 'GET' && parts.length === 2 && parts[1] === 'presets') {
+      const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
+      const presets = [...registry.specs.values()].map((s) => ({
+        id: s.id,
+        version: s.version,
+        consumes: s.consumes,
+        produces: s.produces,
+        budget: s.budget,
+        environment: s.environment,
+      }));
+      return jsonResponse(res, 200, { dir: registry.dir, presets });
+    }
+
+    // /api/projects/:slug/...
+    if (parts.length >= 4 && parts[1] === 'projects') {
+      const slug = parts[2]!;
+      const repoDir = join(projectRoot(home, slug), 'repo.git');
+      if (!safeSegment(slug) || !existsSync(repoDir)) {
+        return jsonResponse(res, 404, { error: `project '${slug}' not found` });
+      }
+
+      // GET /api/projects/:slug/runs
+      if (req.method === 'GET' && parts[3] === 'runs' && parts.length === 4) {
+        return jsonResponse(res, 200, { slug, runs: listRuns(home, slug, 200) });
+      }
+
+      // POST /api/projects/:slug/runs —— spawn CLI run（run id 由列表刷新发现）
+      if (req.method === 'POST' && parts[3] === 'runs' && parts.length === 4) {
+        const body = await readBody(req);
+        if (body === null || typeof body !== 'object') {
+          return jsonResponse(res, 400, { error: 'body must be JSON' });
+        }
+        const b = body as Record<string, unknown>;
+        const task = typeof b.task === 'string' ? b.task.trim() : '';
+        if (task.length === 0) return jsonResponse(res, 400, { error: 'task required' });
+        const args = ['run', '--project', slug, '--task', task, '--home', home];
+        if (typeof b.graph === 'string' && b.graph.length > 0) args.push('--graph', b.graph);
+        if (b.fake === true) args.push('--fake');
+        if (typeof b.budget === 'number' && Number.isInteger(b.budget) && b.budget > 0) {
+          args.push('--budget', String(b.budget));
+        }
+        if (typeof b.inject === 'string' && b.inject.length > 0) args.push('--inject', b.inject);
+        if (typeof b.jobs === 'number' && Number.isInteger(b.jobs) && b.jobs > 0) {
+          args.push('--jobs', String(b.jobs));
+        }
+        if (presetsDir !== undefined) args.push('--presets', presetsDir);
+        const pid = spawnCli(args);
+        return jsonResponse(res, 202, { ok: true, pid });
+      }
+
+      // /api/projects/:slug/runs/:id/...
+      if (parts[3] === 'runs' && parts.length >= 5) {
+        const runId = parts[4]!;
+        if (!safeSegment(runId)) return jsonResponse(res, 404, { error: `run '${runId}' not found` });
+        const loaded = loadRun(home, slug, runId);
+        if (loaded === null) {
+          return jsonResponse(res, 404, { error: `no event log for run '${runId}'` });
+        }
+        const state = fold(loaded.events);
+
+        // GET /runs/:id —— 详情 JSON（fold 全量 + token 合计 + 决策记录）
+        if (req.method === 'GET' && parts.length === 5) {
+          const ref = artifactsRef(runId);
+          const decision = state.adopted
+            ? await readArtifactJson(repoDir, ref, `${state.adopted.inst}/routing-decision.json`)
+            : null;
+          const t0 = loaded.events.length > 0 ? new Date(loaded.events[0]!.t).getTime() : 0;
+          const t1 =
+            loaded.events.length > 0
+              ? new Date(loaded.events[loaded.events.length - 1]!.t).getTime()
+              : 0;
+          const usageInsts = [...state.insts.values()].filter((s) => s.usage);
+          const sum: Record<string, number> = {};
+          for (const s of usageInsts) {
+            for (const [k, v] of Object.entries(s.usage!.tokens)) sum[k] = (sum[k] ?? 0) + v;
+          }
+          return jsonResponse(res, 200, {
+            summary: summarize(runId, state, loaded.events.at(-1)?.t),
+            run: state.run,
+            adopted: state.adopted,
+            decision,
+            gates: state.gates,
+            routes: state.routes,
+            orphans: state.orphans,
+            terminal: state.terminal,
+            durationS: t1 - t0 > 0 ? Math.round((t1 - t0) / 1000) : 0,
+            tokens: { total: fmtTokens(sum), covered: usageInsts.length, of: state.insts.size },
+            insts: [...state.insts.entries()].map(([inst, s]) => ({
+              inst,
+              node: s.node,
+              attempt: s.attempt,
+              ...(s.slot !== undefined ? { slot: s.slot } : {}),
+              phase: s.phase,
+              ...(s.worktree ? { worktree: s.worktree.path, branch: s.worktree.branch } : {}),
+              ...(s.usage ? { usage: fmtTokens(s.usage.tokens) } : {}),
+              ...(s.failedKind ? { failedKind: s.failedKind } : {}),
+              ...(s.exitReason ? { exitReason: s.exitReason } : {}),
+            })),
+          });
+        }
+
+        // GET /runs/:id/graph —— 图数据三形态
+        if (req.method === 'GET' && parts[5] === 'graph' && parts.length === 6) {
+          const graphId = state.run?.graph ?? '?';
+          if (state.adopted) {
+            const text = await gitBuffer(
+              ['show', `${artifactsRef(runId)}:${state.adopted.path}`],
+              { gitDir: repoDir },
+            )
+              .then((buf) => new TextDecoder().decode(buf))
+              .catch(() => null);
+            if (text !== null) {
+              try {
+                return jsonResponse(res, 200, {
+                  available: true,
+                  source: 'adopted',
+                  graphId,
+                  graph: parseGraph(text),
+                });
+              } catch {
+                // 理论不可达（run 时已过同一验证）；降级继续
+              }
+            }
+          }
+          try {
+            // M21：注册处按 id 可取（adopted 之外的持久图身份），降级面收窄至未注册的临时路径图
+            const hit = resolveGraphFile(graphId, [
+              { dir: registeredGraphDir(home), source: 'registered' },
+              { dir: builtinGraphDir(), source: 'builtin' },
+            ]);
+            return jsonResponse(res, 200, {
+              available: true,
+              source: hit.source,
+              graphId,
+              graph: parseGraph(readFileSync(hit.file, 'utf8')),
+            });
+          } catch {
+            return jsonResponse(res, 200, {
+              available: false,
+              graphId,
+              reason: '显式路径图不随 run 存档（run 只记录了图 id 与来源）',
+            });
+          }
+        }
+
+        // GET /runs/:id/events —— SSE：全量重放 + 增量尾推 + 心跳；断连清理
+        if (req.method === 'GET' && parts[5] === 'events' && parts.length === 6) {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+          });
+          const send = (line: string): void => {
+            res.write(`data: ${line}\n\n`);
+          };
+          const tail = new EventTail(loaded.file);
+          for (const line of tail.poll()) send(line);
+          const dataTimer = setInterval(() => {
+            for (const line of tail.poll()) send(line);
+          }, 300);
+          const beatTimer = setInterval(() => {
+            res.write(': ping\n\n');
+          }, 15_000);
+          sseTimers.add(dataTimer);
+          sseTimers.add(beatTimer);
+          req.on('close', () => {
+            clearInterval(dataTimer);
+            clearInterval(beatTimer);
+            sseTimers.delete(dataTimer);
+            sseTimers.delete(beatTimer);
+          });
+          return;
+        }
+
+        // GET /runs/:id/insts/:inst/session[/stream] —— 节点内 dsh 会话只读读面（ADR-012 决策 3）
+        // 快照 = JSON（header + 已折叠聊天行；折叠只在 server，前端不复制）；运行中可订阅 stream 增量快照。
+        // 诚实降级：fake run / 无 worktree 记录 / 档缺失 / 格式版本不识别 / 档坏——一律 available:false + 原因。
+        if (req.method === 'GET' && parts[5] === 'insts' && parts.length >= 8 && parts[7] === 'session') {
+          const instName = parts[6]!;
+          const degrade = (reason: string, extra: Record<string, unknown> = {}): void => {
+            jsonResponse(res, 200, { available: false, reason, ...extra });
+          };
+          if (!safeSegment(instName)) return jsonResponse(res, 404, { error: `no inst '${instName}'` });
+          const s = state.insts.get(instName);
+          if (s === undefined) return jsonResponse(res, 404, { error: `no inst '${instName}' in run '${runId}'` });
+          const wt = s.worktree?.path;
+          if (wt === undefined) return degrade('no-worktree：实例未物化或事件日志无 worktree 记录');
+          const found = findSessionArchive(sessionsDir, wt);
+          if (found === null) {
+            // 读面不假设只查档：fake run 从不产生会话档，此处的缺失原因按 run 身份给足
+            return degrade(
+              state.run?.fake === true
+                ? 'session-not-found：演示模式节点（FAKE 桩）不产生 dsh 会话，没有可回放的内容'
+                : `session-not-found：${sessionsDir} 下无该 worktree 的会话档（未产生或已被清理）`,
+            );
+          }
+          if (found.header.version !== KNOWN_SESSION_FORMAT_VERSION) {
+            return degrade(
+              `unsupported-version：会话格式 ${found.header.version} ≠ 已知 ${KNOWN_SESSION_FORMAT_VERSION}（dsh 升级后读面需同步）`,
+              { version: found.header.version },
+            );
+          }
+          if (parts.length === 9 && parts[8] === 'stream') {
+            res.writeHead(200, {
+              'Content-Type': 'text/event-stream; charset=utf-8',
+              'Cache-Control': 'no-cache',
+              Connection: 'keep-alive',
+            });
+            const send = (o: unknown): void => {
+              res.write(`data: ${JSON.stringify(o)}\n\n`);
+            };
+            const tail = new ArchiveTail(found.file);
+            const events: unknown[] = [];
+            let headerSeen = false;
+            let first = true;
+            const pump = (): void => {
+              let changed = false;
+              for (const line of tail.poll()) {
+                if (!headerSeen) {
+                  headerSeen = true; // 首行 header，发现阶段已读
+                  continue;
+                }
+                try {
+                  events.push(...decodeSessionLine(line));
+                  changed = true;
+                } catch {
+                  // 撕裂/坏行：呈现宽容，跳过
+                }
+              }
+              if (headerSeen && (first || changed)) {
+                first = false;
+                send({ rows: foldChatRows(events) });
+              }
+            };
+            pump();
+            const dataTimer = setInterval(pump, 500);
+            const beatTimer = setInterval(() => {
+              res.write(': ping\n\n');
+            }, 15_000);
+            sseTimers.add(dataTimer);
+            sseTimers.add(beatTimer);
+            req.on('close', () => {
+              clearInterval(dataTimer);
+              clearInterval(beatTimer);
+              sseTimers.delete(dataTimer);
+              sseTimers.delete(beatTimer);
+            });
+            return;
+          }
+          if (parts.length === 8) {
+            try {
+              const snap = readSessionSnapshot(found.file);
+              return jsonResponse(res, 200, {
+                available: true,
+                mode: state.terminal === null ? 'live' : 'archived',
+                header: snap.header,
+                rows: snap.rows,
+              });
+            } catch (e) {
+              return degrade(`unreadable：会话档解码失败（${(e as Error).message}）`);
+            }
+          }
+        }
+
+        // GET /runs/:id/artifacts[/path] —— 制品树 + 溯源 / 内容
+        if (req.method === 'GET' && (parts[5] === 'artifacts' || parts[5] === 'artifacts%2F')) {
+          const ref = artifactsRef(runId);
+          const items = await lsArtifacts(repoDir, ref).catch(() => []);
+          if (parts.length === 6) {
+            const metas: Record<string, unknown> = {};
+            for (const it of items) {
+              if (it.path.startsWith('.meta/')) continue;
+              const inst = it.path.split('/')[0]!;
+              if (metas[inst] === undefined) {
+                metas[inst] = await readArtifactJson(repoDir, ref, `.meta/${inst}.json`);
+              }
+            }
+            return jsonResponse(res, 200, { ref, items, metas });
+          }
+          const sub = decodeURIComponent(parts.slice(6).join('/'));
+          if (
+            !safeSegment(sub) ||
+            sub.includes('\\') ||
+            !items.some((it) => it.path === sub && it.type === 'blob')
+          ) {
+            return jsonResponse(res, 404, { error: `no artifact '${sub}'` });
+          }
+          const buf = await gitBuffer(['show', `${ref}:${sub}`], { gitDir: repoDir });
+          res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+          return void res.end(buf);
+        }
+
+        // POST /runs/:id/confirm | /resume —— spawn CLI（fake 身份跟随由 CLI 处理）
+        if (req.method === 'POST' && parts.length === 6 && (parts[5] === 'confirm' || parts[5] === 'resume')) {
+          const body = await readBody(req);
+          const b = body !== null && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+          const args = [parts[5]!, '--project', slug, '--run', runId, '--home', home];
+          if (parts[5] === 'confirm' && b.abort === true) args.push('--abort');
+          if (presetsDir !== undefined) args.push('--presets', presetsDir);
+          const pid = spawnCli(args);
+          return jsonResponse(res, 202, { ok: true, pid });
+        }
+
+        // POST /runs/:id/save-graph —— 采纳图沉淀入注册处（M21，spawn CLI graphs save，幂等）
+        if (req.method === 'POST' && parts.length === 6 && parts[5] === 'save-graph') {
+          if (state.adopted === null) {
+            return jsonResponse(res, 400, { error: '该 run 无采纳图（非 composer 两段式路径或尚未采纳），无可沉淀' });
+          }
+          const args = ['graphs', 'save', '--project', slug, '--run', runId, '--home', home];
+          if (presetsDir !== undefined) args.push('--presets', presetsDir);
+          const pid = spawnCli(args);
+          return jsonResponse(res, 202, { ok: true, pid });
+        }
+      }
+    }
+
+    return jsonResponse(res, 404, { error: `no route: ${req.method} ${url.pathname}` });
+  }
+
+  /** 前端静态资产：<pkgroot>/dist/web（刀 2/3 落地）；未构建返回提示页，API 照常 */
+  function serveStatic(pathname: string, res: ServerResponse): void {
+    const webDir = join(packageRoot(), 'dist', 'web');
+    const rel = pathname === '/' ? 'index.html' : pathname.slice(1);
+    const file = join(webDir, rel);
+    const types: Record<string, string> = {
+      '.html': 'text/html; charset=utf-8',
+      '.js': 'text/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.svg': 'image/svg+xml',
+      '.png': 'image/png',
+    };
+    if (
+      existsSync(webDir) &&
+      safeSegment(rel.replace(/\\/g, '/')) &&
+      !rel.includes('\\') &&
+      existsSync(file) &&
+      statSync(file).isFile()
+    ) {
+      const ext = file.slice(file.lastIndexOf('.'));
+      res.writeHead(200, { 'Content-Type': types[ext] ?? 'application/octet-stream' });
+      res.end(readFileSync(file));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(
+      '<!doctype html><meta charset="utf-8"><title>dsh-orchestra</title>' +
+        '<body style="font-family: system-ui; padding: 2rem"><h1>dsh-orchestra web</h1>' +
+        '<p>前端未构建（dist/web 不存在）——API 正常：/api/projects。' +
+        '构建：<code>npm run build</code>（M19 刀 2 落地前端资产）。</p></body>',
+    );
+  }
+
+  return new Promise((resolve) => {
+    server.listen(opts.port ?? 8787, HOST, () => {
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr !== null ? addr.port : (opts.port ?? 8787);
+      resolve({
+        server,
+        port,
+        close: () => {
+          for (const t of sseTimers) clearInterval(t);
+          sseTimers.clear();
+          server.close();
+        },
+      });
+    });
+  });
+}
+
+export { summarize };

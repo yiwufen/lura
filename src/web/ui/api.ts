@@ -1,0 +1,218 @@
+/**
+ * fetch 封装 + API 类型对齐（契约权威 = src/web/server.ts 与 test/web.test.ts，本文件不另立契约）。
+ * 零 DOM 依赖（全局 fetch，Node 24 同样可用），纯模块可被 node:test import。
+ */
+
+import type { GraphDoc } from '../../graph/schema.ts';
+import type { ChatRow, SessionHeaderLine } from '../dshsessions.ts';
+
+export interface RunSummary {
+  run: string;
+  graph: string;
+  status: string;
+  done: number;
+  total: number;
+  awaitingGate: boolean;
+  orphans: number;
+  task: string | null;
+  /** 最近事件时间（epoch ms）——侧栏相对时间用；旧日志缺失时缺省 */
+  updatedAt?: number;
+}
+
+export interface ProjectsResp {
+  home: string;
+  projects: { slug: string; runs: RunSummary[] }[];
+}
+
+export interface GraphsResp {
+  graphs: { id: string; nodes: number; source: string }[];
+}
+
+export interface RunDetail {
+  summary: RunSummary;
+  run: { id: string; status: string; graph: string; base: string; task?: string; fake?: boolean } | null;
+  adopted: { graph: string; inst: string; path: string } | null;
+  decision: unknown;
+  gates: { from: string; to: string; on: string; seq: number }[];
+  routes: { from: string; to: string; on: string; with: string[]; seq: number }[];
+  orphans: string[];
+  terminal: { status: string; mainline?: string; why: string } | null;
+  durationS: number;
+  tokens: { total: string; covered: number; of: number };
+  insts: {
+    inst: string;
+    node: string;
+    attempt: number;
+    slot?: number;
+    phase: string;
+    branch?: string;
+    usage?: string;
+    failedKind?: string;
+    exitReason?: string;
+    /** worktree 绝对路径（worktree_added 事件留存；FAKE/未物化实例缺省）——节点会话定位用 */
+    worktree?: string;
+  }[];
+}
+
+export interface GraphResp {
+  available: boolean;
+  source?: string;
+  graphId: string;
+  reason?: string;
+  graph?: GraphDoc;
+}
+
+export interface ArtifactsResp {
+  ref: string;
+  items: { path: string; type: string }[];
+  metas: Record<string, { preset?: string; inputs?: Record<string, string> } | null>;
+}
+
+export interface PostRunBody {
+  task: string;
+  graph?: string;
+  fake?: boolean;
+  budget?: number;
+  inject?: string;
+  jobs?: number;
+}
+
+/** 节点会话（server 折叠好的聊天行；降级形态只带原因，T20.2 契约） */
+export type SessionResp =
+  | { available: true; mode: 'live' | 'archived'; header: SessionHeaderLine; rows: ChatRow[] }
+  | { available: false; reason: string; version?: number };
+
+/** 图工坊（M22，ADR-013） */
+export interface StudioArtifactState {
+  present: boolean;
+  valid: boolean;
+  graphId?: string;
+  errors?: string;
+  decision?: unknown;
+}
+
+export interface StudioSummary {
+  id: string;
+  turns: number;
+  busy: boolean;
+  active: boolean;
+  valid: boolean;
+  graphId?: string;
+  /** 首条用户消息摘要（列表行标题；0 轮或无档会话缺省） */
+  firstMessage?: string;
+  /** 最近活动时间（epoch ms，相对时间呈现用） */
+  updatedAt?: number;
+  /** 最近一轮失败轮号（server 内存观测面；重启即失） */
+  lastFailTurn?: number;
+}
+
+export interface StudioSnapshot {
+  id: string;
+  turns: number;
+  busy: boolean;
+  active: boolean;
+  rows: ChatRow[];
+  artifact: StudioArtifactState;
+  graph?: GraphDoc;
+  /** 上轮结果观测（server 内存态；失败呈现，成功安静） */
+  lastTurn?: { turn: number; exitCode: number | null; timedOut: boolean; stderr: string; reply: string };
+}
+
+export interface SpawnStatus {
+  exited: boolean;
+  code?: number | null;
+  signal?: string;
+  /** 死因输出（CLI error 行走 stdout；成功运行的进度行也在内） */
+  output: string;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, init);
+  const text = await res.text();
+  let body: unknown = null;
+  try {
+    body = text.length > 0 ? (JSON.parse(text) as unknown) : null;
+  } catch {
+    body = null;
+  }
+  if (!res.ok) {
+    const msg =
+      body !== null && typeof body === 'object' && 'error' in body
+        ? String((body as { error: unknown }).error)
+        : `${res.status} ${res.statusText}`;
+    throw new Error(msg);
+  }
+  return body as T;
+}
+
+const runBase = (slug: string, runId: string): string =>
+  `/api/projects/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runId)}`;
+
+export const api = {
+  projects: () => request<ProjectsResp>('/api/projects'),
+  graphs: () => request<GraphsResp>('/api/graphs'),
+  runs: (slug: string) =>
+    request<{ slug: string; runs: RunSummary[] }>(`/api/projects/${encodeURIComponent(slug)}/runs`),
+  postRun: (slug: string, body: PostRunBody) =>
+    request<{ ok: boolean; pid: number }>(`/api/projects/${encodeURIComponent(slug)}/runs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  spawnStatus: (pid: number) => request<SpawnStatus>(`/api/spawns/${pid}`),
+  detail: (slug: string, runId: string) => request<RunDetail>(runBase(slug, runId)),
+  graph: (slug: string, runId: string) => request<GraphResp>(`${runBase(slug, runId)}/graph`),
+  graphById: (id: string) => request<GraphResp>(`/api/graphs/${encodeURIComponent(id)}`),
+  artifacts: (slug: string, runId: string) => request<ArtifactsResp>(`${runBase(slug, runId)}/artifacts`),
+  artifactText: async (slug: string, runId: string, path: string): Promise<string> => {
+    const encoded = path.split('/').map(encodeURIComponent).join('/');
+    const res = await fetch(`${runBase(slug, runId)}/artifacts/${encoded}`);
+    if (!res.ok) throw new Error(`制品读取失败：${res.status}`);
+    return res.text();
+  },
+  confirm: (slug: string, runId: string, abort: boolean) =>
+    request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(abort ? { abort: true } : {}),
+    }),
+  resume: (slug: string, runId: string) =>
+    request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/resume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }),
+  saveGraph: (slug: string, runId: string) =>
+    request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/save-graph`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }),
+  session: (slug: string, runId: string, inst: string) =>
+    request<SessionResp>(`${runBase(slug, runId)}/insts/${encodeURIComponent(inst)}/session`),
+  studioSessions: () => request<{ sessions: StudioSummary[] }>('/api/studio/sessions'),
+  studioCreate: (body: { message: string; fake?: boolean; plan?: string[] }) =>
+    request<{ id: string }>('/api/studio/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  studioSnapshot: (id: string) => request<StudioSnapshot>(`/api/studio/sessions/${encodeURIComponent(id)}`),
+  studioSend: (id: string, text: string) =>
+    request<{ ok: boolean }>(`/api/studio/sessions/${encodeURIComponent(id)}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    }),
+  studioFinalize: (id: string) =>
+    request<{ ok: boolean; pid: number; graphId: string }>(`/api/studio/sessions/${encodeURIComponent(id)}/finalize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }),
+};
+
+export const eventsUrl = (slug: string, runId: string): string => `${runBase(slug, runId)}/events`;
+export const sessionStreamUrl = (slug: string, runId: string, inst: string): string =>
+  `${runBase(slug, runId)}/insts/${encodeURIComponent(inst)}/session/stream`;
+export const studioStreamUrl = (id: string): string => `/api/studio/sessions/${encodeURIComponent(id)}/stream`;

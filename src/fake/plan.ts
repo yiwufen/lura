@@ -21,7 +21,7 @@ export type FakeMode =
   | 'arch-plan'
   /** v5（ADR-010）：composer 桩——产单节点图制品（generalist 一杆到底基线形态） */
   | 'compose-single'
-  /** v5：composer 桩——产三节点线性流图制品（requirement→coding→testing） */
+  /** v5：composer 桩——产四节点线性流图制品（requirement→architecture→coder@2.x→testing，契约随发行版 presets/，§8.33） */
   | 'compose-flow'
   /** v5：composer 桩——产不合法图制品（静态验证必拒——打回重写路径） */
   | 'compose-invalid'

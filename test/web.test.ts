@@ -1,0 +1,789 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import type { TestContext } from 'node:test';
+import { tmpRoot, makeSrcRepo, stubDshOnPath } from './helpers.ts';
+import { initProject } from '../src/repo/project.ts';
+import { loadRegistry } from '../src/nodespec/registry.ts';
+import { loadBuiltinGraph } from '../src/graph/builtin.ts';
+import { loadGraph } from '../src/graph/loader.ts';
+import { runGraph } from '../src/scheduler/loop.ts';
+import { startWebServer } from '../src/web/server.ts';
+import { packageRoot } from '../src/pkgroot.ts';
+
+/** 发包 preset 契约与内置图一致（coder 2.1.0 等），比 fixtures 更接近用户真实面 */
+stubDshOnPath();
+const PRESETS = join(packageRoot(), 'presets');
+
+interface Ctx {
+  root: string;
+  home: string;
+  repoDir: string;
+  base: string;
+  registry: ReturnType<typeof loadRegistry>;
+  api: string;
+}
+
+async function setup(t: TestContext): Promise<Ctx> {
+  const tmp = tmpRoot(t);
+  const home = join(tmp, 'home');
+  const src = await makeSrcRepo(join(tmp, 'src'), { 'README.md': 'hello\n' });
+  const proj = await initProject({ home, slug: 'demo', source: { kind: 'local', path: src.path } });
+  const registry = loadRegistry(PRESETS);
+  const { port, close } = await startWebServer({ home, presetsDir: PRESETS, port: 0 });
+  t.after(() => close());
+  return { root: proj.root, home, repoDir: proj.repoDir, base: src.head, registry, api: `http://127.0.0.1:${port}` };
+}
+
+async function until(cond: () => Promise<boolean> | boolean, ms = 30_000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (await cond()) return;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error('until: timeout');
+}
+
+const j = async (url: string, init?: RequestInit): Promise<Response> => fetch(url, init);
+
+/** 跑一个停在人工门禁的 dev-flow fake run（M19 web 读侧的标准夹具） */
+async function gatedRun(ctx: Ctx): Promise<string> {
+  const graph = loadBuiltinGraph('dev-flow@1.3.0', ctx.registry);
+  const result = await runGraph({
+    root: ctx.root,
+    repoDir: ctx.repoDir,
+    base: ctx.base,
+    graph,
+    task: 'web 门禁夹具任务',
+    jobs: 2,
+    fake: { behaviors: {} },
+    registry: ctx.registry,
+    home: ctx.home,
+    presetsDir: PRESETS,
+  });
+  assert.equal(result.awaitingConfirm, true, `dev-flow fake 应停在门禁，实得 ${result.status}/${result.why}`);
+  return result.runId;
+}
+
+test('web 读侧：projects/runs 列表与单 run 详情（fold 同源）', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+
+  const projects = (await (await j(`${ctx.api}/api/projects`)).json()) as {
+    projects: { slug: string; runs: { run: string; graph: string; status: string; done: number; total: number; awaitingGate: boolean; task: string | null }[] }[];
+  };
+  assert.equal(projects.projects.length, 1);
+  const p = projects.projects[0]!;
+  assert.equal(p.slug, 'demo');
+  assert.equal(p.runs[0]!.run, runId);
+  assert.equal(p.runs[0]!.graph, 'dev-flow@1.3.0');
+  assert.equal(p.runs[0]!.awaitingGate, true, '门禁待确认标记（对齐 status 列表语义）');
+  assert.ok(p.runs[0]!.task?.includes('门禁夹具'));
+
+  const runs = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: unknown[] };
+  assert.equal(runs.runs.length, 1);
+
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    summary: { status: string; awaitingGate: boolean };
+    gates: unknown[];
+    routes: unknown[];
+    decision: unknown;
+    insts: { inst: string; node: string; phase: string }[];
+    terminal: unknown;
+    tokens: { covered: number };
+  };
+  assert.equal(detail.summary.status, 'running');
+  assert.equal(detail.gates.length, 1, 'interrupt_fired 推导的门禁记录');
+  assert.equal(detail.decision, null, 'dev-flow 显式图无 composer 决策记录');
+  assert.ok(detail.insts.length >= 6, `dev-flow 全节点实例（fanout 轨含内），实得 ${detail.insts.length}`);
+  // 门禁语义（ADR-009）：deploy 已就绪（node_ready 落）、gate 挡在 spawn 前——无 running、上游全绿
+  assert.ok(detail.insts.every((i) => i.phase !== 'running'));
+  assert.ok(detail.insts.some((i) => i.inst === 'deploy-1' && i.phase === 'ready'), '门禁下游停在 ready');
+  assert.ok(detail.insts.filter((i) => i.node !== 'deploy').every((i) => i.phase === 'succeeded'));
+  assert.equal(detail.terminal, null);
+});
+
+test('web 图端点三形态：内置图 / 采纳图 / 显式路径图诚实降级', async (t) => {
+  const ctx = await setup(t);
+
+  // ① 内置图：graph id 可在 builtin 目录解析
+  const runId = await gatedRun(ctx);
+  const builtin = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/graph`)).json()) as {
+    available: boolean;
+    source: string;
+    graph: { nodes: Record<string, unknown>; edges: unknown[]; interrupts: unknown[] };
+  };
+  assert.equal(builtin.available, true);
+  assert.equal(builtin.source, 'builtin');
+  assert.equal(Object.keys(builtin.graph.nodes).length, 6);
+  assert.equal(builtin.graph.interrupts.length, 1);
+
+  // ② 采纳图：compose 两段式，graph_adopted 后从登记树制品回读
+  const adopted = await runGraph({
+    root: ctx.root,
+    repoDir: ctx.repoDir,
+    base: ctx.base,
+    graph: loadBuiltinGraph('compose', ctx.registry),
+    task: '采纳图夹具',
+    jobs: 1,
+    fake: { behaviors: {} },
+    registry: ctx.registry,
+    home: ctx.home,
+    presetsDir: PRESETS,
+  });
+  assert.equal(adopted.status, 'delivered');
+  const adoptedJson = (await (await j(`${ctx.api}/api/projects/demo/runs/${adopted.runId}/graph`)).json()) as {
+    available: boolean;
+    source: string;
+    graph: { nodes: Record<string, unknown> };
+    decision?: unknown;
+  };
+  assert.equal(adoptedJson.available, true);
+  assert.equal(adoptedJson.source, 'adopted');
+  assert.ok(Object.keys(adoptedJson.graph.nodes).length >= 1);
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${adopted.runId}`)).json()) as { decision: { form?: string } | null };
+  assert.ok(detail.decision !== null, 'composer 决策记录随采纳图可读');
+
+  // ③ 显式路径图：图内容非 run 持久物 → 诚实降级（ADR-011 决策 6）
+  const lone = loadGraph(
+    'graph: webonly@1.0.0\nnodes:\n  deliver: { preset: generalist@1.x, produces: [patch] }\nedges: []\n',
+    ctx.registry,
+    { ctx: 'webonly@1.0.0 (inline)' },
+  );
+  const loneRun = await runGraph({
+    root: ctx.root,
+    repoDir: ctx.repoDir,
+    base: ctx.base,
+    graph: lone,
+    task: '降级夹具',
+    jobs: 1,
+    fake: { behaviors: {} },
+    registry: ctx.registry,
+    home: ctx.home,
+    presetsDir: PRESETS,
+  });
+  assert.equal(loneRun.status, 'delivered');
+  const degraded = (await (await j(`${ctx.api}/api/projects/demo/runs/${loneRun.runId}/graph`)).json()) as {
+    available: boolean;
+    graphId: string;
+    reason: string;
+  };
+  assert.equal(degraded.available, false);
+  assert.equal(degraded.graphId, 'webonly@1.0.0');
+  assert.ok(degraded.reason.length > 0);
+});
+
+test('web 制品端点：树 + 溯源 + 内容 + 路径校验', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+
+  const tree = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/artifacts`)).json()) as {
+    ref: string;
+    items: { path: string; type: string }[];
+    metas: Record<string, { preset?: string } | null>;
+  };
+  assert.equal(tree.ref, `refs/run/${runId}/artifacts`);
+  const spec = tree.items.find((it) => it.path === 'requirement-1/spec.md');
+  assert.ok(spec, 'file 信道制品入树');
+  assert.ok(
+    String(tree.metas['requirement-1']?.preset ?? '').startsWith('req-analyst'),
+    '运行时写的溯源 meta 可读（preset 带版本）',
+  );
+
+  const content = await j(`${ctx.api}/api/projects/demo/runs/${runId}/artifacts/requirement-1/spec.md`);
+  assert.equal(content.status, 200);
+  assert.ok((await content.text()).length > 0);
+
+  const evil = await j(`${ctx.api}/api/projects/demo/runs/${runId}/artifacts/%2E%2E%2Fx`);
+  assert.equal(evil.status, 404, '路径遍历拒绝');
+  const missing = await j(`${ctx.api}/api/projects/demo/runs/${runId}/artifacts/nope.md`);
+  assert.equal(missing.status, 404);
+});
+
+test('web 动作面：POST run = spawn CLI 全链路（fake 默认 compose 两段式 delivered）+ 子进程退出态可查', async (t) => {
+  const ctx = await setup(t);
+  const before = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: { run: string }[] };
+  assert.equal(before.runs.length, 0);
+
+  const res = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'spawn 冒烟任务', fake: true }),
+  });
+  assert.equal(res.status, 202);
+  const { pid } = (await res.json()) as { pid: number };
+
+  await until(async () => {
+    const list = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as {
+      runs: { status: string }[];
+    };
+    return list.runs.length === 1 && list.runs[0]!.status === 'delivered';
+  });
+  const list = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: { status: string; graph: string }[] };
+  assert.equal(list.runs[0]!.status, 'delivered');
+  assert.notEqual(list.runs[0]!.graph, 'compose@1.0.0', '两段式：终态图身份已切为采纳图');
+
+  // spawn 退出态（只读观测面）：正常交付 = exited + code 0
+  await until(async () => {
+    const rec = (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { exited: boolean; code?: number };
+    return rec.exited === true;
+  });
+  const rec = (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { exited: boolean; code?: number | null; output: string };
+  assert.equal(rec.code, 0, `正常交付零退出码：${rec.output.slice(0, 200)}`);
+  // 未知 pid 404
+  assert.equal((await j(`${ctx.api}/api/spawns/99999999`)).status, 404);
+
+  // 秒死 run：死因输出可查（CLI error 行走 stdout；preset/图参数问题不再只有泛泛提示）
+  const bad = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'spawn 必败任务', fake: true, graph: 'no-such-graph@9.9.9' }),
+  });
+  assert.equal(bad.status, 202);
+  const badPid = ((await bad.json()) as { pid: number }).pid;
+  await until(async () => {
+    const r = (await (await j(`${ctx.api}/api/spawns/${badPid}`)).json()) as { exited: boolean };
+    return r.exited === true;
+  }, 20_000);
+  const badRec = (await (await j(`${ctx.api}/api/spawns/${badPid}`)).json()) as { code: number | null; output: string };
+  assert.notEqual(badRec.code, 0, '未知图参数子进程非零退出');
+  assert.ok(badRec.output.includes('error:'), `死因已捕获：${badRec.output.slice(0, 200)}`);
+});
+
+test('web 动作面：POST confirm 门禁放行续跑 delivered', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+
+  const res = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(res.status, 202);
+
+  await until(async () => {
+    const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+      terminal: { status: string } | null;
+    };
+    return detail.terminal?.status === 'delivered';
+  }, 30_000);
+  // fake 身份跟随（T18.5）：confirm 不带 --fake 仍以桩续跑，不会真烧
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as { run: { fake?: boolean } };
+  assert.equal(detail.run.fake, true);
+});
+
+test('web SSE：连接全量重放 + 增量尾推', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+  const url = `${ctx.api}/api/projects/demo/runs/${runId}/events`;
+
+  const ac = new AbortController();
+  const res = await fetch(url, { signal: ac.signal });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type')!, /text\/event-stream/);
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  const lines: string[] = [];
+  let buf = '';
+  const drain = (): void => {
+    let idx: number;
+    while ((idx = buf.indexOf('\n\n')) >= 0) {
+      const frame = buf.slice(0, idx);
+      buf = buf.slice(idx + 2);
+      for (const l of frame.split('\n')) {
+        if (l.startsWith('data: ')) lines.push(l.slice('data: '.length));
+      }
+    }
+  };
+
+  // ① 全量重放：门禁夹具 run 的既有事件
+  const replayDeadline = Date.now() + 10_000;
+  while (lines.length < 5 && Date.now() < replayDeadline) {
+    const { value } = await Promise.race([
+      reader.read(),
+      new Promise<{ value: undefined }>((r) => setTimeout(() => r({ value: undefined }), 2_000)),
+    ]);
+    if (value === undefined) break;
+    buf += dec.decode(value, { stream: true });
+    drain();
+  }
+  assert.ok(lines.length >= 5, `全量重放，实得 ${lines.length} 行`);
+  assert.ok(lines.some((l) => l.includes('"run_started"')));
+  assert.ok(lines.some((l) => l.includes('"interrupt_fired"')));
+
+  // ② 增量：confirm 续跑追加的事件经尾推到达
+  const confirmRes = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
+    method: 'POST',
+    body: '{}',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  assert.equal(confirmRes.status, 202);
+  const incDeadline = Date.now() + 30_000;
+  while (!lines.some((l) => l.includes('"run_terminal"')) && Date.now() < incDeadline) {
+    const { value } = await Promise.race([
+      reader.read(),
+      new Promise<{ value: undefined }>((r) => setTimeout(() => r({ value: undefined }), 2_000)),
+    ]);
+    if (value === undefined) break;
+    buf += dec.decode(value, { stream: true });
+    drain();
+  }
+  ac.abort();
+  try {
+    await reader.cancel();
+  } catch {
+    // 已 abort
+  }
+  assert.ok(lines.some((l) => l.includes('"run_terminal"')), '增量尾推到达 run_terminal');
+});
+
+test('web 静态：/ 返回页面（未构建提示页或 dist/web 首页）', async (t) => {
+  const ctx = await setup(t);
+  const res = await j(`${ctx.api}/`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type')!, /text\/html/);
+  assert.ok((await res.text()).includes('dsh-orchestra'));
+});
+
+test('web 参数校验：非法 slug/runId 404、POST 缺 task 400', async (t) => {
+  const ctx = await setup(t);
+  const badRun = await j(`${ctx.api}/api/projects/demo/runs/%2E%2Eevil`);
+  assert.equal(badRun.status, 404);
+  const noTask = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fake: true }),
+  });
+  assert.equal(noTask.status, 400);
+  const badJson = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    body: 'not-json',
+  });
+  assert.equal(badJson.status, 400);
+});
+
+// ---------------------------------------------------------------------------------
+// 节点会话只读读面（M20 T20.2，ADR-012 决策 3）：详情 worktree 透出 + 端点三态诚实降级 + 归档/SSE
+
+/** 在假 dsh home 里造一份会话档（多帧 zstd 或明文），header.cwd = 指定 worktree；每次种植独立会话目录 */
+let plantSeq = 0;
+async function plantSession(
+  dshHome: string,
+  worktree: string,
+  lines: string[],
+  opts: { version?: number; plain?: boolean } = {},
+): Promise<string> {
+  const { mkdirSync, writeFileSync, appendFileSync } = await import('node:fs');
+  const { projectKey } = await import('../src/web/dshsessions.ts');
+  const dir = join(dshHome, 'sessions', projectKey(worktree), `session-${String(plantSeq++).padStart(6, '0')}-test`);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, opts.plain === true ? 'session.jsonl' : 'session.jsonl.zstd');
+  const header = lines[0]!.replace('"version":0', `"version":${opts.version ?? 0}`);
+  if (opts.plain === true) {
+    writeFileSync(file, `${header}\n${lines.slice(1).join('\n')}\n`);
+    return file;
+  }
+  const { zstdCompressSync } = await import('node:zlib');
+  writeFileSync(file, zstdCompressSync(Buffer.from(`${header}\n`)));
+  if (lines.length > 1) appendFileSync(file, zstdCompressSync(Buffer.from(`${lines.slice(1).join('\n')}\n`)));
+  return file;
+}
+
+const SESSION_LINES = [
+  '{"type":"session","version":0,"id":"session-00000000-test","createdAt":42,"cwd":"PLACEHOLDER","delegationDepth":0,"agentPreset":"coder@2.1.0"}',
+  '{"type":"user/message","seq":0,"time":1,"surfaceOp":"append","data":{"id":"m0","role":"user","content":[{"type":"text","text":"job 文本"}],"source":{"kind":"user"}}}',
+  '{"type":"assistant/message","seq":1,"time":2,"surfaceOp":"append","data":{"turn":1,"step":1,"message":{"id":"a1","role":"assistant","content":[{"type":"text","text":"交付摘要"}],"source":{"kind":"model"}}}}',
+];
+
+test('web 会话读面：fake run 诚实降级 + 详情透出 worktree 路径', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    insts: { inst: string; worktree?: string }[];
+  };
+  const req1 = detail.insts.find((i) => i.inst === 'requirement-1')!;
+  assert.ok(req1.worktree && req1.worktree.length > 0, '详情 JSON 透出 worktree 路径（反查键）');
+
+  const fake = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/insts/requirement-1/session`)).json()) as {
+    available: boolean;
+    reason: string;
+  };
+  assert.equal(fake.available, false);
+  assert.match(fake.reason, /演示模式节点（FAKE 桩）不产生 dsh 会话/, 'fake run 缺档原因点明身份');
+
+  const noInst = await j(`${ctx.api}/api/projects/demo/runs/${runId}/insts/ghost-9/session`);
+  assert.equal(noInst.status, 404);
+});
+
+test('web 会话读面：归档快照（mode/折叠行）+ cwd 精确匹配 + 版本门禁 + 明文形态', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    insts: { inst: string; worktree?: string }[];
+  };
+  const wt = detail.insts.find((i) => i.inst === 'requirement-1')!.worktree!;
+  const dshHome = join(ctx.root, 'dshhome');
+  await plantSession(dshHome, wt, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', wt) : l)));
+  // 同目录放一份 cwd 不匹配的档（模拟 251 截断碰撞），必须被精确匹配排除
+  await plantSession(
+    dshHome,
+    wt,
+    SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', `${wt}-other`) : l)),
+  ).then((f) => f);
+  const { port, close } = await startWebServer({ home: ctx.home, presetsDir: PRESETS, dshHome, port: 0 });
+  t.after(() => close());
+  const api = `http://127.0.0.1:${port}`;
+
+  const snap = (await (await j(`${api}/api/projects/demo/runs/${runId}/insts/requirement-1/session`)).json()) as {
+    available: boolean;
+    mode: string;
+    header: { id: string; agentPreset?: string };
+    rows: { kind: string; text?: string }[];
+  };
+  assert.equal(snap.available, true);
+  assert.equal(snap.mode, 'live', '门禁未放行 = run 非终态');
+  assert.equal(snap.header.agentPreset, 'coder@2.1.0');
+  assert.deepEqual(snap.rows.map((r) => r.kind), ['user', 'assistant']);
+  assert.equal(snap.rows[0]!.text, 'job 文本');
+  assert.equal(snap.rows[1]!.text, '交付摘要');
+
+  // 版本门禁：architecture-1 的档写成 version 99 → 拒读提示
+  const wt2 = detail.insts.find((i) => i.inst === 'architecture-1')!.worktree!;
+  await plantSession(dshHome, wt2, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', wt2) : l)), { version: 99 });
+  const unsupported = (await (await j(`${api}/api/projects/demo/runs/${runId}/insts/architecture-1/session`)).json()) as {
+    available: boolean;
+    reason: string;
+  };
+  assert.equal(unsupported.available, false);
+  assert.match(unsupported.reason, /unsupported-version/);
+
+  // 无档实例：coding 轨无会话 → session-not-found
+  const wt3 = detail.insts.find((i) => i.inst.startsWith('coding-'))!.worktree!;
+  void wt3;
+  const missing = (await (await j(`${api}/api/projects/demo/runs/${runId}/insts/deploy-1/session`)).json()) as {
+    available: boolean;
+    reason: string;
+  };
+  assert.equal(missing.available, false);
+  assert.match(missing.reason, /no-worktree|session-not-found/, 'deploy 未物化（门禁停在 ready）→ 无 worktree 记录');
+
+  // 明文 .jsonl 形态（dsh 压缩关闭配置）同通路
+  const wt4 = detail.insts.find((i) => i.inst.startsWith('testing-'))!.worktree!;
+  await plantSession(dshHome, wt4, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', wt4) : l)), { plain: true });
+  const plain = (await (await j(`${api}/api/projects/demo/runs/${runId}/insts/${detail.insts.find((i) => i.inst.startsWith('testing-'))!.inst}/session`)).json()) as {
+    available: boolean;
+    rows: { kind: string }[];
+  };
+  assert.equal(plain.available, true);
+  assert.equal(plain.rows.length, 2);
+});
+
+test('web 会话读面：SSE stream 增量快照（追加帧到达新折叠行）', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    insts: { inst: string; worktree?: string }[];
+  };
+  const inst = detail.insts.find((i) => i.inst === 'requirement-1')!;
+  const dshHome = join(ctx.root, 'dshhome2');
+  const file = await plantSession(dshHome, inst.worktree!, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', inst.worktree!) : l)).slice(0, 2));
+  const { port, close } = await startWebServer({ home: ctx.home, presetsDir: PRESETS, dshHome, port: 0 });
+  t.after(() => close());
+  const api = `http://127.0.0.1:${port}`;
+
+  const ac = new AbortController();
+  const res = await fetch(`${api}/api/projects/demo/runs/${runId}/insts/requirement-1/session/stream`, { signal: ac.signal });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type')!, /text\/event-stream/);
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  const frames: unknown[] = [];
+  let buf = '';
+  const drain = (): void => {
+    let idx: number;
+    while ((idx = buf.indexOf('\n\n')) >= 0) {
+      const frame = buf.slice(0, idx);
+      buf = buf.slice(idx + 2);
+      for (const l of frame.split('\n')) {
+        if (l.startsWith('data: ')) frames.push(JSON.parse(l.slice('data: '.length)));
+      }
+    }
+  };
+  // 超时不得遗留孤儿 read()——它会吞掉后来唯一一次写入的 chunk（本用例追加帧只有一次）
+  let pending: Promise<{ done: boolean; value?: Uint8Array }> | null = null;
+  const readOnce = async (): Promise<void> => {
+    pending ??= reader.read();
+    const r = await Promise.race([
+      pending,
+      new Promise<undefined>((r2) => setTimeout(() => r2(undefined), 2_000)),
+    ]);
+    if (r === undefined) return;
+    pending = null;
+    buf += dec.decode(r.value, { stream: true });
+    drain();
+  };
+  await readOnce();
+  await readOnce();
+  assert.ok(frames.length >= 1, '首帧快照到达');
+  const first = frames[0] as { rows: { kind: string; text?: string }[] };
+  assert.equal(first.rows.length, 1, '初始只落了 header + user 行');
+  assert.equal(first.rows[0]!.text, 'job 文本');
+
+  // 追加一帧（模拟 dsh flush）：assistant 行经增量尾推 + server 折叠到达
+  const { appendFileSync } = await import('node:fs');
+  const { zstdCompressSync } = await import('node:zlib');
+  appendFileSync(file, zstdCompressSync(Buffer.from(`${SESSION_LINES[2]}\n`)));
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    await readOnce();
+    const last = frames[frames.length - 1] as { rows: { kind: string; text?: string }[] };
+    if (frames.length >= 2 && last.rows.length === 2 && last.rows[1]!.text === '交付摘要') break;
+  }
+  ac.abort();
+  try {
+    await reader.cancel();
+  } catch {
+    // 已 abort
+  }
+  const last = frames[frames.length - 1] as { rows: { kind: string; text?: string }[] };
+  assert.equal(last.rows.length, 2, '追加帧后快照含 assistant 行');
+  assert.equal(last.rows[1]!.text, '交付摘要');
+});
+
+test('web 图库与注册图（M21）：清单 source / 单图预览 / run 图 registered 形态 / save-graph 沉淀', async (t) => {
+  const { mkdirSync, writeFileSync, existsSync } = await import('node:fs');
+  const ctx = await setup(t);
+
+  // 种一张注册图（模拟 graphs register 落盘后的形态；CLI 侧执法已由 cli.test 覆盖）
+  const webonly = 'graph: webonly@1.0.0\nnodes:\n  deliver: { preset: generalist@1.x, produces: [patch] }\nedges: []\n';
+  mkdirSync(join(ctx.home, 'graphs'), { recursive: true });
+  writeFileSync(join(ctx.home, 'graphs', 'webonly@1.0.0.yml'), webonly);
+
+  // 清单：注册图 + 内置图并列，source 字段可辨
+  const graphs = (await (await j(`${ctx.api}/api/graphs`)).json()) as {
+    graphs: { id: string; source: string; nodes: number }[];
+  };
+  const reg = graphs.graphs.find((g) => g.id === 'webonly@1.0.0');
+  assert.ok(reg, '注册图进清单');
+  assert.equal(reg!.source, 'registered');
+  assert.equal(reg!.nodes, 1);
+  assert.ok(graphs.graphs.some((g) => g.id === 'compose@1.0.0' && g.source === 'builtin'), JSON.stringify(graphs));
+
+  // 单图预览（id 经 URL 编码，@ 与 . 直达）
+  const preview = (await (await j(`${ctx.api}/api/graphs/${encodeURIComponent('webonly@1.0.0')}`)).json()) as {
+    available: boolean;
+    source: string;
+    graph: { nodes: Record<string, unknown> };
+  };
+  assert.equal(preview.available, true);
+  assert.equal(preview.source, 'registered');
+  assert.ok(preview.graph.nodes.deliver !== undefined);
+  const unknown = (await (await j(`${ctx.api}/api/graphs/${encodeURIComponent('nope@1.0.0')}`)).json()) as {
+    available: boolean;
+    reason: string;
+  };
+  assert.equal(unknown.available, false);
+  assert.ok(unknown.reason.length > 0);
+
+  // run 图 registered 形态：inline 同 id 图 run（路径语义）→ 按 id 从注册处回读，降级面收窄
+  const lone = loadGraph(webonly, ctx.registry, { ctx: 'webonly inline' });
+  const run = await runGraph({
+    root: ctx.root,
+    repoDir: ctx.repoDir,
+    base: ctx.base,
+    graph: lone,
+    task: 'registered 形态夹具',
+    jobs: 1,
+    fake: { behaviors: {} },
+    registry: ctx.registry,
+    home: ctx.home,
+    presetsDir: PRESETS,
+  });
+  assert.equal(run.status, 'delivered');
+  const graphJson = (await (await j(`${ctx.api}/api/projects/demo/runs/${run.runId}/graph`)).json()) as {
+    available: boolean;
+    source: string;
+  };
+  assert.equal(graphJson.available, true);
+  assert.equal(graphJson.source, 'registered');
+
+  // save-graph：无采纳图（dev-flow 门禁 run）→ 400 如实拒绝
+  const gated = await gatedRun(ctx);
+  const bad = await j(`${ctx.api}/api/projects/demo/runs/${gated}/save-graph`, { method: 'POST' });
+  assert.equal(bad.status, 400);
+
+  // save-graph：两段式 run → 202 spawn → 沉淀文件出现并进图库清单
+  const adopted = await runGraph({
+    root: ctx.root,
+    repoDir: ctx.repoDir,
+    base: ctx.base,
+    graph: loadBuiltinGraph('compose', ctx.registry),
+    task: '沉淀夹具',
+    jobs: 1,
+    fake: { behaviors: {} },
+    registry: ctx.registry,
+    home: ctx.home,
+    presetsDir: PRESETS,
+  });
+  assert.equal(adopted.status, 'delivered');
+  const save = await j(`${ctx.api}/api/projects/demo/runs/${adopted.runId}/save-graph`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(save.status, 202);
+  const savedFile = join(ctx.home, 'graphs', 'single@1.0.0.yml');
+  await until(() => existsSync(savedFile), 20_000);
+  const after = (await (await j(`${ctx.api}/api/graphs`)).json()) as { graphs: { id: string; source: string }[] };
+  assert.ok(after.graphs.some((g) => g.id === 'single@1.0.0' && g.source === 'registered'), '沉淀图入清单');
+});
+
+test('web 图工坊端点（M22）：创建/快照/发消息/SSE/定稿 + 只读与防烧护栏', async (t) => {
+  const { existsSync } = await import('node:fs');
+  const ctx = await setup(t);
+
+  // 创建（FAKE 缺省 + plan 注入行为序列）→ 202 + id
+  const created = await j(`${ctx.api}/api/studio/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: '做个登录功能图', plan: ['ok', 'invalid'] }),
+  });
+  assert.equal(created.status, 202);
+  const { id } = (await created.json()) as { id: string };
+
+  // 首轮完成：快照 = 拼接 rows + 工件验证绿 + 图文档随附
+  await until(async () => {
+    const snap = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as {
+      turns: number;
+      rows: { kind: string; text?: string }[];
+      artifact: { present: boolean; valid: boolean; graphId?: string };
+      graph?: { nodes: Record<string, unknown> };
+      active: boolean;
+    };
+    return snap.turns === 1 && snap.artifact.valid === true;
+  });
+  const snap1 = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as {
+    rows: { kind: string; text?: string }[];
+    artifact: { graphId?: string };
+    graph?: { nodes: Record<string, unknown> };
+    busy: boolean;
+    active: boolean;
+  };
+  assert.ok(snap1.rows.some((r) => r.kind === 'user' && (r.text ?? '').includes('登录功能')), 'task 原文入档');
+  assert.ok(snap1.rows.some((r) => r.kind === 'assistant'), '回复入档');
+  assert.equal(snap1.artifact.graphId, 'single@1.0.0');
+  assert.ok(snap1.graph?.nodes.deliver !== undefined, 'valid 时附图文档');
+  assert.equal(snap1.active, true);
+  assert.equal(snap1.busy, false, '回合完成后非 busy');
+
+  // 发第二轮（plan[1]=invalid）→ 工件红 + 错误原文
+  const sent = await j(`${ctx.api}/api/studio/sessions/${id}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: '改成带测试节点的线性流' }),
+  });
+  assert.equal(sent.status, 202);
+  await until(async () => {
+    const snap = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as {
+      turns: number;
+      artifact: { valid: boolean; errors?: string };
+    };
+    return snap.turns === 2 && snap.artifact.valid === false;
+  });
+  const snap2 = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as { artifact: { errors?: string } };
+  assert.ok(snap2.artifact.errors!.includes('rejected'), snap2.artifact.errors);
+
+  // 不合法工件定稿 = 400 如实拒绝
+  const badFin = await j(`${ctx.api}/api/studio/sessions/${id}/finalize`, { method: 'POST' });
+  assert.equal(badFin.status, 400);
+
+  // 第三轮修正（plan 越界缺省 ok）→ 绿 → 定稿 202 → spawn CLI 落盘入注册处
+  await j(`${ctx.api}/api/studio/sessions/${id}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: '修回来' }),
+  });
+  await until(async () => {
+    const snap = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as { turns: number; artifact: { valid: boolean } };
+    return snap.turns === 3 && snap.artifact.valid === true;
+  });
+  const fin = await j(`${ctx.api}/api/studio/sessions/${id}/finalize`, { method: 'POST' });
+  assert.equal(fin.status, 202);
+  const savedFile = join(ctx.home, 'graphs', 'single@1.0.0.yml');
+  await until(() => existsSync(savedFile), 20_000);
+  const graphs = (await (await j(`${ctx.api}/api/graphs`)).json()) as { graphs: { id: string; source: string }[] };
+  assert.ok(graphs.graphs.some((g) => g.id === 'single@1.0.0' && g.source === 'registered'), '定稿图入图库清单');
+
+  // SSE：连接收初始帧，发新一轮后收新轮帧（复用 pending read 防 M20 孤儿吞 chunk 教训）
+  const es = await fetch(`${ctx.api}/api/studio/sessions/${id}/stream`);
+  assert.equal(es.status, 200);
+  const reader = es.body!.getReader();
+  let pending = reader.read();
+  const first = (await Promise.race([
+    pending,
+    new Promise((_, rej) => setTimeout(() => rej(new Error('SSE 初始帧超时')), 5_000)),
+  ])) as ReadableStreamReadResult<Uint8Array>;
+  pending = reader.read();
+  assert.ok(new TextDecoder().decode(first.value).includes('"rows"'), 'SSE 初始快照帧');
+  await j(`${ctx.api}/api/studio/sessions/${id}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: '再聊一轮' }),
+  });
+  let sawNewTurn = false;
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline && !sawNewTurn) {
+    const r = (await Promise.race([
+      pending,
+      new Promise((_, rej) => setTimeout(() => rej(new Error('SSE 增量超时')), 5_000)),
+    ])) as ReadableStreamReadResult<Uint8Array>;
+    pending = reader.read();
+    if (new TextDecoder().decode(r.value).includes('"turns":4')) sawNewTurn = true;
+  }
+  assert.ok(sawNewTurn, 'SSE 推送第 4 轮帧');
+  await reader.cancel().catch(() => undefined);
+
+  // 空消息 400；未知会话 404；缺省 fake=true 防烧护栏（缺省创建不再真跑）
+  const empty = await j(`${ctx.api}/api/studio/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: '  ' }),
+  });
+  assert.equal(empty.status, 400);
+  const missing = await j(`${ctx.api}/api/studio/sessions/stnope`);
+  assert.equal(missing.status, 404);
+
+  // lastTurn 观测面（§8.43：修复「失败轮静默无观测」）：fail 轮 → 快照带死因
+  const failing = await j(`${ctx.api}/api/studio/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: '观测面用例', plan: ['fail'] }),
+  });
+  assert.equal(failing.status, 202);
+  const fid = ((await failing.json()) as { id: string }).id;
+  await until(async () => {
+    const snap = (await (await j(`${ctx.api}/api/studio/sessions/${fid}`)).json()) as {
+      busy: boolean;
+      lastTurn?: { exitCode: number | null; stderr: string };
+    };
+    return snap.busy === false && snap.lastTurn !== undefined;
+  });
+  const failed = (await (await j(`${ctx.api}/api/studio/sessions/${fid}`)).json()) as {
+    lastTurn?: { turn: number; exitCode: number | null; timedOut: boolean; stderr: string };
+  };
+  assert.equal(failed.lastTurn!.exitCode, 1, 'fail 轮非零退出');
+  assert.ok(failed.lastTurn!.stderr.includes('zstd'), `stderr 死因呈现：${failed.lastTurn!.stderr}`);
+  assert.equal(failed.lastTurn!.timedOut, false);
+
+  // 列表呈现：0 轮失败会话不消失（死因入口可达），首条消息摘要随行
+  const listed = (await (await j(`${ctx.api}/api/studio/sessions`)).json()) as {
+    sessions: { id: string; turns: number; firstMessage?: string; lastFailTurn?: number; valid: boolean }[];
+  };
+  const failRow = listed.sessions.find((s) => s.id === fid);
+  assert.ok(failRow !== undefined, '首轮失败的会话仍在列表（死因入口）');
+  assert.equal(failRow!.turns, 0);
+  assert.equal(failRow!.lastFailTurn, 1, '失败轮号随行');
+  const okRow = listed.sessions.find((s) => s.id === id);
+  assert.ok(okRow !== undefined, '正常会话在列');
+  assert.ok(okRow!.firstMessage!.includes('登录功能'), `首条消息摘要：${okRow!.firstMessage}`);
+});

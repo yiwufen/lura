@@ -19,7 +19,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "rm -rf dist && esbuild src/cli.ts src/fake/node.ts --bundle --platform=node --format=esm --target=node24 --minify --legal-comments=inline '--banner:js=/*! 内联依赖：yaml — ISC License, Copyright (c) 2018 Eemeli Aro, https://github.com/eemeli/yaml */ import{createRequire}from\"node:module\";const require=createRequire(import.meta.url);' --outdir=dist",
+    "build": "rm -rf dist && esbuild src/cli.ts src/fake/node.ts src/fake/studio.ts --bundle --platform=node --format=esm --target=node24 --minify --legal-comments=inline '--banner:js=/*! 内联依赖：yaml — ISC License, Copyright (c) 2018 Eemeli Aro, https://github.com/eemeli/yaml */ import{createRequire}from\"node:module\";const require=createRequire(import.meta.url);' --outdir=dist && esbuild src/web/ui/main.ts src/web/ui/index.html --bundle --platform=browser --format=esm --target=es2022 --minify --loader:.html=copy --outdir=dist/web",
     "prepublishOnly": "npm run build",
     "test": "node --test 'test/*.test.ts'"
   },

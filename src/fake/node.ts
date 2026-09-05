@@ -10,6 +10,7 @@ import { mkdirSync, openSync, readdirSync, unlinkSync, writeFileSync, writeSync 
 import { dirname, join } from 'node:path';
 import { createServer } from 'node:net';
 import { identityArgs } from '../repo/git.ts';
+import { COMPOSE_FLOW_GRAPH, COMPOSE_INVALID_GRAPH, COMPOSE_SINGLE_GRAPH } from './graphs.ts';
 import type { FakePlan } from './plan.ts';
 
 function runGit(args: readonly string[]): Promise<void> {
@@ -32,24 +33,7 @@ function verdictOf(plan: FakePlan): 'green' | 'red' {
   return 'green';
 }
 
-/** v5 composer 桩的图制品（ADR-010）：单节点基线 / 三节点线性流 / 不合法图（验证必拒） */
-const COMPOSE_SINGLE_GRAPH =
-  'graph: single@1.0.0\n' +
-  'nodes:\n' +
-  '  deliver: { preset: generalist@1.x, produces: [patch] }\n' +
-  'retry:\n' +
-  '  deliver: { max: 1, on: [crash] }\n';
-const COMPOSE_FLOW_GRAPH =
-  'graph: flow@1.0.0\n' +
-  'nodes:\n' +
-  '  requirement: { preset: req-analyst@1.x, produces: [spec] }\n' +
-  '  coding: { preset: coder@1.x, consumes: [spec], produces: [patch] }\n' +
-  '  testing: { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }\n' +
-  'edges:\n' +
-  '  - { from: requirement, to: coding }\n' +
-  '  - { from: [requirement, coding], to: testing }\n';
-const COMPOSE_INVALID_GRAPH =
-  'graph: broken@1.0.0\nnodes:\n  deliver: { preset: ghost@1.x, produces: [patch] }\nedges:\n  - { from: missing, to: deliver }\n';
+/** v5 composer 桩的图制品（ADR-010）：常量共享见 fake/graphs.ts（M22 起 studio 桩同源） */
 
 /** composer 桩按注入决策产图：invalid / invalid-first 首轮给坏图，flow 给线性流，缺省单节点 */
 function composeGraphOf(plan: FakePlan): string {
@@ -65,7 +49,7 @@ function composeDecisionOf(plan: FakePlan): string {
   return `${JSON.stringify(
     {
       form: flow ? 'builtin-graph' : 'single-node',
-      graph: flow ? 'flow@1.0.0' : 'single@1.0.0',
+      graph: flow ? 'flow@1.1.0' : 'single@1.0.0',
       rationale: {
         token成本: `fake ${plan.node}#${plan.attempt} 权衡`,
         失败面: `fake ${plan.node}#${plan.attempt} 权衡`,

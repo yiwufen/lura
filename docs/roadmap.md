@@ -25,6 +25,7 @@
 | **v3** | 并行与拓扑经济 | `fanout` 实例数动态（显式 N 来源）、fan-in git 合并（含冲突条件边）、并发槽与资源档位 | 3 实例并行编码 → 合并 → 验证；冲突走解决路由演示 | v2 |
 | **v4** | 生产化 | interrupt 边、resume 硬化、GC（worktree/ref/镜像/缓存）、预算执行、C端报告文案 | 断电重放恢复演示；磁盘回收演示 | v3（N1 已在 v1.5 就绪） |
 | **v5** | 组合节点 + 评估 | composer 结构粒度决策（单节点图/内置图/现场构图，ADR-010）+ C端决策呈现与误路由重跑建议；图重版本对账、演化数据面挂起（D-9 实证 gate 重启） | composer 对不同粒度任务分别产出单节点图 / dev-flow，routing-decision 制品给出理由（§8.24 真模型轮已实证） | v4 |
+| **v6** | 用户面 web 模式 + 图资产 | web server + 图可视化/执行叠加 + 发起/门禁交互（M19）；web 重做：dsh web 蓝本壳 + 节点会话读面（M20，ADR-012）；图注册处 + 图库（M21）；聊天构图（M22） | 浏览器全流程：工作区栏选项目 → 发起 run → 实时图监督 → 点开节点看运行会话 → 门禁确认 → 制品审阅（FAKE 级验收，真模型不新增消耗） | v5 |
 
 **顺序理由**：v1 立契约与状态（一切的地基，design.md D2/D3 的兑现）；v1.5 插入插件因它是纯增强层，赶在 v2 反馈闭环之前使预算语义就绪；v2 是第一种非平凡拓扑（条件边），v3 在其上加基数，v4 收生产化债务，v5 才允许智能构图——严守"复杂性只花在契约与验证"。
 
@@ -331,13 +332,68 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.10 v6 阶段分解（M19–M22，用户面 web 模式与图资产）——任务级扩排（2026-09-04）
+
+> 设计依据 design §18 + ADR-011（v6 用户面）：web = 界面层非机制层——零新事件类型、零新状态、六项资产不动；读面 = EventLog/fold/git 纯函数复用 + SSE 增量尾读 + 客户端 refetch（前端不复制 fold）；动作面 = spawn CLI 子进程（不进程内复用 cli.ts）；前端 vanilla TS 零框架、esbuild 产物随包发（`dependencies` 保持为零）、无 dist 体积硬预算；仅绑定 127.0.0.1。图注册处 `<home>/graphs/`（M21）、独立构图会话 B 架构（M22）。监督回路顺序 = 读懂（图可视化）→ 判断（执行叠加）→ 纠偏（门禁/重跑）→ 沉淀（图库）。**用户拍板（D-10）：web 先行**，M19 内部三刀拆分（server+API → 前端最小闭环 → 图可视化），每刀独立可验收。**2026-09-04 重排（ADR-012，D-11）**：M19 三视图 UI 经用户评估不符合会话式心智——插入新 M20「web 重做」（dsh web 蓝本壳 + 节点会话读面），原图注册处顺延 M21、聊天构图顺延 M22；M19 的 server/API 与图布局纯函数复用，三视图 UI 弃用。
+
+### M19 · web 核心（离线 + FAKE）——当前状态：已收口（2026-09-04 三刀全收：刀 1 = T19.1 文档 + T19.2 server/API（web.test.ts 8 用例、curl 端到端门禁流、dist 形态实测，§8.28）；刀 2 = T19.3 前端最小闭环——`src/web/ui/` 十文件 vanilla TS（hash 路由三视图 / SSE 防抖 refetch / 发起表单 FAKE 默认勾选 / 门禁放行 / 制品树溯源内容）+ esbuild browser 构建入 dist/web + serveStatic isFile 守卫，API 契约零改动；浏览器全流程 10/10（§8.29）；刀 3 = T19.4 图可视化——`graph.ts` 纯函数三件 + 视觉三轮修缮 + 门禁标记语义修正，浏览器全流程 25/25（§8.30）；T19.5 收口 = usage.md「Web 界面」章节 + web 命令参考 + §8.27-7 自建图样例对齐（mini-flow 实测 delivered）+ README 同步（§8.31）。gate 三项逐刀验证：浏览器全流程 FAKE 零 token / 189 测试全绿 / dist 形态 web 可用。遗留：§8.27-6 compose-flow 注册表漂移待拍板（不阻塞本阶段，处置候选见 §8.31-4））
+
+| 任务 | 依赖 |
+|---|---|
+| T19.1 文档前置：design「web 用户面」章节（§18）+ §6.4/§7.2/§15/§16-9 增补与关闭 + ADR-011 + 本节扩排，先行 docs commit | — |
+| T19.2 server + API（第一刀）：`node:http` 手写路由——读端点（projects/runs/单 run 详情 fold JSON、graph 三形态[采纳图→内置→显式路径降级]、SSE 事件流、artifacts 树与内容、内置图清单、preset 契约清单）+ 动作端点（POST run/confirm/resume = spawn CLI）+ CLI `web` 命令 + web.test.ts 离线全链路 | T19.1 |
+| T19.3 前端最小闭环（第二刀）：vanilla TS 骨架（hash 路由/fetch 封装/SSE 订阅 + 防抖 refetch）+ 项目列表 + run 列表 + 发起表单 + 基本详情（实例时间线/门禁按钮/制品查看）；esbuild 前端构建接入（产物入 dist/web，index.html 以 copy loader 随包）。路由表：`#/`=项目列表、`#/p/:slug`=run 列表+发起、`#/p/:slug/r/:id`=run 详情；样式经 TS 注入 `<style>`（零额外 loader）；API 契约以 `src/web/server.ts` 与 `test/web.test.ts` 为权威（代码即真理，不另立文档防双源漂移） | T19.2 |
+| T19.4 图可视化（第三刀）：run 详情图 SVG——冻结图机械生成分层布局，节点（角色+preset）、数据边（when 标记）、路由回边（max）、门禁标记；执行叠加（节点着色 running/succeeded/failed、fanout 轨数、attempt、token）。布局 = 最长路径分层（节点层深 = 到入口节点的最长数据边距离，同层纵向排布；路由回边/门禁按其引用的边挂靠端点绘制） | T19.3 |
+| T19.5 收口：usage.md/README 用户面同步 + implementation 实录回写 + roadmap 收口标记 | 全部 |
+
+**验收**：浏览器全流程（选项目 → 发起 fake run → 实时状态 → 门禁 confirm → 制品审阅 → 终态）；`npm test` 全绿零回归；`npm run build` 后 `dist/cli.js web` 同样可用。gate：全程 FAKE 级（零 token；web 是呈现层，真模型消耗不新增授权点）。
+
+### M20 · web 重做（离线 + FAKE）——当前状态：已收口（2026-09-04 五刀全收：T20.0 文档[ADR-012 + v6 重排] + T20.1 读面纯函数三件[201 绿] + T20.2 会话端点/SSE[204 绿] + T20.3 壳骨架刀 2a[205 绿，浏览器 17/17] + T20.4 交互图刀 2b[206 绿，浏览器 14/14] + T20.5 节点会话视图刀 2c[208 绿，浏览器 17/17 种档验收] + T20.6 收口[usage/README 重写 + gate 终验 11/11 dist 形态零报错]，见 implementation §8.32–§8.39。gate 三项：浏览器全流程 FAKE 零 token / 208 测试全绿 / dist 形态 web 可用。遗留：无）
+
+> v6 重排（ADR-012 决策 4，D-11）：本阶段为插入的新 M20；原「图注册处与图库」顺延为 M21、原「聊天构图」顺延为 M22（任务实质不变，仅编号移动）。M19 交付的 server/API 面与 `src/web/ui/graph.ts` 布局纯函数复用，三视图 UI 弃用重写。壳层蓝本 = dsh web（`~/deepseek-harness`，MIT）：AppFrame / 工作区栏（WorkspaceBrowser+tree 分组推导）/ 会话列表徽标与相对时间 / 聊天视图骨架；「一致」= 结构与交互级，不承诺逐像素；移植文件保留上游版权声明。
+
+| 任务 | 依赖 |
+|---|---|
+| T20.0 文档前置：design ADR-012 + §6.4/§15/§16-10/§18 修订 + 本节扩排与重编号 + implementation §8.32 调研事实回写，先行 docs commit | — |
+| T20.1 读面纯函数三件：projectKey 复刻（对照 dsh session-persistence-jsonl/format.ts 规则：分隔符→`-`、`~XXXX` 转义、前导 `-` 剥离、`--slug--` 包裹、251 截断）；zstd 多帧切分解码（帧结构游走切分 + Node ≥24 `node:zlib` zstd API 逐帧——`zstdDecompressSync` 单帧限制绕行）；surface 事件折叠（`user/message`/`assistant/message`/`tool/result` → 渲染行模型，处理 `text-chunks` 等 chunk 打包行与 seq 连续性）+ node:test 单测 | T20.0 |
+| T20.2 读面端点：run 详情 JSON 补 inst worktree path（fold 已有，未序列化）；`GET /api/projects/:slug/runs/:id/insts/:inst/session`（+ `/stream` SSE 快照）——运行态与终态同一 `~/.dsh/sessions/` 直写档案（§8.35 修正：无 worktree 明文文件），运行中 = 增量帧尾读 SSE / 终态 = 全量快照，折叠只在 server 侧；诚实降级（FAKE 无会话、档缺失、版本不识别、no-worktree）；web.test.ts 夹具用例（假 sessions 目录树 + 合成多帧 zstd/明文档案） | T20.1 |
+| T20.3 壳骨架（刀 2a）：AppFrame 布局（侧栏 + 内容区 + 收起）+ 工作区栏（项目=工作区 → run=会话树、状态徽标 running/awaitingGate/delivered/failed、搜索、相对时间）+ 图工坊特殊工作区占位路由 + 发起表单迁入（FAKE 默认勾选保留）+ hash 嵌套路由 | T20.2 |
+| T20.4 交互图（刀 2b）：run 会话主视图 = 交互式图——graph.ts 纯函数沿用，补节点点击/选中态/实例详情抽屉（attempt/slot/相位/用量 → 节点会话入口）；门禁动作与 SSE→refetch 节奏沿用 | T20.3 |
+| T20.5 节点会话视图（刀 2c）：三事件气泡渲染器 + 最小 markdown 子集（代码块/列表/粗体，纯手写零依赖）；运行中（SSE 尾读）/终态（归档全量）两形态；FAKE inst 诚实降级占位 | T20.2/T20.4 |
+| T20.6 收口：浏览器全流程（工作区栏 → 发起 → 实时图监督 → 点开节点看运行会话 → 门禁确认 → 制品审阅）+ usage.md/README Web 章节按新壳重写 + implementation 实录回写 + roadmap 收口标记 | 全部 |
+
+**验收**：浏览器全流程在 dsh web 同构壳内完成（侧栏选会话 → 图监督 → 节点会话查看 → 门禁 → 制品）；`npm test` 全绿零回归；`npm run build` 后 dist 形态可用。gate：全程 FAKE 级零 token（节点会话读面对 FAKE inst 诚实降级）；MIT 移植文件带版权声明。
+
+### M21 · 图注册处与图库（离线 + FAKE）——当前状态：已收口（2026-09-05 三刀全收：T21.1 机制[locations/resolve 多目录解析 + CLI graphs register/save + 回查免重传，215 绿] + T21.2 web 图库与沉淀[#/graphs 图库视图 + 单图预览 + 一键发起预选 + 沉淀按钮 + run graph 四形态，216 绿，浏览器 14/14 dist 形态] + T21.3 收口[usage graphs 命令参考 + --graph/resume 语义 + Web 章节图库段 + README]，见 implementation §8.40。gate：注册图按名/range 解析正确 / 采纳图可沉淀并被下次 run 引用 / 显式路径图降级面收窄；216 测试全绿 + FAKE 零 token + dist 形态可用。遗留：无——M22 图工坊定稿入库复用同一执法点）
+
+| 任务 | 依赖 |
+|---|---|
+| T21.1 图注册处：`<home>/graphs/` 命名注册 + range 解析扩展到注册图 + 内置名保留（注册拒重名）+ resume/confirm 回查扩展（已注册图免重传） | M20 |
+| T21.2 web 图库：注册图列表/图预览/一键发起（并入 M20 新壳的工作区形态）；run 采纳图命名沉淀入注册处 | T21.1 |
+| T21.3 离线矩阵（注册/解析/回查/拒重名）+ 文档回写 | T21.2 |
+
+**验收**：注册图按名/range 解析正确；采纳图可沉淀并被下次 run 引用；显式路径图降级面收窄（注册图按 id 可取）。
+
+### M22 · 聊天构图（离线 + FAKE 为主）——当前状态：已收口（2026-09-05 四刀全收：T22.0 机制定稿[ADR-013：实测 dsh 无管道交互形态 → 每轮 headless 进程/上下文机械重组/多档拼接/FAKE 桩，§8.41] + T22.1 机制层[studio/session + fake/studio 桩 + listSessionArchives，219 绿] + T22.2 web 图工坊[/api/studio 六端点 + chat.ts 共用件 + 两形态视图 + 浏览器 15/15 dist 形态，220 绿] + T22.3 收口[usage/README 图工坊章节 + §8.42]。gate 三项：会话产物入注册处并可被 run 引用[FAKE 全链+M21 引用链] / 默认两段式路径行为不变[全量回归] / 每轮产物过静态验证无豁免[红徽标用例]；遗留呈报：真 dsh 会话端到端冒烟待授权——FAKE 矩阵全绿为前提，见 §8.42-4）
+
+| 任务 | 依赖 |
+|---|---|
+| T22.0 构图会话机制文档定稿（执行路径已拍板 = A dsh 轻路径，D-12/design §16-10；本刀定稿 spawn 形态、轮次协议、产物落点与校验、定稿命名入库；先行 docs commit） | — |
+| T22.1 构图会话：多轮意图 → 图制品 + 决策记录（每轮过同一静态验证）→ 定稿命名入注册处；聊天记录不成为状态源（产物 = 制品） | T22.0 |
+| T22.2 web 图工坊视图（M20 占位路由转正：聊天 + 每轮图工件实时呈现 + 校验状态徽标 + 定稿入注册处）+ FAKE 矩阵（合法图/打回重写/定稿入注册处）+ 文档回写 | T22.1 |
+
+**验收**：会话产物入注册处并可被 run 引用；默认两段式路径行为不变；每轮产物均过静态验证（无豁免）。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
 - **v2**：已扩排任务级分解，见 §3.6（设计定稿 design ADR-007：谓词封闭词汇/反馈预算 max/when 出口谓词/with 证据回带/exhausted 终态定界）；**已收口（2026-09-01，M7–M9 全收口，结论见 implementation §8.9–8.11；收口后用户级测试见 §8.12）**；
 - **v3**：已扩排任务级分解，见 §3.7（设计定稿 design ADR-008：fanout `{source,count}` 显式 N 来源 / 实例轨 / 派发时试合并 / 冲突现场直送+回注 / mainline 集成线 / 并发内存档位 / `ORCH_*` 注入）；**已收口（2026-09-02，M10–M12 全收口，结论见 implementation §8.14–8.16；真模型并行轮 N=4 全实证；收口后用户级测试见 §8.17——发现六：fanout 轨间可见性与包间构建依赖，ADR-008 决策 11 定稿：需求层反链自检/验证借用合法/分支继承非法，arch@1.1.0 + coder@2.1.0 落地，真模型效果验证轮 `rmtkulkm4h5zs` 通过（§8.17-7））**；
 - **v4**：已扩排任务级分解，见 §3.8（设计定稿 design ADR-009：interrupt `manual-confirm` 人工门禁 / 派发时触发 / interrupted 非终态 + confirm 放行；回收细则定稿——成功 run 保 mainline+artifacts、失败 run 保最近 5 个、镜像 label `org.dsh-orchestra.run`、缓存 10 GiB LRU；预算档位定值 + run 级汇总不执法 + 重试退避；deploy preset 最小形态 + daemon 存活检查 + fan-in 出环边 when 求值细化）；**已收口（2026-09-03，M13–M15 全收口，结论见 implementation §8.19–8.21；断电重放恢复演示（§8.19-6）与磁盘回收演示（§8.20-4）两验收达成；真模型轮 dev-flow@1.3.0 含 confirm 交互 delivered `rmtl14wdywjgn`（§8.21-5）；收口后用户级测试见 §8.22——真模型三轮两败一成（logkit/bkit budget-exhausted 诚实地板观察 + hellokit `rmtl7zv4sasjo` 全链 delivered 2162.3k tok 含门禁 confirm/deploy npm pack + docker 诚实跳过/fetch 最后一公里/gc 分层），发现修正一：status ⏸门禁标记对终态 run 残留（cli.ts 收紧为非终态∧无在跑∧有门禁））**；
-- **v5**：已扩排任务级分解，见 §3.9（设计定稿 design ADR-010：不设 loop 概念——composer 与经济路由器合一、选择空间 = 产一张图，单节点图 = 结构开销为零的基线；纯模型判断（原则进人格，routing-decision 制品是唯一审计锚点）；四信号 + 历史统计可选；升级边默认不产（不做 D-7 消歧）；仅无显式图时路由 + composer 诚实失败；两段式 compose@1 → graph_adopted）；M16 已收口（2026-09-03，结论见 implementation §8.23；**收口后用户级测试见 §8.24——发现修正二：FAKE 零注入默认行为按结构角色分化（compose-single/arch-plan）+ composer 档位 400k/900s→800k/1800s（真 composer 尽调型超档实证）；真模型全链 delivered 486.0k tok ≈ dev-flow 全链 22%（单节点基线粒度经济首个真跑实证）；C端观察两条（confirm 忘 --fake 真跑收尾实例 / spec 自验证解读边界）**）；**2026-09-04 范围剃刀评估（D-9，implementation §8.25）**：M17 挂起（三场景皆推演零实测 + 替代方案正确性完备 + 等价判据复杂度被低估，安全判据需前缀闭包；重启条件 = 真模型轮出现计划修正导致的显著重烧）、T18.1 挂起（唯一消费者 composer 注入三重存疑：冷启动形同虚设 / §8.24-2 证明 composer 自扫能力已存在 / 未验证的统计注入是纯模型判断的新噪声锚点）、T18.3/T18.4 收窄（粒度决策已被 T16.4+§8.24 双层证明、真模型冒烟已由 `rmtligp3sdg3j` 等效完成）——v5 收口形态 = M16 + 瘦身 M18（T18.2 C端呈现 + T18.5 fake 身份跟随 + 回归 + 文档）；design §16-7 同刀关闭（市场前不固化）**。**M18 已收口（2026-09-04，结论见 implementation §8.26）：T18.2 report 渲染路由决策块（readDecision 读登记树制品，指针纪律）+ 单节点图终态失败给 `--graph dev-flow` 重跑建议；T18.5 事件加法 `run_started.fake` + CLI 三态缺省跟随（显式 --fake > 跟随记录 > 真跑；旧日志按真跑 + 提示）；回归编写期实测撞出策略/引擎分层边界（程序级 resumeRun 不传 fake 在装有 dsh 的机器会真跑，§8.26-3）——v5 整体收口：M16 + M18 落地，M17 / T18.1 挂起带实证重启条件**；**收口后用户级测试见 §8.27——T18.2 决策块/重跑建议可执行性 + T18.5 三态跟随全场景 FAKE 级通过（零 token，防烧护栏下复现 §8.24-5 事故场景）；侧发现：FAKE 桩 flow 图（compose-flow）与发行版注册表版本漂移、usage.md 进阶样例同型漂移，均待拍板**。
+- **v5**：已扩排任务级分解，见 §3.9（设计定稿 design ADR-010：不设 loop 概念——composer 与经济路由器合一、选择空间 = 产一张图，单节点图 = 结构开销为零的基线；纯模型判断（原则进人格，routing-decision 制品是唯一审计锚点）；四信号 + 历史统计可选；升级边默认不产（不做 D-7 消歧）；仅无显式图时路由 + composer 诚实失败；两段式 compose@1 → graph_adopted）；M16 已收口（2026-09-03，结论见 implementation §8.23；**收口后用户级测试见 §8.24——发现修正二：FAKE 零注入默认行为按结构角色分化（compose-single/arch-plan）+ composer 档位 400k/900s→800k/1800s（真 composer 尽调型超档实证）；真模型全链 delivered 486.0k tok ≈ dev-flow 全链 22%（单节点基线粒度经济首个真跑实证）；C端观察两条（confirm 忘 --fake 真跑收尾实例 / spec 自验证解读边界）**）；**2026-09-04 范围剃刀评估（D-9，implementation §8.25）**：M17 挂起（三场景皆推演零实测 + 替代方案正确性完备 + 等价判据复杂度被低估，安全判据需前缀闭包；重启条件 = 真模型轮出现计划修正导致的显著重烧）、T18.1 挂起（唯一消费者 composer 注入三重存疑：冷启动形同虚设 / §8.24-2 证明 composer 自扫能力已存在 / 未验证的统计注入是纯模型判断的新噪声锚点）、T18.3/T18.4 收窄（粒度决策已被 T16.4+§8.24 双层证明、真模型冒烟已由 `rmtligp3sdg3j` 等效完成）——v5 收口形态 = M16 + 瘦身 M18（T18.2 C端呈现 + T18.5 fake 身份跟随 + 回归 + 文档）；design §16-7 同刀关闭（市场前不固化）**。**M18 已收口（2026-09-04，结论见 implementation §8.26）：T18.2 report 渲染路由决策块（readDecision 读登记树制品，指针纪律）+ 单节点图终态失败给 `--graph dev-flow` 重跑建议；T18.5 事件加法 `run_started.fake` + CLI 三态缺省跟随（显式 --fake > 跟随记录 > 真跑；旧日志按真跑 + 提示）；回归编写期实测撞出策略/引擎分层边界（程序级 resumeRun 不传 fake 在装有 dsh 的机器会真跑，§8.26-3）——v5 整体收口：M16 + M18 落地，M17 / T18.1 挂起带实证重启条件**；**收口后用户级测试见 §8.27——T18.2 决策块/重跑建议可执行性 + T18.5 三态跟随全场景 FAKE 级通过（零 token，防烧护栏下复现 §8.24-5 事故场景）；侧发现：FAKE 桩 flow 图（compose-flow）与发行版注册表版本漂移、usage.md 进阶样例同型漂移，均待拍板**；
+- **v6**：已扩排任务级分解，见 §3.10（设计定稿 design §18 + ADR-011：web = 界面层非机制层——node:http 手写路由 / 动作面 spawn CLI / 读面 SSE+fold 纯函数复用 / 前端零框架产物随包发、无体积硬预算；图注册处 `<home>/graphs/`；独立构图会话 B 架构；功能集裁剪与不做清单见 ADR-011 决策 3；用户拍板 D-10 = web 先行、M19 三刀拆分[server+API → 前端最小闭环 → 图可视化]）。**2026-09-04 重排（ADR-012/D-11）**：M19 三视图 UI 经用户评估不符合会话式心智，插入新 M20「web 重做」（dsh web 蓝本壳 + 节点会话只读读路径），原图注册处顺延 M21、聊天构图顺延 M22。
 
 ---
 
@@ -384,7 +440,10 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | D-7 | 边类型兼容规则（design §16-4 部分） | **字面 per-edge ⊇（fan-in 并集语义）**：每条边 `union(from 集合各生产者 produces) ⊇ to.consumes`；同一 from 集合内两生产者产出同类型 = 输入歧义拒绝。design §6.1 示例边已同步修正为 fan-in 集合形态 |
 | D-8 | 图节点声明形态（design §16-4 部分） | **内联声明 + 对账**：图节点写 consumes/produces，加载时与注册表命中版本的 node-spec 集合比对，不一致即拒（差异明细可读） |
 | D-9 | v5 范围奥卡姆剃刀评估（2026-09-04） | **M17 挂起**（重启条件：真模型轮出现计划修正导致的显著重烧）+ **T18.1 挂起**（重启条件：composer 自扫尽调成本反复超档或市场前）+ **M18 收窄**为 T18.2 C端呈现 + T18.5 fake 身份跟随（§8.24-5 欠账折入，修法 = run_started 记 fake 身份 + resume/confirm 缺省跟随）+ 回归 + 文档；真模型冒烟不重办（§8.24 `rmtligp3sdg3j` 已等效完成）；design §16-7 关闭为市场前不固化。判据三问与证据见 implementation §8.25 |
+| D-10 | v6 用户面方向与顺序（2026-09-04） | **web 先行**（图注册处/聊天构图随后）：M19 web 核心内部**三刀拆分**（刀 1 server+API 含文档前置 → 刀 2 前端最小闭环 → 刀 3 图可视化），每刀独立 commit/独立验收；技术形态与功能集见 ADR-011（node:http / spawn CLI / SSE / 零框架前端 / 无体积硬预算——「体积预算」提案被否决）；图注册处 = `<home>/graphs/`；构图会话 = 独立于 run（B 架构，否决 run 内暂停形态）。监督回路分析（agent 构图 = 制图第一性，用户角色 = 审阅者）为决策依据 |
+| D-11 | v6 web 重做（2026-09-04） | **路径 B：vanilla TS 克隆 dsh web 信息架构与视觉**（否决整仓 fork 与引 React，ADR-012 决策 1）；**节点会话查看 = 只读 `~/.dsh/sessions` 读路径**（运行中 worktree 明文尾读 / 终态 zstd 反查解码，机制零新增，ADR-012 决策 3）；**v6 重排**：插入新 M20 = Web 重做，原图注册处顺延 M21、聊天构图顺延 M22（ADR-012 决策 4）。构图会话执行路径仍开放（提案倾向 dsh 轻路径，design §16-10，M22/T22.0 前置） |
+| D-12 | 构图会话执行路径 + compose-flow 漂移处置（2026-09-04） | **构图执行路径 = A：直接调 dsh 轻路径**（spawn 交互式 dsh 会话承载构图对话，每轮读图工件过静态验证，定稿入注册处；否决 B 复用 run 模型——需为多轮交互扩 run 语义，design §16-10 已定稿）；**compose-flow 漂移处置 = ① 桩随发行版契约更新**（coder@2.x + architecture 节点；compose-flow 离线矩阵改用发行版契约内存注册表——fixtures 注册表一 id 一版本无法多版本共存，契约字段以随包 `presets/` 为准、environment 剥除以保无 dsh 环境可跑；落地见 implementation §8.33） |
 
 ---
 
-*文档版本：v1.12（M18 收口（v1.11）+ 收口后用户级测试：T18.2/T18.5 全场景 FAKE 级通过、两处注册表漂移侧发现待拍板，见 implementation §8.27）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.14（v6 重排：插入新 M20「web 重做」——dsh web 蓝本壳 + 节点会话读面，原图注册处顺延 M21、聊天构图顺延 M22，ADR-012/D-11；v1.13 为 v6 扩排 M19–M21）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§4 顺序推进，阶段 gate 按 §7 执行。*

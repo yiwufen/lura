@@ -1,0 +1,338 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseHash, hrefGraphsId } from '../src/web/ui/router.ts';
+import { relativeTimeLabel, dotClass } from '../src/web/ui/util.ts';
+import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt, splitUsage, fmtDuration, failureKindLabel } from '../src/web/ui/util.ts';
+import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
+import { renderMarkdown } from '../src/web/ui/markdown.ts';
+import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
+import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
+import type { GraphDoc } from '../src/graph/schema.ts';
+import type { RunDetail } from '../src/web/ui/api.ts';
+
+/** 前端纯函数单测（M19 刀 2/刀 3）：只 import 零 DOM 依赖模块——DOM 交互由浏览器验收覆盖 */
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+const mkDoc = (
+  nodes: string[],
+  edges: { from: string | readonly string[]; to: string; when?: string }[],
+  rest: Partial<Pick<GraphDoc, 'failureRoutes' | 'interrupts'>> = {},
+): GraphDoc => ({
+  name: 't',
+  version: '1.0.0',
+  nodes: Object.fromEntries(
+    nodes.map((n) => [n, { preset: { id: 'p', range: '1.x', raw: 'p@1.x' }, consumes: [], produces: ['x'] }]),
+  ),
+  edges: edges.map((e) => ({
+    from: Array.isArray(e.from) ? e.from : [e.from],
+    to: e.to,
+    ...(e.when !== undefined ? { when: e.when } : {}),
+  })),
+  failureRoutes: [],
+  interrupts: [],
+  retry: {},
+  ...rest,
+});
+
+test('web-ui graph 布局：最长路径分层 + fan-in 取最长 + 回边不参与', () => {
+  const lin = layoutGraph(mkDoc(['a', 'b', 'c'], [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }]));
+  assert.equal(lin.a!.layer, 0);
+  assert.equal(lin.b!.layer, 1);
+  assert.equal(lin.c!.layer, 2);
+  // 最长路径：a→b→c 与直达边 a→c 并存，c 取最长路径层深 2（非直达的 1）
+  const dia = layoutGraph(
+    mkDoc(['a', 'b', 'c'], [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }, { from: 'a', to: 'c' }]),
+  );
+  assert.equal(dia.c!.layer, 2);
+  // fan-in：[b,c]→d 取成员最大层 +1；同层按声明顺序纵向排
+  const fan = layoutGraph(
+    mkDoc(['a', 'b', 'c', 'd'], [{ from: 'a', to: 'b' }, { from: 'a', to: 'c' }, { from: ['b', 'c'], to: 'd' }]),
+  );
+  assert.equal(fan.d!.layer, 2);
+  assert.equal(fan.b!.row, 0);
+  assert.equal(fan.c!.row, 1);
+  // failure_routes 不参与分层；仅被回边 goto 引用的节点无数据入边 → 层 0
+  const routed = layoutGraph(
+    mkDoc(['a', 'b', 'resolve'], [{ from: 'a', to: 'b' }], {
+      failureRoutes: [
+        { scope: { kind: 'edge', from: 'a', to: 'b' }, on: { raw: 'verdict:red', kind: 'verdict', value: 'red' }, goto: 'resolve', with: [] },
+      ],
+    }),
+  );
+  assert.equal(routed.b!.layer, 1);
+  assert.equal(routed.resolve!.layer, 0);
+  // 多入口：无入边节点均层 0
+  const two = layoutGraph(mkDoc(['r1', 'r2', 'x'], [{ from: 'r1', to: 'x' }]));
+  assert.equal(two.r2!.layer, 0);
+  assert.equal(two.r1!.layer, 0);
+});
+
+test('web-ui graph 聚合：相位优先级（failed 最先）/ 轨数 / attempt 最大值 / token join', () => {
+  const mk = (node: string, phase: string, over: Partial<RunDetail['insts'][number]> = {}): RunDetail['insts'][number] => ({
+    inst: `${node}-1`,
+    node,
+    attempt: 1,
+    phase,
+    ...over,
+  });
+  const m = aggregateInsts([
+    mk('coding', 'succeeded', { inst: 'coding-1', attempt: 1, usage: '12k' }),
+    mk('coding', 'succeeded', { inst: 'coding-2', slot: 1, attempt: 2, usage: '8k' }),
+    mk('coding', 'failed', { inst: 'coding-3', slot: 2, attempt: 3 }),
+    mk('deploy', 'running'),
+    mk('req', 'ready'),
+  ]);
+  assert.equal(m.get('coding')?.phase, 'failed', '任一失败即红');
+  assert.equal(m.get('coding')?.tracks, 3, '实例数 = fanout 轨数');
+  assert.equal(m.get('coding')?.attempt, 3);
+  assert.equal(m.get('coding')?.token, '12k/8k', 'usage 字符串 join（非数值不加总）');
+  assert.equal(m.get('deploy')?.phase, 'running');
+  assert.equal(m.get('req')?.phase, 'ready');
+});
+
+/** dev-flow@1.3.0 全特性样张（与 graphs/dev-flow@1.3.0.yml 同形）：刀 3 浏览器验收同款 */
+function devFlowDoc(): GraphDoc {
+  return {
+    name: 'dev-flow',
+    version: '1.3.0',
+    nodes: {
+      requirement: { preset: { id: 'req-analyst', range: '1.x', raw: 'req-analyst@1.x' }, consumes: [], produces: ['spec'] },
+      architecture: { preset: { id: 'arch', range: '1.x', raw: 'arch@1.x' }, consumes: ['spec'], produces: ['arch'] },
+      coding: { preset: { id: 'coder', range: '2.x', raw: 'coder@2.x' }, consumes: ['spec', 'arch'], produces: ['patch'], fanout: { source: 'arch', count: 'work_packages' } },
+      testing: { preset: { id: 'tester', range: '1.x', raw: 'tester@1.x' }, consumes: ['spec', 'patch'], produces: ['test-report'] },
+      resolve: { preset: { id: 'conflict-resolver', range: '1.x', raw: 'conflict-resolver@1.x' }, consumes: ['patch'], produces: ['patch'] },
+      deploy: { preset: { id: 'deployer', range: '1.x', raw: 'deployer@1.x' }, consumes: ['patch', 'test-report'], produces: ['deploy-record'] },
+    },
+    edges: [
+      { from: ['requirement'], to: 'architecture' },
+      { from: ['requirement', 'architecture'], to: 'coding' },
+      { from: ['requirement', 'coding'], to: 'testing' },
+      { from: ['coding', 'testing'], to: 'deploy', when: 'verdict:green' },
+    ],
+    failureRoutes: [
+      { scope: { kind: 'edge', from: 'coding', to: 'testing' }, on: { raw: 'verdict:red', kind: 'verdict', value: 'red' }, goto: 'coding', with: ['test-report'], max: 2 },
+      { scope: { kind: 'edge', from: 'coding', to: 'testing' }, on: { raw: 'conflict', kind: 'conflict' }, goto: 'resolve', with: [] },
+    ],
+    interrupts: [{ edge: { from: 'testing', to: 'deploy' }, on: { raw: 'manual-confirm', kind: 'manual-confirm' } }],
+    retry: {},
+  };
+}
+
+test('web-ui graph SVG：dev-flow 样张分层与标记（刀 3 验收断言）', () => {
+  const doc = devFlowDoc();
+  const pos = layoutGraph(doc);
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(pos).map(([n, p]) => [n, p.layer])),
+    { requirement: 0, resolve: 0, architecture: 1, coding: 2, testing: 3, deploy: 4 },
+    '最长路径分层：仅回边可达的 resolve 落层 0',
+  );
+  assert.ok(pos.requirement!.row === 0 && pos.resolve!.row === 1, '同层 L0 按声明顺序：requirement 上 resolve 下');
+
+  const overlay = new Map([
+    ['requirement', { phase: 'succeeded', tracks: 1, attempt: 1, token: '1k' }],
+    ['coding', { phase: 'failed', tracks: 3, attempt: 2, token: '12k/8k' }],
+  ]);
+  const svg = graphSVG(doc, overlay, { gates: [], routes: [] });
+  assert.ok(svg.includes('>requirement</text>') && svg.includes('>deploy</text>'), '节点名呈现');
+  assert.ok(svg.includes('coder@2.x · fanout'), 'preset + fanout 声明标记');
+  // when/门禁 = 两行 tspan：单行宽于层间走廊（72px）会压两侧节点框
+  assert.ok(svg.includes('>when</tspan><tspan') && svg.includes('>verdict:green</tspan>'), '数据边 when 标记（两行）');
+  assert.ok(svg.includes('>门禁</tspan><tspan') && svg.includes('>manual-confirm</tspan>'), '门禁纯文字标记（§8.29-4 禁 icon 字符，两行）');
+  assert.ok(svg.includes('on verdict:red → coding ×max2 · with: test-report'), '回边标签 on/goto/max/with');
+  assert.ok(svg.includes('on conflict → resolve'), '第二条回边');
+  assert.ok(svg.includes('×3 · att2 · 12k/8k'), '执行叠加行：轨数/attempt/token');
+  assert.ok(svg.includes('gnode gn-ok') && svg.includes('gnode gn-fail'), '着色 class 随聚合相位');
+  assert.ok(!svg.includes('groute-on') && !svg.includes('ggate-on'), '未触发不高亮');
+
+  const fired = graphSVG(doc, new Map(), {
+    gates: [{ from: 'testing', to: 'deploy' }],
+    routes: [{ from: 'testing', to: 'coding', on: 'verdict:red' }],
+  });
+  assert.ok(fired.includes('groute-on'), '触发过的回边实线红（routed 事件键：from=触发端 to=goto on=raw）');
+  assert.ok(fired.includes('ggate-on') && fired.includes('（已触发）'), 'interrupt_fired 入 gates ⇒ 门禁标记点亮');
+});
+
+test('web-ui graph SVG：全部文本过 escapeHtml（innerHTML 注入防护）', () => {
+  const svg = graphSVG(mkDoc(['a'], []), new Map([['a', { tracks: 2, attempt: 1, token: '<x>&"' }]]), {
+    gates: [],
+    routes: [],
+  });
+  assert.ok(!svg.includes('<x>'), '未转义尖括号不得出现');
+  assert.ok(svg.includes('&lt;x&gt;&amp;&quot;'), 'usage 文本已转义');
+});
+
+test('web-ui graph SVG：节点带 data-node 锚点 + 选中态 gsel 只落命中节点（刀 2b 交互锚）', () => {
+  const agg = new Map<string, Parameters<typeof graphSVG>[1]>([['a', { tracks: 1, attempt: 1 }]]);
+  const svg = graphSVG(mkDoc(['a', 'b'], [{ from: 'a', to: 'b' }]), agg, { gates: [], routes: [] }, 'b');
+  assert.ok(svg.includes('data-node="a"') && svg.includes('data-node="b"'), '全部节点带 data-node');
+  assert.ok(svg.includes('class="gnode gsel" data-node="b"'), '选中节点追加 gsel');
+  assert.ok(!svg.includes('gsel" data-node="a"'), '未选中节点无 gsel');
+  const plain = graphSVG(mkDoc(['a'], []), new Map(), { gates: [], routes: [] });
+  assert.ok(plain.includes('class="gnode" data-node="a"'), '无叠加无选中时裸 class');
+});
+
+test('web-ui markdown：先转义后替换——注入字符全部实体化（XSS 基础）', () => {
+  const html = renderMarkdown('**<script>alert(1)</script>** `<img onerror="x">`');
+  assert.ok(!html.includes('<script>') && !html.includes('<img'), '原文注入字符不得存活');
+  assert.ok(html.includes('<strong>&lt;script&gt;alert(1)&lt;/script&gt;</strong>'), '粗体作用于已转义文本');
+  assert.ok(html.includes('<code>&lt;img onerror=&quot;x&quot;&gt;</code>'), '行内代码内容保持转义');
+});
+
+test('web-ui markdown：围栏代码块（语言行剥除/未闭合容忍）+ 段内换行 + 列表', () => {
+  const html = renderMarkdown('要点：\n先看 `ts` 片段\n\n```ts\nconst x = 1;\n```\n\n- 功能点 A\n- 功能点 B\n\n1. 步骤一\n2. 步骤二');
+  assert.ok(html.includes('<p>要点：<br>先看 <code>ts</code> 片段</p>'), '段内单换行 → br');
+  assert.ok(html.includes('<pre><code>const x = 1;</code></pre>'), '围栏代码块，语言行 ts 剥除');
+  assert.ok(html.includes('<ul><li>功能点 A</li><li>功能点 B</li></ul>'), '无序列表聚组');
+  assert.ok(html.includes('<ol><li>步骤一</li><li>步骤二</li></ol>'), '有序列表聚组');
+  const torn = renderMarkdown('流式中\n```md\n**还没写完');
+  assert.ok(torn.includes('<pre><code>**还没写完</code></pre>'), '未闭合围栏容忍到文末且内容不替换');
+  assert.ok(renderMarkdown('普通文本').includes('<p>普通文本</p>'), '纯文本成段');
+  assert.equal(renderMarkdown(''), '', '空文本零输出');
+});
+
+test('web-ui 路由：会话式壳路由（run/节点会话/studio）+ 未知回退 + 解码', () => {
+  assert.deepEqual(parseHash(''), { view: 'dashboard' });
+  assert.deepEqual(parseHash('#/'), { view: 'dashboard' });
+  assert.deepEqual(parseHash('#/studio'), { view: 'studio' });
+  assert.deepEqual(parseHash('#/studio/stabc123'), { view: 'studioSession', id: 'stabc123' }, '图工坊会话子路由（M22）');
+  assert.deepEqual(parseHash('#/graphs'), { view: 'graphs' }, '图库路由（M21）');
+  assert.deepEqual(parseHash('#/graphs/dev-flow@1.3.0'), { view: 'graphs', id: 'dev-flow@1.3.0' }, '图库深链：直达指定图预览');
+  assert.deepEqual(parseHash(`#/graphs/${encodeURIComponent('a b@2.0')}`), { view: 'graphs', id: 'a b@2.0' }, '图库深链解码');
+  assert.deepEqual(parseHash('#/p/demo/r/abc123'), { view: 'run', slug: 'demo', runId: 'abc123' });
+  assert.deepEqual(parseHash('#/p/demo/r/abc123/n/requirement-1'), {
+    view: 'session', slug: 'demo', runId: 'abc123', inst: 'requirement-1',
+  });
+  assert.deepEqual(parseHash('#/p/demo/r/abc123/n/%E8%8A%82%E7%82%B9'), {
+    view: 'session', slug: 'demo', runId: 'abc123', inst: '节点',
+  }, 'inst 解码');
+  assert.deepEqual(parseHash('#/xyz'), { view: 'dashboard' }, '未知 hash 回退工作台');
+  assert.deepEqual(parseHash('#/p/demo/r/'), { view: 'dashboard' }, '残缺 run 路由走统一回退');
+  assert.deepEqual(parseHash('#/p/%E6%BC%94%E7%A4%BA/r/x'), { view: 'run', slug: '演示', runId: 'x' }, 'slug 解码');
+  // 旧页面式路由（#/p/:slug 项目页）随三视图壳退役，统一回退工作台
+  assert.deepEqual(parseHash('#/p/demo'), { view: 'dashboard' });
+});
+
+test('web-ui partitionRuns：工作台三分组（门禁优先/未终态进行/终态最近，各自时间倒序）', () => {
+  const mk = (slug: string, run: string, status: string, awaitingGate: boolean, updatedAt?: number) => ({
+    slug,
+    runs: [{ run, graph: 'g', status, done: 1, total: 2, awaitingGate, orphans: 0, task: `任务 ${run}`, ...(updatedAt !== undefined ? { updatedAt } : {}) }],
+  });
+  const { gate, running, recent } = partitionRuns([
+    mk('a', 'r-gate', 'running', true, 100),
+    mk('b', 'r-run', 'running', false, 200),
+    mk('c', 'r-fail', 'failed', false, 300),
+    mk('c', 'r-ok', 'delivered', false, 400),
+    mk('d', 'r-abort', 'aborted', false, 500),
+    mk('e', 'r-unknown', 'thinking', false, 600),
+  ]);
+  assert.deepEqual(gate.map((x) => x.run.run), ['r-gate'], 'awaitingGate 归等待确认（即使还在 running 态）');
+  assert.deepEqual(running.map((x) => x.run.run), ['r-unknown', 'r-run'], '非终态未知相位归进行中（时间倒序）');
+  assert.deepEqual(recent.map((x) => x.run.run), ['r-abort', 'r-ok', 'r-fail'], '终态归最近（时间倒序；新失败天然靠前）');
+  assert.equal(gate[0]!.slug, 'a', '分组携带 slug（动作面按 slug+run 定位）');
+  // 空输入
+  assert.deepEqual(partitionRuns([]), { gate: [], running: [], recent: [] });
+});
+
+test('web-ui sortProjectsByActivity：项目按最近事件时间倒序（侧栏活跃优先）', () => {
+  const sorted = sortProjectsByActivity([
+    { slug: 'old', runs: [{ updatedAt: 100 }, { updatedAt: 200 }] },
+    { slug: 'fresh', runs: [{ updatedAt: 900 }] },
+    { slug: 'empty', runs: [] },
+  ]);
+  assert.deepEqual(sorted.map((p) => p.slug), ['fresh', 'old', 'empty'], '无 run 项目垫底');
+});
+
+test('web-ui escapeHtml：五实体转义（XSS 基础防护）', () => {
+  assert.equal(escapeHtml('<img onerror="a">&\''), '&lt;img onerror=&quot;a&quot;&gt;&amp;&#39;');
+  assert.equal(escapeHtml('plain'), 'plain');
+});
+
+test('web-ui splitUsage/fmtDuration/failureKindLabel：呈现层纯函数（UX 文案结构化）', () => {
+  // fmtTokens 产物反解：总量 + 非零分项（零值不呈现）
+  const u = splitUsage('3225.5k tok（in 89.8k / out 131.4k / cacheR 3004.3k / cacheW 0）');
+  assert.equal(u.total, '3225.5k');
+  assert.deepEqual(
+    u.parts.map((p) => `${p.label} ${p.value}`),
+    ['输入 89.8k', '输出 131.4k', '缓存读 3004.3k'],
+    '零值分项（cacheW 0）不呈现',
+  );
+  const zero = splitUsage('0 tok（in 0 / out 0 / cacheR 0 / cacheW 0）');
+  assert.equal(zero.total, '0');
+  assert.equal(zero.parts.length, 0, '全零 → 无分项');
+  assert.equal(splitUsage('乱入字符串').parts.length, 0, '不识别格式原样退回 total，不抛');
+
+  assert.equal(fmtDuration(45), '45s');
+  assert.equal(fmtDuration(911), '15m11s');
+  assert.equal(fmtDuration(120), '2m', '整分不呈现零秒');
+  assert.equal(fmtDuration(3900), '1h5m');
+
+  assert.equal(failureKindLabel('budget-exhausted'), '预算耗尽（budget-exhausted）', '中文标签 + 枚举并列（可互查）');
+  assert.equal(failureKindLabel('timeout'), '超时（timeout）');
+  assert.equal(failureKindLabel('未知种类'), '未知种类', '枚举外原样透传');
+});
+
+test('web-ui hrefGraphsId：图库深链生成（run 页图不可回读跳转用）', () => {
+  assert.equal(hrefGraphsId('dev-flow@1.3.0'), '#/graphs/dev-flow%401.3.0');
+});
+
+test('web-ui truncate / phaseClass', () => {
+  assert.equal(truncate('abcdef', 3), 'abc…');
+  assert.equal(truncate('ab', 3), 'ab');
+  assert.equal(phaseClass('delivered'), 'b-green');
+  assert.equal(phaseClass('succeeded'), 'b-green');
+  assert.equal(phaseClass('failed'), 'b-red');
+  assert.equal(phaseClass('running'), 'b-amber');
+  assert.equal(phaseClass('ready'), 'b-blue');
+  assert.equal(phaseClass('cancelled'), '');
+});
+
+test('web-ui taskExcerpt：构图任务文本 → 用户消息行（列表/标题共用摘要语义）', () => {
+  const task = [
+    '（构图会话第 2 轮。工作目录即当前目录……）',
+    '当前图（.dsh-outputs/graph.yml，维持现状即不动它）：',
+    'graph: single@1.0.0',
+    '上轮静态验证：通过（图 id single@1.0.0）',
+    '用户消息：把图改成三个节点：注册、登录、忘记密码',
+  ].join('\n');
+  assert.equal(taskExcerpt(task), '把图改成三个节点：注册、登录、忘记密码', '取末行「用户消息：」标记');
+  assert.equal(taskExcerpt(`第 1 轮\n用户消息：做个登录功能图\n（后续行）`), '做个登录功能图');
+  assert.equal(taskExcerpt('无标记文本首行\n第二行'), '无标记文本首行', '无标记退回首行');
+  assert.equal(taskExcerpt(''), '', '空文本空摘要');
+  assert.equal(taskExcerpt('x'.repeat(80)), `${'x'.repeat(40)}…`, '超长截断');
+});
+
+test('web-ui 相对时间分桶 + 会话行状态点（dsh web 词表映射）', () => {
+  const now = 1_000_000_000_000;
+  assert.equal(relativeTimeLabel(now - 30_000, now), '刚刚');
+  assert.equal(relativeTimeLabel(now - 5 * 60_000, now), '5分钟');
+  assert.equal(relativeTimeLabel(now - 3 * 3_600_000, now), '3小时');
+  assert.equal(relativeTimeLabel(now - 2 * 86_400_000, now), '2天');
+  assert.equal(relativeTimeLabel(now - 40 * 86_400_000, now), '1个月');
+  assert.equal(relativeTimeLabel(now - 400 * 86_400_000, now), '1年');
+  assert.equal(dotClass('running', false), 'dot-run');
+  assert.equal(dotClass('interrupted', false), 'dot-run');
+  assert.equal(dotClass('running', true), 'dot-gate', '门禁优先于运行态');
+  assert.equal(dotClass('delivered', false), 'dot-ok');
+  assert.equal(dotClass('failed', false), 'dot-fail');
+  assert.equal(dotClass('aborted', false), 'dot-fail');
+  assert.equal(dotClass('cancelled', false), '');
+});
+
+test('web-ui debounce：窗口内合并为一次触发', async () => {
+  let n = 0;
+  const bump = debounce(() => {
+    n += 1;
+  }, 50);
+  bump();
+  await sleep(10);
+  bump();
+  await sleep(10);
+  bump();
+  assert.equal(n, 0, '防抖窗口内不触发');
+  await sleep(80);
+  assert.equal(n, 1, '窗口关闭后恰好一次');
+  bump();
+  await sleep(80);
+  assert.equal(n, 2, '再次调用正常触发');
+});

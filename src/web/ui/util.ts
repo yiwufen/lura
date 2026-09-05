@@ -1,0 +1,146 @@
+/** 前端工具：纯函数（escapeHtml/truncate/debounce 可 node:test 直测）+ 薄 DOM helper（调用时才触 DOM） */
+
+export function escapeHtml(s: string): string {
+  return s
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+export function truncate(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n)}…` : s;
+}
+
+export function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: number): (...args: A) => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wrapped = (...args: A): void => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      fn(...args);
+    }, ms);
+  };
+  return wrapped;
+}
+
+export type Child = Node | string | null | undefined;
+
+export function el(
+  tag: string,
+  attrs: Record<string, string | boolean> = {},
+  children: Child[] = [],
+): HTMLElement {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === true) node.setAttribute(k, '');
+    else if (typeof v === 'string' && v.length > 0) node.setAttribute(k, v);
+  }
+  for (const c of children) {
+    if (c === null || c === undefined) continue;
+    node.append(typeof c === 'string' ? document.createTextNode(c) : c);
+  }
+  return node;
+}
+
+/** run/节点相位 → 徽标色（对齐 style.ts 状态色约定） */
+export function phaseClass(phase: string): string {
+  if (phase === 'succeeded' || phase === 'delivered') return 'b-green';
+  if (phase === 'failed') return 'b-red';
+  if (phase === 'running') return 'b-amber';
+  if (phase === 'ready') return 'b-blue';
+  return '';
+}
+
+/** 会话行状态点（对齐 dsh web StateDot 词表映射本系统域）：run=进行 gate=门禁 ok=绿 fail=红 */
+export function dotClass(status: string, awaitingGate: boolean): string {
+  if (awaitingGate) return 'dot-gate';
+  if (status === 'delivered' || status === 'succeeded') return 'dot-ok';
+  if (status === 'failed' || status === 'aborted') return 'dot-fail';
+  if (status === 'running' || status === 'interrupted') return 'dot-run';
+  return '';
+}
+
+/**
+ * 相对时间分桶（移植自 deepseek-harness ui-workspace/tree.ts，MIT）：now/minutes/hours/days/months/years。
+ */
+export type RelativeTimeUnit = 'now' | 'minutes' | 'hours' | 'days' | 'months' | 'years';
+
+export function relativeTime(updatedAt: number, now: number): { unit: RelativeTimeUnit; n: number } {
+  const MIN = 60_000;
+  const HOUR = 3_600_000;
+  const DAY = 86_400_000;
+  const diff = Math.max(0, now - updatedAt);
+  if (diff < MIN) return { unit: 'now', n: 0 };
+  if (diff < HOUR) return { unit: 'minutes', n: Math.floor(diff / MIN) };
+  if (diff < DAY) return { unit: 'hours', n: Math.floor(diff / HOUR) };
+  if (diff < 30 * DAY) return { unit: 'days', n: Math.floor(diff / DAY) };
+  if (diff < 365 * DAY) return { unit: 'months', n: Math.floor(diff / (30 * DAY)) };
+  return { unit: 'years', n: Math.floor(diff / (365 * DAY)) };
+}
+
+export function relativeTimeLabel(updatedAt: number, now = Date.now()): string {
+  const { unit, n } = relativeTime(updatedAt, now);
+  if (unit === 'now') return '刚刚';
+  if (unit === 'minutes') return `${n}分钟`;
+  if (unit === 'hours') return `${n}小时`;
+  if (unit === 'days') return `${n}天`;
+  if (unit === 'months') return `${n}个月`;
+  return `${n}年`;
+}
+
+export function errorBar(msg: string): HTMLElement {
+  return el('div', { class: 'error' }, [msg]);
+}
+
+/**
+ * 构图任务文本 → 人类可读摘要：取末行「用户消息：…」（buildTaskText 机械组装的用户话术），
+ * 无标记则退回首行。server 列表与前端会话标题共用（同一函数避免双侧语义漂移）。
+ */
+export function taskExcerpt(text: string, max = 40): string {
+  const lines = text.split('\n').map((l) => l.trim());
+  const marked = lines.filter((l) => l.startsWith('用户消息：')).at(-1);
+  const line = marked !== undefined ? marked.slice('用户消息：'.length) : lines.find((l) => l.length > 0) ?? '';
+  return truncate(line, max);
+}
+
+/**
+ * fmtTokens 产物（如 `3225.5k tok（in 89.8k / out 131.4k / cacheR 3004.3k / cacheW 0）`）
+ * → 拆回总量 + 非零分项。格式化函数是共享契约（scheduler/nodeevents），此处只做呈现层反解，
+ * 零值分项不呈现（全零 → parts 空）。
+ */
+export function splitUsage(s: string): { total: string; parts: { label: string; value: string }[] } {
+  const m = /^([\d.]+k?) tok（in (.+?) \/ out (.+?) \/ cacheR (.+?) \/ cacheW (.+?)）$/.exec(s.trim());
+  if (m === null) return { total: s, parts: [] };
+  const raw: [string, string][] = [
+    ['输入', m[2]!],
+    ['输出', m[3]!],
+    ['缓存读', m[4]!],
+    ['缓存写', m[5]!],
+  ];
+  return { total: m[1]!, parts: raw.filter(([, v]) => v !== '0').map(([label, value]) => ({ label, value })) };
+}
+
+/** 秒 → 人读时长（45s / 15m11s / 1h5m）；零值段不呈现 */
+export function fmtDuration(s: number): string {
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rm = s % 60;
+  if (s < 3600) return rm === 0 ? `${m}m` : `${m}m${rm}s`;
+  const h = Math.floor(s / 3600);
+  const hm = Math.floor((s % 3600) / 60);
+  return hm === 0 ? `${h}h` : `${h}h${hm}m`;
+}
+
+/** 失败种类枚举 → 中文标签（保留原枚举并列，便于与 CLI/事件日志互查） */
+export function failureKindLabel(kind: string): string {
+  const map: Record<string, string> = {
+    'budget-exhausted': '预算耗尽',
+    crash: '进程崩溃',
+    timeout: '超时',
+    contract: '产物契约不符',
+  };
+  const label = map[kind];
+  return label !== undefined ? `${label}（${kind}）` : kind;
+}

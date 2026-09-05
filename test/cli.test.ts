@@ -256,3 +256,135 @@ test('cli v4: fetch 把最新 delivered mainline 快进进用户副本；坏 run
   strictEqual(bad.code, 1);
   ok(bad.stdout.includes('error:'), bad.stdout + bad.stderr);
 });
+
+test('cli graphs register：注册 → 裸名引用 → 幂等/拒覆盖；保留字拒绝；resume 免重传', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# register smoke\n' });
+  const home = join(root, 'home');
+  const graphFile = join(root, 'spec-only.yml');
+  writeFileSync(
+    graphFile,
+    'graph: spec-only@1.0.0\nnodes:\n  requirement: { preset: req-analyst@1.x, produces: [spec] }\nedges: []\nretry:\n  requirement: { max: 1, on: [crash] }\n',
+  );
+
+  // 注册成功
+  const reg = await sh(process.execPath, [CLI, 'graphs', 'register', graphFile, '--home', home, '--presets', FIXTURES]);
+  strictEqual(reg.code, 0, reg.stderr + reg.stdout);
+  ok(reg.stdout.includes('registered: spec-only@1.0.0'), reg.stdout);
+  ok(existsSync(join(home, 'graphs', 'spec-only@1.0.0.yml')), '注册处文件落位');
+
+  // 裸名（注册处解析）跑通
+  const runRes = await sh(process.execPath, [
+    CLI, 'run', '--project', 'reg-smoke', '--task', '注册图冒烟', '--source', src,
+    '--graph', 'spec-only', '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+  ok(runRes.stdout.includes('delivered'), runRes.stdout);
+
+  // 幂等：同内容重复注册 = 跳过；异内容（同 id）= 拒绝不覆盖
+  const again = await sh(process.execPath, [CLI, 'graphs', 'register', graphFile, '--home', home, '--presets', FIXTURES]);
+  strictEqual(again.code, 0, again.stderr + again.stdout);
+  ok(again.stdout.includes('already registered (identical content)'), again.stdout);
+  const mutated = join(root, 'spec-only-mutated.yml');
+  writeFileSync(
+    mutated,
+    '# 本地改稿\ngraph: spec-only@1.0.0\nnodes:\n  requirement: { preset: req-analyst@1.x, produces: [spec] }\nedges: []\nretry:\n  requirement: { max: 1, on: [crash] }\n',
+  );
+  const clash = await sh(process.execPath, [CLI, 'graphs', 'register', mutated, '--home', home, '--presets', FIXTURES]);
+  strictEqual(clash.code, 1);
+  ok(clash.stdout.includes('different content'), clash.stdout + clash.stderr);
+
+  // 保留字：内置名 dev-flow 不论版本拒绝注册
+  const reserved = await sh(process.execPath, [CLI, 'graphs', 'register', V2_GRAPH, '--home', home, '--presets', FIXTURES]);
+  strictEqual(reserved.code, 1);
+  ok(reserved.stdout.includes("name 'dev-flow' is reserved"), reserved.stdout + reserved.stderr);
+
+  // resume 免重传：注册图 run 断电后不带 --graph 续跑（回查第三级命中注册处）
+  const child = spawn(process.execPath, [
+    CLI, 'run', '--project', 'reg-resume', '--task', '注册图断电', '--source', src,
+    '--graph', 'spec-only', '--home', home, '--presets', FIXTURES, '--fake',
+  ], { stdio: 'ignore' });
+  const eventsDir = join(home, 'projects', 'reg-resume', 'events');
+  await until(() => {
+    if (!existsSync(eventsDir)) return false;
+    for (const f of readdirSync(eventsDir)) {
+      try {
+        if (readFileSync(join(eventsDir, f), 'utf8').includes('"spawned"')) return true;
+      } catch {
+        // 写入中途的半行
+      }
+    }
+    return false;
+  });
+  child.kill('SIGINT');
+  await new Promise((resolve) => child.on('exit', resolve));
+  const runFile = readdirSync(eventsDir).find((f) => f.endsWith('.jsonl'))!;
+  const runId = runFile.slice(0, -'.jsonl'.length);
+  const resumeRes = await sh(process.execPath, [
+    CLI, 'resume', '--project', 'reg-resume', '--run', runId, '--home', home, '--presets', FIXTURES,
+  ]);
+  strictEqual(resumeRes.code, 0, resumeRes.stderr + resumeRes.stdout);
+  ok(resumeRes.stdout.includes('delivered'), resumeRes.stdout);
+  const statusRes = await sh(process.execPath, [
+    CLI, 'status', '--project', 'reg-resume', '--run', runId, '--home', home,
+  ]);
+  ok(statusRes.stdout.includes('requirement-2: succeeded'), `孤儿应按 crash 收敛重试: ${statusRes.stdout}`);
+});
+
+test('cli graphs save：两段式采纳图沉淀入注册处 → 裸名复用；非 composer run 拒绝', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# save smoke\n' });
+  const home = join(root, 'home');
+  const installRes = await sh(process.execPath, [CLI, 'presets', 'install', '--home', home]);
+  strictEqual(installRes.code, 0, installRes.stderr);
+
+  // 两段式（缺省 compose）fake 全链 → 采纳图在 fold 态
+  const runRes = await sh(process.execPath, [
+    CLI, 'run', '--project', 'save-smoke', '--task', '沉淀冒烟', '--source', src, '--home', home, '--fake',
+  ]);
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+  ok(runRes.stdout.includes('delivered'), runRes.stdout);
+  const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1]!;
+
+  const saveRes = await sh(process.execPath, [
+    CLI, 'graphs', 'save', '--project', 'save-smoke', '--run', runId, '--home', home,
+  ]);
+  strictEqual(saveRes.code, 0, saveRes.stderr + saveRes.stdout);
+  // fake 零注入 = composer 默认 compose-single 模式（§8.24），采纳图即 single@1.0.0
+  ok(saveRes.stdout.includes('registered: single@1.0.0'), saveRes.stdout);
+  ok(existsSync(join(home, 'graphs', 'single@1.0.0.yml')), '沉淀文件落位');
+
+  // 幂等：重复 save 同 run = identical 跳过
+  const again = await sh(process.execPath, [
+    CLI, 'graphs', 'save', '--project', 'save-smoke', '--run', runId, '--home', home,
+  ]);
+  strictEqual(again.code, 0, again.stderr + again.stdout);
+  ok(again.stdout.includes('already registered (identical content)'), again.stdout);
+
+  // 沉淀图被下一次 run 裸名引用（注册处解析）
+  const reuse = await sh(process.execPath, [
+    CLI, 'run', '--project', 'save-reuse', '--task', '复用沉淀图', '--source', src,
+    '--graph', 'single', '--home', home, '--fake',
+  ]);
+  strictEqual(reuse.code, 0, reuse.stderr + reuse.stdout);
+  ok(reuse.stdout.includes('delivered'), reuse.stdout);
+  const reuseStatus = await sh(process.execPath, [
+    CLI, 'status', '--project', 'save-reuse', '--home', home,
+  ]);
+  ok(reuseStatus.stdout.includes('single@1.0.0'), reuseStatus.stdout);
+
+  // 非 composer 路径（内置 dev-flow）无采纳图：拒绝
+  const plain = await sh(process.execPath, [
+    CLI, 'run', '--project', 'plain-smoke', '--task', '非两段式', '--source', src,
+    '--graph', 'dev-flow', '--home', home, '--fake',
+  ]);
+  strictEqual(plain.code, 0, plain.stderr + plain.stdout);
+  const plainId = /run: (r\S+)/.exec(plain.stdout)?.[1]!;
+  const badSave = await sh(process.execPath, [
+    CLI, 'graphs', 'save', '--project', 'plain-smoke', '--run', plainId, '--home', home,
+  ]);
+  strictEqual(badSave.code, 1);
+  ok(badSave.stdout.includes('no adopted graph'), badSave.stdout + badSave.stderr);
+});
