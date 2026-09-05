@@ -22,7 +22,8 @@ function mount(route: Route): void {
   const main = shell.main;
   main.replaceChildren();
   if (route.view === 'welcome') renderWelcome(main);
-  else if (route.view === 'studio') renderStudio(main);
+  else if (route.view === 'studio') disposeCurrent = renderStudio(main);
+  else if (route.view === 'studioSession') disposeCurrent = renderStudio(main, route.id);
   else if (route.view === 'graphs') renderGraphs(main);
   else if (route.view === 'session') disposeCurrent = renderSession(main, route.slug, route.runId, route.inst);
   else disposeCurrent = renderRun(main, route.slug, route.runId);

@@ -39,7 +39,7 @@ export function renderSidebar(): SidebarHandle {
     el(
       'div',
       { class: 'wbSection' },
-      [studioRow, el('div', { class: 'wbHint' }, ['M22 聊天构图落地前的占位入口'])],
+      [studioRow, el('div', { class: 'wbHint' }, ['与 agent 聊天制作和调整图，定稿入图库'])],
     ),
     el('div', { class: 'wbSection' }, [libraryRow]),
     el('div', { class: 'wbSection' }, [list]),
@@ -129,7 +129,7 @@ export function renderSidebar(): SidebarHandle {
     node,
     select(next: Route): void {
       route = next;
-      studioRow.classList.toggle('selected', next.view === 'studio');
+      studioRow.classList.toggle('selected', next.view === 'studio' || next.view === 'studioSession');
       libraryRow.classList.toggle('selected', next.view === 'graphs');
       draw();
     },

@@ -22,7 +22,9 @@ import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { spawnCli } from './spawn.ts';
 import { EventTail } from './tail.ts';
 import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSION } from './dshsessions.ts';
-import { ArchiveTail, dshSessionsDir, findSessionArchive, readSessionSnapshot } from './dshsessions-io.ts';
+import { ArchiveTail, dshSessionsDir, findSessionArchive, listSessionArchives, readSessionSnapshot } from './dshsessions-io.ts';
+import { StudioSession, newStudioSessionId, studioDir, STUDIO_ARTIFACT, readArtifact } from '../studio/session.ts';
+import type { ChatRow } from './dshsessions.ts';
 
 const HOST = '127.0.0.1';
 
@@ -135,6 +137,89 @@ export function startWebServer(opts: {
   const presetsDir = opts.presetsDir;
   const sessionsDir = dshSessionsDir(opts.dshHome);
   const sseTimers = new Set<ReturnType<typeof setInterval>>();
+  // 构图会话表（M22 ADR-013）：id → 受管会话（内存态 = 真/假身份与可继续对话的唯一载体，
+  // 磁盘零状态文件——server 重启后历史会话只读呈现，继续对话 = 开新会话）；轮进程短命且
+  // 产物/档幂等可恢复，server 退出不杀在跑轮（对齐 spawnCli 哲学）；busy 由 inFlightTurns 推导
+  const studioSessions = new Map<string, StudioSession>();
+  const inFlightTurns = new Set<string>();
+
+  function studioRegistry(): ReturnType<typeof loadRegistry> {
+    return loadRegistry(presetsDir ?? join(home, 'presets'));
+  }
+
+  /** 会话读路径（不依赖活跃对象）：多档拼接 rows + 工件验证态（valid 时附图文档） */
+  function studioSnapshotFor(id: string): {
+    id: string;
+    turns: number;
+    busy: boolean;
+    active: boolean;
+    rows: ChatRow[];
+    artifact: ReturnType<typeof readArtifact>;
+    graph?: unknown;
+  } | null {
+    const dir = join(studioDir(home), id);
+    if (!safeSegment(id) || !existsSync(dir)) return null;
+    const archives = listSessionArchives(sessionsDir, dir);
+    const rows = archives.flatMap((a) => {
+      try {
+        return readSessionSnapshot(a.file).rows;
+      } catch {
+        return []; // 坏档跳过（呈现宽容）
+      }
+    });
+    const artifact = readArtifact(dir, studioRegistry());
+    let graph: unknown;
+    if (artifact.valid) {
+      try {
+        graph = parseGraph(readFileSync(join(dir, STUDIO_ARTIFACT), 'utf8'));
+      } catch {
+        // 理论不可达（readArtifact 刚验证过）；graph 缺省由前端按不可预览处理
+      }
+    }
+    return {
+      id,
+      turns: archives.length,
+      busy: inFlightTurns.has(id),
+      active: studioSessions.has(id),
+      rows,
+      artifact,
+      ...(graph !== undefined ? { graph } : {}),
+    };
+  }
+
+  /** 会话列表：活跃表 ∪ 磁盘目录（轮次与工件态现场读） */
+  function studioList(): { id: string; turns: number; busy: boolean; active: boolean; valid: boolean; graphId?: string }[] {
+    const ids = new Set<string>([...studioSessions.keys(), ...studioSessionsOnDisk()]);
+    const out: { id: string; turns: number; busy: boolean; active: boolean; valid: boolean; graphId?: string }[] = [];
+    for (const id of ids) {
+      const snap = studioSnapshotFor(id);
+      if (snap === null || snap.turns === 0) continue; // 无轮次的空目录不呈现
+      out.push({
+        id,
+        turns: snap.turns,
+        busy: snap.busy,
+        active: snap.active,
+        valid: snap.artifact.valid,
+        ...(snap.artifact.graphId !== undefined ? { graphId: snap.artifact.graphId } : {}),
+      });
+    }
+    out.sort((a, b) => (a.id < b.id ? 1 : -1));
+    return out;
+  }
+
+  function studioSessionsOnDisk(): string[] {
+    try {
+      return readdirSync(studioDir(home)).filter((d) => safeSegment(d));
+    } catch {
+      return [];
+    }
+  }
+
+  /** 发一轮（fire-and-forget——回合完成由 SSE 快照流反映） */
+  function fireStudioTurn(s: StudioSession, message: string): void {
+    inFlightTurns.add(s.id);
+    void s.send(message).finally(() => inFlightTurns.delete(s.id));
+  }
 
   const server = createServer((req, res) => {
     void handle(req, res).catch((e: Error) => {
@@ -210,6 +295,110 @@ export function startWebServer(opts: {
         });
       } catch (e) {
         return jsonResponse(res, 200, { available: false, graphId: id, reason: (e as Error).message });
+      }
+    }
+
+    // /api/studio（M22 图工坊，ADR-013）：读面 = 列表/快照/SSE（会话档多档拼接 + 工件验证态，
+    // 折叠只在 server）；创建/发消息 = 受管子进程（交互必需）；定稿 = spawn CLI graphs register
+    if (parts[1] === 'studio' && parts[2] === 'sessions') {
+      if (req.method === 'GET' && parts.length === 3) {
+        return jsonResponse(res, 200, { sessions: studioList() });
+      }
+      if (req.method === 'POST' && parts.length === 3) {
+        const body = await readBody(req);
+        if (body === null || typeof body !== 'object') return jsonResponse(res, 400, { error: 'body must be JSON' });
+        const b = body as Record<string, unknown>;
+        const message = typeof b.message === 'string' ? b.message.trim() : '';
+        if (message.length === 0) return jsonResponse(res, 400, { error: 'message required' });
+        const fake = b.fake !== false; // 防烧护栏：缺省 FAKE 桩（与发起弹层同语义）
+        const plan = Array.isArray(b.plan)
+          ? (b.plan as unknown[]).filter((x): x is string => typeof x === 'string')
+          : undefined;
+        let s: StudioSession;
+        try {
+          s = new StudioSession({
+            id: newStudioSessionId(),
+            home,
+            presetsDir: presetsDir ?? join(home, 'presets'),
+            registry: studioRegistry(),
+            dshHome: opts.dshHome,
+            fake,
+            ...(plan !== undefined ? { fakePlan: plan } : {}),
+          });
+        } catch (e) {
+          return jsonResponse(res, 400, { error: (e as Error).message });
+        }
+        studioSessions.set(s.id, s);
+        fireStudioTurn(s, message);
+        return jsonResponse(res, 202, { id: s.id });
+      }
+      if (parts.length >= 4) {
+        const id = parts[3]!;
+        if (!safeSegment(id)) return jsonResponse(res, 404, { error: `no studio session '${id}'` });
+        if (req.method === 'GET' && parts.length === 4) {
+          const snap = studioSnapshotFor(id);
+          if (snap === null) return jsonResponse(res, 404, { error: `no studio session '${id}'` });
+          return jsonResponse(res, 200, snap);
+        }
+        if (req.method === 'GET' && parts.length === 5 && parts[4] === 'stream') {
+          if (studioSnapshotFor(id) === null) return jsonResponse(res, 404, { error: `no studio session '${id}'` });
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+          });
+          let last = '';
+          const pump = (): void => {
+            const snap = studioSnapshotFor(id);
+            if (snap === null) return;
+            const key = JSON.stringify([snap.turns, snap.busy, snap.artifact.valid, snap.artifact.graphId, snap.rows.length]);
+            if (key !== last) {
+              last = key;
+              res.write(`data: ${JSON.stringify(snap)}\n\n`);
+            }
+          };
+          pump();
+          const dataTimer = setInterval(pump, 300);
+          const beatTimer = setInterval(() => {
+            res.write(': ping\n\n');
+          }, 15_000);
+          sseTimers.add(dataTimer);
+          sseTimers.add(beatTimer);
+          req.on('close', () => {
+            clearInterval(dataTimer);
+            clearInterval(beatTimer);
+            sseTimers.delete(dataTimer);
+            sseTimers.delete(beatTimer);
+          });
+          return;
+        }
+        if (req.method === 'POST' && parts.length === 5 && parts[4] === 'messages') {
+          const s = studioSessions.get(id);
+          if (s === undefined) {
+            return jsonResponse(res, 409, { error: '会话不在活跃表（server 重启后历史会话只读）——请开新会话继续' });
+          }
+          if (inFlightTurns.has(id)) return jsonResponse(res, 409, { error: '本轮进行中，回合完成后发送' });
+          const body = await readBody(req);
+          const text = body !== null && typeof body === 'object' && typeof (body as Record<string, unknown>).text === 'string'
+            ? ((body as Record<string, unknown>).text as string).trim()
+            : '';
+          if (text.length === 0) return jsonResponse(res, 400, { error: 'text required' });
+          fireStudioTurn(s, text);
+          return jsonResponse(res, 202, { ok: true });
+        }
+        if (req.method === 'POST' && parts.length === 5 && parts[4] === 'finalize') {
+          const snap = studioSnapshotFor(id);
+          if (snap === null) return jsonResponse(res, 404, { error: `no studio session '${id}'` });
+          if (!snap.artifact.present) return jsonResponse(res, 400, { error: '尚无图工件，无可定稿' });
+          if (!snap.artifact.valid) {
+            return jsonResponse(res, 400, { error: `图工件未过静态验证，修正后才能定稿：${snap.artifact.errors}` });
+          }
+          if (snap.busy) return jsonResponse(res, 409, { error: '本轮进行中，回合完成后定稿' });
+          const args = ['graphs', 'register', join(studioDir(home), id, STUDIO_ARTIFACT), '--home', home];
+          if (presetsDir !== undefined) args.push('--presets', presetsDir);
+          const pid = spawnCli(args);
+          return jsonResponse(res, 202, { ok: true, pid, graphId: snap.artifact.graphId });
+        }
       }
     }
     if (req.method === 'GET' && parts.length === 2 && parts[1] === 'presets') {

@@ -339,6 +339,16 @@ pre {
 .gLibPreview { flex: 1; min-width: 0; overflow-x: auto; }
 .gLibPreview .gsvg-wrap { margin-top: 4px; }
 
+/* ---- 图工坊（M22） ---- */
+.studioList { display: flex; flex-direction: column; gap: 4px; max-width: 720px; }
+.studioErrors {
+  font: 11.5px ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all;
+  background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px; padding: 8px 10px; margin: 6px 0; max-height: 260px; overflow-y: auto;
+}
+.check { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--dsw-alias-label-secondary); margin-right: 12px; }
+.check input { width: auto; }
+
 /* ---- 发起 run 弹层 ---- */
 .launchMask {
   position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;

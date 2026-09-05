@@ -192,6 +192,7 @@ test('web-ui 路由：会话式壳路由（run/节点会话/studio）+ 未知回
   assert.deepEqual(parseHash(''), { view: 'welcome' });
   assert.deepEqual(parseHash('#/'), { view: 'welcome' });
   assert.deepEqual(parseHash('#/studio'), { view: 'studio' });
+  assert.deepEqual(parseHash('#/studio/stabc123'), { view: 'studioSession', id: 'stabc123' }, '图工坊会话子路由（M22）');
   assert.deepEqual(parseHash('#/graphs'), { view: 'graphs' }, '图库路由（M21）');
   assert.deepEqual(parseHash('#/p/demo/r/abc123'), { view: 'run', slug: 'demo', runId: 'abc123' });
   assert.deepEqual(parseHash('#/p/demo/r/abc123/n/requirement-1'), {

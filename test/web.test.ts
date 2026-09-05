@@ -610,3 +610,119 @@ test('web 图库与注册图（M21）：清单 source / 单图预览 / run 图 r
   const after = (await (await j(`${ctx.api}/api/graphs`)).json()) as { graphs: { id: string; source: string }[] };
   assert.ok(after.graphs.some((g) => g.id === 'single@1.0.0' && g.source === 'registered'), '沉淀图入清单');
 });
+
+test('web 图工坊端点（M22）：创建/快照/发消息/SSE/定稿 + 只读与防烧护栏', async (t) => {
+  const { existsSync } = await import('node:fs');
+  const ctx = await setup(t);
+
+  // 创建（FAKE 缺省 + plan 注入行为序列）→ 202 + id
+  const created = await j(`${ctx.api}/api/studio/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: '做个登录功能图', plan: ['ok', 'invalid'] }),
+  });
+  assert.equal(created.status, 202);
+  const { id } = (await created.json()) as { id: string };
+
+  // 首轮完成：快照 = 拼接 rows + 工件验证绿 + 图文档随附
+  await until(async () => {
+    const snap = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as {
+      turns: number;
+      rows: { kind: string; text?: string }[];
+      artifact: { present: boolean; valid: boolean; graphId?: string };
+      graph?: { nodes: Record<string, unknown> };
+      active: boolean;
+    };
+    return snap.turns === 1 && snap.artifact.valid === true;
+  });
+  const snap1 = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as {
+    rows: { kind: string; text?: string }[];
+    artifact: { graphId?: string };
+    graph?: { nodes: Record<string, unknown> };
+    busy: boolean;
+    active: boolean;
+  };
+  assert.ok(snap1.rows.some((r) => r.kind === 'user' && (r.text ?? '').includes('登录功能')), 'task 原文入档');
+  assert.ok(snap1.rows.some((r) => r.kind === 'assistant'), '回复入档');
+  assert.equal(snap1.artifact.graphId, 'single@1.0.0');
+  assert.ok(snap1.graph?.nodes.deliver !== undefined, 'valid 时附图文档');
+  assert.equal(snap1.active, true);
+  assert.equal(snap1.busy, false, '回合完成后非 busy');
+
+  // 发第二轮（plan[1]=invalid）→ 工件红 + 错误原文
+  const sent = await j(`${ctx.api}/api/studio/sessions/${id}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: '改成带测试节点的线性流' }),
+  });
+  assert.equal(sent.status, 202);
+  await until(async () => {
+    const snap = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as {
+      turns: number;
+      artifact: { valid: boolean; errors?: string };
+    };
+    return snap.turns === 2 && snap.artifact.valid === false;
+  });
+  const snap2 = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as { artifact: { errors?: string } };
+  assert.ok(snap2.artifact.errors!.includes('rejected'), snap2.artifact.errors);
+
+  // 不合法工件定稿 = 400 如实拒绝
+  const badFin = await j(`${ctx.api}/api/studio/sessions/${id}/finalize`, { method: 'POST' });
+  assert.equal(badFin.status, 400);
+
+  // 第三轮修正（plan 越界缺省 ok）→ 绿 → 定稿 202 → spawn CLI 落盘入注册处
+  await j(`${ctx.api}/api/studio/sessions/${id}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: '修回来' }),
+  });
+  await until(async () => {
+    const snap = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as { turns: number; artifact: { valid: boolean } };
+    return snap.turns === 3 && snap.artifact.valid === true;
+  });
+  const fin = await j(`${ctx.api}/api/studio/sessions/${id}/finalize`, { method: 'POST' });
+  assert.equal(fin.status, 202);
+  const savedFile = join(ctx.home, 'graphs', 'single@1.0.0.yml');
+  await until(() => existsSync(savedFile), 20_000);
+  const graphs = (await (await j(`${ctx.api}/api/graphs`)).json()) as { graphs: { id: string; source: string }[] };
+  assert.ok(graphs.graphs.some((g) => g.id === 'single@1.0.0' && g.source === 'registered'), '定稿图入图库清单');
+
+  // SSE：连接收初始帧，发新一轮后收新轮帧（复用 pending read 防 M20 孤儿吞 chunk 教训）
+  const es = await fetch(`${ctx.api}/api/studio/sessions/${id}/stream`);
+  assert.equal(es.status, 200);
+  const reader = es.body!.getReader();
+  let pending = reader.read();
+  const first = (await Promise.race([
+    pending,
+    new Promise((_, rej) => setTimeout(() => rej(new Error('SSE 初始帧超时')), 5_000)),
+  ])) as ReadableStreamReadResult<Uint8Array>;
+  pending = reader.read();
+  assert.ok(new TextDecoder().decode(first.value).includes('"rows"'), 'SSE 初始快照帧');
+  await j(`${ctx.api}/api/studio/sessions/${id}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: '再聊一轮' }),
+  });
+  let sawNewTurn = false;
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline && !sawNewTurn) {
+    const r = (await Promise.race([
+      pending,
+      new Promise((_, rej) => setTimeout(() => rej(new Error('SSE 增量超时')), 5_000)),
+    ])) as ReadableStreamReadResult<Uint8Array>;
+    pending = reader.read();
+    if (new TextDecoder().decode(r.value).includes('"turns":4')) sawNewTurn = true;
+  }
+  assert.ok(sawNewTurn, 'SSE 推送第 4 轮帧');
+  await reader.cancel().catch(() => undefined);
+
+  // 空消息 400；未知会话 404；缺省 fake=true 防烧护栏（缺省创建不再真跑）
+  const empty = await j(`${ctx.api}/api/studio/sessions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: '  ' }),
+  });
+  assert.equal(empty.status, 400);
+  const missing = await j(`${ctx.api}/api/studio/sessions/stnope`);
+  assert.equal(missing.status, 404);
+});

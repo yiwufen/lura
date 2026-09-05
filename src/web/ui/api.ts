@@ -82,6 +82,34 @@ export type SessionResp =
   | { available: true; mode: 'live' | 'archived'; header: SessionHeaderLine; rows: ChatRow[] }
   | { available: false; reason: string; version?: number };
 
+/** 图工坊（M22，ADR-013） */
+export interface StudioArtifactState {
+  present: boolean;
+  valid: boolean;
+  graphId?: string;
+  errors?: string;
+  decision?: unknown;
+}
+
+export interface StudioSummary {
+  id: string;
+  turns: number;
+  busy: boolean;
+  active: boolean;
+  valid: boolean;
+  graphId?: string;
+}
+
+export interface StudioSnapshot {
+  id: string;
+  turns: number;
+  busy: boolean;
+  active: boolean;
+  rows: ChatRow[];
+  artifact: StudioArtifactState;
+  graph?: GraphDoc;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   const text = await res.text();
@@ -145,8 +173,29 @@ export const api = {
     }),
   session: (slug: string, runId: string, inst: string) =>
     request<SessionResp>(`${runBase(slug, runId)}/insts/${encodeURIComponent(inst)}/session`),
+  studioSessions: () => request<{ sessions: StudioSummary[] }>('/api/studio/sessions'),
+  studioCreate: (body: { message: string; fake?: boolean; plan?: string[] }) =>
+    request<{ id: string }>('/api/studio/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  studioSnapshot: (id: string) => request<StudioSnapshot>(`/api/studio/sessions/${encodeURIComponent(id)}`),
+  studioSend: (id: string, text: string) =>
+    request<{ ok: boolean }>(`/api/studio/sessions/${encodeURIComponent(id)}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    }),
+  studioFinalize: (id: string) =>
+    request<{ ok: boolean; pid: number; graphId: string }>(`/api/studio/sessions/${encodeURIComponent(id)}/finalize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }),
 };
 
 export const eventsUrl = (slug: string, runId: string): string => `${runBase(slug, runId)}/events`;
 export const sessionStreamUrl = (slug: string, runId: string, inst: string): string =>
   `${runBase(slug, runId)}/insts/${encodeURIComponent(inst)}/session/stream`;
+export const studioStreamUrl = (id: string): string => `/api/studio/sessions/${encodeURIComponent(id)}/stream`;

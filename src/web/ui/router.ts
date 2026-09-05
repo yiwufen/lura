@@ -11,7 +11,8 @@ export type Route =
   | { view: 'run'; slug: string; runId: string }
   | { view: 'session'; slug: string; runId: string; inst: string }
   | { view: 'graphs' }
-  | { view: 'studio' };
+  | { view: 'studio' }
+  | { view: 'studioSession'; id: string };
 
 export function parseHash(hash: string): Route {
   const m = /^#\/p\/([^/]+)\/r\/([^/]+)\/n\/([^/]+)$/.exec(hash);
@@ -20,6 +21,8 @@ export function parseHash(hash: string): Route {
   }
   const r = /^#\/p\/([^/]+)\/r\/([^/]+)$/.exec(hash);
   if (r) return { view: 'run', slug: decodeURIComponent(r[1]!), runId: decodeURIComponent(r[2]!) };
+  const st = /^#\/studio\/([^/]+)$/.exec(hash);
+  if (st) return { view: 'studioSession', id: decodeURIComponent(st[1]!) };
   if (/^#\/graphs$/.test(hash)) return { view: 'graphs' };
   if (/^#\/studio$/.test(hash)) return { view: 'studio' };
   return { view: 'welcome' };
@@ -35,4 +38,5 @@ export function hrefSession(slug: string, runId: string, inst: string): string {
 
 export const hrefGraphs = '#/graphs';
 export const hrefStudio = '#/studio';
+export const hrefStudioSession = (id: string): string => `#/studio/${encodeURIComponent(id)}`;
 export const hrefWelcome = '#/';
