@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
- * 命令入口（implementation §7 命令面：init / presets install / run / resume / confirm / status / report / gc）。
+ * 命令入口（implementation §7 命令面：init / presets install / run / resume / confirm / status /
+ * report / fetch / gc / graphs（M21 图注册处）/ web）。
  * 手写 argv 解析，零依赖；run 经 runGraph，status = 纯 fold 展示（T2.5），
  * resume = 重放 + 孤儿收敛（T4.2），report = 纯读侧文案（T4.3），
  * confirm = 人工门禁放行/显式放弃（v4，ADR-009）。
  */
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
 import { defaultHome, initProject } from './repo/project.ts';
 import { git } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
@@ -14,8 +15,9 @@ import { loadRegistry, type Registry } from './nodespec/registry.ts';
 import { installPresets, modelPatchPath, nodePatchPath } from './nodespec/install.ts';
 import { enhancedProfileReady, setupOrchestraProfile } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
-import { loadBuiltinGraph } from './graph/builtin.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
+import { builtinGraphNames, loadNamedGraph, registeredGraphDir } from './graph/resolve.ts';
+import { builtinGraphDir } from './graph/locations.ts';
 import { checkDaemonsAlive } from './graph/validate.ts';
 import { artifactsRef } from './repo/refs.ts';
 import { runGraph, abortRun, type RunResult } from './scheduler/loop.ts';
@@ -51,17 +53,18 @@ function parseArgs(argv: readonly string[]): Args {
   return { flags, positional };
 }
 
-/** --graph 取内置名或文件路径（存在即按路径加载，走同一 loader——图是数据） */
-function loadGraphArg(nameOrPath: string, registry: Registry): FrozenGraph {
+/** --graph 取文件路径（存在即加载）或图名（注册处 → 内置 双目录解析，走同一 loader——图是数据） */
+function loadGraphArg(nameOrPath: string, registry: Registry, home: string): FrozenGraph {
   if (existsSync(nameOrPath)) {
     return loadGraph(readFileSync(nameOrPath, 'utf8'), registry, { ctx: nameOrPath });
   }
-  return loadBuiltinGraph(nameOrPath, registry);
+  return loadNamedGraph(nameOrPath, registry, home);
 }
 
 /**
- * resume/confirm 的图回查（v5，ADR-010 决策 6 扩展）：优先级 = 显式 --graph（用户重传）>
- * 采纳图制品（graph_adopted 既存——现场构图无内置名可查，从 run 登记树重载）> 日志 graph id 回查内置。
+ * resume/confirm 的图回查（v5，ADR-010 决策 6；M21 扩展注册处）：优先级 = 显式 --graph（用户重传）>
+ * 采纳图制品（graph_adopted 既存——现场构图无内置名可查，从 run 登记树重载）>
+ * 日志 graph id 回查注册处/内置（已注册图免重传）。
  */
 async function resolveRunGraph(
   repoDir: string,
@@ -69,17 +72,19 @@ async function resolveRunGraph(
   graphArg: string | undefined,
   state: FoldState,
   registry: Registry,
+  home: string,
 ): Promise<FrozenGraph> {
-  if (graphArg !== undefined) return loadGraphArg(graphArg, registry);
+  if (graphArg !== undefined) return loadGraphArg(graphArg, registry, home);
   if (state.adopted) {
     const content = await git(['show', `${artifactsRef(runId)}:${state.adopted.path}`], { gitDir: repoDir });
     return loadGraph(content, registry, { ctx: `采纳图制品 ${state.adopted.path}` });
   }
   try {
-    return loadBuiltinGraph(state.run!.graph, registry);
+    return loadNamedGraph(state.run!.graph, registry, home);
   } catch (e: unknown) {
     throw new Error(
-      `run '${runId}' used graph '${state.run!.graph}' which is not a builtin; pass --graph <name|path> (${(e as Error).message})`,
+      `run '${runId}' used graph '${state.run!.graph}' which is neither registered nor builtin; ` +
+        `pass --graph <name|path>, or register the file ('graphs register <file.yml>') to enable id lookup (${(e as Error).message})`,
     );
   }
 }
@@ -198,7 +203,7 @@ async function cmdRun(args: Args): Promise<number> {
   // 默认路径（v5，ADR-010 决策 5）：无 --graph 时第一跳 = 内置 compose（composer 制订初始计划，
   // 两段式换图见 scheduler）；显式 --graph = 用户已决策，composer 不介入
   const graphArg = args.flags.get('graph');
-  const graph = graphArg !== undefined ? loadGraphArg(graphArg, registry) : loadBuiltinGraph('compose', registry);
+  const graph = graphArg !== undefined ? loadGraphArg(graphArg, registry, home) : loadNamedGraph('compose', registry, home);
   const budgetArg = args.flags.get('budget');
   const runBudgetTokens = budgetArg !== undefined ? parseBudget(budgetArg) : undefined;
   const fake = parseFake(args);
@@ -286,8 +291,8 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
 
   const presetsDir = args.flags.get('presets');
   const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
-  // v5（ADR-010 决策 6）：采纳图从 run 登记树重载（现场构图无内置名）；未采纳回查内置
-  const graph = await resolveRunGraph(repoDir, runId, args.flags.get('graph'), state, registry);
+  // v5（ADR-010 决策 6）：采纳图从 run 登记树重载（现场构图无内置名）；未采纳回查注册处/内置（M21）
+  const graph = await resolveRunGraph(repoDir, runId, args.flags.get('graph'), state, registry, home);
   const fake = resolveRunFake(args, state.run.fake);
   const noPlugin = args.flags.has('no-plugin');
   if (!fake) {
@@ -347,7 +352,7 @@ async function cmdConfirm(args: Args): Promise<number> {
   const presetsDir = args.flags.get('presets');
   const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
   // v5（ADR-010 决策 6）：与 resume 同一图回查语义（abort 不执行图，但 ctx 形态一致）
-  const graph = await resolveRunGraph(repoDir, runId, args.flags.get('graph'), state, registry);
+  const graph = await resolveRunGraph(repoDir, runId, args.flags.get('graph'), state, registry, home);
   const gate = state.gates[0];
   const why = gate
     ? `用户显式放弃（confirm --abort）：人工门禁 edge ${gate.from}->${gate.to}（${gate.on}）待确认`
@@ -592,6 +597,85 @@ async function cmdFetch(args: Args): Promise<number> {
   }
 }
 
+/**
+ * 注册图写入（M21 图注册处，ADR-011 决策 4）：register 与 save 的共享执法点——
+ * 同一 loadGraph 静态验证 → name 级内置名保留（注册侧防线；运行时防线 = resolve 歧义报错）→
+ * 拒重名（同 id 同内容幂等跳过、异内容拒绝不覆盖用户改过的文件）→ 原样字节写入（改图 = 改数据文件）。
+ */
+function registerGraphContent(
+  content: string,
+  home: string,
+  registry: Registry,
+  ctx: string,
+): { id: string; dest: string; skipped: boolean } {
+  const g = loadGraph(content, registry, { ctx });
+  if (builtinGraphNames(builtinGraphDir()).has(g.name)) {
+    throw new Error(`graph name '${g.name}' is reserved (builtin); rename the graph to register`);
+  }
+  const dest = join(registeredGraphDir(home), `${g.id}.yml`);
+  if (existsSync(dest)) {
+    if (readFileSync(dest, 'utf8') === content) return { id: g.id, dest, skipped: true };
+    throw new Error(
+      `graph '${g.id}' already registered at ${dest} with different content; bump the graph version or remove the file first`,
+    );
+  }
+  mkdirSync(dirname(dest), { recursive: true });
+  writeFileSync(dest, content);
+  return { id: g.id, dest, skipped: false };
+}
+
+/**
+ * graphs（M21）：图注册处写入口。register = 注册本地图文件；save = 沉淀 run 采纳图制品。
+ * 读侧 = web 图库或 ls <home>/graphs；删除 = rm 文件（铁律：文件能做的不进产品）。
+ */
+async function cmdGraphs(args: Args): Promise<number> {
+  const sub = args.positional[0];
+  if (sub === 'register') {
+    const file = args.positional[1];
+    if (file === undefined) {
+      process.stdout?.write?.('usage: graphs register <file.yml> [--home <dir>] [--presets <dir>]\n');
+      return 2;
+    }
+    if (!existsSync(file)) throw new Error(`graph file not found: ${file}`);
+    const home = args.flags.get('home') ?? defaultHome();
+    const registry = loadRegistry(args.flags.get('presets') ?? join(home, 'presets'));
+    const r = registerGraphContent(readFileSync(file, 'utf8'), home, registry, file);
+    process.stdout?.write?.(r.skipped ? `already registered (identical content): ${r.id}\nfile: ${r.dest}\n` : `registered: ${r.id}\nfile: ${r.dest}\n`);
+    return 0;
+  }
+  if (sub === 'save') {
+    const slug = args.flags.get('project');
+    const runId = args.flags.get('run');
+    if (!slug || !runId) {
+      process.stdout?.write?.('usage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]\n');
+      return 2;
+    }
+    const home = args.flags.get('home') ?? defaultHome();
+    const root = join(home, 'projects', slug);
+    const repoDir = join(root, 'repo.git');
+    const eventsFile = join(root, 'events', `${runId}.jsonl`);
+    if (!existsSync(repoDir) || !existsSync(eventsFile)) {
+      throw new Error(`no event log for run '${runId}' at ${eventsFile}`);
+    }
+    const state = fold(new EventLog(eventsFile).readAll());
+    if (state.adopted === null) {
+      throw new Error(`run '${runId}' has no adopted graph (非 composer 两段式路径，或尚未采纳)`);
+    }
+    const content = await git(['show', `${artifactsRef(runId)}:${state.adopted.path}`], { gitDir: repoDir });
+    const registry = loadRegistry(args.flags.get('presets') ?? join(home, 'presets'));
+    const r = registerGraphContent(content, home, registry, `run ${runId} 采纳图制品 ${state.adopted.path}`);
+    process.stdout?.write?.(
+      (r.skipped ? `already registered (identical content): ${r.id}\n` : `registered: ${r.id}\n`) +
+        `file: ${r.dest}\nsource: run ${runId} 采纳图（${state.adopted.graph}）\n`,
+    );
+    return 0;
+  }
+  process.stdout?.write?.(
+    'usage: graphs register <file.yml> [--home <dir>] [--presets <dir>]\nusage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]\n',
+  );
+  return 2;
+}
+
 /** web 用户面（v6 M19，design §18）：界面层——读面 fold/git、动作面 spawn CLI；仅绑定 127.0.0.1 */
 async function cmdWeb(args: Args): Promise<number> {
   const portArg = args.flags.get('port') ?? '8787';
@@ -631,9 +715,10 @@ async function main(): Promise<void> {
   else if (cmd === 'fetch') code = await cmdFetch(args);
   else if (cmd === 'gc') code = await cmdGc(args);
   else if (cmd === 'presets') code = cmdPresetsInstall(args);
+  else if (cmd === 'graphs') code = await cmdGraphs(args);
   else if (cmd === 'web') code = await cmdWeb(args);
   else {
-    process.stdout?.write?.('commands: init | run | resume | confirm | fetch | status | report | gc | presets install | web\n');
+    process.stdout?.write?.('commands: init | run | resume | confirm | fetch | status | report | gc | presets install | graphs | web\n');
     code = 2;
   }
   process.exit(code);

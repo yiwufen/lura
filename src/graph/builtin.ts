@@ -1,18 +1,19 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Registry } from '../nodespec/registry.ts';
-import { packageRoot } from '../pkgroot.ts';
+import { builtinGraphDir } from './locations.ts';
 import { loadGraph, type FrozenGraph, type LoadOptions } from './loader.ts';
 import { rangeMatches } from './schema.ts';
+import { scanGraphDir } from './resolve.ts';
 
 /**
  * 内置图（roadmap T1.5）：graphs/ 下的 YAML 制品，与用户自定义图走完全同一条
  * loader 路径（design §6.1——内置 dev-flow 不享受任何专用代码路径）。
+ * M21 起多目录解析（内置 + <home>/graphs/ 注册处）见 resolve.ts；本文件保持
+ * 单目录解析的既有语义与错误文案（测试锚定），目录扫描共用 scanGraphDir。
  */
 
-export function builtinGraphDir(): string {
-  return join(packageRoot(), 'graphs');
-}
+export { builtinGraphDir } from './locations.ts';
 
 export function builtinGraphPath(name: string): string {
   return join(builtinGraphDir(), `${name}.yml`);
@@ -37,19 +38,7 @@ export function resolveBuiltinGraphFile(ref: string, dir: string = builtinGraphD
   const atIdx = ref.indexOf('@');
   const id = atIdx < 0 ? ref : ref.slice(0, atIdx);
   const range = atIdx < 0 ? null : ref.slice(atIdx + 1);
-  const available: string[] = [];
-  let dirFound = true;
-  try {
-    for (const f of readdirSync(dir)) {
-      if (!f.endsWith('.yml')) continue;
-      const stem = f.slice(0, -'.yml'.length);
-      if (!stem.startsWith(`${id}@`)) continue;
-      const v = stem.slice(id.length + 1);
-      if (/^\d+\.\d+\.\d+$/.test(v)) available.push(v);
-    }
-  } catch {
-    dirFound = false;
-  }
+  const { dirFound, versions: available } = scanGraphDir(dir, id);
 
   const matching = available.filter((v) => range === null || rangeMatches(range, v)).sort(compareSemver);
   if (matching.length === 0) {
