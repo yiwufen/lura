@@ -26,6 +26,44 @@ export function sortProjectsByActivity<T extends { runs: { updatedAt?: number }[
   return [...projects].sort((a, b) => latest(b) - latest(a));
 }
 
+interface SessionRowParts {
+  a: HTMLAnchorElement;
+  dot: HTMLElement;
+  title: HTMLElement;
+  time: HTMLElement;
+}
+
+/**
+ * 会话行按 key 跨轮询复用：draw() 整树重建时同 key 行不重建，只原位更新文案/状态。
+ * CSS row-in 入场动画在节点重新挂载时会从头重放——已上屏过的行加 seen（animation:none）
+ * 抑制重放：5s 轮询不再整列闪烁；只有真正新出现（key 首建）的行做一次 row-in 入场。
+ */
+const rowCache = new Map<string, SessionRowParts>();
+
+function sessionRow(
+  key: string,
+  opts: { selected: boolean; href: string; titleAttr: string; status: string; awaitingGate: boolean; titleText: string; timeText: string },
+): HTMLAnchorElement {
+  const existed = rowCache.has(key);
+  let parts = rowCache.get(key);
+  if (parts === undefined) {
+    const dot = el('i', {});
+    const title = el('span', { class: 'title' }, []);
+    const time = el('span', { class: 'time' }, []);
+    const a = el('a', { class: 'wbSessionRow', role: 'link' }, [el('span', { class: 'slot' }, [dot]), title, time]) as HTMLAnchorElement;
+    parts = { a, dot, title, time };
+    rowCache.set(key, parts);
+  }
+  parts.a.className = `wbSessionRow${opts.selected ? ' selected' : ''}`;
+  if (existed) parts.a.classList.add('seen'); // 重新挂载会重放 row-in；上屏过的行抑制，新行保留入场
+  parts.a.href = opts.href;
+  parts.a.title = opts.titleAttr;
+  parts.dot.className = `dot ${dotClass(opts.status, opts.awaitingGate)}`;
+  parts.title.textContent = opts.titleText;
+  parts.time.textContent = opts.timeText;
+  return parts.a;
+}
+
 export function renderSidebar(): SidebarHandle {
   const input = el('input', { type: 'search', placeholder: '搜索 run…', 'aria-label': '搜索 run' }) as HTMLInputElement;
   const list = el('div', { class: 'wbList' });
@@ -62,9 +100,11 @@ export function renderSidebar(): SidebarHandle {
     list.replaceChildren();
     if (data === null) {
       list.append(el('div', { class: 'wbEmpty' }, ['…']));
+      rowCache.clear();
       return;
     }
     const q = input.value.trim().toLowerCase();
+    const used = new Set<string>();
     if (q === '') {
       // 进行中组（跨项目）：活跃 run 置顶，门禁优先于运行——打开侧栏即看到「谁在跑/谁等我」
       const active: { slug: string; r: RunSummary }[] = [];
@@ -73,21 +113,19 @@ export function renderSidebar(): SidebarHandle {
       if (active.length > 0) {
         const sec = el('div', { class: 'wbSection' }, [el('div', { class: 'wbGroupLabel' }, ['进行中'])]);
         for (const { slug, r } of active) {
+          const key = `active|${slug}|${r.run}`;
+          used.add(key);
+          const selected = (route.view === 'run' || route.view === 'session') && route.slug === slug && route.runId === r.run;
           sec.append(
-            el(
-              'a',
-              {
-                class: `wbSessionRow${(route.view === 'run' || route.view === 'session') && route.slug === slug && route.runId === r.run ? ' selected' : ''}`,
-                role: 'link',
-                href: hrefRun(slug, r.run),
-                title: `${slug} · ${r.run} · ${r.graph}`,
-              },
-              [
-                el('span', { class: 'slot' }, [el('i', { class: `dot ${dotClass(r.status, r.awaitingGate)}` })]),
-                el('span', { class: 'title' }, [title(r)]),
-                el('span', { class: 'time' }, [r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '']),
-              ],
-            ),
+            sessionRow(key, {
+              selected,
+              href: hrefRun(slug, r.run),
+              titleAttr: `${slug} · ${r.run} · ${r.graph}`,
+              status: r.status,
+              awaitingGate: r.awaitingGate,
+              titleText: title(r),
+              timeText: r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '',
+            }),
           );
         }
         list.append(sec);
@@ -105,6 +143,7 @@ export function renderSidebar(): SidebarHandle {
     );
     if (projects.length === 0) {
       list.append(el('div', { class: 'wbEmpty' }, [q !== '' ? '无匹配 run' : '暂无项目——CLI `dsh-orchestra init` 创建']));
+      for (const key of rowCache.keys()) if (!used.has(key)) rowCache.delete(key);
       return;
     }
     const sections: HTMLElement[] = [el('div', { class: 'wbSection' }, [el('div', { class: 'wbGroupLabel' }, ['项目'])])];
@@ -123,22 +162,26 @@ export function renderSidebar(): SidebarHandle {
       const section = el('div', { class: 'wbSection' }, [head]);
       if (open) {
         for (const r of p.runs) {
+          const key = `proj|${p.slug}|${r.run}`;
+          used.add(key);
           const selected = (route.view === 'run' || route.view === 'session') && route.slug === p.slug && route.runId === r.run;
-          const row = el(
-            'a',
-            { class: `wbSessionRow${selected ? ' selected' : ''}`, role: 'link', href: hrefRun(p.slug, r.run), title: `${r.run} · ${r.graph}` },
-            [
-              el('span', { class: 'slot' }, [el('i', { class: `dot ${dotClass(r.status, r.awaitingGate)}` })]),
-              el('span', { class: 'title' }, [title(r)]),
-              el('span', { class: 'time' }, [r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '']),
-            ],
+          section.append(
+            sessionRow(key, {
+              selected,
+              href: hrefRun(p.slug, r.run),
+              titleAttr: `${r.run} · ${r.graph}`,
+              status: r.status,
+              awaitingGate: r.awaitingGate,
+              titleText: title(r),
+              timeText: r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '',
+            }),
           );
-          section.append(row);
         }
         if (p.runs.length === 0) section.append(el('div', { class: 'wbEmpty' }, ['（无 run）']));
       }
       sections.push(section);
     }
+    for (const key of rowCache.keys()) if (!used.has(key)) rowCache.delete(key);
     list.append(...sections);
   }
 
