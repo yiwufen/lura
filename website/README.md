@@ -45,11 +45,24 @@ python3 -m http.server 8123   # http://127.0.0.1:8123
 
 ## Docker 部署
 
+本地构建：
+
 ```bash
 cd website
 docker build -t dsh-orchestra-web .
 docker run -d -p 8080:80 dsh-orchestra-web   # http://127.0.0.1:8080
 ```
+
+拉取 CI 镜像（push main 自动构建推送，`.github/workflows/website-image.yml`）：
+
+```bash
+# 私有 package：首次用 PAT（read:packages）登录
+echo <PAT> | docker login ghcr.io -u yiwufen --password-stdin
+docker pull ghcr.io/yiwufen/dsh-orchestra-web:latest
+docker run -d -p 80:80 ghcr.io/yiwufen/dsh-orchestra-web:latest
+```
+
+标签语义：`latest` / `sha-<短哈希>` 跟随 main；`v*` tag 推送时额外打版本号标签（与 npm-release 对齐）。
 
 ## 与主仓的隔离
 
