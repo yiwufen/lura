@@ -1,6 +1,6 @@
 ---
 name: start-web-ui
-description: Use when you need to build and serve this repository's web UI (dsh-orchestra) for visual inspection or testing. Covers install, build, serving the built bundle, and the verified hash routes + dark/light theme inspection hooks for acceptance.
+description: Use when you need to build and serve this repository's web UI (dsh-orchestra) for visual inspection or testing. Covers install, build, serving the built bundle, plus the verified hash routes and the dark/light theme + sidebar session-list (5s-poll) flicker acceptance hooks.
 invocation:
   modelInvocable: true
   userInvocable: true
@@ -49,6 +49,13 @@ run id / 图 id / 会话 id：`curl -s http://127.0.0.1:8788/api/projects`（pro
 - 状态读取：`document.documentElement.getAttribute('data-theme')`；持久化于 `localStorage.getItem('dsh-theme')`（缺省/异常回落暗色）。刷新后不闪暗（index.html 首帧内联脚本先落 data-theme，键与 ui/theme.ts THEME_KEY 一致）。
 - 收起态（rail）时 `.frame[data-collapsed] .sbTheme{display:none}` —— 56px 单钮宽度让位隐藏，展开态随时可切（设计决定，非缺陷）。
 - 亮色可读性关注点：`body`/`input`/`button`/`badge`/`.gsvg` 各级；主操作蓝在浅底换深档（`rgb(37,99,235)`）+ 白字；文字三档取深；`color-scheme: light/dark` 随主题声明（原生控件/滚动条跟随）。
+
+## 侧栏会话列表闪烁验收钩子（本轮实测）
+
+- 左栏「项目/进行中」会话列表（`sidebar.ts` 的 `wbSessionRow`，即任务所称项目栏）每 5s 轮询 `/api/projects` 全量重绘一次；`curl http://127.0.0.1:8788/api/projects` 返回 `projects[].runs[]` 即为该数据源。
+- 闪烁根因是 CSS 入场动画：`.wbSessionRow { animation: row-in 150ms ... }`，`@keyframes row-in { from { opacity: 0 } }`。整树 `replaceChildren()` 重建会把行节点移挂新容器而重放动画，遂每次轮询整列从透明淡入（可见闪烁）。
+- 修复机制（验收对照点）：行按 key 跨轮询复用同个 DOM 节点（`rowCache`），对已上屏过的行加 `.wbSessionRow.seen { animation: none }` 抑制重放，仅真正新行做一次入场。
+- 验证手法（闪烁是 150ms 瞬时态，单帧截图难卡点，用运行时量测作主证据、截图作旁证）：① 连续 ~7s（覆盖 ≥1 个轮询周期）以 requestAnimationFrame 采样所有 `.wbSessionRow` 的 `getComputedStyle().opacity` 最小值应恒为 1、且 `getAnimations()` 中无 `row-in` 在跑；② 标记某行再等 6s，`sameNodeReused` 应为 true 且 `classList.contains('seen')` 为 true、`animationName` 为 `none`；③ 网络面应有每 5s 一次 `GET /api/projects => 200`。
 
 验收后停掉服务（记录 pid 后 kill）。
 （出处：bootstrap 手写 2026-09-06；ux-loop 首轮实测后由 ux-eval 校验更新——路由表与主题钩子为 2026-09-06 实测确认）
