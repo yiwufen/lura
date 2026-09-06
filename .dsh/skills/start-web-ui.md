@@ -107,5 +107,22 @@ run id / 图 id / 会话 id：`curl -s http://127.0.0.1:8788/api/projects`（pro
 - **旧 bundle 缓存坑（§8.46-6 实锤）**：静态响应已带 `Cache-Control: no-cache`，但 (a) no-cache 头在 server 进程内存——**改 server 代码后旧 web 进程必须重启**才发新头/新端点；(b) 浏览器里已缓存的旧 index.html/main.js 要**最后一次硬刷新（Ctrl+Shift+R）**才换掉，此后每次重建 dist 即时生效。验收前确认：`curl -sI <host>/main.js | grep -i cache` 有 `no-cache`，且页面里能找到 `input.syncInto`（找不到 = 还在跑旧 JS）。
 - API 直查（不起浏览器也能验收）：`curl /api/projects/<slug>/source`（local 源返回 `intoDefault`）、`/api/projects/<slug>/branches`（含源仓库当前分支）、`.../runs/<id>/report`（`{"report":"交付报告 · run …"}`）、`.../runs/<id>/artifacts/<inst>/screenshot.png -o /dev/null -w '%{content_type}'`（应 `image/png`）、POST `.../runs/<id>/fetch` body `{"into":"<路径>"}` → 202 `{pid}`，轮询 `/api/spawns/<pid>` 看 exited/code/output。
 
+## 图库/图工坊/run 节点点开 → 图内详细配置验收钩子（M21/M22/本轮实测）
+- 需求本体：图库（`#/graphs`）与做出来的图（run 详情图、图工坊画布）原先**整图零交互、节点点不开**；
+  修复后三处画布的节点可点开呈「节点声明配置」抽屉（`.nodeDrawer`，与 run 页同壳）。配置面 = 纯数据层 `graphDecl.nodeDecl` + 渲染 `nodeDeclCard`（`src/web/ui/graphDecl.ts`，三处共用）。
+- 三处画布共享同一点击委托：在 `g.gnode[data-node="<name>"]`（SVG）上 click → 命中节点名 → 画 `nodeDeclCard`；
+  `paint()` 重绘并给选中节点加 `gsel` class。**SVG 节点不是 `<a>`/`<button>`，可访问快照里只能看到 `g.gnode` 的文本子节点
+  （如 `deliver` / `generalist@1.0.0`），没有独立 ref**——Playwright 直接 `click` 快照里那段文本即可命中，或用
+  `document.querySelector('g.gnode[data-node="xxx"]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`。
+- 抽屉内容字段（用户该看到的「图内详细配置」）：`badge b-blue` preset 名 + 「节点声明」、输入类型/输出类型（`consumes`/`produces`）、
+  `fanout`（`N 按 <source> 的 <count> 计数展开`）、`重试`（`×max N（on...）`）、`入边`/`出边`（每行 `from + to`，
+  带 `· when 谓词`、`· 门禁 原文`）、`条件路由`（`on 谓词（scope）→ goto · with ... · ×max N`）。
+- 深链 `#/graphs/<id>` 预选行 + 渲染预览；`GET /api/graphs` 列全部图、`GET /api/graphs/<id>` 回单图（`available`/`graph`）。
+- 验证手法：三处各点一个带边/门禁/路由的节点（如 dev-flow 的 `testing` 或 `coding`），断言 `.nodeDrawer` 去掉 `off` 并且
+  `textContent` 含 preset/输入类型/入边/出边/条件路由各段；快照 `.nodeDrawer h3` = 节点名、`button 关闭` 可收起（再点节点=收起）。
+  本轮实测：图库 `single@1.0.0` 的 `deliver`（无上游输入/输出 patch/重试）、run 抽屉 `coding`（fanout+重试+两条条件路由）、
+  图工坊 `dev-accept@1.0.1` 的 `coding`、图库深链 `dev-flow@1.3.0` 的 `testing`（门禁+when+两条路由）——均正常弹出完整声明，console 0 error。
+- API 直查：`curl <host>/api/graphs`（图 id/source/nodes 数）、`curl <host>/api/graphs/dev-flow%401.3.0` 回图结构。
+
 验收后停掉服务（记录 pid 后 kill）。
-（出处：bootstrap 手写 2026-09-06；ux-loop 各轮 ux-eval 实测持续更新——路由表/主题/居中/闪烁/发起表单契约钩子与实测坑按段落内标注）
+（出处：bootstrap 手写 2026-09-06；ux-loop 各轮 ux-eval 实测持续更新——路由表/主题/居中/闪烁/发起表单契约钩子/图库节点配置钩子与实测坑按段落内标注）
