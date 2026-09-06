@@ -284,9 +284,10 @@ details p { margin: 0; padding: 14px 20px 18px; color: var(--muted); font-size: 
 .footer-brand { margin-bottom: 26px; }
 .footer-brand span { font-weight: 700; font-size: 16px; color: var(--text); }
 .footer-brand p { margin: 8px 0 0; color: var(--muted); font-size: 14px; max-width: 560px; }
-.footer-links { display: flex; flex-wrap: wrap; gap: 8px 26px; margin-bottom: 26px; }
+.footer-links { display: flex; flex-wrap: wrap; gap: 8px 26px; margin-bottom: 26px; align-items: baseline; }
 .footer-links a { color: var(--muted); font-size: 14px; }
 .footer-links a:hover { color: var(--text); }
+.footer-plain { color: #5c6b82; font-size: 14px; }
 .footer-note { margin: 0; color: #5c6b82; font-size: 13px; font-family: var(--mono); }
 
 /* 滚动显现 */
