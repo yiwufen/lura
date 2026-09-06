@@ -208,14 +208,14 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   }
 
   /** 交付出口三钮（ADR-015）：同步到本地（物化）/ 合并进本地（--no-ff 进检出分支）/ 推送并开 PR。
-   *  本地源纯按钮直达源仓库；远程源点击展开一次输入。merge 为主按钮（推荐集成路径）。
+   *  三钮同权重统一样式（merge/pr 自带物化，fetch 是「仅取分支」的独立出口，无主次之分）。
+   *  本地源纯按钮直达源仓库；远程源点击展开一次输入。
    *  spawn CLI；code 1 = 诚实停摆，CLI 输出原文呈现不代决。 */
   function exitBtn(kind: ExitKind): HTMLElement {
     const ready = syncTarget() !== null;
     const btn = el(
       'button',
       {
-        ...(kind === 'merge' ? { class: 'primary' } : {}),
         ...(ready ? {} : { title: '选择本地工作副本（填一次，按项目记住）' }),
       },
       [syncBusy ? '…' : ready ? EXIT_LABEL[kind] : `${EXIT_LABEL[kind]}…`],
