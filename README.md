@@ -24,41 +24,23 @@ AI 端到端交付运行时：以 dsh preset 为唯一节点形态，用「制�
 npm install -g @lihangcz/dsh-orchestra
 ```
 
-## 五分钟上手（`--fake` 离线试跑）
+## 快速上手（Web 模式）
 
-不需要 dsh、不消耗模型 token，先用桩节点把全链路跑通（以下输出为实测）：
+终端三步引导（安装、装 preset、注册项目），其余在浏览器里完成——发起、图监督、门禁放行、制品审阅（以下输出为实测）：
 
 ```bash
-# 1. 安装内置 preset 与模型配置到编排 home（默认 ~/.dsh-orchestra）
-dsh-orchestra presets install
-# installed: arch, coder, composer, conflict-resolver, deployer, generalist, req-analyst, tester, ux-dev, ux-eval
-# model patch: ~/.dsh-orchestra/dsh/model.patch.yml
-
-# 2. 注册项目：任选一个本地 git 仓库作为交付基座
+npm install -g @lihangcz/dsh-orchestra
+dsh-orchestra presets install          # 内置 preset（10 个）与模型配置（凭据沿用 ~/.dsh 原位）
 dsh-orchestra init /path/to/your-repo --name demo
-# project: ~/.dsh-orchestra/projects/demo
-# base: 5ee2dae059effde7b5724bebe08be1520a9bac3e
-
-# 3. 跑一个任务（默认两段式：composer 先决定这个任务值得买多少结构，再按图执行）
-dsh-orchestra run --project demo --task "给仓库加一个 hello 函数" --fake
-# delivered: 图 single@1.0.0 全部 1 个节点成功交付
-# mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
-# run: rmtmgg0ou1kyp
-
-# 4. 查看状态与交付报告
-dsh-orchestra status --project demo
-dsh-orchestra report --project demo --run rmtmgg0ou1kyp
-
-# 5. 把交付结果快进回你的仓库
-dsh-orchestra fetch --project demo --into /path/to/your-repo
-# 已快进：run rmtmgg0ou1kyp 的 mainline（ba16ec0f8b）已落入 /path/to/your-repo
+dsh-orchestra web
+# web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
 ```
 
-不传 `--graph` 时默认走 compose 两段式：composer 节点权衡「token 成本 × 失败面 × 归因难度」，在单节点图、内置图、现场构图之间做结构粒度决策；本例任务很小，它选择了单节点图。
+浏览器里的第一次任务（真跑，耗真实 token）：工作台发起表单 → 图选 `dev-flow`、**取消勾选「演示模式」**（默认勾选 = 防烧护栏，对应 CLI `--fake`）→ 提交后实时图监督、节点会话回放 → 部署前人工门禁「等待确认」区行内放行 → 制品审阅。最后回终端取回交付：`dsh-orchestra fetch --project demo --into /path/to/your-repo`（`fetch` 不代决你的合并语义，快进不了会留在 `FETCH_HEAD` 给手工指引）。
 
-## 真实运行
+## 命令行模式
 
-去掉 `--fake` 即真跑：节点是真实 dsh preset（模型凭据沿用 `~/.dsh` 原位配置，`presets install` 会写入冒烟档模型 `deepseek-official/deepseek-v4-flash`）。内置 `dev-flow` 图是一条完整交付流水线（需求 → 架构 → 并行编码 → 独立验证 → 部署前人工确认）：
+CLI 与 web 同一运行时、同一命令面。直跑完整交付流水线（需求 → 架构 → 并行编码 → 独立验证 → 部署前人工确认；节点是真实 dsh preset，模型凭据沿用 `~/.dsh` 原位配置，`presets install` 会写入冒烟档模型 `deepseek-official/deepseek-v4-flash`）：
 
 ```bash
 dsh-orchestra run --project demo --task "实现用户登录接口" --graph dev-flow
@@ -67,6 +49,8 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph dev-f
 dsh-orchestra confirm --project demo --run <run-id>        # 放行续跑
 # dsh-orchestra confirm --project demo --run <run-id> --abort   # 或显式放弃
 ```
+
+不传 `--graph` 时默认走 compose 两段式：composer 节点权衡「token 成本 × 失败面 × 归因难度」，在单节点图、内置图、现场构图之间做结构粒度决策。不耗 token 的离线试跑（`--fake`）与故障注入见 [docs/usage.md](docs/usage.md) 的「命令行模式」章节。
 
 ## Web 界面
 
