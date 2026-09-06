@@ -1,5 +1,8 @@
 node_modules/
-.zcode/
+.zcode/*
+!.zcode/config.json
+!.zcode/skills/
+!.zcode/commands/
 *.log
 packages/node-plugin/dist/
 dist/
