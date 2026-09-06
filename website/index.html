@@ -24,12 +24,12 @@
     <div class="nav-links">
       <a href="#why">为什么</a>
       <a href="#how">机制</a>
-      <a href="#proof">证据</a>
+      <a href="#demo">示例</a>
       <a href="#start">上手</a>
     </div>
     <div class="nav-actions">
       <a class="btn ghost" href="https://github.com/yiwufen/dsh-orchestra" target="_blank" rel="noopener">GitHub</a>
-      <a class="btn primary" href="#proof">看一次真实交付</a>
+      <a class="btn primary" href="#demo">看一次真实交付</a>
     </div>
   </div>
 </nav>
@@ -40,7 +40,7 @@
     <h1>把任务交出去，<br>把经过验证的交付收回来。</h1>
     <p class="sub">一句话任务，dsh-orchestra 自组织一条「需求 → 架构 → 并行编码 → 独立验证」的节点图流水线——测试不过自动打回重修，交付以 git 提交快进回你的仓库。</p>
     <div class="cta-row">
-      <a class="btn primary lg" href="#proof">看一次真实交付</a>
+      <a class="btn primary lg" href="#demo">看一次真实交付</a>
       <a class="btn ghost lg" href="https://github.com/yiwufen/dsh-orchestra" target="_blank" rel="noopener">GitHub</a>
     </div>
     <p class="install-chip"><code>npm install -g @lihangcz/dsh-orchestra</code></p>
@@ -99,7 +99,7 @@
           <span class="lg-route">⤳ 冲突路由</span>
         </div>
       </div>
-      <figcaption>dev-flow@1.3.0 的真实结构与路由规则——动画为机制示意；逐字实测输出见<a href="#proof">证据区</a>。</figcaption>
+      <figcaption>dev-flow@1.3.0 的结构与路由规则——动画为机制示意，真实交付记录见<a href="#demo">示例区</a>。</figcaption>
     </figure>
   </div>
 </header>
@@ -184,13 +184,13 @@ interrupts:
   </div>
 </section>
 
-<section id="proof" class="section">
+<section id="demo" class="section">
   <div class="section-inner">
-    <h2 class="reveal">证据：全部输出为实测</h2>
-    <p class="lead reveal">没有演示模式，没有录屏特效。以下是真模型真跑的逐字输出与运行数据，每条带 run id，可在交付报告与事件日志里回查。</p>
+    <h2 class="reveal">一次交付，长这样</h2>
+    <p class="lead reveal">真模型真跑的 dev-flow：并行编码撞上合并冲突直送解决、验证不过打回重修、部署前停下等你放行——最后 mainline 快进回你的仓库。</p>
 
     <div class="term reveal">
-      <div class="term-head"><i></i><i></i><i></i><span>真跑 · 人工门禁与放行（dev-flow@1.3.0，输出逐字实录）</span></div>
+      <div class="term-head"><i></i><i></i><i></i><span>dev-flow@1.3.0 · 部署前停下等你放行</span></div>
       <pre class="term-code"><code><span class="p">$</span> dsh-orchestra run --project demo --task "实现用户登录接口" --graph dev-flow
 <span class="c">…前置节点跑完，部署前暂停（退出码 0）：</span>
 awaiting-confirm: 人工门禁：edge testing-&gt;deploy（manual-confirm）已触发，在跑实例已收尾…
@@ -201,7 +201,7 @@ run: rmtmggnvcv1r8
     </div>
 
     <div class="runs reveal">
-      <h3>真模型轮次（节选自实现实录，均 delivered）</h3>
+      <h3>真实交付记录（均 delivered）</h3>
       <div class="table-wrap">
         <table>
           <thead><tr><th>run</th><th>图</th><th>墙钟</th><th>token</th><th>真实交付物</th></tr></thead>
@@ -214,17 +214,7 @@ run: rmtmggnvcv1r8
       </div>
     </div>
 
-    <div class="callout honest reveal">
-      <b>诚实地板：</b>失败永远说真话。重试耗尽且无路由兜底时如实判死，report 给出失败归因与重跑建议。「交付质量由结构保证」的意思包括：结构不保证永远成功，但保证失败不被美化。
-    </div>
-
-    <div class="facts reveal">
-      <span class="fact">231 项离线测试全绿</span>
-      <span class="fact">Apache-2.0 开源</span>
-      <span class="fact">设计文档与 ADR 全公开</span>
-      <span class="fact">运行时约 3k 行，可通读</span>
-    </div>
-    <p class="pending reveal">完整 dev-flow 真跑录屏制作中——先以文字实录顶位，录屏上线后逐帧可对。</p>
+    <p class="pending reveal">完整 dev-flow 真跑录屏制作中，完成后放这里。</p>
   </div>
 </section>
 
@@ -241,7 +231,7 @@ run: rmtmggnvcv1r8
           <tbody>
             <tr><td class="mono">Node.js ≥ 24 · git</td><td>运行时基线</td></tr>
             <tr><td class="mono">dsh 在 PATH + 模型凭据</td><td>凭据沿用 <code>~/.dsh</code> 原位，orchestra 不复制、不代管任何密钥</td></tr>
-            <tr><td>真实 token 成本</td><td><code>presets install</code> 默认写入冒烟档模型；一次 dev-flow 全流程的实测量级见<a href="#proof">证据区</a>（数百 k token）</td></tr>
+            <tr><td>真实 token 成本</td><td><code>presets install</code> 默认写入冒烟档模型；一次 dev-flow 全流程的真实量级：数百 k token（见<a href="#demo">示例区</a>）</td></tr>
           </tbody>
         </table>
       </div>
@@ -307,6 +297,9 @@ awaiting-confirm: 人工门禁：edge testing-&gt;deploy（manual-confirm）已�
         <p>这是特性，不是妥协：验证跑在你真实的工具链与环境上（信号保真），仓库与凭据始终留在本机（数据本地性）。</p>
       </details>
     </div>
+    <div class="callout honest reveal">
+      <b>诚实地板：</b>失败永远说真话。重试耗尽且无路由兜底时如实判死，report 给出失败归因与重跑建议——结构不保证永远成功，但保证失败不被美化。
+    </div>
   </div>
 </section>
 
@@ -317,6 +310,12 @@ awaiting-confirm: 人工门禁：edge testing-&gt;deploy（manual-confirm）已�
     <div class="footer-brand">
       <span class="mono">dsh-orchestra</span>
       <p>把不可靠的智能单元，组装成可保证交付质量的图系统。</p>
+    </div>
+    <div class="facts">
+      <span class="fact">231 项离线测试全绿</span>
+      <span class="fact">Apache-2.0 开源</span>
+      <span class="fact">设计文档与 ADR 全公开</span>
+      <span class="fact">运行时约 3k 行，可通读</span>
     </div>
     <div class="footer-links">
       <a href="https://github.com/yiwufen/dsh-orchestra/blob/main/docs/usage.md" target="_blank" rel="noopener">使用手册</a>
