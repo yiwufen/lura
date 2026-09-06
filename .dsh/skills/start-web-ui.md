@@ -107,5 +107,17 @@ run id / 图 id / 会话 id：`curl -s http://127.0.0.1:8788/api/projects`（pro
 - **旧 bundle 缓存坑（§8.46-6 实锤）**：静态响应已带 `Cache-Control: no-cache`，但 (a) no-cache 头在 server 进程内存——**改 server 代码后旧 web 进程必须重启**才发新头/新端点；(b) 浏览器里已缓存的旧 index.html/main.js 要**最后一次硬刷新（Ctrl+Shift+R）**才换掉，此后每次重建 dist 即时生效。验收前确认：`curl -sI <host>/main.js | grep -i cache` 有 `no-cache`，且页面里能找到 `input.syncInto`（找不到 = 还在跑旧 JS）。
 - API 直查（不起浏览器也能验收）：`curl /api/projects/<slug>/source`（local 源返回 `intoDefault`）、`/api/projects/<slug>/branches`（含源仓库当前分支）、`.../runs/<id>/report`（`{"report":"交付报告 · run …"}`）、`.../runs/<id>/artifacts/<inst>/screenshot.png -o /dev/null -w '%{content_type}'`（应 `image/png`）、POST `.../runs/<id>/fetch` body `{"into":"<路径>"}` → 202 `{pid}`，轮询 `/api/spawns/<pid>` 看 exited/code/output。
 
+## 节点契约卡验收钩子（2026-09-06 本轮新增，浏览器级待执行）
+- 三个图面共享同一契约卡（`src/web/ui/nodeinfo.ts` renderNodeInfo）：**图库** `#/graphs`（预览 SVG 下）、
+  **图工坊** `#/studio/<id>`（画布 SVG 下）、**run 详情**（节点注意力卡内、preset 副行与实例卡之间）。
+- 交互：点 SVG 节点（`g.gnode[data-node]`）→ 选中态 `gsel` + 契约卡出现；再点同节点取消；run 页 Esc 取消。
+  图库未选节点时有占位提示 `.gNodeHint`（「点图上的节点，看它能做什么、产出什么。」）；换图重置选中。
+- 卡内应见：preset 引用 + 注册表命中版本（如 `coder@2.x · 注册表 coder@2.1.0`）、吃进/产出（逐产出类型信道：
+  `patch = 实例分支上的提交（git 信道…）` / `test-report = 文件 .dsh-outputs/test-report.json（file 信道）`）、
+  证据伴随（`patch ← test-report`）、预算（时限/尝试/token）、图声明 fanout·retry、完成标准首行常显 +
+  「指令原文」details 折叠展开。preset 未命中/版本不符/清单不可得各有诚实标注徽标（不阻断图内声明展示）。
+- 数据源：`GET /api/presets`（全字段：outputs/completion/evidence/budget…），会话级缓存一次拉取。
+- 边/路由/门禁关系**不**进卡（图示已表达——用户明示取舍，别当缺陷报）。
+
 验收后停掉服务（记录 pid 后 kill）。
 （出处：bootstrap 手写 2026-09-06；ux-loop 各轮 ux-eval 实测持续更新——路由表/主题/居中/闪烁/发起表单契约钩子与实测坑按段落内标注）

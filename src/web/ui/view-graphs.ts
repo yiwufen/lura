@@ -1,13 +1,16 @@
 /**
  * `#/graphs` 图库（M21 T21.2，ADR-011 决策 4）：注册图与内置图的清单 + 预览 + 一键发起。
  * 纯读面（api.graphs / api.graphById），预览复用 graph.ts 布局纯函数（无执行叠加）；
+ * 预览节点可点开——契约卡（nodeinfo：preset 契约 join，回答「能做什么/产出什么」）；
  * 「用此图发起」= 打开发起弹层并预选（动作面仍是 spawn CLI）。注册图的写入口在 CLI
  * （graphs register / graphs save）——web 是呈现面不是机制层。
  */
-import { api, type GraphsResp } from './api.ts';
+import { api, type GraphsResp, type PresetSpecView } from './api.ts';
 import { el, errorBar } from './util.ts';
 import { graphSVG } from './graph.ts';
+import { loadSpecs, renderNodeInfo } from './nodeinfo.ts';
 import { openLaunch } from './launch.ts';
+import type { GraphDoc } from '../../graph/schema.ts';
 
 export function renderGraphs(main: HTMLElement, preselect?: string): void {
   const errBox = el('div', {});
@@ -22,7 +25,7 @@ export function renderGraphs(main: HTMLElement, preselect?: string): void {
       [
         errBox,
         el('div', { class: 'muted', style: 'margin:4px 0 10px' }, [
-          '可用的交付流程图都在这里：注册图（图工坊定稿 / run 沉淀）与内置图。点一张图预览结构，或直接用它发起 run。',
+          '可用的交付流程图都在这里：注册图（图工坊定稿 / run 沉淀）与内置图。点一张图预览结构，点图上的节点看它能做什么、产出什么，或直接用它发起 run。',
           el('details', { style: 'margin-top:4px' }, [
             el('summary', {}, ['数据与命令行']),
             el('div', { class: 'muted', style: 'margin-top:4px' }, [
@@ -36,6 +39,36 @@ export function renderGraphs(main: HTMLElement, preselect?: string): void {
   );
 
   let selected: string | null = preselect ?? null;
+  let specs: PresetSpecView[] | null = null; // preset 契约（节点契约卡数据源；异步到达补绘）
+  let curDoc: GraphDoc | null = null;
+  let selNode: string | null = null;
+  const holder = el('div', { class: 'gsvg-wrap' });
+  const nodePanel = el('div', {});
+  void loadSpecs().then((s) => {
+    specs = s;
+    if (curDoc !== null && selNode !== null) nodePanel.replaceChildren(renderNodeInfo(curDoc, selNode, specs));
+  });
+
+  function drawGraph(): void {
+    if (curDoc === null) return;
+    holder.innerHTML = graphSVG(curDoc, new Map(), { gates: [], routes: [] }, selNode);
+  }
+
+  function drawPanel(): void {
+    if (curDoc === null || selNode === null) {
+      nodePanel.replaceChildren(el('div', { class: 'gNodeHint' }, ['点图上的节点，看它能做什么、产出什么。']));
+      return;
+    }
+    nodePanel.replaceChildren(renderNodeInfo(curDoc, selNode, specs));
+  }
+
+  holder.addEventListener('click', (ev) => {
+    const name = (ev.target as Element).closest('g.gnode')?.getAttribute('data-node') ?? null;
+    if (name === null || curDoc === null) return;
+    selNode = selNode === name ? null : name; // 再点同节点取消（与 run 图一致）
+    drawGraph();
+    drawPanel();
+  });
 
   async function load(): Promise<void> {
     let data: GraphsResp;
@@ -88,6 +121,8 @@ export function renderGraphs(main: HTMLElement, preselect?: string): void {
         return;
       }
       const doc = g.graph;
+      curDoc = doc;
+      selNode = null; // 换图重置节点选中
       const meta = el('div', { class: 'kv' }, [
         el('span', { class: 'mono' }, [g.graphId]),
         el('span', { class: `badge${g.source === 'registered' ? ' b-blue' : ''}` }, [g.source === 'registered' ? '注册图' : '内置图']),
@@ -99,9 +134,9 @@ export function renderGraphs(main: HTMLElement, preselect?: string): void {
       launch.addEventListener('click', () => {
         openLaunch(undefined, g.graphId);
       });
-      const holder = el('div', { class: 'gsvg-wrap' });
-      holder.innerHTML = graphSVG(doc, new Map(), { gates: [], routes: [] });
-      previewBox.replaceChildren(meta, el('div', { class: 'kv', style: 'margin:6px 0' }, [launch]), holder);
+      drawGraph();
+      drawPanel();
+      previewBox.replaceChildren(meta, el('div', { class: 'kv', style: 'margin:6px 0' }, [launch]), holder, nodePanel);
     } catch (e) {
       previewBox.replaceChildren(errorBar((e as Error).message));
     }

@@ -28,6 +28,20 @@ export interface GraphsResp {
   graphs: { id: string; nodes: number; source: string }[];
 }
 
+/** preset 契约（GET /api/presets 全字段 = node-spec 原文事实）：图节点详情「能做什么/产出什么」的数据源 */
+export interface PresetSpecView {
+  id: string;
+  version: string;
+  consumes: string[];
+  produces: string[];
+  outputs: Record<string, { channel: 'git' | 'file'; path?: string }>;
+  completion: string;
+  evidence: Record<string, { requires: string }>;
+  budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number };
+  environment?: { requires: string[]; daemons?: string[] };
+  model?: string;
+}
+
 export interface RunDetail {
   summary: RunSummary;
   run: { id: string; status: string; graph: string; base: string; task?: string; fake?: boolean } | null;
@@ -171,6 +185,7 @@ export const artifactUrl = (slug: string, runId: string, path: string): string =
 export const api = {
   projects: () => request<ProjectsResp>('/api/projects'),
   graphs: () => request<GraphsResp>('/api/graphs'),
+  presets: () => request<{ dir: string; presets: PresetSpecView[] }>('/api/presets'),
   runs: (slug: string) =>
     request<{ slug: string; runs: RunSummary[] }>(`/api/projects/${encodeURIComponent(slug)}/runs`),
   postRun: (slug: string, body: PostRunBody) =>
