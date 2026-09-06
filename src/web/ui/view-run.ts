@@ -1,8 +1,15 @@
-import { api, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp } from './api.ts';
+import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp } from './api.ts';
 import { el, errorBar, phaseClass, truncate, splitUsage, fmtDuration, failureKindLabel } from './util.ts';
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG } from './graph.ts';
 import { hrefGraphsId, hrefSession } from './router.ts';
+
+/** 图片制品（ADR-014 读面补齐）：server 端点按同一扩展名集分派 image/* Content-Type */
+const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']);
+function isImagePath(p: string): boolean {
+  const dot = p.lastIndexOf('.');
+  return dot >= 0 && IMAGE_EXT.has(p.slice(dot).toLowerCase());
+}
 
 /**
  * `#/p/:slug/r/:id` run 会话（M20 T20.3 起寄宿于壳层内容区）：fold 全量 JSON 的呈现面 +
@@ -26,6 +33,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   const graphBox = el('div', { id: 'graph-view' });
   const instsBox = el('div', {});
   const artsBox = el('div', {});
+  const reportBody = el('div', {});
+  const reportBox = el('details', { class: 'fold' }, [el('summary', {}, ['交付报告']), reportBody]);
   const detailBody = el('div', {});
   const detailFold = el('details', { class: 'fold' }, [el('summary', {}, ['细节：决策记录 · 人工门禁 · 路由']), detailBody]);
   const scroll = el('div', { class: 'contentScroll' }, [errBox, metaBox, graphBox, instsBox, artsBox, detailFold]);
@@ -42,6 +51,12 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let lastG: GraphResp | null = null;
   let lastLib: GraphsResp | null = null; // 图库清单（「图不可回读」时给同名图跳转）
   let saveGraphNote: string | null = null; // 沉淀动作反馈（refresh 重绘保持）
+  // 交付出口（ADR-014）：同步动作反馈与 --into 记忆（客户端 localStorage，服务器零状态）
+  let syncNote: string | null = null;
+  let syncBusy = false;
+  const syncGuideBox = el('div', {}); // 不可快进/失败的 CLI 输出原文（手工指引不代决）
+  const intoInput = el('input', { type: 'text', placeholder: '本地工作副本路径（含 .git）', class: 'intoInput mono' }) as HTMLInputElement;
+  intoInput.value = localStorage.getItem(`dsh-orchestra:fetchInto:${slug}`) ?? '';
 
   const events = new RunEvents(eventsUrl(slug, runId), () => void refresh());
   const guard = setInterval(() => void refresh(), 5_000);
@@ -62,15 +77,16 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   };
   window.addEventListener('keydown', onKey);
 
-  /** 正文重排（对象随状态切换）：失败 = 死因打头；终态成功 = 制品打头；运行/门禁 = 图打头 */
+  /** 正文重排（对象随状态切换）：失败 = 死因打头；终态成功 = 制品打头（报告随后——决策信息齐了再动手）；
+   * 运行/门禁 = 图打头。报告仅终态呈现（运行中随事件增长，呈现无锚）。 */
   function layout(d: RunDetail): void {
     const failed = d.terminal !== null && d.terminal.status === 'failed';
     const order: HTMLElement[] =
       d.terminal === null
         ? [metaBox, graphBox, instsBox, artsBox, detailFold]
         : failed
-          ? [metaBox, outcomeBox, graphBox, instsBox, artsBox, detailFold]
-          : [metaBox, artsBox, graphBox, instsBox, detailFold];
+          ? [metaBox, outcomeBox, graphBox, instsBox, artsBox, reportBox, detailFold]
+          : [metaBox, artsBox, reportBox, graphBox, instsBox, detailFold];
     scroll.replaceChildren(errBox, ...order);
   }
 
@@ -94,6 +110,88 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     });
     return btn;
   }
+
+  /** 同步到本地（ADR-014 受限形态）：spawn CLI fetch；code 1 = 诚实停摆，手工指引原文呈现不代决 */
+  function syncBtn(): HTMLElement {
+    const btn = el('button', { class: 'primary' }, [syncBusy ? '同步中…' : '同步到本地']);
+    if (syncBusy) btn.disabled = true;
+    btn.addEventListener('click', () => {
+      const into = intoInput.value.trim();
+      if (into.length === 0) {
+        syncNote = '先填本地工作副本路径（含 .git 的仓库）';
+        if (lastD !== null) renderMeta(lastD, lastG);
+        return;
+      }
+      syncBusy = true;
+      syncNote = '已 spawn CLI fetch 子进程…';
+      syncGuideBox.replaceChildren();
+      if (lastD !== null) renderMeta(lastD, lastG);
+      void api
+        .fetchInto(slug, runId, into)
+        .then(async ({ pid }) => {
+          // 终态 run 无事件驱动刷新，轮询子进程退出即结果（本地 git 快，30s 超时如实交代）
+          const deadline = Date.now() + 30_000;
+          for (;;) {
+            await new Promise((r) => setTimeout(r, 500));
+            const rec = await api.spawnStatus(pid).catch(() => null);
+            if (rec === null) throw new Error('spawn 记录不可查（server 已重启？）——稍后在本地 git log 确认结果');
+            if (!rec.exited) {
+              if (Date.now() <= deadline) continue;
+              syncBusy = false;
+              syncNote = '同步仍在执行（超 30s）——完成后在本地 git log 确认';
+              if (lastD !== null) renderMeta(lastD, lastG);
+              return;
+            }
+            syncBusy = false;
+            if (rec.code === 0) {
+              localStorage.setItem(`dsh-orchestra:fetchInto:${slug}`, into);
+              syncNote = '已快进——mainline 落入本地工作副本';
+              syncGuideBox.replaceChildren();
+            } else if (rec.code === 1) {
+              syncNote = '不可快进（本地已分叉或有未提交变更）——mainline 在 FETCH_HEAD，合并策略由你决定：';
+              syncGuideBox.replaceChildren(el('pre', { class: 'syncGuide' }, [rec.output.trim()]));
+            } else {
+              syncNote = `同步失败（退出码 ${rec.code ?? '?'}）：`;
+              syncGuideBox.replaceChildren(el('pre', { class: 'syncGuide' }, [rec.output.trim()]));
+            }
+            if (lastD !== null) renderMeta(lastD, lastG);
+            return;
+          }
+        })
+        .catch((e: Error) => {
+          syncBusy = false;
+          syncNote = `同步失败：${e.message}`;
+          if (lastD !== null) renderMeta(lastD, lastG);
+        });
+    });
+    return btn;
+  }
+
+  /** 交付报告折叠块：仅终态入 layout；展开时惰性拉取，终态稳定后不重取 */
+  function renderReport(d: RunDetail): void {
+    if (d.terminal === null) {
+      reportBox.dataset.loaded = '0';
+      return;
+    }
+    reportBox.replaceChildren(
+      el('summary', {}, [
+        `交付报告（mainline · 节点时间线 · 制品溯源 · token 成本${d.terminal.status === 'failed' ? ' · 失败归因' : ''}）`,
+      ]),
+      reportBody,
+    );
+  }
+  reportBox.addEventListener('toggle', () => {
+    if (!reportBox.open || reportBox.dataset.loaded === '1') return;
+    void api
+      .report(slug, runId)
+      .then(({ report }) => {
+        reportBox.dataset.loaded = '1';
+        reportBody.replaceChildren(el('pre', {}, [report]));
+      })
+      .catch((e: Error) => {
+        reportBody.replaceChildren(errorBar(e.message));
+      });
+  });
 
   function renderHead(d: RunDetail): void {
     // 标题以任务文本为主（人类记忆锚点），run id 退为旁注
@@ -193,11 +291,22 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       d.run?.task !== undefined
         ? el('details', { class: 'task-fold' }, [el('summary', { class: 'muted' }, ['任务全文']), el('div', { class: 'task-quote' }, [d.run.task])])
         : el('div', { class: 'muted' }, ['（旧日志无任务记录）']);
+    // 交付出口动作行（仅 delivered）：决策信息（上方报告/制品）与决策动作同界面闭环（ADR-014）
+    const syncLine =
+      d.terminal?.status === 'delivered'
+        ? el('div', { class: 'kv syncLine' }, [
+            el('span', { class: 'muted' }, ['同步到本地']),
+            intoInput,
+            syncBtn(),
+            ...(syncNote !== null ? [el('span', { class: 'muted' }, [syncNote])] : []),
+          ])
+        : null;
     metaBox.replaceChildren(
       kv,
       ...(terminalLine !== null ? [terminalLine] : []),
       graphLine,
       ...(adoptedLine !== null ? [adoptedLine] : []),
+      ...(syncLine !== null ? [syncLine, ...(syncGuideBox.childElementCount > 0 ? [syncGuideBox] : [])] : []),
       taskQuote,
     );
   }
@@ -436,6 +545,20 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     );
   }
 
+  /** 图片制品查看器：<img> 直连制品端点（Content-Type 已按扩展名分派），加载交给浏览器 */
+  function renderImageInto(host: HTMLElement, path: string): void {
+    const close = el('button', {}, ['关闭']);
+    close.addEventListener('click', () => {
+      openedPath = null;
+      openedContent = null;
+      drawArts();
+    });
+    host.replaceChildren(
+      el('div', { class: 'kv', style: 'margin:0.5rem 0' }, [el('span', { class: 'mono' }, [path]), close]),
+      el('img', { class: 'artImg', src: artifactUrl(slug, runId, path), alt: path }),
+    );
+  }
+
   function drawArts(): void {
     viewerHost = null;
     if (arts === null) {
@@ -467,18 +590,27 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       for (const it of items) {
         const item = el('div', { class: `art-item mono${openedPath === it.path ? ' open' : ''}` }, [it.path]);
         item.addEventListener('click', () => {
-          const refetch = openedPath !== it.path;
+          // 再点已打开项 = 收起（toggle）；文本制品仅在内容在手时收起——拉取失败/加载中再点 = 重试，
+          // 否则会停在「读取…」占位符且永不发请求（ux 实测缺陷，ADR-014 随刀修复）
+          if (openedPath === it.path && (isImagePath(it.path) || openedContent !== null)) {
+            openedPath = null;
+            openedContent = null;
+            drawArts();
+            return;
+          }
+          const refetch = openedPath !== it.path || (!isImagePath(it.path) && openedContent === null);
           openedPath = it.path;
-          openedContent = null;
+          if (!isImagePath(it.path)) openedContent = null;
           drawArts();
           if (viewerHost !== null) viewerHost.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          if (refetch) void fetchArtifact(it.path);
+          if (refetch && !isImagePath(it.path)) void fetchArtifact(it.path);
         });
         tree.append(item);
       }
       if (items.some((it) => it.path === openedPath)) {
         const host = el('div', { class: 'artView' });
-        if (openedContent !== null) renderViewerInto(host, openedPath!, openedContent);
+        if (isImagePath(openedPath!)) renderImageInto(host, openedPath!);
+        else if (openedContent !== null) renderViewerInto(host, openedPath!, openedContent);
         else host.append(el('div', { class: 'muted', style: 'margin:0.5rem 0' }, [`读取 ${openedPath}…`]));
         tree.append(host);
         viewerHost = host;
@@ -518,6 +650,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       renderHead(d);
       renderMeta(d, g);
       renderOutcome(d);
+      renderReport(d);
       renderGraph(d, g);
       renderDrawer(d, g);
       renderInsts(d);

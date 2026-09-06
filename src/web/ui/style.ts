@@ -344,6 +344,12 @@ pre {
 .art-item::before { content: '· '; }
 /* 制品查看器滚入视口时与内容头保持间距 */
 .artView { scroll-margin-top: 16px; }
+/* 图片制品查看器（ADR-014 读面补齐） */
+.artImg { display: block; max-width: 100%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; margin-top: 4px; }
+/* 交付出口（ADR-014）：--into 输入 + 手工指引原文（不可快进时 CLI 输出不代决） */
+.syncLine { flex-wrap: wrap; row-gap: 6px; }
+.intoInput { flex: 1; min-width: 220px; }
+.syncGuide { margin: 6px 0 0; white-space: pre-wrap; max-height: 200px; }
 
 /* 图视图（M19 刀 3 遗产，类名不动、重着色到暗色 token；光晕改底色防边线穿字） */
 #graph-view { overflow-x: auto; }
@@ -494,8 +500,10 @@ pre {
 .launchCard label { display: block; font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
 .launchCard textarea { min-height: 84px; resize: vertical; }
 .launchCard .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
-/* 紧凑形态（工作台内嵌）：项目/图两列 + 单行底部（高级 + 发起） */
-.launchCard.dashCompact .rowPair { display: grid; grid-template-columns: 220px 1fr; gap: 12px; }
+/* 图 × 起点分支两列（弹层形态） */
+.launchCard .rowPair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+/* 紧凑形态（工作台内嵌）：项目/图/起点分支三列 + 单行底部（高级 + 发起） */
+.launchCard.dashCompact .rowPair { display: grid; grid-template-columns: 220px 1fr 200px; gap: 12px; margin-top: 0; }
 .launchCard.dashCompact .cell { display: block; }
 .launchCard.dashCompact .cell label { display: block; font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
 .launchCard.dashCompact .row { margin-top: 10px; }
