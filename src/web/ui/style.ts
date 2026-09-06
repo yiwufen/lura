@@ -242,6 +242,10 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .wbProjectRow[data-open] .arrow { transform: rotate(90deg); }
 .wbProjectRow .count { margin-left: auto; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 .wbSessionRow { height: 32px; gap: 0; animation: row-in 150ms var(--ds-ease-in-out); }
+/* 已上屏过的会话行（侧栏 5s 轮询会整树重建并把行节点移挂新容器）：CSS 动画在节点重新挂载时
+   会从头重放——若不加抑制，每次轮询整列都会从透明淡入一次（可见闪烁）。seen 行跳过入场动画，
+   只有真正新出现的行仍做一次 row-in。 */
+.wbSessionRow.seen { animation: none; }
 @keyframes row-in { from { opacity: 0; } }
 .wbSessionRow .slot { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; }
 .wbSessionRow .title { margin: 0 6px 0 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; }
