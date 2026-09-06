@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 /**
  * 命令入口（implementation §7 命令面：init / presets install / run / resume / confirm / status /
- * report / fetch / gc / graphs（M21 图注册处）/ web）。
+ * report / fetch / merge / pr（M25 交付出口，ADR-015）/ gc / graphs（M21 图注册处）/ web）。
  * 手写 argv 解析，零依赖；run 经 runGraph，status = 纯 fold 展示（T2.5），
  * resume = 重放 + 孤儿收敛（T4.2），report = 纯读侧文案（T4.3），
  * confirm = 人工门禁放行/显式放弃（v4，ADR-009）。
  */
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { defaultHome, initProject, syncMirror } from './repo/project.ts';
-import { git } from './repo/git.ts';
+import { git, gitOk, identityArgs } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
 import { installPresets, modelPatchPath, nodePatchPath } from './nodespec/install.ts';
@@ -198,17 +199,23 @@ async function cmdRun(args: Args): Promise<number> {
     await initProject({ home, slug, source: { kind: 'local', path: source } });
   }
 
-  // 基线（ADR-014）：先源同步再解析——--base 的分支名来自源仓库当前状态，
-  // 缺省 = 同步后的 HEAD；rev-parse --verify 即校验，坏 ref 诚实拒绝
+  // 基线（ADR-015）：先源同步再解析——--base 的分支名来自源仓库当前状态，
+  // 缺省 = main（显式展示的缺省协议，不再是镜像 HEAD 的隐式快照）；rev-parse --verify 即校验，坏 ref 诚实拒绝
   const baseArg = args.flags.get('base');
   if (baseArg !== undefined && (baseArg.length === 0 || baseArg.startsWith('-'))) {
     throw new Error(`--base ${JSON.stringify(baseArg)} 无效（不能为空、不能以 - 开头）`);
   }
   await syncMirror(repoDir);
-  const base = await revParse(repoDir, baseArg ?? 'HEAD');
-  if (baseArg !== undefined && base === null) {
-    throw new Error(`--base ${baseArg} 在镜像中解析不到 commit（分支名/commit 源自源仓库，检查拼写）`);
+  const baseRef = baseArg ?? 'main';
+  const base = await revParse(repoDir, baseRef);
+  if (base === null) {
+    throw new Error(
+      baseArg !== undefined
+        ? `--base ${baseArg} 在镜像中解析不到 commit（分支名/commit 源自源仓库，检查拼写）`
+        : `镜像中解析不到 main（源仓无 main 分支或仓库为空）——传 --base <ref> 显式指定起点`,
+    );
   }
+  process.stdout?.write?.(`base: ${baseRef}@${base.slice(0, 10)}\n`);
 
   const presetsDir = args.flags.get('presets');
   // 注册表默认与 --home 同根（一个 home 一个布局）；显式 --presets 仍可指到任意目录
@@ -560,29 +567,21 @@ async function cmdGc(args: Args): Promise<number> {
 }
 
 /**
- * fetch（v4，design §7.5「一条便捷命令」，§8.13-3 素材）：把 run 的 mainline 拉进用户工作副本。
- * 动作 = git fetch + 快进合并（git 能做的全用 git）；不可快进时停下给手工指引——
- * 合并策略是用户侧 git 语义，运行时不代决。默认取最新 delivered run。
+ * 交付出口共享（ADR-015）：解析目标 run（--run 缺省取最新 delivered，只认 delivered——
+ * 未交付的没有可集成的 mainline）。
  */
-async function cmdFetch(args: Args): Promise<number> {
-  const slug = args.flags.get('project');
-  const into = args.flags.get('into');
-  if (!slug || !into) {
-    process.stdout?.write?.('usage: fetch --project <slug> --into <本地仓库路径> [--run <id>] [--home <dir>]\n');
-    return 2;
-  }
-  const home = args.flags.get('home') ?? defaultHome();
+async function resolveDeliveredRun(
+  home: string,
+  slug: string,
+  runIdArg: string | null,
+): Promise<{ repoDir: string; runId: string; state: FoldState }> {
   const root = join(home, 'projects', slug);
   const repoDir = join(root, 'repo.git');
   const eventsDir = join(root, 'events');
   if (!existsSync(repoDir)) {
     throw new Error(`project '${slug}' not initialized at ${root}`);
   }
-  if (!existsSync(join(into, '.git'))) {
-    throw new Error(`--into ${into} 不是 git 工作副本（须为含 .git 的用户仓库）`);
-  }
-
-  let runId = args.flags.get('run') ?? null;
+  let runId = runIdArg;
   if (runId === null) {
     for (const f of readdirSync(eventsDir).filter((f) => f.endsWith('.jsonl')).sort().reverse()) {
       const state = fold(new EventLog(join(eventsDir, f)).readAll());
@@ -595,26 +594,214 @@ async function cmdFetch(args: Args): Promise<number> {
   } else {
     const file = join(eventsDir, `${runId}.jsonl`);
     if (!existsSync(file)) throw new Error(`no event log for run '${runId}' at ${file}`);
-    const state = fold(new EventLog(file).readAll());
-    if (state.terminal?.status !== 'delivered') {
-      throw new Error(`run '${runId}' 未 delivered（${state.terminal?.status ?? state.run?.status ?? '?'}）——只拉取成功交付的 mainline`);
+  }
+  const state = fold(new EventLog(join(eventsDir, `${runId}.jsonl`)).readAll());
+  if (state.terminal?.status !== 'delivered') {
+    throw new Error(`run '${runId}' 未 delivered（${state.terminal?.status ?? state.run?.status ?? '?'}）——只拉取成功交付的 mainline`);
+  }
+  return { repoDir, runId, state };
+}
+
+/**
+ * 物化（ADR-015 事实层）：把 mainline 写成用户副本的同名分支 run/<id>/mainline——
+ * 只写运行时命名空间，用户既有 ref 与工作区零触碰；分支起点即 run 基线，分叉结构上不可能。
+ * 不强制：同名分支已被用户移动（tip 分歧）时 git 拒绝非快进，诚实呈报不覆盖。
+ */
+async function materializeMainline(repoDir: string, runId: string, into: string): Promise<string> {
+  const ref = `refs/heads/run/${runId}/mainline`;
+  const sha = await revParse(repoDir, ref);
+  if (sha === null) throw new Error(`run '${runId}' 无 mainline ref（检查 status --run ${runId}）`);
+  try {
+    await git(['fetch', repoDir, `${ref}:${ref}`], { cwd: into });
+  } catch {
+    throw new Error(
+      `本地分支 run/${runId}/mainline 已存在且 tip 不一致（你可能已移动/改写过它）——不覆盖。\n` +
+        `检查：git -C ${into} log run/${runId}/mainline；确认废弃可重置：git -C ${into} branch -f run/${runId}/mainline ${sha.slice(0, 10)}`,
+    );
+  }
+  return sha;
+}
+
+/**
+ * fetch（ADR-015 物化形态，修订 v4 的 ff-only 借道）：把 run 的 mainline 物化为用户副本的
+ * 同名分支——「交付物出现」与「并入用户历史」解耦，当前分支/工作区零触碰；
+ * 集成的语义决策（合到哪、怎么合）完全归用户（merge/pr 出口或自行 git）。
+ */
+async function cmdFetch(args: Args): Promise<number> {
+  const slug = args.flags.get('project');
+  const into = args.flags.get('into');
+  if (!slug || !into) {
+    process.stdout?.write?.('usage: fetch --project <slug> --into <本地仓库路径> [--run <id>] [--home <dir>]\n');
+    return 2;
+  }
+  const home = args.flags.get('home') ?? defaultHome();
+  if (!existsSync(join(into, '.git'))) {
+    throw new Error(`--into ${into} 不是 git 工作副本（须为含 .git 的用户仓库）`);
+  }
+  const { repoDir, runId } = await resolveDeliveredRun(home, slug, args.flags.get('run') ?? null);
+  const sha = await materializeMainline(repoDir, runId, into);
+  process.stdout?.write?.(
+    `已物化：run ${runId} 的 mainline（${sha.slice(0, 10)}）→ 本地分支 run/${runId}/mainline\n` +
+      `集成：merge --project ${slug} --run ${runId} --into ${into}（合入当前检出分支）/ ` +
+      `pr --project ${slug} --run ${runId} --into ${into}（推送并开 PR）/ 或自行 merge、cherry-pick\n`,
+  );
+  return 0;
+}
+
+/**
+ * merge（ADR-015 本地集成出口，二轮修订）：物化 + 合入目标分支（--branch，缺省 main——
+ * 与 base 缺省同源对偶：run 从 main 起跑 → 交付合回 main，不借道当前检出分支）。
+ * 目标非当前检出分支时先 checkout（工作区不干净挡路 = 诚实停摆给指引；检出后驻留目标分支）；
+ * 再 git merge --no-ff——合并提交即集成线（与 run 内 fan-in 同构）、可整体 revert；
+ * "Already up to date" 幂等识别。冲突挡路 = abort + 手工指引诚实停摆（不代决）。
+ */
+async function cmdMerge(args: Args): Promise<number> {
+  const slug = args.flags.get('project');
+  const into = args.flags.get('into');
+  if (!slug || !into) {
+    process.stdout?.write?.('usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch main] [--home <dir>]\n');
+    return 2;
+  }
+  const home = args.flags.get('home') ?? defaultHome();
+  if (!existsSync(join(into, '.git'))) {
+    throw new Error(`--into ${into} 不是 git 工作副本（须为含 .git 的用户仓库）`);
+  }
+  const target = args.flags.get('branch') ?? 'main';
+  if (target.length === 0 || target.startsWith('-')) {
+    throw new Error(`--branch ${JSON.stringify(target)} 无效（不能为空、不能以 - 开头）`);
+  }
+  const { repoDir, runId } = await resolveDeliveredRun(home, slug, args.flags.get('run') ?? null);
+  await materializeMainline(repoDir, runId, into);
+  const current = await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: into });
+  if (current !== target) {
+    const exists = await gitOk(['rev-parse', '--verify', `refs/heads/${target}`], { cwd: into });
+    if (!exists) {
+      process.stdout?.write?.(
+        `目标分支 ${target} 在 ${into} 不存在——用 --branch 指定已有分支，或先 git branch ${target} <起点>。\n`,
+      );
+      return 1;
+    }
+    try {
+      await git(['checkout', target], { cwd: into });
+      process.stdout?.write?.(`已切换检出分支：${current} → ${target}\n`);
+    } catch {
+      process.stdout?.write?.(
+        `无法切换到 ${target}（本地未提交变更挡路）——运行时不代决。\n` +
+          `手工处理：在 ${into} 里提交或 stash 后 git checkout ${target} && git merge run/${runId}/mainline。\n`,
+      );
+      return 1;
     }
   }
-
-  const mainline = `refs/heads/run/${runId}/mainline`;
-  const sha = await revParse(repoDir, mainline);
-  if (sha === null) throw new Error(`run '${runId}' 无 mainline ref（检查 status --run ${runId}）`);
-
-  await git(['fetch', repoDir, mainline], { cwd: into });
   try {
-    await git(['merge', '--ff-only', 'FETCH_HEAD'], { cwd: into });
-    process.stdout?.write?.(`已快进：run ${runId} 的 mainline（${sha.slice(0, 10)}）已落入 ${into}\n`);
+    const out = await git(
+      [...identityArgs(), 'merge', '--no-ff', '-m', `orchestra: merge run ${runId}`, `run/${runId}/mainline`],
+      { cwd: into },
+    );
+    if (out.includes('Already up to date')) {
+      process.stdout?.write?.(`已是最新：run/${runId}/mainline 已在 ${target} 历史内（幂等无害）\n`);
+    } else {
+      const head = await git(['rev-parse', 'HEAD'], { cwd: into });
+      process.stdout?.write?.(`已合并：run ${runId} → ${target}（merge commit ${head.slice(0, 10)}，可整体 revert）\n`);
+    }
     return 0;
   } catch {
+    await git(['merge', '--abort'], { cwd: into }).catch(() => undefined);
     process.stdout?.write?.(
-      `已 fetch run ${runId} 的 mainline（${sha.slice(0, 10)}）到 FETCH_HEAD，但当前分支无法快进（已分叉或有未提交变更）。\n` +
-        `手工处理：在 ${into} 里 git merge FETCH_HEAD（或按你的工作流 cherry-pick / rebase）。\n`,
+      `合并没有完成（${target} 与 run/${runId}/mainline 冲突）——运行时不代决。\n` +
+        `手工处理：在 ${into} 里 git merge run/${runId}/mainline，就地解冲突提交。\n`,
     );
+    return 1;
+  }
+}
+
+/** 交付出口提示块：pr 失败/缺件时给出的等价手工命令（不半途静默） */
+function prManual(into: string, runId: string, prBase: string): string {
+  return (
+    `手工等价命令：\n` +
+    `  git -C ${into} push origin run/${runId}/mainline\n` +
+    `  gh pr create --base ${prBase} --head run/${runId}/mainline\n`
+  );
+}
+
+/** 外部可执行（gh）：execFile 无 shell，失败抛带 stderr 尾部的 Error */
+function runBin(file: string, binArgs: readonly string[], cwd: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(file, [...binArgs], { cwd, timeout: 120_000, encoding: 'utf8' }, (err, stdout, stderr) => {
+      if (err) {
+        const tail = String(stderr).trim();
+        reject(new Error(`${file} ${binArgs.join(' ')} 失败：${tail.length > 0 ? tail.slice(-400) : String(err.message)}`));
+      } else {
+        resolve(String(stdout));
+      }
+    });
+  });
+}
+
+/**
+ * pr（ADR-015 托管集成出口）：物化 + push origin + gh pr create——推远程只发生在此显式命令内
+ * （「明示才推」不变量）。护栏：gh 前置检查先于推送（避免推上去却开不了 PR 的悬置分支）；
+ * 无 origin / 缺 gh / push 或建 PR 失败 = 诚实报错并附等价手工命令。--gh 覆盖可执行（测试缝）。
+ * 基线落后 origin/<base> 给警示不阻断（平台与用户在 PR 层消化冲突——铁律边界）。
+ */
+async function cmdPr(args: Args): Promise<number> {
+  const slug = args.flags.get('project');
+  const into = args.flags.get('into');
+  if (!slug || !into) {
+    process.stdout?.write?.(
+      'usage: pr --project <slug> --into <本地仓库路径> [--run <id>] [--base main] [--gh <path>] [--home <dir>]\n',
+    );
+    return 2;
+  }
+  const home = args.flags.get('home') ?? defaultHome();
+  if (!existsSync(join(into, '.git'))) {
+    throw new Error(`--into ${into} 不是 git 工作副本（须为含 .git 的用户仓库）`);
+  }
+  const prBase = args.flags.get('base') ?? 'main';
+  // --gh 显式覆盖 > DSH_ORCHESTRA_GH 环境缝（web 端点测试注入假 gh 用）> PATH 上的 gh
+  const ghBin = args.flags.get('gh') ?? process.env.DSH_ORCHESTRA_GH ?? 'gh';
+  const { repoDir, runId, state } = await resolveDeliveredRun(home, slug, args.flags.get('run') ?? null);
+  const sha = await materializeMainline(repoDir, runId, into);
+
+  const origin = await git(['config', '--get', 'remote.origin.url'], { cwd: into }).catch(() => '');
+  if (origin === '') {
+    process.stdout?.write?.(`${into} 无 remote origin——pr 出口需要远程。\n先 git -C ${into} remote add origin <url> 再重试。\n`);
+    return 1;
+  }
+  try {
+    await runBin(ghBin, ['--version'], into);
+  } catch {
+    process.stdout?.write?.(`gh 不可用（不在 PATH，或 --gh 指定的可执行不存在）——不推送、不开 PR，避免半途悬置。\n${prManual(into, runId, prBase)}`);
+    return 1;
+  }
+  try {
+    await git(['fetch', 'origin'], { cwd: into });
+    const baseSha = state.run?.base;
+    const originTip = await git(['rev-parse', '--verify', `origin/${prBase}`], { cwd: into }).catch(() => '');
+    if (baseSha !== undefined && originTip !== '' && !(await gitOk(['merge-base', '--is-ancestor', baseSha, `origin/${prBase}`], { cwd: into }))) {
+      process.stdout?.write?.(`注意：run 基线（${baseSha.slice(0, 10)}）不在 origin/${prBase} 当前历史内（落后或分叉）——PR 可能冲突。\n`);
+    }
+  } catch {
+    // 警示性检查失败不阻断：push 会给出真实的网络/权限错误
+  }
+  try {
+    await git(['push', 'origin', `run/${runId}/mainline`], { cwd: into });
+  } catch (e) {
+    process.stdout?.write?.(`推送失败：${(e as Error).message}\n${prManual(into, runId, prBase)}`);
+    return 1;
+  }
+  const task = state.run?.task ?? '';
+  const title = `run ${runId}${task.length > 0 ? `: ${task.slice(0, 48)}` : ''}`;
+  const body = `dsh-orchestra 交付分支（mainline ${sha.slice(0, 10)}，集成 = 本 PR merge）。\n任务：${task}\n报告：dsh-orchestra report --project ${slug} --run ${runId}`;
+  try {
+    const url = await runBin(
+      ghBin,
+      ['pr', 'create', '--base', prBase, '--head', `run/${runId}/mainline`, '--title', title, '--body', body],
+      into,
+    );
+    process.stdout?.write?.(`已开 PR：${url.trim()}\n`);
+    return 0;
+  } catch (e) {
+    process.stdout?.write?.(`PR 创建失败（可能已存在同 head 的 PR，或凭据/网络问题）：${(e as Error).message}\n${prManual(into, runId, prBase)}`);
     return 1;
   }
 }
@@ -735,12 +922,14 @@ async function main(): Promise<void> {
   else if (cmd === 'status') code = cmdStatus(args);
   else if (cmd === 'report') code = await cmdReport(args);
   else if (cmd === 'fetch') code = await cmdFetch(args);
+  else if (cmd === 'merge') code = await cmdMerge(args);
+  else if (cmd === 'pr') code = await cmdPr(args);
   else if (cmd === 'gc') code = await cmdGc(args);
   else if (cmd === 'presets') code = cmdPresetsInstall(args);
   else if (cmd === 'graphs') code = await cmdGraphs(args);
   else if (cmd === 'web') code = await cmdWeb(args);
   else {
-    process.stdout?.write?.('commands: init | run | resume | confirm | fetch | status | report | gc | presets install | graphs | web\n');
+    process.stdout?.write?.('commands: init | run | resume | confirm | fetch | merge | pr | status | report | gc | presets install | graphs | web\n');
     code = 2;
   }
   process.exit(code);

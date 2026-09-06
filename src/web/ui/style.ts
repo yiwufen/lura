@@ -346,9 +346,30 @@ pre {
 .artView { scroll-margin-top: 16px; }
 /* 图片制品查看器（ADR-014 读面补齐） */
 .artImg { display: block; max-width: 100%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; margin-top: 4px; }
-/* 交付出口（ADR-014）：同步动作常驻内容头（路径输入 + 按钮）；手工指引原文落正文（不可快进时 CLI 输出不代决） */
+/* 交付出口（ADR-015）：动作常驻内容头三钮；结果以轻量反馈条落正文顶部——
+   成功轻声（绿点 muted 一行）、停摆/失败才提高存在感（琥珀/红左边线）、CLI 原文默认折叠、可关闭 */
 .syncInto { width: 300px; max-width: 30vw; }
-.syncGuide { margin: 0 0 8px; white-space: pre-wrap; max-height: 200px; }
+.exitNote { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; padding: 6px 10px; border-left: 2px solid var(--dsw-static-green-500); }
+.exitNote.e-halt { border-left-color: var(--dsw-static-amber-500); }
+.exitNote.e-error { border-left-color: var(--dsw-static-red-400); }
+.exitNoteDot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-static-green-500); align-self: center; }
+.e-halt .exitNoteDot { background: var(--dsw-static-amber-500); }
+.e-error .exitNoteDot { background: var(--dsw-static-red-400); }
+.exitNoteSummary { color: var(--dsw-alias-label-secondary); min-width: 0; }
+.exitNote details { margin-left: auto; }
+.exitNote summary { cursor: pointer; color: var(--dsw-alias-label-tertiary); font-size: 12px; white-space: nowrap; user-select: none; }
+.exitNote details[open] { margin-left: 0; }
+.exitNote details[open] summary { margin-bottom: 4px; }
+.exitNote pre { margin: 0; white-space: pre-wrap; word-break: break-all; max-height: 200px; overflow: auto; font-size: 12px; }
+.exitNoteClose { flex: none; align-self: center; background: none; border: none; color: var(--dsw-alias-label-tertiary); cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; }
+.exitNoteClose:hover { color: var(--dsw-alias-label-primary); }
+/* 合并拆分钮：主体 + ▾ 展开目标分支清单（渐进披露；清单浮层用 layer-2 实底防透字） */
+.exitSplit { display: inline-flex; align-items: center; position: relative; }
+.exitCaret { padding-left: 6px; padding-right: 6px; }
+.exitList { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; display: flex; flex-direction: column; gap: 2px; min-width: 180px; max-height: 240px; overflow: auto; padding: 6px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
+.exitBranch { text-align: left; font-size: 12px; padding: 4px 8px; }
+.exitBranch.cur { color: var(--dsw-static-green-400); }
+.exitBranchEmpty { font-size: 12px; padding: 4px 8px; }
 
 /* 图视图（M19 刀 3 遗产，类名不动、重着色到暗色 token；光晕改底色防边线穿字） */
 #graph-view { overflow-x: auto; }

@@ -186,12 +186,24 @@ export const api = {
     request<SourceResp>(`/api/projects/${encodeURIComponent(slug)}/source`),
   report: (slug: string, runId: string) =>
     request<{ report: string }>(`${runBase(slug, runId)}/report`),
-  /** 同步 mainline 进用户工作副本（ADR-014：spawn CLI fetch，ff-only 不代决） */
+  /** 交付出口三件（ADR-015，均 spawn CLI）：fetch 物化同名分支 / merge 合入 --into 检出分支 / pr 推送并开 PR */
   fetchInto: (slug: string, runId: string, into: string) =>
     request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/fetch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ into }),
+    }),
+  mergeInto: (slug: string, runId: string, into: string, branch?: string) =>
+    request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/merge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ into, ...(branch !== undefined ? { branch } : {}) }),
+    }),
+  prInto: (slug: string, runId: string, into: string, base?: string) =>
+    request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/pr`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ into, ...(base !== undefined ? { base } : {}) }),
     }),
   detail: (slug: string, runId: string) => request<RunDetail>(runBase(slug, runId)),
   graph: (slug: string, runId: string) => request<GraphResp>(`${runBase(slug, runId)}/graph`),
