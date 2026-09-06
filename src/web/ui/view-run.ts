@@ -68,6 +68,11 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   const EXIT_LABEL: Record<ExitKind, string> = { fetch: '同步到本地', merge: '合并进本地', pr: '推送并开 PR' };
   const EXIT_PENDING: Record<ExitKind, string> = { fetch: '同步中…', merge: '合并中…', pr: '推送开 PR 中…' };
   let pendingExit: ExitKind = 'fetch'; // 远程源展开输入时记住是哪个出口要的目标
+  // 合并目标分支（ADR-015 二轮修订）：缺省 main 与 base 对偶；▾ 展开分支清单改目标（渐进披露）
+  let mergeTarget = 'main';
+  let mergeListOpen = false;
+  let mergeBranches: string[] | null = null; // 惰性加载（GET branches）
+  const mergeSplit = el('span', { class: 'exitSplit' });
   void api
     .source(slug)
     .then((s) => {
@@ -127,9 +132,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     exitNoteBox.replaceChildren(box);
   }
 
-  /** 交付出口动作（ADR-015）：spawn CLI（fetch 物化 / merge 合入检出分支 / pr 推送开 PR），
+  /** 交付出口动作（ADR-015）：spawn CLI（fetch 物化 / merge 合入目标分支 / pr 推送开 PR），
    *  轮询子进程退出即结果；结果进正文反馈条（成功轻声、停摆/失败带指引），不在动作行内。 */
-  function doExit(kind: ExitKind, into: string): void {
+  function doExit(kind: ExitKind, into: string, branch?: string): void {
     syncBusy = true;
     runningExit = kind;
     if (lastD !== null) renderHead(lastD);
@@ -137,7 +142,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       kind === 'fetch'
         ? api.fetchInto(slug, runId, into)
         : kind === 'merge'
-          ? api.mergeInto(slug, runId, into)
+          ? api.mergeInto(slug, runId, into, branch)
           : api.prInto(slug, runId, into);
     void call
       .then(async ({ pid }) => {
@@ -247,7 +252,66 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   /** 交付出口三钮（ADR-015）：同步到本地（物化）/ 合并进本地（--no-ff 进检出分支）/ 推送并开 PR。
    *  三钮同权重统一样式（merge/pr 自带物化，fetch 是「仅取分支」的独立出口，无主次之分）；
    *  在途动作在自己的按钮上显示进行中文案（其余置灰保持原标签），结果一律进正文反馈条——按钮不是状态显示器。
-   *  本地源纯按钮直达源仓库；远程源点击展开一次输入。 */
+  /** 合并拆分钮（ADR-015 二轮修订）：主体 = 合并进当前目标（缺省 main，标签随目标变）；
+   *  ▾ = 展开分支清单（惰性 GET branches），点选改目标并收起，再按主体执行——选择是显式例外，缺省零点击。 */
+  function renderMergeSplit(): void {
+    const ready = syncTarget() !== null;
+    const running = runningExit === 'merge';
+    const body = el(
+      'button',
+      { ...(syncBusy && !running ? { title: '有交付动作在途' } : ready ? {} : { title: '选择本地工作副本（填一次，按项目记住）' }) },
+      [running ? EXIT_PENDING.merge : `合并进 ${mergeTarget}`],
+    );
+    if (syncBusy) body.disabled = true;
+    body.addEventListener('click', () => {
+      if (syncBusy) return;
+      const into = syncTarget();
+      if (into === null) {
+        pendingExit = 'merge';
+        showRemoteInput();
+        return;
+      }
+      void doExit('merge', into, mergeTarget);
+    });
+    const caret = el('button', { class: 'exitCaret', title: '选择目标分支' }, ['▾']);
+    if (syncBusy) caret.disabled = true;
+    caret.addEventListener('click', () => {
+      mergeListOpen = !mergeListOpen;
+      if (mergeListOpen && mergeBranches === null) {
+        void api
+          .branches(slug)
+          .then((r) => {
+            mergeBranches = r.branches;
+            renderMergeSplit();
+          })
+          .catch(() => {
+            mergeBranches = [];
+            renderMergeSplit();
+          });
+      }
+      renderMergeSplit();
+    });
+    mergeSplit.replaceChildren(body, caret);
+    if (mergeListOpen) {
+      const list = el('span', { class: 'exitList' });
+      const items = mergeBranches ?? [];
+      for (const b of items) {
+        const item = el('button', { class: `exitBranch${b === mergeTarget ? ' cur' : ''}` }, [b]);
+        item.addEventListener('click', () => {
+          mergeTarget = b;
+          mergeListOpen = false;
+          renderMergeSplit();
+        });
+        list.append(item);
+      }
+      if (items.length === 0) list.append(el('span', { class: 'exitBranchEmpty muted' }, ['分支清单不可得']));
+      mergeSplit.append(list);
+    }
+  }
+
+  /** 交付出口三钮（ADR-015）：同步到本地（物化）/ 合并进本地（合入目标分支，缺省 main）/ 推送并开 PR。
+   *  三钮同权重统一样式；在途动作在自己的按钮上显示进行中文案（其余按钮置灰保持原标签）。
+   *  本地源纯按钮直达源仓库；远程源点击展开一次输入。结果一律进正文反馈条，按钮不是状态显示器。 */
   function exitBtn(kind: ExitKind): HTMLElement {
     const ready = syncTarget() !== null;
     const running = runningExit === kind;
@@ -313,7 +377,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   function renderHeadActions(d: RunDetail): void {
     if (d.terminal !== null) {
       if (d.terminal.status === 'delivered') {
-        headActions.replaceChildren(exitBtn('fetch'), exitBtn('merge'), exitBtn('pr'), remoteBox);
+        renderMergeSplit();
+        headActions.replaceChildren(exitBtn('fetch'), mergeSplit, exitBtn('pr'), remoteBox);
         return;
       }
       headActions.replaceChildren();

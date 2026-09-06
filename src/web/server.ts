@@ -879,9 +879,9 @@ export function startWebServer(opts: {
           return jsonResponse(res, 202, { ok: true, pid });
         }
 
-        // POST /runs/:id/merge —— 本地集成出口（ADR-015）：spawn CLI merge（物化 + --no-ff 进
-        // --into 当前检出分支）；冲突 abort + 手工指引的停摆不代决语义随 CLI 子进程输出呈现。
-        // 仅 delivered 可触发；--into 与 fetch 同一推导（本地源零输入）
+        // POST /runs/:id/merge —— 本地集成出口（ADR-015）：spawn CLI merge（物化 + --no-ff 合入
+        // 目标分支，缺省 main；目标非检出分支 CLI 侧先 checkout）；branch 透传（web ▾ 分支清单改目标）；
+        // 冲突 abort + 手工指引的停摆不代决语义随 CLI 子进程输出呈现。仅 delivered 可触发
         if (req.method === 'POST' && parts.length === 6 && parts[5] === 'merge') {
           if (state.terminal?.status !== 'delivered') {
             return jsonResponse(res, 400, {
@@ -894,7 +894,12 @@ export function startWebServer(opts: {
           if (typeof rawInto !== 'string' || rawInto.trim().length === 0) {
             return jsonResponse(res, 400, { error: 'into required（本地工作副本路径）' });
           }
+          const rawBranch =
+            body !== null && typeof body === 'object' ? (body as Record<string, unknown>).branch : undefined;
           const args = ['merge', '--project', slug, '--run', runId, '--into', rawInto.trim(), '--home', home];
+          if (typeof rawBranch === 'string' && rawBranch.trim().length > 0) {
+            args.push('--branch', rawBranch.trim());
+          }
           const pid = spawnCli(args);
           return jsonResponse(res, 202, { ok: true, pid });
         }

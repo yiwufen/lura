@@ -68,7 +68,7 @@ dsh-orchestra confirm --project demo --run <run-id>        # 放行续跑
 | `status --project [--run]` | 列项目全部 run / 看单个 run 逐节点状态 |
 | `report --project --run` | 交付报告（时间线、制品树与溯源、token 成本、路由决策、失败归因与误路由重跑建议） |
 | `fetch --project --into` | 把 run 的 mainline **物化**为工作副本同名分支 `run/<id>/mainline`（当前分支零触碰；web 端同语义按钮） |
-| `merge --project --into` | 本地集成出口：物化 + `--no-ff` 合入 `--into` 当前检出分支（可整体 revert；冲突停摆不代决） |
+| `merge --project --into` | 本地集成出口：物化 + `--no-ff` 合入目标分支（缺省 main；冲突停摆不代决；web 可展开分支清单改目标） |
 | `pr --project --into` | 托管集成出口：物化 + push origin + `gh pr create --base main`（缺件给手工等价命令） |
 | `gc --project` | 回收 worktree / ref / 缓存 / 镜像（`--dry-run` 先行） |
 | `graphs register\|save` | 图注册处：注册本地图 / 沉淀 run 采纳图（`<home>/graphs/` 命名资产） |

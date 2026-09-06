@@ -185,7 +185,7 @@ dsh-orchestra web
 - **图（冻结图 + 执行叠加，可交互)**：从冻结图数据机械生成的只读 SVG——最长路径分层布局（层深 = 到入口的最长数据边距离），节点标 preset 与 fanout 声明，数据边标 `when` 出口谓词，人工门禁徽标与路由回边（`on/goto/max/with`）挂靠其引用边绘制；执行随事件流实时叠加：节点着色（绿=成功、黄=进行、蓝=就绪、红=失败、无实例不着色）、fanout 轨数（×N）、attempt、token；**验证节点带结论角标**（右上角绿/红实心圆——扫图即答「验证过没过」；红 = 独立验证报告 red，是路由事实不改相位色；角标取节点最新 attempt，修复环的中间轮红不冒充终态红）。图来源三形态：采纳图制品 / 内置图可完整呈现；**显式路径图诚实降级**——不画假图，给一句人话解释 + 图库同名图跳转（注明另一版本仅供参考）+「为什么画不出？以后怎么看？」折叠（含 `graphs register` 注册指引）。**点击节点**：选中高亮 + 右侧**节点注意力卡**（fanout 多轨/重试多 attempt 逐实例成卡，四区按序）——**结论区**（验证节点才有：green/red 徽标 + summary 原文 + 「证据」直达测试报告制品）、**制品区**（该实例登记的制品，点击在卡内就地展开——内容不出右栏；正文制品树的点击仍在原位展开）、**过程区**（attempt / fanout 轨 / 相位 / 分支 / token / 失败原因 / worktree 路径）、**会话入口**（「查看会话」进入节点会话视图）；再点同一节点或按 Esc 取消。
 - **实例时间线**（相位/attempt/分支/token/失败原因一列）与**制品**树（按实例分组 + `.meta` 溯源 + 点击文件就地展开内容并滚入视口，超 512KB 截断；**截图等图片制品按图片渲染**，png/jpg/jpeg/gif/webp/svg；再点已打开的制品收起，拉取失败再点重试）。compose 两段式的 run 在概要区「采纳切换」行有**「沉淀入图库」**按钮（= CLI `graphs save`，幂等）——把 composer 现场构的图沉淀为可复用的命名资产。
 - **交付报告**（折叠，终态 run）：`report` 命令的同一份文案（头部**验证结论一节**（verdict + summary 原文，验证节点的独立结论）/ mainline / 节点时间线 / 制品溯源 / token 成本 / 失败归因与重跑建议），展开时按需拉取——合并决策的完整存档面。
-- **交付出口三动作**（delivered run 内容头，与放行/放弃/resume 同一位置；均 spawn CLI 同语义命令，ADR-015）：**同步到本地**（= `fetch`：物化 `run/<id>/mainline` 同名分支，只写运行时命名空间，当前分支/工作区零触碰）→ **合并进本地**（= `merge`：`--no-ff` 合入 `--into` 当前检出分支，merge commit 可整体 revert；冲突 abort 停摆给手工指引不代决）→ **推送并开 PR**（= `pr`：push origin + `gh pr create --base main`；缺 gh/无 origin/失败诚实给出手工等价命令）。目标推导**零输入**——本地路径注册的项目按钮直达源仓库；远程源的项目点击后才展开一次路径输入（按项目记住，之后又是纯按钮）。在途动作在各自按钮上显示进行中文案；结果以**轻量反馈条**呈现于正文顶部（状态点 + 一行摘要，CLI 原文默认折叠，可关闭）——成功不打扰，停摆/失败才提高存在感。
+- **交付出口三动作**（delivered run 内容头，与放行/放弃/resume 同一位置；均 spawn CLI 同语义命令，ADR-015）：**同步到本地**（= `fetch`：物化 `run/<id>/mainline` 同名分支，只写运行时命名空间，当前分支/工作区零触碰）→ **合并进 main**（= `merge`：合入目标分支——缺省 main 与 run 起点对偶，按钮旁 `▾` 展开分支清单可改目标；`--no-ff` 合并 commit 可整体 revert；冲突 abort 停摆给手工指引不代决）→ **推送并开 PR**（= `pr`：push origin + `gh pr create --base main`；缺 gh/无 origin/失败诚实给出手工等价命令）。目标推导**零输入**——本地路径注册的项目按钮直达源仓库；远程源的项目点击后才展开一次路径输入（按项目记住，之后又是纯按钮）。在途动作在各自按钮上显示进行中文案；结果以**轻量反馈条**呈现于正文顶部（状态点 + 一行摘要，CLI 原文默认折叠，可关闭）——成功不打扰，停摆/失败才提高存在感。
 - **细节**（折叠）：决策记录（composer 现场构图的产物；直接指定图时如实说明没有）、人工门禁与路由触发记录。
 
 **节点会话**（`…/n/<inst>`）：只读回放该实例里 dsh 智能体的工作过程——记录按用户注意力收敛，呈现正文对话：user 任务与 assistant 回复（最小 markdown 渲染：代码块/列表/粗体；思考过程折叠可展开），**工具调用不显示**（工具行与无正文的纯工具回合一并折叠，头部注明收敛条数）。运行中的实例走 SSE 增量推送（live），终态走归档全量。**诚实降级**：演示模式（FAKE 桩）节点不产生 dsh 会话；真跑实例若会话档缺失（未产生/被清理）或格式版本不识别，只显示原因不显示内容。会话档读取尊重 `$DSH_HOME`（缺省 `~/.dsh`），web 对其只读。
@@ -315,10 +315,10 @@ usage: fetch --project <slug> --into <本地仓库路径> [--run <id>] [--home <
 ### merge
 
 ```
-usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--home <dir>]
+usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch main] [--home <dir>]
 ```
 
-**本地集成出口**：物化 + 在 `--into` **当前检出分支**上 `git merge --no-ff`——合并提交即集成线（可整体 `git revert -m 1`），与 run 内 fan-in 集成线同构。幂等（mainline 已在历史内 = 已是最新，退出 0）；冲突或本地未提交变更挡路 = `merge --abort` 回滚 + 手工指引诚实停摆（退出码 1，不代决）。显式动作即你的决策：运行时不选策略、不 checkout、不碰其他分支——请在想合入的分支检出状态下执行。**web 端「合并进本地」按钮即此命令**。
+**本地集成出口**：物化 + 合入**目标分支（缺省 main，`--branch` 可选）**——缺省与 run 的 base 缺省同源对偶（run 从 main 起跑 → 交付合回 main），不借道你当前所在的分支。目标非当前检出分支时先 `git checkout <目标>`（本地未提交变更挡路 = 诚实停摆给指引，退出码 1；检出成功后驻留目标分支），再 `git merge --no-ff`——合并提交即集成线（可整体 `git revert -m 1`），与 run 内 fan-in 集成线同构。目标分支不存在时诚实报错；幂等（mainline 已在历史内 = 已是最新，退出 0）；冲突 = `merge --abort` 回滚 + 手工指引诚实停摆（不代决）。**web 端「合并进 main」按钮即此命令**——按钮旁 `▾` 展开分支清单可改目标（点选后按钮标签随之变化，再按主体执行）。
 
 ### pr
 
@@ -535,7 +535,9 @@ refs/run/<id>/artifacts          # 制品树（file 信道制品 + 溯源，repo
 | `project '<slug>' 没有 delivered run——无可拉取的 mainline` | fetch/merge/pr 只认 delivered run |
 | `本地分支 run/<id>/mainline 已存在且 tip 不一致…不覆盖` | 你移动过该物化分支——确认废弃可 `git branch -f run/<id>/mainline <sha>` 重置后重试 |
 | `镜像中解析不到 main…传 --base <ref> 显式指定起点` | 源仓无 main 分支（或空仓）而 `--base` 未显式指定（ADR-015 缺省 = main 不静默回退） |
-| `合并没有完成（…冲突，或本地未提交变更挡路）——运行时不代决` | 在 `--into` 里处理未提交变更后手工 `git merge run/<id>/mainline`，就地解冲突提交 |
+| `目标分支 <branch> 在 … 不存在` | merge 的 `--branch` 写了不存在的分支——指定已有分支或先 `git branch <branch> <起点>` |
+| `无法切换到 <branch>（本地未提交变更挡路）` | merge 要切到目标分支但工作区不干净——先提交或 stash，再重试或手工 `git checkout <branch> && git merge run/<id>/mainline` |
+| `合并没有完成（<target> 与 run/<id>/mainline 冲突）——运行时不代决` | 在 `--into` 里手工 `git merge run/<id>/mainline`，就地解冲突提交 |
 | `gh 不可用（不在 PATH…）——不推送、不开 PR` | 装 gh 或用输出里的手工等价命令（`git push` + `gh pr create`）；也可 `--gh <path>` 指定可执行 |
 | `节点 '<node>' 第 N 次尝试失败（<kind>）… 按诚实地板判 run 终态失败` | 重试耗尽且图未声明升级路由——不静默降级；看 `report` 的失败归因，修任务或图后重跑 |
 | `--inject requires --fake` / `--budget 须为正整数 token 数…` / `bad --inject spec …` | 参数错误，见 usage 行 |

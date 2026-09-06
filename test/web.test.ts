@@ -897,10 +897,11 @@ test('web M25：交付出口三端点——fetch 物化同名分支（当前分�
     return detail.terminal?.status === 'delivered';
   }, 30_000);
 
-  // 用户工作副本 = 从源仓库 clone（检出 main，HEAD 与 run base 同源）
+  // 用户工作副本 = 从源仓库 clone 后停在功能分支 feat——merge 缺省 main 应先切 main 再合入（ADR-015 修订）
   const into = join(ctx.tmp, 'into');
   await new Promise<void>((resolve, reject) =>
     execFile('git', ['clone', ctx.src, into], (e) => (e ? reject(e) : resolve())));
+  await gitIn(into, ['checkout', '-b', 'feat']);
   const headBefore = await gitIn(into, ['rev-parse', 'HEAD']);
   const has = (cwd: string, ref: string): Promise<boolean> =>
     gitIn(cwd, ['rev-parse', '--verify', '-q', ref])
@@ -928,14 +929,16 @@ test('web M25：交付出口三端点——fetch 物化同名分支（当前分�
   const frec = await waitSpawn(await post('fetch'));
   assert.equal(frec.code, 0, `fetch 子进程零退出：${frec.output}`);
   assert.ok(frec.output.includes('已物化'), frec.output);
-  assert.equal(await gitIn(into, ['rev-parse', '--abbrev-ref', 'HEAD']), 'main', '检出分支不动');
+  assert.equal(await gitIn(into, ['rev-parse', '--abbrev-ref', 'HEAD']), 'feat', '物化零触碰检出分支（仍在 feat）');
   assert.equal(await gitIn(into, ['rev-parse', 'HEAD']), headBefore, '物化零触碰 HEAD');
   assert.ok(await has(into, `refs/heads/run/${runId}/mainline`), '同名分支已物化');
 
-  // merge = 本地出口：--no-ff 合入检出分支（双亲合并提交，可整体 revert）
+  // merge = 本地出口：缺省目标 main——feat 上触发 → 切 main → --no-ff 合入（双亲提交，可整体 revert）
   const mrec = await waitSpawn(await post('merge'));
   assert.equal(mrec.code, 0, `merge 子进程零退出：${mrec.output}`);
+  assert.ok(mrec.output.includes('已切换检出分支：feat → main'), mrec.output);
   assert.ok(mrec.output.includes('已合并'), mrec.output);
+  assert.equal(await gitIn(into, ['rev-parse', '--abbrev-ref', 'HEAD']), 'main', '合入后驻留目标分支');
   const parents = (await gitIn(into, ['rev-list', '--parents', '-n', '1', 'HEAD'])).split(/\s+/);
   assert.equal(parents.length, 3, `--no-ff 合并提交：${parents.join(' ')}`);
 

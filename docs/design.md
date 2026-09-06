@@ -257,7 +257,7 @@ retry:
 
 1. **物化（`fetch`，ADR-015 修订 ADR-014 借道形态）**：把 `refs/heads/run/<id>/mainline` 物化为用户工作副本的**同名分支**（不强制、不触碰用户任何既有 ref 与工作区）——分支起点即 run 基线，分叉在结构上不可能；同名分支已被用户移动时诚实拒绝不覆盖。同步目标自动推导不变（本地路径源即用户工作副本，远程源界面显式提供并按项目记忆；web 按钮即此命令）。
 2. **集成（显式动作，两种传输形态同一语义：merge commit 为集成线、可整体 revert、人审 diff 为闸门）**：
-   - `merge`（本地出口）：物化 + 在用户副本当前检出分支上 `git merge --no-ff`；冲突 abort + 手工指引诚实停摆（不代决，退出码 1）；
+   - `merge`（本地出口）：物化 + 合入**目标分支（缺省 main，`--branch` 显式可选）**——缺省与 base 同源对偶（run 从 main 起跑 → 交付合回 main），不借道当前检出分支（v1 形态的残留，2026-09-06 用户实测纠偏：在功能分支上点按钮结果合进功能分支，与主干闭环自相矛盾）；目标非当前检出分支时先 `git checkout <目标>`（工作区不干净挡路 = 诚实停摆给指引，检出后驻留目标分支）；随后 `git merge --no-ff`；冲突 abort + 手工指引诚实停摆（不代决，退出码 1）；web 合并钮旁展开分支清单改目标（渐进披露，缺省零点击）；
    - `pr`（托管出口）：物化 + 刷新 origin（基线落后警示）+ `git push origin run/<id>/mainline` + `gh pr create`；缺 gh / 无 origin / 失败 = 诚实报错并给出等价手工命令。**推远程默认不做、明示才推**——pr 是显式命令，fetch/merge 零网络（C端应有的默认，也与用户 Git 纪律同构）。
 
 **run 起点缺省 = main（显式展示，非隐形协议）**：`--base` 缺省从「镜像 HEAD」改为 `main`，解析结果在 run 启动输出打印（`base: <ref>@<sha10>`），web 发起表单缺省选中并显示；镜像无 main 且未显式指定时诚实拒绝。统一心智 = 主干开发：run 基于 main 起跑 → 产出分支 → 集成 = 该分支合入 main（本地 merge 或平台 PR）。
@@ -850,7 +850,7 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 1. **fetch 语义修订 = 物化落地分支（修订 ADR-014 决策 1 的 ff-only 借道形态）**：`fetch` 把 `refs/heads/run/<id>/mainline` 物化为用户工作副本的**同名分支**（`git fetch <repo.git> run/<id>/mainline:refs/heads/run/<id>/mainline`，不强制、不触碰用户任何既有 ref 与工作区）——分支起点即 run 基线、mainline 恒为其后裔，分叉在结构上不可能，「不可快进停摆 + 手工指引」形态整体退役；同名分支已被用户移动（tip 分歧）时诚实拒绝不覆盖。同步目标推导与 web 按钮形态不变（ADR-014 决策 1 的零输入护栏原样）。
 2. **base 缺省 = main，显式展示（缺省不是隐形协议）**：`run` 的 `--base` 缺省从「镜像 HEAD」（clone 时源仓 checked-out 分支的隐式快照）改为 `main`（同步后镜像中的 main 分支）；解析结果在 run 启动输出显式打印（`base: <ref>@<sha10>`），web 发起表单起点分支缺省选中并显示 main；镜像无 main（源仓无 main / empty 入口）且未显式 `--base` 时诚实拒绝。「最新远程 main」语义分层：URL 源镜像 origin 即远程（同步即最新）；本地路径源 = 源工作副本的 main（远程新鲜度由用户 pull 纪律维护，`pr` 出口推送前刷新 origin 并对基线落后警示）——**run 启动不新增网络依赖**。显式 `--base` 完整保留任意 ref 能力（含 `run/<id>/mainline` 叠加交付链）。
 3. **两种集成出口（用户拍板「集成出口要做」）**：物化之上，合入 = 交付分支并入 main；两种传输形态同一语义（merge commit 为集成线、可整体 revert、人审 diff 为闸门）：
-   - **`merge`（本地出口）**：`merge --project <slug> [--run <id>] --into <本地副本>` = 物化 + 在 `--into` 当前检出分支上 `git merge --no-ff`（与 run 内 fan-in 集成线语义同构）；冲突 `merge --abort` + 手工指引诚实停摆（退出码 1，不代决）。显式动作即用户决策：运行时不选策略、不 checkout、不碰其他分支。
+   - **`merge`（本地出口）**：`merge --project <slug> [--run <id>] --into <本地副本> [--branch main]` = 物化 + 合入**目标分支（缺省 main，与 base 缺省同源对偶；`--branch` 显式可选）**，随后 `git merge --no-ff`（与 run 内 fan-in 集成线语义同构）——合并提交即集成线。目标非当前检出分支时先 `git checkout <目标>`（工作区不干净挡路 = 诚实停摆给指引；检出后驻留目标分支）；冲突 `merge --abort` + 手工指引诚实停摆（退出码 1，不代决）。显式动作即用户决策：运行时不选合并策略、不碰目标分支以外的 ref。**2026-09-06 二轮修订（用户实测纠偏）**：v1 形态「合入当前检出分支」是 fetch 借道语义的残留——在功能分支上点按钮结果合进功能分支，与「run 基于 main → 合回 main」的主干闭环自相矛盾；web 合并钮旁 ▾ 展开分支清单改目标（渐进披露，缺省零点击）。
    - **`pr`（托管出口）**：`pr --project <slug> [--run <id>] --into <本地副本> [--base main]` = 物化 + `git fetch origin`（基线不在 origin/<base> 历史内时警示不阻断）+ `git push origin run/<id>/mainline` + `gh pr create --base <main> --head run/<id>/mainline`；gh 不在 PATH / 副本无 origin / push 或建 PR 失败 = 诚实报错并给出等价手工命令，不半途静默。**推远程仅在此显式命令内发生**（「明示才推」不变量不动；fetch/merge 零网络）。
    - web 动作面对称按钮（delivered run 内容头与「同步到本地」并列：合并进本地 / 推送并开 PR；spawn CLI，delivered 预检，目标推导同一机制）。
 4. **不变量全检**：铁律（merge/pr 全是 git/gh 既有能力的搬运，零新合并机制）；复杂性预算（零新事件、零新状态字段、执行器不动——CLI 两命令修订/新增 + 两个 spawn 端点）；不代决（物化只写运行时命名空间 `run/*` 分支，用户既有 ref 永不触碰；merge 冲突停摆、pr 失败给手工命令）；状态推导（fetch/merge/pr 均为便捷命令层，不进事件词表）。

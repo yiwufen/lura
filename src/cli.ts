@@ -649,41 +649,66 @@ async function cmdFetch(args: Args): Promise<number> {
 }
 
 /**
- * merge（ADR-015 本地集成出口）：物化 + 在 --into 当前检出分支上 git merge --no-ff——
- * 合并提交即集成线（与 run 内 fan-in 同构）、可整体 revert。冲突/未提交变更挡路 = abort
- * 回滚 + 手工指引诚实停摆（不代决）；显式动作即用户决策：不选策略、不 checkout、不碰其他分支。
+ * merge（ADR-015 本地集成出口，二轮修订）：物化 + 合入目标分支（--branch，缺省 main——
+ * 与 base 缺省同源对偶：run 从 main 起跑 → 交付合回 main，不借道当前检出分支）。
+ * 目标非当前检出分支时先 checkout（工作区不干净挡路 = 诚实停摆给指引；检出后驻留目标分支）；
+ * 再 git merge --no-ff——合并提交即集成线（与 run 内 fan-in 同构）、可整体 revert；
+ * "Already up to date" 幂等识别。冲突挡路 = abort + 手工指引诚实停摆（不代决）。
  */
 async function cmdMerge(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const into = args.flags.get('into');
   if (!slug || !into) {
-    process.stdout?.write?.('usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--home <dir>]\n');
+    process.stdout?.write?.('usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch main] [--home <dir>]\n');
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
   if (!existsSync(join(into, '.git'))) {
     throw new Error(`--into ${into} 不是 git 工作副本（须为含 .git 的用户仓库）`);
   }
+  const target = args.flags.get('branch') ?? 'main';
+  if (target.length === 0 || target.startsWith('-')) {
+    throw new Error(`--branch ${JSON.stringify(target)} 无效（不能为空、不能以 - 开头）`);
+  }
   const { repoDir, runId } = await resolveDeliveredRun(home, slug, args.flags.get('run') ?? null);
   await materializeMainline(repoDir, runId, into);
-  const branch = await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: into });
+  const current = await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: into });
+  if (current !== target) {
+    const exists = await gitOk(['rev-parse', '--verify', `refs/heads/${target}`], { cwd: into });
+    if (!exists) {
+      process.stdout?.write?.(
+        `目标分支 ${target} 在 ${into} 不存在——用 --branch 指定已有分支，或先 git branch ${target} <起点>。\n`,
+      );
+      return 1;
+    }
+    try {
+      await git(['checkout', target], { cwd: into });
+      process.stdout?.write?.(`已切换检出分支：${current} → ${target}\n`);
+    } catch {
+      process.stdout?.write?.(
+        `无法切换到 ${target}（本地未提交变更挡路）——运行时不代决。\n` +
+          `手工处理：在 ${into} 里提交或 stash 后 git checkout ${target} && git merge run/${runId}/mainline。\n`,
+      );
+      return 1;
+    }
+  }
   try {
     const out = await git(
       [...identityArgs(), 'merge', '--no-ff', '-m', `orchestra: merge run ${runId}`, `run/${runId}/mainline`],
       { cwd: into },
     );
     if (out.includes('Already up to date')) {
-      process.stdout?.write?.(`已是最新：run/${runId}/mainline 已在 ${branch} 历史内（幂等无害）\n`);
+      process.stdout?.write?.(`已是最新：run/${runId}/mainline 已在 ${target} 历史内（幂等无害）\n`);
     } else {
       const head = await git(['rev-parse', 'HEAD'], { cwd: into });
-      process.stdout?.write?.(`已合并：run ${runId} → ${branch}（merge commit ${head.slice(0, 10)}，可整体 revert）\n`);
+      process.stdout?.write?.(`已合并：run ${runId} → ${target}（merge commit ${head.slice(0, 10)}，可整体 revert）\n`);
     }
     return 0;
   } catch {
     await git(['merge', '--abort'], { cwd: into }).catch(() => undefined);
     process.stdout?.write?.(
-      `合并没有完成（${branch} 与 run/${runId}/mainline 冲突，或本地未提交变更挡路）——运行时不代决。\n` +
-        `手工处理：在 ${into} 里处理未提交变更后 git merge run/${runId}/mainline，就地解冲突提交。\n`,
+      `合并没有完成（${target} 与 run/${runId}/mainline 冲突）——运行时不代决。\n` +
+        `手工处理：在 ${into} 里 git merge run/${runId}/mainline，就地解冲突提交。\n`,
     );
     return 1;
   }

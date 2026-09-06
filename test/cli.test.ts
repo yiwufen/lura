@@ -328,6 +328,61 @@ test('cli M25: merge 本地出口——物化 + --no-ff 合入当前检出分支
   strictEqual(await q(src, ['status', '--porcelain']), '', 'merge --abort 后工作区干净');
 });
 
+test('cli M25 二轮: merge 目标缺省 main——非 main 检出分支上执行会先切 main 再合入；脏树挡路 checkout 诚实停摆（ADR-015 修订）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# merge target\n' });
+  const home = join(root, 'home');
+
+  const runRes = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'merge-tgt',
+    '--task', '目标分支',
+    '--source', src,
+    '--graph', V2_GRAPH,
+    '--home', home,
+    '--presets', FIXTURES,
+    '--fake',
+  ]);
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+
+  // 用户副本：clone 后停在功能分支 feat（README 与 main 不同）
+  const into = join(root, 'into');
+  await new Promise<void>((resolve, reject) => execFile('git', ['clone', src, into], (e) => (e ? reject(e) : resolve())));
+  await q(into, ['checkout', '-b', 'feat']);
+  writeFileSync(join(into, 'README.md'), '# feat edit\n');
+  await q(into, [...IDENTITY, 'add', '-A']);
+  await q(into, [...IDENTITY, 'commit', '-m', 'feat work']);
+
+  // 缺省（--branch 缺省 main）：在 feat 上点合并 → 切到 main → 合入 main，驻留 main
+  const res = await sh(process.execPath, [
+    CLI, 'merge', '--project', 'merge-tgt', '--into', into, '--home', home,
+  ]);
+  strictEqual(res.code, 0, res.stderr + res.stdout);
+  ok(res.stdout.includes('已切换检出分支：feat → main'), res.stdout);
+  ok(res.stdout.includes('已合并') && res.stdout.includes('→ main'), res.stdout);
+  strictEqual(await q(into, ['rev-parse', '--abbrev-ref', 'HEAD']), 'main', '合入后驻留目标分支');
+  const parents = (await q(into, ['rev-list', '--parents', '-n', '1', 'HEAD'])).split(/\s+/);
+  strictEqual(parents.length, 3, `--no-ff 双亲：${parents.join(' ')}`);
+
+  // 脏树挡路 checkout：切回 feat，改 README 不提交 → merge 缺省 main 在 checkout 处诚实停摆
+  await q(into, ['checkout', 'feat']);
+  writeFileSync(join(into, 'README.md'), '# dirty\n');
+  const dirty = await sh(process.execPath, [
+    CLI, 'merge', '--project', 'merge-tgt', '--into', into, '--home', home,
+  ]);
+  strictEqual(dirty.code, 1, dirty.stdout + dirty.stderr);
+  ok(dirty.stdout.includes('无法切换到 main') && dirty.stdout.includes('不代决'), dirty.stdout);
+  strictEqual(await q(into, ['rev-parse', '--abbrev-ref', 'HEAD']), 'feat', '停摆不改变检出分支');
+
+  // 目标分支不存在：诚实报错不猜测
+  const nope = await sh(process.execPath, [
+    CLI, 'merge', '--project', 'merge-tgt', '--into', into, '--branch', 'nope', '--home', home,
+  ]);
+  strictEqual(nope.code, 1, nope.stdout + nope.stderr);
+  ok(nope.stdout.includes('目标分支 nope 在'), nope.stdout);
+});
+
 test('cli M25: pr 托管出口——gh 前置检查先于推送（缺件不悬置）；假 gh 全链 push+建 PR；无 origin 诚实拒绝', async (t: TestContext) => {
   const root = tmpRoot(t);
   const src = join(root, 'src');

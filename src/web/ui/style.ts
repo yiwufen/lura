@@ -363,6 +363,13 @@ pre {
 .exitNote pre { margin: 0; white-space: pre-wrap; word-break: break-all; max-height: 200px; overflow: auto; font-size: 12px; }
 .exitNoteClose { flex: none; align-self: center; background: none; border: none; color: var(--dsw-alias-label-tertiary); cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; }
 .exitNoteClose:hover { color: var(--dsw-alias-label-primary); }
+/* 合并拆分钮：主体 + ▾ 展开目标分支清单（渐进披露；清单浮层用 layer-2 实底防透字） */
+.exitSplit { display: inline-flex; align-items: center; position: relative; }
+.exitCaret { padding-left: 6px; padding-right: 6px; }
+.exitList { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; display: flex; flex-direction: column; gap: 2px; min-width: 180px; max-height: 240px; overflow: auto; padding: 6px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
+.exitBranch { text-align: left; font-size: 12px; padding: 4px 8px; }
+.exitBranch.cur { color: var(--dsw-static-green-400); }
+.exitBranchEmpty { font-size: 12px; padding: 4px 8px; }
 
 /* 图视图（M19 刀 3 遗产，类名不动、重着色到暗色 token；光晕改底色防边线穿字） */
 #graph-view { overflow-x: auto; }
