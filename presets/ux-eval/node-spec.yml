@@ -33,4 +33,4 @@ completion: |-
   inputs/ 与 .dsh-outputs/ 是流水线内部目录，永不进分支。
 environment:
   requires: [dsh]
-budget: { wall_clock_s: 1800, max_tokens: 1000000 }
+budget: { wall_clock_s: 1800, max_tokens: 60000000 }

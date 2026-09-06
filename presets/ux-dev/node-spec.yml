@@ -15,4 +15,4 @@ completion: |-
   不要写 .dsh/skills/（经验执笔归 ux-eval，你只消费）。
 environment:
   requires: [dsh]
-budget: { wall_clock_s: 1800, max_tokens: 800000 }
+budget: { wall_clock_s: 1800, max_tokens: 60000000 }

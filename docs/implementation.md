@@ -839,7 +839,7 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 4. **FAKE 桩扩展**：`ux-quiet`（git 生产者零自有提交——新契约规则的回归形态）/ `ux-precip`（`.dsh/skills/` 落条目提交——沉淀路径）；verdict 轮次复用 red-first/red-always。
 5. **冒烟实录（2026-09-06，单任务级×2，用户授权）**：headless + vision settings 路径覆盖 + mcp-playwright + 项目级 `.dsh/skills/` 四合一——① MCP 在 headless 正常挂载（navigate/snapshot/screenshot/console/evaluate 全可用，浏览器缺失自装）；② 视觉链路实证：`browser_take_screenshot` 工具结果**内嵌图像块**（type:image/png/1280×720）→ `deepseek-v4-flash-vision-exp` 直接消费像素，页面验收码/颜色/布局全对（`read_image` 为文件备选路径）；③ 技能发现实证：`<available_skills> serve-page` 会话内广告 → `skill` 工具按名加载 → 严格按技能起服务（端口即技能所写）。夹具存 `/tmp/ux-smoke/`（repo + patch + settings）。
 6. **验收**：ux-loop 离线矩阵 5 用例（红回收敛含 with 回带断言 / max=3 诚实地板 / 安静轮判绿 + ux 分支 run 起点之上仅 1 提交断言 / 沉淀轮 mainline 含 `.dsh/skills/` 条目 / blocked crash 重试 + 诚实终态）；presets 装配面断言（vision settings+patch 落盘、spec.model 解析、exec 三层 patch argv 顺序）；全量 **231 绿零回归**（期间观察到 2 次单例抖动均复跑即绿、web.test 独立三连跑 13×3 绿——判定为 web 图工坊 SSE 时序敏感的既有形态，§8.42 FAKE 时序盲区同族，非本变更引入）。bootstrap 首条技能 `.dsh/skills/start-web-ui.md`（手写；本仓 .gitignore 不挡 `.dsh/`）。
-7. **遗留呈报**：真跑自家 web UI 一轮（ux-loop 全链：页面改进 + 视觉验收 + 经验沉淀落分支 + fetch 审阅，单任务级真模型消耗）——待用户确认出发。
+7. **真跑实录（2026-09-06）**：第一轮 `rmtpebui0t3jw`（任务 = 亮色模式主题切换）dev-1 真实工作约 8 分钟（读库 + 17k 输出 token 实现中）后 **budget-exhausted 硬取消**——档位问题非口径 bug：预算守卫取最新累计快照的四桶总和（含 cacheRead 1:1，长编辑会话缓存读增长快），800k 档不够真实前端任务。**用户拍板：ux 系 preset max_tokens = 60M（中型项目 p99 上限）**，其余 preset 档位不动（ADR-009 决策 7 值域，属另案）。墙钟 1800s 维持——若撞墙钟属独立可观测事件。
 
 ---
 
