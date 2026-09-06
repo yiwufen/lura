@@ -8,8 +8,8 @@
 
 - [核心概念](#核心概念)
 - [环境与安装](#环境与安装)
-- [快速上手（--fake 离线试跑）](#快速上手-fake-离线试跑)
-- [真实运行](#真实运行)
+- [快速上手（Web 模式）](#快速上手web-模式)
+- [命令行模式](#命令行模式)
 - [Web 界面](#web-界面)
 - [命令参考](#命令参考)
 - [退出码](#退出码)
@@ -57,48 +57,56 @@ npm install -g @lihangcz/dsh-orchestra
 
 安装物只有三块：`dist/`（编译产物）、`graphs/`（内置图）、`presets/`（8 个 preset 模板）。
 
-## 快速上手（--fake 离线试跑）
+## 快速上手（Web 模式）
 
-`--fake` 用内置桩节点替代真实 dsh preset：不检查 dsh、不消耗 token，全链路（含制品收集、合并、mainline、fetch）真实执行。以下输出为实测。
+多数操作在浏览器里完成；终端负责三步引导（安装、装 preset、注册项目）与最后取回交付。以下输出为实测。
 
 ```bash
-# 1. 安装内置 preset 与模型配置（幂等，可重复执行）
+# 1. 安装
+npm install -g @lihangcz/dsh-orchestra
+
+# 2. 装入内置 preset 与模型配置（幂等，可重复执行）
 dsh-orchestra presets install
 # installed: arch, coder, composer, conflict-resolver, deployer, generalist, req-analyst, tester
 # presets: ~/.dsh-orchestra/presets
 # model patch: ~/.dsh-orchestra/dsh/model.patch.yml
 # node profile: 增强模式就绪（profile orchestra-node）
 
-# 2. 准备一个作为交付基座的 git 仓库，注册为项目
-git -C /path/to/your-repo add . && git -C /path/to/your-repo commit -m "当前工作"
+# 3. 注册项目：把一个本地 git 仓库作为交付基座（工作副本不被直接触碰）
 dsh-orchestra init /path/to/your-repo --name demo
 # project: ~/.dsh-orchestra/projects/demo
 # repo: ~/.dsh-orchestra/projects/demo/repo.git
 # base: 5ee2dae059effde7b5724bebe08be1520a9bac3e
 
-# 3. 跑一个任务（不传 --graph = 默认 compose 两段式）
-dsh-orchestra run --project demo --task "给仓库加一个 hello 函数" --fake
-# delivered: 图 single@1.0.0 全部 1 个节点成功交付
-# mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
-# run: rmtmgg0ou1kyp
+# 4. 打开操作面（本机图形界面）
+dsh-orchestra web
+# web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
+```
 
-# 4. 看状态与报告
-dsh-orchestra status --project demo
-# rmtmgg0ou1kyp  single@1.0.0  delivered  2/2 inst  「给仓库加一个 hello 函数」
-dsh-orchestra report --project demo --run rmtmgg0ou1kyp
+源仓库有未提交变更时，`init` 会打警告清单——未提交内容默认不参与交付，只有已提交的基线进入基座仓。
 
-# 5. 取回交付结果
+浏览器里的第一次任务（真跑，耗真实 token）：
+
+1. 工作台页首**发起表单**：填任务描述，图下拉选 `dev-flow`——完整形态：需求 → 架构 → 并行编码 → 独立验证 → 部署，带红回路由与部署前人工门禁；
+2. **取消勾选「演示模式」**：默认勾选是防烧护栏（= CLI `--fake`，离线假节点不耗 token）；首次建议真跑，模型凭据沿用 `~/.dsh` 原位；
+3. 提交后自动跳转 run 会话：实时图监督（节点着色、fanout 轨数、token 用量），点击节点看实例明细，可点开**节点会话**只读回放智能体的工作过程；
+4. 部署前停在人工门禁：工作台「等待确认」区行内**放行**（或放弃），run 页头部也有常驻按钮；
+5. run 会话页审阅**制品树**（逐件 `.meta` 溯源、内容就地展开），然后回终端取回交付：
+
+```bash
 dsh-orchestra fetch --project demo --into /path/to/your-repo
 # 已快进：run rmtmgg0ou1kyp 的 mainline（ba16ec0f8b）已落入 /path/to/your-repo
 ```
 
-第 3 步发生了什么：默认路径是**两段式**——先跑 composer 节点，它读任务与机器事实，在「单节点图 / 内置图 / 现场构图」之间做结构粒度经济决策（本例任务小，选了单节点图），产出的图制品过与内置图完全相同的静态验证后冻结为执行图，再继续执行。传 `--graph` 即跳过 composer，用户已决策。
+`init` / `presets install` / `fetch` / `gc` 走 CLI——web 是呈现面，不代决你的合并语义。首任务建议「一个功能 + 附带测试」量级；过小的任务在缺省「现场构图」（compose 两段式）下会被收敛为单节点一杆到底。界面全景与各视图细节见[Web 界面](#web-界面)。
 
-源仓库有未提交变更时，`init` 会打警告清单——未提交内容默认不参与交付，只有已提交的基线进入基座仓。
+## 命令行模式
 
-## 真实运行
+CLI 与 web 同一运行时、同一命令面；习惯终端的用户可全程 CLI。
 
-去掉 `--fake` 即真跑。真跑前的 fail-fast 检查（不通过直接报错，不派发）：
+### 真实运行
+
+真跑前的 fail-fast 检查（不通过直接报错，不派发）：
 
 1. `presets install` 已执行（模型 patch 与各节点 `node.patch.yml` 就位）；
 2. 图里声明的 `environment.requires`（内置 preset 均要求 dsh 在 PATH）与 `environment.daemons` 探活通过。
@@ -119,6 +127,24 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph dev-f
 dsh-orchestra confirm --project demo --run rmtmggnvcv1r8
 # delivered: 图 dev-flow@1.3.0 全部 6 个节点成功交付
 ```
+
+### 离线试跑（--fake）
+
+`--fake` 用内置桩节点替代真实 dsh preset：不检查 dsh、不消耗 token，全链路（含制品收集、合并、mainline、fetch）真实执行。适合零成本熟悉命令面与交付形态、离线验证自建图设计（配 `--inject` 故障注入，见[高级](#高级故障注入-inject)）。以下输出为实测。
+
+```bash
+dsh-orchestra run --project demo --task "给仓库加一个 hello 函数" --fake
+# delivered: 图 single@1.0.0 全部 1 个节点成功交付
+# mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
+# run: rmtmgg0ou1kyp
+
+dsh-orchestra status --project demo
+# rmtmgg0ou1kyp  single@1.0.0  delivered  2/2 inst  「给仓库加一个 hello 函数」
+dsh-orchestra report --project demo --run rmtmgg0ou1kyp
+dsh-orchestra fetch --project demo --into /path/to/your-repo   # 取回与真跑同一条命令
+```
+
+不传 `--graph` 时的默认路径是**两段式**——先跑 composer 节点，它读任务与机器事实，在「单节点图 / 内置图 / 现场构图」之间做结构粒度经济决策（本例任务小，选了单节点图），产出的图制品过与内置图完全相同的静态验证后冻结为执行图，再继续执行。传 `--graph` 即跳过 composer，用户已决策。
 
 ## Web 界面
 

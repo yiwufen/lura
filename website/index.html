@@ -220,8 +220,8 @@ run: rmtmggnvcv1r8
 
 <section id="start" class="section alt">
   <div class="section-inner">
-    <h2 class="reveal">上手：把第一个任务真正交出去</h2>
-    <p class="lead reveal">单轨真跑。第一次就见完整形态——并行编码、独立验证、部署前人工门禁。</p>
+    <h2 class="reveal">上手：三条命令，然后进浏览器</h2>
+    <p class="lead reveal">终端只做引导与取回，交付过程在浏览器里完成——发起、图监督、门禁放行、制品审阅。第一次就见完整形态。</p>
 
     <div class="prereq reveal">
       <h3>开始前（如实）</h3>
@@ -238,7 +238,7 @@ run: rmtmggnvcv1r8
     </div>
 
     <div class="term reveal">
-      <div class="term-head"><i></i><i></i><i></i><span>六步 · 真跑（非演示）</span></div>
+      <div class="term-head"><i></i><i></i><i></i><span>引导 · 三条命令，进浏览器</span></div>
       <pre class="term-code"><code><span class="c"># 1. 安装</span>
 <span class="p">$</span> npm install -g @lihangcz/dsh-orchestra
 
@@ -248,26 +248,26 @@ run: rmtmggnvcv1r8
 <span class="c"># 3. 注册项目：把你的 git 仓库作为交付基座（工作副本不被直接触碰）</span>
 <span class="p">$</span> dsh-orchestra init /path/to/your-repo --name demo
 
-<span class="c"># 4. 交出第一个任务——显式 dev-flow，保证撞见完整形态</span>
-<span class="p">$</span> dsh-orchestra run --project demo \
-    --task "给仓库实现一个中等粒度的新功能，要求附带测试" \
-    --graph dev-flow
-<span class="c">…部署前暂停等你放行：</span>
-awaiting-confirm: 人工门禁：edge testing-&gt;deploy（manual-confirm）已触发，在跑实例已收尾…
-
-<span class="c"># 5. 放行续跑（或 --abort 显式放弃）</span>
-<span class="p">$</span> dsh-orchestra confirm --project demo --run &lt;run-id&gt;
-
-<span class="c"># 6. 打开你的仓库</span>
-<span class="p">$</span> dsh-orchestra fetch --project demo --into /path/to/your-repo</code></pre>
+<span class="c"># 4. 打开操作面</span>
+<span class="p">$</span> dsh-orchestra web
+web: http://127.0.0.1:8787</code></pre>
     </div>
 
+    <ol class="web-steps reveal">
+      <li><b>发起</b>：工作台页首表单——任务描述 + 图下拉选 <code>dev-flow</code>（完整形态：并行编码、独立验证、部署前人工门禁）；</li>
+      <li><b>取消勾选「演示模式」</b>：默认勾选是防烧护栏（离线桩、零 token）；首次体验建议真跑——耗真实 token，量级见<a href="#demo">示例区</a>；</li>
+      <li><b>监督</b>：提交后自动跳转 run 会话——实时图监督，点开节点看实例明细与智能体工作过程回放；</li>
+      <li><b>放行</b>：部署前停在人工门禁，「等待确认」区行内放行或放弃；</li>
+      <li><b>取回</b>：run 页审阅制品树（逐件溯源），然后回终端 <code>fetch --project demo --into /path/to/your-repo</code>——交付快进落进你的仓库。</li>
+    </ol>
+    <p class="cli-note reveal">习惯命令行？<code>dsh-orchestra run --project demo --task "…" --graph dev-flow</code> 直跑同一条流水线——见<a href="docs/usage.html">使用手册 · 命令行模式</a>。</p>
+
     <div class="callout reveal">
-      <b>首任务建议：</b>任务粒度决定体验。太小的任务会被默认 compose 路径收敛成单节点一杆到底；第一次建议给「一个功能 + 附带测试」量级的任务（例如给 CLI 加一个带参数校验的子命令、给页面加一个带校验的表单），让并行轨、独立验证、人工门禁都有登场机会。
+      <b>首任务建议：</b>给「一个功能 + 附带测试」量级的任务（如给 CLI 加一个带参数校验的子命令、给页面加一个带校验的表单），让并行轨、独立验证、人工门禁都有登场机会；过小的任务在缺省「现场构图」下会被收敛为单节点一杆到底。
     </div>
 
     <div class="callout payoff reveal">
-      <b>最后一步不是命令，是打开你的仓库：</b>一串不是你写的、每个都过了独立验证的 commit，已经快进落在你的分支上。<code>report</code> 可以逐件核对制品与溯源。
+      <b>最后一步不是命令，是打开你的仓库：</b>一串不是你写的、每个都过了独立验证的 commit，已经快进落在你的分支上。<code>fetch</code> 走 CLI——web 不代决你的合并语义；<code>report</code> 可逐件核对制品与溯源。
     </div>
   </div>
 </section>

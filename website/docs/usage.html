@@ -22,7 +22,7 @@
 <p>面向使用者视角。命令行为以源码为准（<code>src/cli.ts</code> 及各模块），本文所有示例输出均为实测。</p>
 <blockquote>CLI 没有 <code>--help</code> 旗标：裸调用 <code>dsh-orchestra</code> 或输入未知命令会打印一行命令清单（退出码 2）；各命令缺必填参数时打印各自的 usage 行。</blockquote>
 <h2 id="目录">目录</h2>
-<ul><li><a href="#核心概念">核心概念</a></li><li><a href="#环境与安装">环境与安装</a></li><li><a href="#快速上手--fake-离线试跑">快速上手（--fake 离线试跑）</a></li><li><a href="#真实运行">真实运行</a></li><li><a href="#web-界面">Web 界面</a></li><li><a href="#命令参考">命令参考</a></li><li><a href="#退出码">退出码</a></li><li><a href="#内置图">内置图</a></li><li><a href="#内置-preset-一览">内置 preset 一览</a></li><li><a href="#自建图指南">自建图指南</a></li><li><a href="#中断恢复与人工门禁">中断、恢复与人工门禁</a></li><li><a href="#产物与目录布局">产物与目录布局</a></li><li><a href="#故障排查">故障排查</a></li><li><a href="#高级故障注入--inject">高级：故障注入（--inject）</a></li></ul>
+<ul><li><a href="#核心概念">核心概念</a></li><li><a href="#环境与安装">环境与安装</a></li><li><a href="#快速上手web-模式">快速上手（Web 模式）</a></li><li><a href="#命令行模式">命令行模式</a></li><li><a href="#web-界面">Web 界面</a></li><li><a href="#命令参考">命令参考</a></li><li><a href="#退出码">退出码</a></li><li><a href="#内置图">内置图</a></li><li><a href="#内置-preset-一览">内置 preset 一览</a></li><li><a href="#自建图指南">自建图指南</a></li><li><a href="#中断恢复与人工门禁">中断、恢复与人工门禁</a></li><li><a href="#产物与目录布局">产物与目录布局</a></li><li><a href="#故障排查">故障排查</a></li><li><a href="#高级故障注入--inject">高级：故障注入（--inject）</a></li></ul>
 <hr>
 <h2 id="核心概念">核心概念</h2>
 <div class="table-wrap"><table>
@@ -41,40 +41,37 @@
 </table></div>
 <pre class="md-pre"><code>npm install -g @lihangcz/dsh-orchestra</code></pre>
 <p>安装物只有三块：<code>dist/</code>（编译产物）、<code>graphs/</code>（内置图）、<code>presets/</code>（8 个 preset 模板）。</p>
-<h2 id="快速上手--fake-离线试跑">快速上手（--fake 离线试跑）</h2>
-<p><code>--fake</code> 用内置桩节点替代真实 dsh preset：不检查 dsh、不消耗 token，全链路（含制品收集、合并、mainline、fetch）真实执行。以下输出为实测。</p>
-<pre class="md-pre"><code># 1. 安装内置 preset 与模型配置（幂等，可重复执行）
+<h2 id="快速上手web-模式">快速上手（Web 模式）</h2>
+<p>多数操作在浏览器里完成；终端负责三步引导（安装、装 preset、注册项目）与最后取回交付。以下输出为实测。</p>
+<pre class="md-pre"><code># 1. 安装
+npm install -g @lihangcz/dsh-orchestra
+
+# 2. 装入内置 preset 与模型配置（幂等，可重复执行）
 dsh-orchestra presets install
 # installed: arch, coder, composer, conflict-resolver, deployer, generalist, req-analyst, tester
 # presets: ~/.dsh-orchestra/presets
 # model patch: ~/.dsh-orchestra/dsh/model.patch.yml
 # node profile: 增强模式就绪（profile orchestra-node）
 
-# 2. 准备一个作为交付基座的 git 仓库，注册为项目
-git -C /path/to/your-repo add . &amp;&amp; git -C /path/to/your-repo commit -m "当前工作"
+# 3. 注册项目：把一个本地 git 仓库作为交付基座（工作副本不被直接触碰）
 dsh-orchestra init /path/to/your-repo --name demo
 # project: ~/.dsh-orchestra/projects/demo
 # repo: ~/.dsh-orchestra/projects/demo/repo.git
 # base: 5ee2dae059effde7b5724bebe08be1520a9bac3e
 
-# 3. 跑一个任务（不传 --graph = 默认 compose 两段式）
-dsh-orchestra run --project demo --task "给仓库加一个 hello 函数" --fake
-# delivered: 图 single@1.0.0 全部 1 个节点成功交付
-# mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
-# run: rmtmgg0ou1kyp
-
-# 4. 看状态与报告
-dsh-orchestra status --project demo
-# rmtmgg0ou1kyp  single@1.0.0  delivered  2/2 inst  「给仓库加一个 hello 函数」
-dsh-orchestra report --project demo --run rmtmgg0ou1kyp
-
-# 5. 取回交付结果
-dsh-orchestra fetch --project demo --into /path/to/your-repo
-# 已快进：run rmtmgg0ou1kyp 的 mainline（ba16ec0f8b）已落入 /path/to/your-repo</code></pre>
-<p>第 3 步发生了什么：默认路径是<b>两段式</b>——先跑 composer 节点，它读任务与机器事实，在「单节点图 / 内置图 / 现场构图」之间做结构粒度经济决策（本例任务小，选了单节点图），产出的图制品过与内置图完全相同的静态验证后冻结为执行图，再继续执行。传 <code>--graph</code> 即跳过 composer，用户已决策。</p>
+# 4. 打开操作面（本机图形界面）
+dsh-orchestra web
+# web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）</code></pre>
 <p>源仓库有未提交变更时，<code>init</code> 会打警告清单——未提交内容默认不参与交付，只有已提交的基线进入基座仓。</p>
-<h2 id="真实运行">真实运行</h2>
-<p>去掉 <code>--fake</code> 即真跑。真跑前的 fail-fast 检查（不通过直接报错，不派发）：</p>
+<p>浏览器里的第一次任务（真跑，耗真实 token）：</p>
+<ol><li>工作台页首<b>发起表单</b>：填任务描述，图下拉选 <code>dev-flow</code>——完整形态：需求 → 架构 → 并行编码 → 独立验证 → 部署，带红回路由与部署前人工门禁；</li><li><b>取消勾选「演示模式」</b>：默认勾选是防烧护栏（= CLI <code>--fake</code>，离线假节点不耗 token）；首次建议真跑，模型凭据沿用 <code>~/.dsh</code> 原位；</li><li>提交后自动跳转 run 会话：实时图监督（节点着色、fanout 轨数、token 用量），点击节点看实例明细，可点开<b>节点会话</b>只读回放智能体的工作过程；</li><li>部署前停在人工门禁：工作台「等待确认」区行内<b>放行</b>（或放弃），run 页头部也有常驻按钮；</li><li>run 会话页审阅<b>制品树</b>（逐件 <code>.meta</code> 溯源、内容就地展开），然后回终端取回交付：</li></ol>
+<pre class="md-pre"><code>dsh-orchestra fetch --project demo --into /path/to/your-repo
+# 已快进：run rmtmgg0ou1kyp 的 mainline（ba16ec0f8b）已落入 /path/to/your-repo</code></pre>
+<p><code>init</code> / <code>presets install</code> / <code>fetch</code> / <code>gc</code> 走 CLI——web 是呈现面，不代决你的合并语义。首任务建议「一个功能 + 附带测试」量级；过小的任务在缺省「现场构图」（compose 两段式）下会被收敛为单节点一杆到底。界面全景与各视图细节见<a href="#web-界面">Web 界面</a>。</p>
+<h2 id="命令行模式">命令行模式</h2>
+<p>CLI 与 web 同一运行时、同一命令面；习惯终端的用户可全程 CLI。</p>
+<h3 id="真实运行">真实运行</h3>
+<p>真跑前的 fail-fast 检查（不通过直接报错，不派发）：</p>
 <ol><li><code>presets install</code> 已执行（模型 patch 与各节点 <code>node.patch.yml</code> 就位）；</li><li>图里声明的 <code>environment.requires</code>（内置 preset 均要求 dsh 在 PATH）与 <code>environment.daemons</code> 探活通过。</li></ol>
 <p>启动时打印模式行：</p>
 <ul><li><code>增强模式：orchestra-node profile（节点代理协议…）</code> —— 节点代理插件就绪，用量/终态归因更准；</li><li><code>黑盒模式：墙钟预算 + 退出码判定（v1 语义）</code> —— 插件缺失（或 <code>--no-plugin</code> 强制）时的完备回退，交付语义不变。</li></ul>
@@ -86,6 +83,18 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph dev-f
 # run: rmtmggnvcv1r8
 dsh-orchestra confirm --project demo --run rmtmggnvcv1r8
 # delivered: 图 dev-flow@1.3.0 全部 6 个节点成功交付</code></pre>
+<h3 id="离线试跑--fake">离线试跑（--fake）</h3>
+<p><code>--fake</code> 用内置桩节点替代真实 dsh preset：不检查 dsh、不消耗 token，全链路（含制品收集、合并、mainline、fetch）真实执行。适合零成本熟悉命令面与交付形态、离线验证自建图设计（配 <code>--inject</code> 故障注入，见<a href="#高级故障注入--inject">高级</a>）。以下输出为实测。</p>
+<pre class="md-pre"><code>dsh-orchestra run --project demo --task "给仓库加一个 hello 函数" --fake
+# delivered: 图 single@1.0.0 全部 1 个节点成功交付
+# mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
+# run: rmtmgg0ou1kyp
+
+dsh-orchestra status --project demo
+# rmtmgg0ou1kyp  single@1.0.0  delivered  2/2 inst  「给仓库加一个 hello 函数」
+dsh-orchestra report --project demo --run rmtmgg0ou1kyp
+dsh-orchestra fetch --project demo --into /path/to/your-repo   # 取回与真跑同一条命令</code></pre>
+<p>不传 <code>--graph</code> 时的默认路径是<b>两段式</b>——先跑 composer 节点，它读任务与机器事实，在「单节点图 / 内置图 / 现场构图」之间做结构粒度经济决策（本例任务小，选了单节点图），产出的图制品过与内置图完全相同的静态验证后冻结为执行图，再继续执行。传 <code>--graph</code> 即跳过 composer，用户已决策。</p>
 <h2 id="web-界面">Web 界面</h2>
 <p><code>web</code> 命令起本机图形操作面——dsh web 同构的工作区式壳层（仅绑定 <code>127.0.0.1</code>，无认证无远程访问，本机自用）：</p>
 <pre class="md-pre"><code>dsh-orchestra web

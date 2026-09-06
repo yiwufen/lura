@@ -258,6 +258,12 @@ td:first-child { color: var(--text); white-space: nowrap; }
 .prereq h3 { margin: 0 0 14px; font-size: 18px; }
 .prereq + .term { margin-top: 36px; }
 .prereq table { border-radius: 12px; }
+.web-steps {
+  margin: 36px 0 0; padding-left: 26px; color: var(--muted); font-size: 15px;
+  display: grid; gap: 12px;
+}
+.web-steps b { color: var(--text); }
+.cli-note { margin: 24px 0 0; color: var(--muted); font-size: 14px; }
 
 /* FAQ */
 .faq { display: grid; gap: 12px; max-width: 860px; }
