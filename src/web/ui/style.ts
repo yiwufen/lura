@@ -421,6 +421,13 @@ pre {
 .verdictLine button { margin-top: 0; }
 .drawerArts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .drawerArts .artJump { margin-top: 0; padding: 1px 8px; font-size: 12px; }
+/* 抽屉内联查看区（D-14 视觉实测修正）：点开的制品在卡内就地展开，内容不出右栏 */
+.dvView { margin-top: 8px; border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 8px; }
+.dvView .dvHead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dvView .dvHead button { margin-top: 0; }
+.dvView .dvLoad { margin: 4px 0; }
+.dvView pre { max-height: 45vh; overflow: auto; margin: 4px 0 0; }
+.dvView .artImg { max-width: 100%; margin-top: 4px; }
 
 /* ---- 节点会话视图（刀 2c）：三事件气泡 ---- */
 .chat { display: flex; flex-direction: column; gap: 10px; max-width: 880px; margin-top: 10px; }

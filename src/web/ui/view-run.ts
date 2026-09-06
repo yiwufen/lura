@@ -47,6 +47,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let arts: ArtifactsResp | null = null;
   let openedPath: string | null = null;
   let selectedNode: string | null = null; // 刀 2b 选中节点（跨 refresh 持有；再点同节点取消）
+  // 抽屉内联查看器（D-14 视觉实测修正）：从抽屉点开的制品在卡内就地展开——
+  // 内容出现在视线落点（右栏）内，不再跳正文制品树（那里会被抽屉遮挡，UX 不可接受）
+  let dv: { inst: string; path: string; content: string | null } | null = null;
   let lastD: RunDetail | null = null;
   let lastG: GraphResp | null = null;
   let lastLib: GraphsResp | null = null; // 图库清单（「图不可回读」时给同名图跳转）
@@ -143,6 +146,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const hit = (ev.target as Element).closest('g.gnode');
     const name = hit?.getAttribute('data-node') ?? null;
     if (name === null || lastD === null) return;
+    if (name !== selectedNode) dv = null; // 换节点即弃置抽屉内查看器
     selectedNode = selectedNode === name ? null : name;
     renderGraph(lastD, lastG);
     renderDrawer(lastD, lastG);
@@ -150,6 +154,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   const onKey = (ev: KeyboardEvent): void => {
     if (ev.key !== 'Escape' || selectedNode === null || lastD === null) return;
     selectedNode = null;
+    dv = null;
     renderGraph(lastD, lastG);
     renderDrawer(lastD, lastG);
   };
@@ -431,11 +436,41 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     graphBox.replaceChildren(h2, legend, holder);
   }
 
+  /** 抽屉内联查看器开关：同路径再点 = 收起；文本惰性拉取（512KB 截断同正文查看器）。
+   *  内容渲染进卡片本体（renderDrawer 的 dvView），视线不离开右栏。 */
+  function toggleDv(g: GraphResp | null, inst: string, path: string): void {
+    if (dv !== null && dv.inst === inst && dv.path === path) {
+      dv = null;
+      renderDrawer(lastD!, g);
+      return;
+    }
+    dv = { inst, path, content: null };
+    renderDrawer(lastD!, g);
+    drawer.querySelector('.dvView')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (isImagePath(path)) return;
+    void api
+      .artifactText(slug, runId, path)
+      .then((text) => {
+        if (text.length > 512 * 1024) text = `${text.slice(0, 512 * 1024)}\n\n…（超过 512KB，截断展示）`;
+        if (dv !== null && dv.inst === inst && dv.path === path) {
+          dv.content = text;
+          renderDrawer(lastD!, g);
+        }
+      })
+      .catch((e: Error) => {
+        if (dv !== null && dv.inst === inst && dv.path === path) {
+          dv.content = `（读取失败：${e.message}）`;
+          renderDrawer(lastD!, g);
+        }
+      });
+  }
+
   /** 刀 2b：节点注意力卡（D-14 四区：结论/制品/过程/会话；fanout 多轨/重试多 attempt 逐实例成卡） */
   function renderDrawer(d: RunDetail, g: GraphResp | null): void {
     if (selectedNode === null) {
       drawer.classList.add('off');
       drawer.replaceChildren();
+      dv = null;
       return;
     }
     drawer.classList.remove('off');
@@ -464,7 +499,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
                 ...(v.path.length > 0
                   ? [(() => {
                       const b = el('button', {}, ['证据']);
-                      b.addEventListener('click', () => openArtifact(v.path));
+                      b.addEventListener('click', () => toggleDv(g, i.inst, v.path));
                       return b;
                     })()]
                   : []),
@@ -482,9 +517,33 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
                 el('span', { class: 'muted' }, ['制品：']),
                 ...files.map((p) => {
                   const b = el('button', { class: 'mono artJump' }, [p.slice(i.inst.length + 1)]);
-                  b.addEventListener('click', () => openArtifact(p));
+                  b.addEventListener('click', () => toggleDv(g, i.inst, p));
                   return b;
                 }),
+              ]),
+            ]
+          : [];
+      // 内联查看区：本卡内被点开的制品（证据/制品按钮共用，内容不出右栏）
+      const dvView =
+        dv !== null && dv.inst === i.inst
+          ? [
+              el('div', { class: 'dvView' }, [
+                el('div', { class: 'kv dvHead' }, [
+                  el('span', { class: 'mono' }, [dv.path]),
+                  (() => {
+                    const c = el('button', {}, ['关闭']);
+                    c.addEventListener('click', () => {
+                      dv = null;
+                      renderDrawer(d, g);
+                    });
+                    return c;
+                  })(),
+                ]),
+                ...(isImagePath(dv.path)
+                  ? [el('img', { class: 'artImg', src: artifactUrl(slug, runId, dv.path), alt: dv.path })]
+                  : dv.content !== null
+                    ? [el('pre', {}, [dv.content])]
+                    : [el('div', { class: 'muted dvLoad' }, [`读取 ${dv.path}…`])]),
               ]),
             ]
           : [];
@@ -497,6 +556,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           ]),
           ...verdictZone,
           ...filesZone,
+          ...dvView,
           el('div', { class: 'kv muted' }, [
             i.slot !== undefined ? `attempt ${i.attempt} · fanout 轨 ${i.slot}` : `attempt ${i.attempt}`,
           ]),
