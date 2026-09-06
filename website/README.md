@@ -1,0 +1,77 @@
+# dsh-orchestra 官网
+
+产品官网，纯静态、零依赖、无构建链——官网即「薄运行时」哲学的现场演示。
+
+## 结构
+
+```
+website/
+  index.html            # 单页七屏：Hero / 为什么 / 机制 / 示例 / 上手 / 边界 / Footer
+  docs/usage.html       # 使用手册（生成物：node website/scripts/render-docs.mjs）
+  scripts/render-docs.mjs # 零依赖 md→html 渲染器（只覆盖本项目文档 markdown 子集）
+  assets/style.css      # 深色工程风，零框架
+  assets/docs.css       # 文档页内容样式（复用主站变量）
+  assets/main.js        # 滚动显现 + 导航态 + dev-flow 图动画时序（零依赖）
+  assets/img/favicon.svg
+  Dockerfile            # nginx:alpine 单阶段（无构建步）
+  nginx.conf            # utf-8 + gzip + 静态资产缓存
+```
+
+## 文档同步（闭源：无公开仓库，文档住官网）
+
+源文件是仓库 `docs/usage.md`；改文档后重跑一次，产物提交：
+
+```bash
+node website/scripts/render-docs.mjs
+```
+
+`design.md` / `implementation.md` 默认**不发布**（内部设计真理；闭源策略下公开全套设计推导是独立决策，要发布时在脚本 PAGES 里加一行）。
+
+## 设计红线（改站前必读）
+
+1. **证据区只放真产物**：逐字输出、带 run id 的运行数据，全部来自真模型真跑（README / usage.md / implementation.md 实录）。演示模式（`--fake`）相关的任何内容不上站——首次体验被空转流水线污染是劝退主力（用户拍板）。
+2. **上手区 Web 模式优先 + 单轨真跑**（用户拍板：多数用户第一选择是 web，CLI 受众少）：三条 CLI 命令引导（安装 / presets install / init）+ `web` 进浏览器，发起/监督/放行/审阅全在浏览器；图下拉选 dev-flow 保完整形态首体验、取消勾选「演示模式」保真跑；情绪终点在 `fetch` 落库，不在 report。CLI 直跑降为次级注脚。
+3. **欲望叙事主线**：主标「把任务交出去，把经过验证的交付收回来」——卖目的地，不卖病；痛点区是可信性桥段（「为什么裸 agent 兑现不了」），不是开场。
+4. **没有的数据不冒充**：star 数、用户数、录屏未就绪时不放占位假图，用文字实录顶位。
+5. **无「证据区」**（用户拍板）：访客不对声明逐条开庭，挂「证据」招牌的专区是防御性排版。可信度织进全页——机制讲透（看懂即信一半）、文案嵌具体数字、npm 分发面可验证；真跑素材以「一次交付，长这样」示例区呈现，叙事是产品展示，不是法庭抗辩。
+6. **闭源策略**（用户拍板）：代码不公开、无公开仓库——官网**零 GitHub 链接**；使用手册住官网 `/docs/`（`design.md`/`implementation.md` 不发布）；事实徽标只说真话（不放「文档全公开」「源码可通读」类假话）。
+
+## 本地预览
+
+```bash
+cd website
+python3 -m http.server 8123   # http://127.0.0.1:8123
+```
+
+## Docker 部署
+
+本地构建：
+
+```bash
+cd website
+docker build -t dsh-orchestra-web .
+docker run -d -p 8080:80 dsh-orchestra-web   # http://127.0.0.1:8080
+```
+
+拉取 CI 镜像（push main 自动构建推送，`.github/workflows/website-image.yml`）：
+
+```bash
+# 私有 package：首次用 PAT（read:packages）登录
+echo <PAT> | docker login ghcr.io -u yiwufen --password-stdin
+docker pull ghcr.io/yiwufen/dsh-orchestra-web:latest
+docker run -d -p 80:80 ghcr.io/yiwufen/dsh-orchestra-web:latest
+```
+
+标签语义：`latest` / `sha-<短哈希>` 跟随 main；`v*` tag 推送时额外打版本号标签（与 npm-release 对齐）。
+
+## 与主仓的隔离
+
+- npm 发布白名单 `files: ["dist", "graphs", "presets"]` 不包含 website/（`npm pack --dry-run` 可复核）；
+- 测试通配 `test/*.test.ts` 扫不到本目录；
+- 本目录无 package.json、无构建链，不触碰主仓零依赖纪律。
+
+## 待办资产
+
+- [ ] dev-flow 真跑完整录屏（示例区已留「制作中」标注；建议压缩为短循环 MP4/WebM，总量 <10MB，长片走 release 资产外链，避免 git 仓库膨胀）
+- [ ] 域名定后：根 `README.md` 的文档链接从仓库相对路径改为官网 `/docs/` 绝对地址（闭源后仓库路径外网不可达），website 补 canonical / og:url
+- [ ] i18n（中文首发；出现真实英文受众需求时再引入，不为可能性付复杂度）
