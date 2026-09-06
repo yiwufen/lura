@@ -386,6 +386,24 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.11 M23 · 交付出口 web 化与 run 基线显式化（离线 + FAKE）——任务级扩排（2026-09-06）
+
+> 设计依据 design ADR-014（D-13，用户拍板）：ux-loop 真实使用实测交付闭环断裂——合并决策信息（制品/报告）在 web、决策动作（同步 mainline 进本地工作副本）只在 CLI；伴生坑 = repo.git 永不更新（用户手动 push 维持基线）+ run 无法指定起点分支。护栏：fetch 界面化受限形态（spawn CLI / ff-only 不代决 / `--into` 界面显式提供客户端记忆 / 仅 127.0.0.1）；读面补齐为纯函数复用，零机制新增。
+
+### 当前状态：进行中
+
+| 任务 | 依赖 |
+|---|---|
+| T23.0 文档前置：design ADR-014 + §7.3/§7.5/§16-9/§18 修订 + 本节扩排 + §8 D-13，先行 docs commit | — |
+| T23.1 CLI：`run --base <ref>`（rev-parse 校验、拒 `-` 开头）+ `syncMirror`（run 启动前源同步，显式 refspec、不 prune、失败诚实报错）+ cli 测试（同步生效 / --base 钉死分支 tip） | T23.0 |
+| T23.2 web 读面：GET branches（同步后 for-each-ref 排除 run/*）、GET report（buildRunReport 直用）、制品图片 Content-Type 分派 + quotepath 硬化 + web 测试矩阵 | T23.0 |
+| T23.3 web 动作面与 UI：POST fetch（delivered 守卫 → spawn CLI）+ 同步块（into 输入 + localStorage 记忆 + spawn 轮询 + 手工指引呈现）+ 制品点击修复（re-click 收起/失败重试）+ 报告折叠块 + 发起表单起点分支 + web 测试 | T23.1/T23.2 |
+| T23.4 收口：全量测试零回归 + 浏览器实测（点击开收重试/图片/报告/同步两路/带分支发起）+ usage/README 同步 + implementation 实录回写 + 本节收口标记 | T23.3 |
+
+**验收**：web 端交付闭环成立（delivered run 页面：看报告与制品 → 点同步 → mainline 进本地工作副本，不可快进时界面给手工指引）；`run --base` 基线钉死指定分支 tip 且镜像同步后基线含源仓库最新提交；`npm test` 全绿零回归。gate：全程 FAKE 级零 token。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
@@ -443,7 +461,8 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | D-10 | v6 用户面方向与顺序（2026-09-04） | **web 先行**（图注册处/聊天构图随后）：M19 web 核心内部**三刀拆分**（刀 1 server+API 含文档前置 → 刀 2 前端最小闭环 → 刀 3 图可视化），每刀独立 commit/独立验收；技术形态与功能集见 ADR-011（node:http / spawn CLI / SSE / 零框架前端 / 无体积硬预算——「体积预算」提案被否决）；图注册处 = `<home>/graphs/`；构图会话 = 独立于 run（B 架构，否决 run 内暂停形态）。监督回路分析（agent 构图 = 制图第一性，用户角色 = 审阅者）为决策依据 |
 | D-11 | v6 web 重做（2026-09-04） | **路径 B：vanilla TS 克隆 dsh web 信息架构与视觉**（否决整仓 fork 与引 React，ADR-012 决策 1）；**节点会话查看 = 只读 `~/.dsh/sessions` 读路径**（运行中 worktree 明文尾读 / 终态 zstd 反查解码，机制零新增，ADR-012 决策 3）；**v6 重排**：插入新 M20 = Web 重做，原图注册处顺延 M21、聊天构图顺延 M22（ADR-012 决策 4）。构图会话执行路径仍开放（提案倾向 dsh 轻路径，design §16-10，M22/T22.0 前置） |
 | D-12 | 构图会话执行路径 + compose-flow 漂移处置（2026-09-04） | **构图执行路径 = A：直接调 dsh 轻路径**（spawn 交互式 dsh 会话承载构图对话，每轮读图工件过静态验证，定稿入注册处；否决 B 复用 run 模型——需为多轮交互扩 run 语义，design §16-10 已定稿）；**compose-flow 漂移处置 = ① 桩随发行版契约更新**（coder@2.x + architecture 节点；compose-flow 离线矩阵改用发行版契约内存注册表——fixtures 注册表一 id 一版本无法多版本共存，契约字段以随包 `presets/` 为准、environment 剥除以保无 dsh 环境可跑；落地见 implementation §8.33） |
+| D-13 | 交付出口 web 化与 run 基线显式化（2026-09-06） | **fetch 界面化放行（修订 ADR-011 决策 3 不做清单，受限形态见 ADR-014）**：spawn CLI + ff-only 不代决 + `--into` 界面显式提供（客户端记忆，服务器零状态）+ 仅 delivered + 仅 127.0.0.1；**run 基线显式化**：`--base <ref>` + run 启动前镜像源同步（取代用户手动 push 进 bare 仓的隐性协议）；**读面补齐**：交付报告 / 图片制品 / 分支清单。依据 = ux-loop 真实使用实测：决策信息与决策动作分属 web 与终端则交付闭环断裂，大部分用户不用 CLI |
 
 ---
 
-*文档版本：v1.14（v6 重排：插入新 M20「web 重做」——dsh web 蓝本壳 + 节点会话读面，原图注册处顺延 M21、聊天构图顺延 M22，ADR-012/D-11；v1.13 为 v6 扩排 M19–M21）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.15（M23 交付出口 web 化与 run 基线显式化扩排，ADR-014/D-13；v1.14 为 v6 重排 M20 插入；v1.13 为 v6 扩排 M19–M21）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§3.11/§4 顺序推进，阶段 gate 按 §7 执行。*
