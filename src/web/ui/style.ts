@@ -3,7 +3,8 @@
  * 设计 token 与壳层结构移植自 deepseek-harness（MIT，Copyright (c) 2026 DeepSeek）：
  * ui-theme/styles/design-platform.css（静态色板 + 暗色别名层）、ui-layout/AppFrame.module.css、
  * ui-sidebar/SidebarRoot.module.css、ui-workspace/{WorkspaceBrowser,rows/Rows}.module.css。
- * 「一致」= 结构与交互级（本刀暗色固定，亮色主题后续按需移植）。
+ * 「一致」= 结构与交互级（暗色为缺省；亮色 = :root[data-theme='light'] 覆盖别名层，
+ * 主题态由 ui/theme.ts + index.html 首帧预置脚本驱动，见文末亮色微调块）。
  */
 
 export const CSS = `
@@ -36,8 +37,9 @@ export const CSS = `
   --dsw-static-neutral-bluish-1000: rgb(15, 17, 21);
 }
 
-/* ---- dsw 暗色别名层（body[data-ds-dark-theme] 取值内联，本刀暗色固定） ---- */
+/* ---- dsw 暗色别名层（body[data-ds-dark-theme] 取值内联；本刀暗色为缺省 :root） ---- */
 :root {
+  color-scheme: dark;
   --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-950);
   --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-850);
   --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-800);
@@ -66,6 +68,39 @@ export const CSS = `
   --dsw-specific-sidebar-nav-item-active: var(--dsw-static-neutral-bluish-750);
   --ds-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   --ds-transition-duration-slow: 300ms;
+}
+
+/* ---- dsw 亮色别名层（浅底深字，深浅阶梯相对暗色倒置；缺省即暗色，无 data-theme 不受影响） ---- */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-100);
+  --dsw-alias-border-l1: rgba(27, 27, 28, 0.12);
+  --dsw-alias-border-l2: rgba(27, 27, 28, 0.2);
+  --dsw-alias-border-l3: rgba(27, 27, 28, 0.32);
+  --dsw-alias-brand-text: var(--dsw-static-neutral-bluish-900);
+  --dsw-alias-button-elevated-fill: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-button-floating-fill: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-button-floating-hover: var(--dsw-static-neutral-bluish-100);
+  /* 主操作蓝在浅底换深一档（白字），与暗色高亮蓝+深字的形态互补 */
+  --dsw-alias-button-info-fill: rgb(37, 99, 235);
+  --dsw-alias-button-info-hover: rgb(29, 78, 216);
+  --dsw-alias-interactive-bg-hover: rgba(27, 27, 28, 0.06);
+  --dsw-alias-interactive-bg-active: rgba(27, 27, 28, 0.12);
+  --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-900);
+  --dsw-alias-label-primary-inverted: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-750);
+  --dsw-alias-label-tertiary: var(--dsw-static-neutral-550);
+  --dsw-alias-markdown-code-block: var(--dsw-static-neutral-bluish-50);
+  /* 状态色在浅底取深一档保可读（暗色版为亮色 400/500 档） */
+  --dsw-alias-state-error-primary: rgb(207, 34, 46);
+  --dsw-alias-state-success-primary: rgb(22, 163, 74);
+  --dsw-alias-state-warn-primary: rgb(217, 119, 6);
+  --dsw-specific-bubble: var(--dsw-static-neutral-bluish-50);
+  --dsw-specific-input-major: var(--dsw-static-neutral-bluish-00);
+  --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-50);
+  --dsw-specific-sidebar-nav-item-active: var(--dsw-static-neutral-bluish-100);
 }
 
 /* ---- 基座 ---- */
@@ -477,4 +512,40 @@ pre {
 .welcome p { margin: 4px 0; }
 .welcome code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); border-radius: 5px; padding: 1px 6px; }
 .studio-note { max-width: 680px; }
+
+/* ---- 亮色主题微调（token 换值在上层别名块，此处只补硬编码 400 档/投影的浅底可读性） ---- */
+:root[data-theme='light'] button.primary { color: #fff; }
+:root[data-theme='light'] .badge.b-green { color: rgb(22, 163, 74); }
+:root[data-theme='light'] .badge.b-amber { color: rgb(180, 83, 9); }
+:root[data-theme='light'] .badge.b-blue { color: rgb(29, 78, 216); }
+:root[data-theme='light'] .dot.dot-run { background: rgb(37, 99, 235); }
+/* 图视图文字光晕改纸底色（防边线穿字，与暗色近黑光晕同构） */
+:root[data-theme='light'] .gsvg text { stroke: var(--dsw-static-neutral-bluish-00); }
+/* 边线在浅底加深一档；相位名/门禁/路由标注 400 档亮色过淡，取深档（描边保持粗色块指示） */
+:root[data-theme='light'] .gsvg .gedge,
+:root[data-theme='light'] .gsvg .groute { stroke: var(--dsw-static-neutral-550); }
+:root[data-theme='light'] .gsvg .gnode.gn-ok .gname { fill: rgb(22, 163, 74); }
+:root[data-theme='light'] .gsvg .gnode.gn-run .gname { fill: rgb(37, 99, 235); }
+:root[data-theme='light'] .gsvg .gnode.gn-ready .gname { fill: rgb(29, 78, 216); }
+:root[data-theme='light'] .gsvg .gnode.gn-fail .gname { fill: rgb(207, 34, 46); }
+:root[data-theme='light'] .gsvg .gnode.gsel rect { stroke: rgb(29, 78, 216); }
+:root[data-theme='light'] .gsvg .gwhen { fill: rgb(29, 78, 216); }
+:root[data-theme='light'] .gsvg .ggate-on { fill: rgb(180, 83, 9); }
+:root[data-theme='light'] .gsvg .groute-on { stroke: rgb(207, 34, 46); }
+:root[data-theme='light'] .gsvg .groute-label-on { fill: rgb(207, 34, 46); }
+/* 图例色块描边跟随节点描边深一档 */
+:root[data-theme='light'] .lg-ok { border-color: rgb(22, 163, 74); }
+:root[data-theme='light'] .lg-run { border-color: rgb(37, 99, 235); }
+:root[data-theme='light'] .lg-ready { border-color: rgb(29, 78, 216); }
+:root[data-theme='light'] .lg-fail { border-color: rgb(207, 34, 46); }
+/* 工具消息错误态（tool 行左缘 + 状态字） */
+:root[data-theme='light'] .msg.tool.terr { border-left-color: rgb(207, 34, 46); }
+:root[data-theme='light'] .msg.tool.terr .tstate { color: rgb(207, 34, 46); }
+/* 抽屉投影：白纸底黑影太重，减淡 */
+:root[data-theme='light'] .nodeDrawer { box-shadow: -12px 0 24px rgba(27, 27, 28, 0.12); }
+
+/* ---- 主题开关按钮 ---- */
+.sbTheme { flex: none; }
+/* 收起态（rail）56px 只容纳单钮，主题钮让位（展开态随时可切） */
+.frame[data-collapsed] .sbTheme { display: none; }
 `;
