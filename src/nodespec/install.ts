@@ -20,6 +20,11 @@ export function repoPresetsDir(): string {
 /** 冒烟档模型（roadmap D-5）：凭据沿用 ~/.dsh 原位，仅覆盖默认模型选择 */
 export const SMOKE_MODEL = { provider: 'deepseek-official', model: 'deepseek-v4-flash' } as const;
 
+/** 模型档变体表（design §13.1 v6 增补）：node-spec `model` 字段的取值 → provider/model */
+export const MODEL_VARIANTS: Readonly<Record<string, { provider: string; model: string }>> = {
+  vision: { provider: 'deepseek-official', model: 'deepseek-v4-flash-vision-exp' },
+};
+
 /** <home>/dsh/：orchestra 拥有的 dsh 运行资产（settings + 模型 patch） */
 export function dshAssetsDir(home: string): string {
   return join(home, 'dsh');
@@ -31,6 +36,15 @@ export function modelSettingsPath(home: string): string {
 
 export function modelPatchPath(home: string): string {
   return join(dshAssetsDir(home), 'model.patch.yml');
+}
+
+/** 变体档：settings-<variant>.yaml + model.patch.<variant>.yml（exec 组装第三层 patch） */
+export function modelVariantSettingsPath(home: string, variant: string): string {
+  return join(dshAssetsDir(home), `settings-${variant}.yaml`);
+}
+
+export function modelVariantPatchPath(home: string, variant: string): string {
+  return join(dshAssetsDir(home), `model.patch.${variant}.yml`);
 }
 
 /** 节点组装叠加文件：与 node-spec.yml 同目录（模板目录即安装单元） */
@@ -71,5 +85,27 @@ export function installPresets(opts: { home?: string; presetsDir?: string } = {}
     `# dsh-orchestra 运行资产：把 settings 文档指向 orchestra 自有副本（凭据仍在 ~/.dsh 原位）\n` +
       `- id: settings\n  config:\n    path: ${modelSettingsPath(home)}\n`,
   );
+  // 模型变体（design §13.1 v6 增补）：已装 preset 声明的变体各写一份 settings+patch；未知变体 fail-fast
+  const variants = new Set<string>();
+  for (const spec of loadRegistry(presetsDir).specs.values()) {
+    if (spec.model !== undefined) variants.add(spec.model);
+  }
+  for (const variant of variants) {
+    const v = MODEL_VARIANTS[variant];
+    if (v === undefined) {
+      throw new Error(
+        `presets install: node-spec 声明了未知模型变体 '${variant}'（已知：${Object.keys(MODEL_VARIANTS).join(', ')}）`,
+      );
+    }
+    writeFileSync(
+      modelVariantSettingsPath(home, variant),
+      `agent-default-model:\n  provider: ${v.provider}\n  model: ${v.model}\n`,
+    );
+    writeFileSync(
+      modelVariantPatchPath(home, variant),
+      `# 模型变体档（${variant}）：settings 换文档（组装基座行会被用户 settings 层遮蔽，只能换文档）\n` +
+        `- id: settings\n  config:\n    path: ${modelVariantSettingsPath(home, variant)}\n`,
+    );
+  }
   return { home, presetsDir, installed };
 }

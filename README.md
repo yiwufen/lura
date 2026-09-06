@@ -30,7 +30,7 @@ npm install -g @lihangcz/dsh-orchestra
 
 ```bash
 npm install -g @lihangcz/dsh-orchestra
-dsh-orchestra presets install          # 内置 preset 与模型配置（凭据沿用 ~/.dsh 原位）
+dsh-orchestra presets install          # 内置 preset（10 个）与模型配置（凭据沿用 ~/.dsh 原位）
 dsh-orchestra init /path/to/your-repo --name demo
 dsh-orchestra web
 # web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）

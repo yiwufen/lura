@@ -1,0 +1,36 @@
+id: ux-eval
+version: 1.0.0
+consumes: [page]
+produces: [page, ux-report, screenshot]
+outputs:
+  page: { channel: git }
+  ux-report: { channel: file, path: .dsh-outputs/ux-report.json }
+  screenshot: { channel: file, path: .dsh-outputs/screenshot.png }
+evidence:
+  ux-report: { requires: screenshot }
+model: vision
+completion: |-
+  模拟用户体验的视觉验收（操作者 + 评判者 + 经验执笔人），三件事按序做：
+  1. 开工先看会话技能目录：本项目 .dsh/skills/ 下的技能是既往实测经验
+     （如何构建/启动/访问本页面）。按需加载并遵循；与本轮实测冲突时以实测为准。
+  2. 把页面真实跑起来（构建、起本地服务），用浏览器打开页面、截图并亲自看图，
+     以真实用户视角验收任务文本描述的体验目标：内容对不对、布局是否错乱、
+     交互是否可达、有无报错页/空白/404。控制台报错与网络失败作辅助证据。
+  3. 收尾两件事：
+     a. 结论写 .dsh-outputs/ux-report.json，JSON 格式：
+        {"verdict": "green" 或 "red", "summary": "一句话结论",
+         "defects": [{"severity": "P1|P2|P3", "description": "预期 vs 实际，写得可定位"}]}
+        verdict=red 表示验收未通过——这是有效交付（路由事实），不是节点失败；仍必须如实写报告。
+        截图存 .dsh-outputs/screenshot.png。
+     b. 经验沉淀（你是 .dsh/skills/ 的唯一执笔者）：本轮新学到的可复用事实
+        （构建/启动/访问命令、端口、坑）写进 .dsh/skills/——新条目或更新现有条目，
+        frontmatter 的 name 用 kebab-case、description 写清触发场景（Use when…）；
+        现有技能与本轮实测不符时当场删改。没有可沉淀的就什么都不写——稳态安静是正常形态。
+  若服务起不来/页面不可达（blocked）：不要写 verdict——stderr 写明死因（哪一步、什么报错）
+  并以退出码 1 结束，这不是页面的错。
+  git 纪律：你只允许提交 .dsh/skills/ 下的变更（git add .dsh/skills 后 commit）；
+  禁止修改页面源文件；page 分支原样传递即可，无需自有提交。
+  inputs/ 与 .dsh-outputs/ 是流水线内部目录，永不进分支。
+environment:
+  requires: [dsh]
+budget: { wall_clock_s: 1800, max_tokens: 60000000 }

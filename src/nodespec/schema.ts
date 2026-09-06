@@ -34,11 +34,13 @@ export interface NodeSpec {
   environment: { requires: readonly string[]; daemons?: readonly string[] };
   /** v1 中图 retry 声明是重试权威（design §10.5 诚实地板），max_attempts 仅解析不决策 */
   budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number };
+  /** 可选模型档变体（design §13.1 v6 增补）：如视觉节点的 `vision`——install 按变体写 settings/patch，spawn 组装第三层 patch */
+  model?: string;
 }
 
 const ROOT_FIELDS = [
   'id', 'version', 'consumes', 'produces', 'outputs',
-  'completion', 'evidence', 'environment', 'budget',
+  'completion', 'evidence', 'environment', 'budget', 'model',
 ] as const;
 
 const BUDGET_FIELDS = ['wall_clock_s', 'max_attempts', 'max_tokens'] as const;
@@ -236,6 +238,15 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
     };
   }
 
+  let model: string | undefined;
+  if (doc.model !== undefined) {
+    if (typeof doc.model !== 'string' || !NAME_RE.test(doc.model)) {
+      errors.push(`model: must match ${NAME_RE.source} (settings variant name, e.g. 'vision')`);
+    } else {
+      model = doc.model;
+    }
+  }
+
   if (errors.length > 0) {
     throw new Error(`invalid node-spec ${at}:\n- ${errors.join('\n- ')}`);
   }
@@ -250,5 +261,6 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
     evidence,
     environment,
     budget,
+    ...(model !== undefined ? { model } : {}),
   };
 }

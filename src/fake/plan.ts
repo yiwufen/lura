@@ -26,7 +26,11 @@ export type FakeMode =
   /** v5：composer 桩——产不合法图制品（静态验证必拒——打回重写路径） */
   | 'compose-invalid'
   /** v5：composer 桩——首轮不合法、第二轮起单节点图（打回后重写通过路径） */
-  | 'compose-invalid-first';
+  | 'compose-invalid-first'
+  /** v6（ux-loop）：视觉环稳态——传递面 git 生产者零自有提交（契约对照 run 起点的回归用例） */
+  | 'ux-quiet'
+  /** v6：视觉环沉淀轮——.dsh/skills/ 落一条技能并提交（经验执笔路径） */
+  | 'ux-precip';
 
 /** 行为串解析（v2/v3）：'red-first@2' = 红两轮再绿；'arch-plan@3' = 写 3 项工作包；其余原样透传 */
 export function parseBehavior(raw: string): { mode: FakeMode; redRounds?: number; pkgCount?: number } {

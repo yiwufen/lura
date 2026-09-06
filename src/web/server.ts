@@ -23,7 +23,7 @@ import { spawnCli, spawnRecord } from './spawn.ts';
 import { EventTail } from './tail.ts';
 import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSION } from './dshsessions.ts';
 import { ArchiveTail, dshSessionsDir, findSessionArchive, listSessionArchives, readSessionSnapshot } from './dshsessions-io.ts';
-import { StudioSession, newStudioSessionId, studioDir, STUDIO_ARTIFACT, readArtifact, type StudioTurnResult } from '../studio/session.ts';
+import { StudioSession, newStudioSessionId, studioArchiveRoot, studioDir, STUDIO_ARTIFACT, readArtifact, type StudioTurnResult } from '../studio/session.ts';
 import type { ChatRow } from './dshsessions.ts';
 import { taskExcerpt } from './ui/util.ts';
 
@@ -167,7 +167,9 @@ export function startWebServer(opts: {
   } | null {
     const dir = join(studioDir(home), id);
     if (!safeSegment(id) || !existsSync(dir)) return null;
-    const archives = listSessionArchives(sessionsDir, dir);
+    // 双根合并（ADR-013 决策 6 修订）：FAKE 档在会话目录本地根，真档在 dsh 会话根——一会话只落其一
+    const archives = [...listSessionArchives(studioArchiveRoot(dir), dir), ...listSessionArchives(sessionsDir, dir)]
+      .sort((a, b) => a.header.createdAt - b.header.createdAt || (a.file < b.file ? -1 : 1));
     const rows = archives.flatMap((a) => {
       try {
         return readSessionSnapshot(a.file).rows;
