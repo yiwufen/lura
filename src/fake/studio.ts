@@ -6,11 +6,12 @@
  * outputs 约定）+ 会话档**新档** → stdout 打印回复 → exit 0；'fail' = stderr 死因 + exit 1
  * 不写档（真轮秒死的 FAKE 可测形态，供观测面回归）。
  * 桩档 = 与真 dsh 同格式的 zstd 多帧档（§8.43 实测修正：dsh 会话后端首次触碰做全根级
- * 编码检查，同根任何明文 session.* 都令真轮创建即拒）——首帧仅 header 行、事件行 seq
- * 从 0 连续、cwd 绝对路径、ZSTD_c_checksumFlag 对齐 dsh 写侧。
+ * 编码检查，同根任何相反后缀 session.* 即拒）——首帧仅 header 行、事件行 seq 从 0 连续、
+ * cwd 绝对路径、ZSTD_c_checksumFlag 对齐 dsh 写侧。落点 = 会话目录本地 .dsh-sessions/
+ * （ADR-013 决策 6 2026-09-06 修订：真 dsh 对会话根做跨项目目录 id 唯一性检查，桩固定
+ * id 不得进共享根——实测曾令 dsh web 拒启动）。
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { constants, zstdCompressSync } from 'node:zlib';
 import { projectKey } from '../web/dshsessions.ts';
@@ -66,9 +67,9 @@ function main(): void {
     )}\n`,
   );
 
-  // 会话档新档：zstd 两帧（帧1 仅 header 行；帧2 事件行 seq 从 0 连续）——与真 dsh 同根共存
+  // 会话档新档：zstd 两帧（帧1 仅 header 行；帧2 事件行 seq 从 0 连续）——落会话目录本地根
   const sid = `studio-${String(turn).padStart(3, '0')}`;
-  const dir = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'sessions', projectKey(cwd), sid);
+  const dir = join(cwd, '.dsh-sessions', projectKey(cwd), sid);
   mkdirSync(dir, { recursive: true });
   const reply = REPLY[effective] ?? REPLY.ok!;
   const j = (o: unknown): string => JSON.stringify(o);

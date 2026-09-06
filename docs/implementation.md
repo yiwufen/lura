@@ -819,6 +819,16 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 6. **记录 B 落档（$DSH_HOME 隔离配方）**：rc.5 源码 profiles 与 sessions 同走 `resolveDshHome()`（$DSH_HOME 优先于 ~/.dsh）；「profiles 跟随 $HOME」的真实成因 = `DSH_HOME` 属 bootstrap-only 前缀（`.env` 内无效，必须出现在 dsh 进程的导出环境）——rc.2 安装版行为差异待核。完整真模式隔离配方（实测）：`HOME` 与 `DSH_HOME` 双定向 + 软链 `.credentials.yaml`/`llm-deepseek`/`settings.yaml` + 拷贝 profiles；profile 内 node-runner 须绝对软链（相对链目录搬家即断）。
 7. **验收**：studio.test 增档格式断言（`.jsonl.zstd` 存在/无明文残留/≥2 帧/首帧单行 header/version 0）+ fail 行为用例（exit 1/档数不增/工件保持上轮态/重试恢复），web.test 增 lastTurn 观测断言（exitCode 1 + stderr 死因 + busy 消退），全量 **221 绿零回归**；浏览器 CDP 8/8（dist 形态：zstd 档下全链不回归[聊天/绿红徽标/修绿/定稿] + fail 轮失败徽标与死因折叠 + 重试恢复，零控制台报错；截图 40/41，视觉抽检通过）。**遗留呈报（不阻塞）**：真轮回归复验待授权——修复后真 headless 轮应能在含 FAKE 档的根上正常创建会话（FAKE 级档格式断言 + dsh 源码读侧兼容论证背书；与既有「真会话冒烟」授权点合并）。
 
+### 8.44 M22 收口后缺陷修复三：桩档污染真 dsh 会话根致 `dsh web` 拒启动（2026-09-06，用户实测报告驱动）
+
+**背景**：用户报告真 `dsh web` 无法启动——workspace 插件 `duplicate JSONL session id "studio-001" appears in multiple project directories` 拒载。FAKE studio 桩档泄漏进真实 `~/.dsh/sessions` 的后果，与 §8.43 记录 A/B 同族（FAKE 设施触碰真根）。
+
+1. **根因（双层）**：① 桩 session id = `studio-<轮号>` 固定词表——每个图工坊会话 cwd 各自成 projectKey 目录，N 会话 ⇒ N 目录各含同名 `studio-001/002/…`，而 dsh workspace 对全会话根做跨项目目录 id 唯一性检查，重名即拒启动；② 桩写档根沿真 dsh 约定 `$DSH_HOME ?? ~/.dsh`——FAKE 桩本无理由写真根；web.test `setup()` 起 server 未传 dshHome，studio 端点用例经此把桩档漏进真实 `~/.dsh`（实测 21 组 `/tmp-dsh-m0-*` 残留）。
+2. **修复（ADR-013 决策 6 2026-09-06 修订，docs 先行）**：桩档落点 = 会话目录本地 `.dsh-sessions/<projectKey(cwd)>/<sid>/`（dsh 同布局，读路径 `listSessionArchives` 换根零新代码；读面双根合并——`turns()` 本地根+dsh 根合计、`studioSnapshotFor` 按 createdAt 序合并）；桩不再读 `DSH_HOME`（写路径只有 cwd，物理防泄漏）；sid 保持 `studio-<轮>`（本地根为每会话私有命名空间，无跨会话碰撞）；「删会话目录即删会话」对 FAKE 会话自此完整成立（含对话档）。web.test `setup()` 补 dshHome 夹具（读面隔离真实 `~/.dsh`）；studio.test 路径断言改本地根 + 新增「桩档零泄漏入 DSH_HOME」回归断言。
+3. **数据修复实录（一次性，不进产品）**：走查会话桩档迁移入各自本地根（`stmtnzhqlk271j`×1、`stmtoc9stgsnaq`×2，用户对话保留、新读面 turns 回读正确）；删除 21 组 `--tmp-dsh-m0-*-home-studio-*--` 测试残留（删除前逐组验证仅含 studio-* 档）；真会话档（`stmto2akwrnk0s`×1、`stmtoctel221mk`×3 真 dsh 轮）原样保留；迁移后跨目录重名扫描归零。
+4. **验收**：全量 **226 绿零回归**；真 `dsh web` 启动成功（`http://127.0.0.1:3080`，原报错消失）；dist 重建后 `dist/cli.js web` 读面实测四会话 turns/firstMessage 正确（迁移会话与真会话并存）。
+5. **真会话冒烟自然达成（§8.43 遗留呈报闭环）**：用户 9 月 5 日晚经 web 真跑图工坊（`stmtoctel221mk` 三轮真 dsh 档、图 `dev-accept@1.0.1` 验证通过；另 `stmto2akwrnk0s` 一轮）——M22 挂起的「真 dsh 会话端到端冒烟」已由用户实测等效完成，同时闭环 §8.43 的真轮回归复验（真轮可在含 zstd 档的根上正常创建会话）。
+
 ---
 
 ## 9. 风险清单

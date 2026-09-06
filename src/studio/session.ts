@@ -22,6 +22,11 @@ export function studioDir(home: string): string {
   return join(home, 'studio');
 }
 
+/** FAKE 桩档根（会话目录本地，dsh 同布局——读路径 listSessionArchives 换根复用；ADR-013 决策 6 修订） */
+export function studioArchiveRoot(sessionDir: string): string {
+  return join(sessionDir, '.dsh-sessions');
+}
+
 /** FAKE_STUDIO 桩入口（src/dist 双形态，镜像 loop.ts FAKE_SCRIPT 判别） */
 export function studioFakeEntry(): string {
   return import.meta.filename.endsWith('.ts')
@@ -110,7 +115,7 @@ export class StudioSession {
     home: string;
     presetsDir: string;
     registry: Registry;
-    /** $DSH_HOME 语义（桩写档与档枚举同根）；缺省 ~/.dsh */
+    /** $DSH_HOME 语义（真会话 spawn env 注入与真档读根）；缺省 ~/.dsh；FAKE 档与 DSH_HOME 无关（落会话目录本地） */
     dshHome?: string;
     fake: boolean;
     fakePlan?: readonly string[];
@@ -129,9 +134,10 @@ export class StudioSession {
     }
   }
 
-  /** 已完成轮数 = 会话档档数（每轮一档；档缺失轮次归零——产物仍可读） */
+  /** 已完成轮数 = 会话档档数（每轮一档；档缺失轮次归零——产物仍可读）。FAKE 档在会话目录本地根，真档在 dsh 会话根 */
   turns(): number {
-    return listSessionArchives(this.sessionsDir, this.dir).length;
+    return listSessionArchives(studioArchiveRoot(this.dir), this.dir).length
+      + listSessionArchives(this.sessionsDir, this.dir).length;
   }
 
   artifact(): StudioArtifact {
@@ -160,7 +166,7 @@ export class StudioSession {
   }
 
   private runProcess(task: string, turn: number, timeoutMs: number): Promise<StudioTurnResult> {
-    // dshHome 显式注入时透传子进程（FAKE 桩写档与真 dsh 读 settings 同根）
+    // dshHome 显式注入时透传子进程（真会话读 settings/写档同根；FAKE 桩不读 DSH_HOME）
     const baseEnv = { ...process.env, ...(this.dshHome !== undefined ? { DSH_HOME: this.dshHome } : {}) };
     const attempt = (this.attempts.get(turn) ?? 0) + 1;
     this.attempts.set(turn, attempt);

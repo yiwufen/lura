@@ -11,6 +11,7 @@ import {
   StudioSession,
   buildTaskText,
   newStudioSessionId,
+  studioArchiveRoot,
   studioDir,
   readArtifact,
 } from '../src/studio/session.ts';
@@ -73,17 +74,19 @@ test('studio FAKE 全链：三轮对话（ok→invalid→fix）→ 工件验证�
   assert.equal(session.turns(), 3);
 
   // 会话档多档拼接（ADR-013 决策 4）：按 createdAt 序拼 foldChatRows = 连续聊天
-  const archives = listSessionArchives(join(dshHome, 'sessions'), session.dir);
+  const archives = listSessionArchives(studioArchiveRoot(session.dir), session.dir);
   assert.equal(archives.length, 3);
   const rows = archives.flatMap((a) => readSessionSnapshot(a.file).rows);
   assert.equal(rows.filter((r) => r.kind === 'user').length, 3, '每档一条 user 行');
   assert.ok(rows.some((r) => r.kind === 'user' && r.text.includes('登录功能')), 'task 原文入档');
   assert.ok(rows.some((r) => r.kind === 'assistant' && r.text.includes('修正')), '回复入档');
 
-  // 档格式 = 与真 dsh 同根共存的 zstd 多帧（§8.43：明文档会令真轮全根级编码检查即拒）
-  const turn1File = join(dshHome, 'sessions', projectKey(session.dir), 'studio-001', 'session.jsonl.zstd');
-  assert.ok(existsSync(turn1File), '桩档为 .jsonl.zstd');
-  assert.ok(!existsSync(join(dshHome, 'sessions', projectKey(session.dir), 'studio-001', 'session.jsonl')), '无明文档残留');
+  // 档格式 = 与真 dsh 同格式的 zstd 多帧（§8.43：明文档会令真轮全根级编码检查即拒）
+  const turn1File = join(session.dir, '.dsh-sessions', projectKey(session.dir), 'studio-001', 'session.jsonl.zstd');
+  assert.ok(existsSync(turn1File), '桩档为 .jsonl.zstd，落会话目录本地根');
+  assert.ok(!existsSync(join(session.dir, '.dsh-sessions', projectKey(session.dir), 'studio-001', 'session.jsonl')), '无明文档残留');
+  // 桩档不进 dsh 会话根（2026-09-06 实测：真 dsh 对会话根跨目录重名 id 拒启动，桩固定 id 只能住私有根）
+  assert.ok(!existsSync(join(dshHome, 'sessions', projectKey(session.dir))), '桩档零泄漏入 DSH_HOME');
   const frames = scanZstdFrames(readFileSync(turn1File)).frames;
   assert.ok(frames.length >= 2, `至少两帧（header 独立帧），实得 ${frames.length}`);
   const headerText = zstdDecompressSync(readFileSync(turn1File).subarray(frames[0]!.start, frames[0]!.end)).toString('utf8');
