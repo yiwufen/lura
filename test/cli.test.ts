@@ -269,14 +269,15 @@ test('cli M23: run 前镜像源同步——init 后源仓库新提交进基线�
   const g = (args: readonly string[]): Promise<string> =>
     new Promise((resolve, reject) =>
       execFile('git', args, { cwd: src }, (e, out) => (e ? reject(e) : resolve(String(out).trim()))));
+  const CID = ['-c', 'user.name=cli-test', '-c', 'user.email=cli@test'];
   writeFileSync(join(src, 'later.txt'), 'later\n');
-  await g(['add', '-A']);
-  await g(['commit', '-m', 'later']);
+  await g([...CID, 'add', '-A']);
+  await g([...CID, 'commit', '-m', 'later']);
   const mainTip = await g(['rev-parse', 'HEAD']);
   await g(['checkout', '-b', 'feat/line']);
   writeFileSync(join(src, 'branch.txt'), 'branch\n');
-  await g(['add', '-A']);
-  await g(['commit', '-m', 'branch']);
+  await g([...CID, 'add', '-A']);
+  await g([...CID, 'commit', '-m', 'branch']);
   const branchTip = await g(['rev-parse', 'HEAD']);
   await g(['checkout', 'main']);
 

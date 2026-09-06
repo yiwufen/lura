@@ -15,7 +15,8 @@ export async function lsArtifacts(
   repoDir: string,
   ref: string,
 ): Promise<ArtifactItem[]> {
-  const out = await git(['ls-tree', '-r', '--full-name', ref], { gitDir: repoDir });
+  // core.quotepath=false：非 ASCII 制品名否则带引号八进制转义返回，与前端解码路径永不匹配
+  const out = await git(['-c', 'core.quotepath=false', 'ls-tree', '-r', '--full-name', ref], { gitDir: repoDir });
   return out
     .split('\n')
     .filter((line) => line.length > 0)

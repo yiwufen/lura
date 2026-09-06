@@ -8,12 +8,13 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { defaultHome } from '../repo/project.ts';
+import { defaultHome, syncMirror } from '../repo/project.ts';
 import { artifactsRef } from '../repo/refs.ts';
-import { gitBuffer } from '../repo/git.ts';
+import { git, gitBuffer } from '../repo/git.ts';
 import { lsArtifacts } from '../repo/artifacts/materialize.ts';
 import { EventLog } from '../events/log.ts';
 import { fold } from '../events/fold.ts';
+import { buildRunReport } from '../report/run.ts';
 import { parseGraph } from '../graph/schema.ts';
 import { builtinGraphDir, registeredGraphDir, resolveGraphFile } from '../graph/resolve.ts';
 import { loadRegistry } from '../nodespec/registry.ts';
@@ -502,6 +503,24 @@ export function startWebServer(opts: {
         return jsonResponse(res, 200, { slug, runs: listRuns(home, slug, 200) });
       }
 
+      // GET /api/projects/:slug/branches —— 起点分支清单（发起表单 --base，ADR-014）。
+      // 先做镜像同步（对 bare 缓存的整理，非机制状态）：表单选项必须与 run 启动时实际
+      // 可解析的基线一致，否则会出现「表单里选得到、run 时不存在」的分支。
+      // 排除 run/* 内部 ref（run 的 mainline/实例分支不是用户起点语义）。
+      if (req.method === 'GET' && parts[3] === 'branches' && parts.length === 4) {
+        try {
+          await syncMirror(repoDir);
+        } catch (e) {
+          return jsonResponse(res, 500, { error: `源同步失败（不静默给旧分支清单）：${(e as Error).message}` });
+        }
+        const out = await git(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { gitDir: repoDir });
+        const branches = out
+          .split('\n')
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0 && !s.startsWith('run/'));
+        return jsonResponse(res, 200, { branches });
+      }
+
       // POST /api/projects/:slug/runs —— spawn CLI run（run id 由列表刷新发现）
       if (req.method === 'POST' && parts[3] === 'runs' && parts.length === 4) {
         const body = await readBody(req);
@@ -513,6 +532,7 @@ export function startWebServer(opts: {
         if (task.length === 0) return jsonResponse(res, 400, { error: 'task required' });
         const args = ['run', '--project', slug, '--task', task, '--home', home];
         if (typeof b.graph === 'string' && b.graph.length > 0) args.push('--graph', b.graph);
+        if (typeof b.base === 'string' && b.base.length > 0) args.push('--base', b.base);
         if (b.fake === true) args.push('--fake');
         if (typeof b.budget === 'number' && Number.isInteger(b.budget) && b.budget > 0) {
           args.push('--budget', String(b.budget));
@@ -619,6 +639,12 @@ export function startWebServer(opts: {
               reason: '显式路径图不随 run 存档（run 只记录了图 id 与来源）',
             });
           }
+        }
+
+        // GET /runs/:id/report —— 交付报告（buildRunReport 纯读函数直用，与 CLI report 同一数据路径，不 spawn）
+        if (req.method === 'GET' && parts[5] === 'report' && parts.length === 6) {
+          const report = await buildRunReport({ repoDir, runId, events: loaded.events, slug });
+          return jsonResponse(res, 200, { report });
         }
 
         // GET /runs/:id/events —— SSE：全量重放 + 增量尾推 + 心跳；断连清理
@@ -764,6 +790,21 @@ export function startWebServer(opts: {
             return jsonResponse(res, 404, { error: `no artifact '${sub}'` });
           }
           const buf = await gitBuffer(['show', `${ref}:${sub}`], { gitDir: repoDir });
+          // 图片制品按扩展名分派（ADR-014 读面补齐）：浏览器 <img> 直消费，其余维持纯文本
+          const dot = sub.lastIndexOf('.');
+          const imageTypes: Record<string, string> = {
+            '.png': 'image/png',
+            '.jpg': 'image/jpeg',
+            '.jpeg': 'image/jpeg',
+            '.gif': 'image/gif',
+            '.webp': 'image/webp',
+            '.svg': 'image/svg+xml',
+          };
+          const type = dot >= 0 ? imageTypes[sub.slice(dot).toLowerCase()] : undefined;
+          if (type !== undefined) {
+            res.writeHead(200, { 'Content-Type': type });
+            return void res.end(buf);
+          }
           res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
           return void res.end(buf);
         }
@@ -786,6 +827,26 @@ export function startWebServer(opts: {
           }
           const args = ['graphs', 'save', '--project', slug, '--run', runId, '--home', home];
           if (presetsDir !== undefined) args.push('--presets', presetsDir);
+          const pid = spawnCli(args);
+          return jsonResponse(res, 202, { ok: true, pid });
+        }
+
+        // POST /runs/:id/fetch —— 同步 mainline 进用户工作副本（ADR-014 受限形态：
+        // spawn CLI fetch，ff-only / 不可快进停下给手工指引的不代决语义一字不改；
+        // --into 由界面显式提供，服务器不记忆路径；仅 delivered 可触发）
+        if (req.method === 'POST' && parts.length === 6 && parts[5] === 'fetch') {
+          if (state.terminal?.status !== 'delivered') {
+            return jsonResponse(res, 400, {
+              error: `仅 delivered run 可同步（当前 ${state.terminal?.status ?? state.run?.status ?? '?'}）`,
+            });
+          }
+          const body = await readBody(req);
+          const rawInto =
+            body !== null && typeof body === 'object' ? (body as Record<string, unknown>).into : undefined;
+          if (typeof rawInto !== 'string' || rawInto.trim().length === 0) {
+            return jsonResponse(res, 400, { error: 'into required（本地工作副本路径）' });
+          }
+          const args = ['fetch', '--project', slug, '--run', runId, '--into', rawInto.trim(), '--home', home];
           const pid = spawnCli(args);
           return jsonResponse(res, 202, { ok: true, pid });
         }
