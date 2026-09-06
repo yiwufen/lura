@@ -50,5 +50,16 @@ run id / 图 id / 会话 id：`curl -s http://127.0.0.1:8788/api/projects`（pro
 - 收起态（rail）时 `.frame[data-collapsed] .sbTheme{display:none}` —— 56px 单钮宽度让位隐藏，展开态随时可切（设计决定，非缺陷）。
 - 亮色可读性关注点：`body`/`input`/`button`/`badge`/`.gsvg` 各级；主操作蓝在浅底换深档（`rgb(37,99,235)`）+ 白字；文字三档取深；`color-scheme: light/dark` 随主题声明（原生控件/滚动条跟随）。
 
+## 工作台（#/）居中验收钩子（本轮实测确认）
+
+- 内容列 `.dashCol { max-width:820px; margin:0 auto; }`（style.ts）把工作台内容收窄成居中阅读宽；`.contentHead`（"工作台"标题条，左右对齐 padding 14/28px）与 `.contentScroll` 不参与居中，仅 `.dashCol` 在内容区水平居中。
+- 验收方法：用 `getBoundingClientRect()` 比较 `.dashCol` 与 `.centerCol` 的左右边距，两侧差值 ≤1px 即对称。实测：1600 视口两侧各 260px，1280 视口各 100px——均对称。
+- 该修复已在 dev-1 基线内置（非本轮新增），ux-eval 只需实测确认生效。
+
+## 验收时的坑（本轮实测）
+
+- **旧服务可能不是你刚构建的产物**：`node dist/cli.js web` 运行后，`packageRoot()` 从 `dist/cli.js` 所在目录向上找首个含 package.json 的目录作为包根。若本工作树含已存在的旧 8787/8788 服务进程（来自其它 worktree/安装态），它读的是**别的包根的 dist/web**，`curl .../main.js | sha256sum` 会和你刚构建的 `dist/web/main.js` 不一致。验收前务必比对哈希；不一致就 kill 旧进程、用 `node dist/cli.js web --port <port>` 从本工作树重新起，避免拿到过期前端。
+- **快照 ref 会被轮询失效**：工作台每 5s `api.projects()` 刷新并 `listBox.replaceChildren(...)`，Playwright 拿到的元素 ref 会在下一次轮询后失效（click 报 "Ref not found"）。交互测试改用 DOM 选择器点，例如 `a.dashRowMain[href*="/r/"]` 的 `element.click()`（browser_evaluate），不要依赖此前 snapshot 的 ref。
+
 验收后停掉服务（记录 pid 后 kill）。
-（出处：bootstrap 手写 2026-09-06；ux-loop 首轮实测后由 ux-eval 校验更新——路由表与主题钩子为 2026-09-06 实测确认）
+（出处：bootstrap 手写 2026-09-06；ux-loop 首轮实测后由 ux-eval 校验更新——路由表与主题钩子为 2026-09-06 实测确认；工作台居中钩子与「旧服务哈希比对 / ref 轮询失效」两个坑为 ux-1 轮实测后补充）
