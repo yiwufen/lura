@@ -9,11 +9,16 @@ import { renderStudio } from './view-studio.ts';
 import { renderRun } from './view-run.ts';
 import { renderSession } from './view-session.ts';
 import { renderGraphs } from './view-graphs.ts';
+import { applyTheme, readTheme } from './theme.ts';
 
 type Dispose = (() => void) | undefined;
 
 let disposeCurrent: Dispose;
 let shell: Shell;
+
+// 主题早于首帧样式落地：html[data-theme] 先于 <style> 注入（缺省暗色；亮色偏好来自 localStorage，
+// 与 index.html 首帧预置脚本共用 THEME_KEY，保证脚本加载前不闪暗色）
+applyTheme(readTheme());
 
 function mount(route: Route): void {
   disposeCurrent?.();
