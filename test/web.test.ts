@@ -862,20 +862,22 @@ test('web M23：branches 随源同步刷新；report 端点透传交付报告；
   assert.ok((md.headers.get('content-type') ?? '').startsWith('text/plain'), '文本制品维持 text/plain');
 });
 
-test('web M23：POST fetch 同步 mainline 进 --into（spawn CLI）；未 delivered 拒绝；不可快进呈现手工指引（ADR-014）', async (t) => {
+test('web M25：交付出口三端点——fetch 物化同名分支（当前分支零触碰）；merge 合入检出分支；pr 缺 gh 诚实停摆（ADR-015）', async (t) => {
   const ctx = await setup(t);
   const runId = await gatedRun(ctx);
 
-  // 门禁未放行（awaitingGate）非 delivered → 400 预检拒绝
-  const early = await j(`${ctx.api}/api/projects/demo/runs/${runId}/fetch`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ into: ctx.src }),
-  });
-  assert.equal(early.status, 400);
+  // 门禁未放行（awaitingGate）非 delivered → 三端点同规 400 预检拒绝
+  for (const act of ['fetch', 'merge', 'pr'] as const) {
+    const early = await j(`${ctx.api}/api/projects/demo/runs/${runId}/${act}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ into: ctx.src }),
+    });
+    assert.equal(early.status, 400, act);
+  }
 
-  // 缺 into → 400
-  const noInto = await j(`${ctx.api}/api/projects/demo/runs/${runId}/fetch`, {
+  // 缺 into → 400（以 merge 为例，fetch 同规已由既往用例覆盖）
+  const noInto = await j(`${ctx.api}/api/projects/demo/runs/${runId}/merge`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: '{}',
@@ -895,66 +897,57 @@ test('web M23：POST fetch 同步 mainline 进 --into（spawn CLI）；未 deliv
     return detail.terminal?.status === 'delivered';
   }, 30_000);
 
-  // 用户工作副本 = 从源仓库 clone（HEAD 与 run base 同源，可快进）
+  // 用户工作副本 = 从源仓库 clone（检出 main，HEAD 与 run base 同源）
   const into = join(ctx.tmp, 'into');
   await new Promise<void>((resolve, reject) =>
     execFile('git', ['clone', ctx.src, into], (e) => (e ? reject(e) : resolve())));
+  const headBefore = await gitIn(into, ['rev-parse', 'HEAD']);
+  const has = (cwd: string, ref: string): Promise<boolean> =>
+    gitIn(cwd, ['rev-parse', '--verify', '-q', ref])
+      .then(() => true)
+      .catch(() => false);
 
-  const res = await j(`${ctx.api}/api/projects/demo/runs/${runId}/fetch`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ into }),
-  });
-  assert.equal(res.status, 202);
-  const pid = ((await res.json()) as { pid: number }).pid;
-  await until(async () => {
-    const rec = (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { exited: boolean };
-    return rec.exited;
-  });
-  const rec = (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { code: number | null; output: string };
-  assert.equal(rec.code, 0, `fetch 子进程零退出：${rec.output}`);
-  assert.ok(rec.output.includes('已快进'), rec.output);
-  const head = await gitIn(into, ['rev-parse', 'HEAD']);
-  const mainlineSha = await new Promise<string>((resolve, reject) =>
-    execFile(
-      'git',
-      ['--git-dir', ctx.repoDir, 'rev-parse', `refs/heads/run/${runId}/mainline`],
-      (e, out) => (e ? reject(e) : resolve(String(out).trim())),
-    ));
-  assert.equal(head, mainlineSha, '用户副本 HEAD 已落在 mainline tip');
+  const post = async (act: string): Promise<number> => {
+    const res = await j(`${ctx.api}/api/projects/demo/runs/${runId}/${act}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ into }),
+    });
+    assert.equal(res.status, 202, act);
+    return ((await res.json()) as { pid: number }).pid;
+  };
+  const waitSpawn = async (pid: number): Promise<{ code: number | null; output: string }> => {
+    await until(async () => {
+      const rec = (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { exited: boolean };
+      return rec.exited;
+    });
+    return (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { code: number | null; output: string };
+  };
 
-  // 不可快进：into 本地新增提交 → 再同步 = 诚实停摆（code 1 + 手工指引，不代决）
-  // 不可快进：新 run 的 mainline（含新提交）× into 本地新提交 = 真分叉 → 诚实停摆（code 1 + 手工指引）
-  const runId2 = await gatedRun(ctx);
-  const confirm2 = await j(`${ctx.api}/api/projects/demo/runs/${runId2}/confirm`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}',
-  });
-  assert.equal(confirm2.status, 202);
-  await until(async () => {
-    const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId2}`)).json()) as {
-      terminal: { status: string } | null;
-    };
-    return detail.terminal?.status === 'delivered';
-  }, 30_000);
-  writeFileSync(join(into, 'local.txt'), 'diverge\n');
-  await gitIn(into, [...ID, 'add', '-A']);
-  await gitIn(into, [...ID, 'commit', '-m', 'local diverge']);
-  const res2 = await j(`${ctx.api}/api/projects/demo/runs/${runId2}/fetch`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ into }),
-  });
-  assert.equal(res2.status, 202);
-  const pid2 = ((await res2.json()) as { pid: number }).pid;
-  await until(async () => {
-    const rec = (await (await j(`${ctx.api}/api/spawns/${pid2}`)).json()) as { exited: boolean };
-    return rec.exited;
-  });
-  const rec2 = (await (await j(`${ctx.api}/api/spawns/${pid2}`)).json()) as { code: number | null; output: string };
-  assert.equal(rec2.code, 1, '不可快进 = 诚实停摆非错误路径');
-  assert.ok(rec2.output.includes('手工处理'), `手工指引随输出呈现：${rec2.output}`);
+  // fetch = 物化：同名分支进 into；当前检出分支与 HEAD 零触碰（只写 run/* 命名空间）
+  const frec = await waitSpawn(await post('fetch'));
+  assert.equal(frec.code, 0, `fetch 子进程零退出：${frec.output}`);
+  assert.ok(frec.output.includes('已物化'), frec.output);
+  assert.equal(await gitIn(into, ['rev-parse', '--abbrev-ref', 'HEAD']), 'main', '检出分支不动');
+  assert.equal(await gitIn(into, ['rev-parse', 'HEAD']), headBefore, '物化零触碰 HEAD');
+  assert.ok(await has(into, `refs/heads/run/${runId}/mainline`), '同名分支已物化');
+
+  // merge = 本地出口：--no-ff 合入检出分支（双亲合并提交，可整体 revert）
+  const mrec = await waitSpawn(await post('merge'));
+  assert.equal(mrec.code, 0, `merge 子进程零退出：${mrec.output}`);
+  assert.ok(mrec.output.includes('已合并'), mrec.output);
+  const parents = (await gitIn(into, ['rev-list', '--parents', '-n', '1', 'HEAD'])).split(/\s+/);
+  assert.equal(parents.length, 3, `--no-ff 合并提交：${parents.join(' ')}`);
+
+  // pr = 托管出口：DSH_ORCHESTRA_GH 环境缝注入不可用 gh → 前置检查先于推送，诚实停摆给手工命令
+  process.env.DSH_ORCHESTRA_GH = '/nonexistent/gh';
+  try {
+    const prec = await waitSpawn(await post('pr'));
+    assert.equal(prec.code, 1, `缺 gh = 诚实停摆非异常路径：${prec.output}`);
+    assert.ok(prec.output.includes('gh 不可用') && prec.output.includes('手工等价命令'), prec.output);
+  } finally {
+    delete process.env.DSH_ORCHESTRA_GH;
+  }
 });
 
 test('web M24：detail 载荷透出验证结论（verdict+summary 上浮）+ report 头部一节（D-14，collectRunVerdicts 纯读）', async (t) => {

@@ -732,7 +732,8 @@ async function cmdPr(args: Args): Promise<number> {
     throw new Error(`--into ${into} 不是 git 工作副本（须为含 .git 的用户仓库）`);
   }
   const prBase = args.flags.get('base') ?? 'main';
-  const ghBin = args.flags.get('gh') ?? 'gh';
+  // --gh 显式覆盖 > DSH_ORCHESTRA_GH 环境缝（web 端点测试注入假 gh 用）> PATH 上的 gh
+  const ghBin = args.flags.get('gh') ?? process.env.DSH_ORCHESTRA_GH ?? 'gh';
   const { repoDir, runId, state } = await resolveDeliveredRun(home, slug, args.flags.get('run') ?? null);
   const sha = await materializeMainline(repoDir, runId, into);
 

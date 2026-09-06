@@ -54,13 +54,16 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let lastG: GraphResp | null = null;
   let lastLib: GraphsResp | null = null; // 图库清单（「图不可回读」时给同名图跳转）
   let saveGraphNote: string | null = null; // 沉淀动作反馈（refresh 重绘保持）
-  // 交付出口（ADR-014）：同步零输入——本地路径源 = 源仓库即用户工作副本，纯按钮直达；
-  // 远程源系统无从得知工作副本位置，点击后才展开一次输入（localStorage 按项目记住，服务器零状态）
+  // 交付出口三件（ADR-015）：物化 / 本地合并 / 托管 PR——同一目标推导与 spawn 轮询。
+  // 本地路径源 = 源仓库即用户工作副本，纯按钮直达；远程源点击后才展开一次输入（localStorage 按项目记住，服务器零状态）
   let syncNote: string | null = null;
-  let syncBusy = false;
+  let syncBusy = false; // 三出口互斥：任一在途即全部置灰
   let sourceInto: string | null = null; // 本地路径源的 origin（source 端点异步到达）
-  const syncGuideBox = el('div', {}); // 不可快进/失败的 CLI 输出原文（正文 metaBox 之后）
-  const remoteBox = el('span', {}); // 远程源的展开输入（点「同步到本地…」才出现）
+  const syncGuideBox = el('div', {}); // CLI 子进程输出原文（停摆/失败的指引，正文 metaBox 之后）
+  const remoteBox = el('span', {}); // 远程源的展开输入（点交付出口按钮才出现）
+  type ExitKind = 'fetch' | 'merge' | 'pr';
+  const EXIT_LABEL: Record<ExitKind, string> = { fetch: '同步到本地', merge: '合并进本地', pr: '推送并开 PR' };
+  let pendingExit: ExitKind = 'fetch'; // 远程源展开输入时记住是哪个出口要的目标
   void api
     .source(slug)
     .then((s) => {
@@ -83,29 +86,36 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       placeholder: '本地工作副本路径（填一次，按项目记住）',
       class: 'syncInto mono',
     }) as HTMLInputElement;
-    const go = el('button', { class: 'primary' }, ['同步']);
+    const go = el('button', { class: 'primary' }, ['执行']);
     go.addEventListener('click', () => {
       const v = inp.value.trim();
       if (v.length === 0) return;
       localStorage.setItem(`dsh-orchestra:fetchInto:${slug}`, v);
       remoteBox.replaceChildren();
-      void doSync(v);
+      void doExit(pendingExit, v);
     });
     remoteBox.replaceChildren(inp, go);
     if (lastD !== null) renderHead(lastD);
     inp.focus();
   }
 
-  function doSync(into: string): void {
+  /** 交付出口动作（ADR-015）：spawn CLI（fetch 物化 / merge 合入检出分支 / pr 推送开 PR），
+   *  轮询子进程退出即结果；code 1 = 诚实停摆（不代决），CLI 输出原文呈现正文。 */
+  function doExit(kind: ExitKind, into: string): void {
     syncBusy = true;
-    syncNote = '同步中…';
+    syncNote = kind === 'fetch' ? '同步中…' : kind === 'merge' ? '合并中…' : '推送开 PR 中…';
     syncGuideBox.replaceChildren();
     if (lastD !== null) renderHead(lastD);
-    void api
-      .fetchInto(slug, runId, into)
+    const call =
+      kind === 'fetch'
+        ? api.fetchInto(slug, runId, into)
+        : kind === 'merge'
+          ? api.mergeInto(slug, runId, into)
+          : api.prInto(slug, runId, into);
+    void call
       .then(async ({ pid }) => {
-        // 终态 run 无事件驱动刷新，轮询子进程退出即结果（本地 git 快，30s 超时如实交代）
-        const deadline = Date.now() + 30_000;
+        // 终态 run 无事件驱动刷新，轮询子进程退出即结果（pr 含网络给足 120s，超时如实交代）
+        const deadline = Date.now() + (kind === 'pr' ? 120_000 : 30_000);
         for (;;) {
           await new Promise((r) => setTimeout(r, 500));
           const rec = await api.spawnStatus(pid).catch(() => null);
@@ -113,19 +123,19 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           if (!rec.exited) {
             if (Date.now() <= deadline) continue;
             syncBusy = false;
-            syncNote = '同步仍在执行（超 30s）——完成后在本地 git log 确认';
+            syncNote = `${EXIT_LABEL[kind]}仍在执行（超时）——完成后在本地 git log / gh 确认`;
             if (lastD !== null) renderHead(lastD);
             return;
           }
           syncBusy = false;
           if (rec.code === 0) {
-            syncNote = '已快进——mainline 落入本地工作副本';
+            syncNote = rec.output.trim().split('\n')[0] ?? `${EXIT_LABEL[kind]}完成`;
             syncGuideBox.replaceChildren();
-          } else if (rec.code === 1) {
-            syncNote = '不可快进——合并策略由你决定（指引见正文）：';
-            syncGuideBox.replaceChildren(el('pre', { class: 'syncGuide' }, [rec.output.trim()]));
           } else {
-            syncNote = `同步失败（退出码 ${rec.code ?? '?'}）——详情见正文`;
+            syncNote =
+              rec.code === 1
+                ? `${EXIT_LABEL[kind]}停摆（不代决）——CLI 输出见正文`
+                : `${EXIT_LABEL[kind]}失败（退出码 ${rec.code ?? '?'}）——CLI 输出见正文`;
             syncGuideBox.replaceChildren(el('pre', { class: 'syncGuide' }, [rec.output.trim()]));
           }
           if (lastD !== null) renderHead(lastD);
@@ -134,7 +144,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       })
       .catch((e: Error) => {
         syncBusy = false;
-        syncNote = `同步失败：${e.message}`;
+        syncNote = `${EXIT_LABEL[kind]}失败：${e.message}`;
         if (lastD !== null) renderHead(lastD);
       });
   }
@@ -197,24 +207,29 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     return btn;
   }
 
-  /** 同步到本地（ADR-014 受限形态）：本地源纯按钮直达源仓库；远程源点击展开一次输入。
-   *  spawn CLI fetch；code 1 = 诚实停摆，手工指引原文呈现不代决。 */
-  function syncBtn(): HTMLElement {
+  /** 交付出口三钮（ADR-015）：同步到本地（物化）/ 合并进本地（--no-ff 进检出分支）/ 推送并开 PR。
+   *  本地源纯按钮直达源仓库；远程源点击展开一次输入。merge 为主按钮（推荐集成路径）。
+   *  spawn CLI；code 1 = 诚实停摆，CLI 输出原文呈现不代决。 */
+  function exitBtn(kind: ExitKind): HTMLElement {
     const ready = syncTarget() !== null;
     const btn = el(
       'button',
-      { class: 'primary', ...(ready ? {} : { title: '选择本地工作副本（填一次，按项目记住）' }) },
-      [syncBusy ? '同步中…' : ready ? '同步到本地' : '同步到本地…'],
+      {
+        ...(kind === 'merge' ? { class: 'primary' } : {}),
+        ...(ready ? {} : { title: '选择本地工作副本（填一次，按项目记住）' }),
+      },
+      [syncBusy ? '…' : ready ? EXIT_LABEL[kind] : `${EXIT_LABEL[kind]}…`],
     );
     if (syncBusy) btn.disabled = true;
     btn.addEventListener('click', () => {
       if (syncBusy) return;
       const into = syncTarget();
       if (into === null) {
+        pendingExit = kind;
         showRemoteInput();
         return;
       }
-      void doSync(into);
+      void doExit(kind, into);
     });
     return btn;
   }
@@ -255,13 +270,15 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   }
 
   /** 动作常驻内容头（等门禁时不用滚就能拍板）；动作错误落 errBox。
-   *  delivered 的动作 = 交付出口「同步到本地」——run 的最终决策与放行/放弃同一位置；
-   *  本地源零输入纯按钮，远程源点击后才展开一次输入（无常驻输入框）。 */
+   *  delivered 的动作 = 交付出口三钮（物化 / 合并进本地 / 推送并开 PR）——run 的最终决策
+   *  与放行/放弃同一位置；本地源零输入纯按钮，远程源点击后才展开一次输入（无常驻输入框）。 */
   function renderHeadActions(d: RunDetail): void {
     if (d.terminal !== null) {
       if (d.terminal.status === 'delivered') {
         headActions.replaceChildren(
-          syncBtn(),
+          exitBtn('fetch'),
+          exitBtn('merge'),
+          exitBtn('pr'),
           remoteBox,
           ...(syncNote !== null ? [el('span', { class: 'muted' }, [syncNote])] : []),
         );

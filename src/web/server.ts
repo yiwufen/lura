@@ -859,9 +859,9 @@ export function startWebServer(opts: {
           return jsonResponse(res, 202, { ok: true, pid });
         }
 
-        // POST /runs/:id/fetch —— 同步 mainline 进用户工作副本（ADR-014 受限形态：
-        // spawn CLI fetch，ff-only / 不可快进停下给手工指引的不代决语义一字不改；
-        // --into 由界面显式提供，服务器不记忆路径；仅 delivered 可触发）
+        // POST /runs/:id/fetch —— 物化 mainline 为用户副本同名分支（ADR-015：spawn CLI fetch，
+        // 只写 run/* 命名空间、当前分支/工作区零触碰；同名分支被移动的拒绝语义随 CLI 输出呈现）；
+        // --into 由界面显式提供，服务器不记忆路径；仅 delivered 可触发
         if (req.method === 'POST' && parts.length === 6 && parts[5] === 'fetch') {
           if (state.terminal?.status !== 'delivered') {
             return jsonResponse(res, 400, {
@@ -875,6 +875,51 @@ export function startWebServer(opts: {
             return jsonResponse(res, 400, { error: 'into required（本地工作副本路径）' });
           }
           const args = ['fetch', '--project', slug, '--run', runId, '--into', rawInto.trim(), '--home', home];
+          const pid = spawnCli(args);
+          return jsonResponse(res, 202, { ok: true, pid });
+        }
+
+        // POST /runs/:id/merge —— 本地集成出口（ADR-015）：spawn CLI merge（物化 + --no-ff 进
+        // --into 当前检出分支）；冲突 abort + 手工指引的停摆不代决语义随 CLI 子进程输出呈现。
+        // 仅 delivered 可触发；--into 与 fetch 同一推导（本地源零输入）
+        if (req.method === 'POST' && parts.length === 6 && parts[5] === 'merge') {
+          if (state.terminal?.status !== 'delivered') {
+            return jsonResponse(res, 400, {
+              error: `仅 delivered run 可合并（当前 ${state.terminal?.status ?? state.run?.status ?? '?'}）`,
+            });
+          }
+          const body = await readBody(req);
+          const rawInto =
+            body !== null && typeof body === 'object' ? (body as Record<string, unknown>).into : undefined;
+          if (typeof rawInto !== 'string' || rawInto.trim().length === 0) {
+            return jsonResponse(res, 400, { error: 'into required（本地工作副本路径）' });
+          }
+          const args = ['merge', '--project', slug, '--run', runId, '--into', rawInto.trim(), '--home', home];
+          const pid = spawnCli(args);
+          return jsonResponse(res, 202, { ok: true, pid });
+        }
+
+        // POST /runs/:id/pr —— 托管集成出口（ADR-015）：spawn CLI pr（物化 + push origin +
+        // gh pr create；缺件/失败附手工命令的语义随 CLI 输出呈现）。base 透传（缺省 main）；
+        // gh 可执行经 DSH_ORCHESTRA_GH 环境缝注入（spawn 继承 server 进程环境）
+        if (req.method === 'POST' && parts.length === 6 && parts[5] === 'pr') {
+          if (state.terminal?.status !== 'delivered') {
+            return jsonResponse(res, 400, {
+              error: `仅 delivered run 可开 PR（当前 ${state.terminal?.status ?? state.run?.status ?? '?'}）`,
+            });
+          }
+          const body = await readBody(req);
+          const rawInto =
+            body !== null && typeof body === 'object' ? (body as Record<string, unknown>).into : undefined;
+          if (typeof rawInto !== 'string' || rawInto.trim().length === 0) {
+            return jsonResponse(res, 400, { error: 'into required（本地工作副本路径）' });
+          }
+          const rawBase =
+            body !== null && typeof body === 'object' ? (body as Record<string, unknown>).base : undefined;
+          const args = ['pr', '--project', slug, '--run', runId, '--into', rawInto.trim(), '--home', home];
+          if (typeof rawBase === 'string' && rawBase.trim().length > 0) {
+            args.push('--base', rawBase.trim());
+          }
           const pid = spawnCli(args);
           return jsonResponse(res, 202, { ok: true, pid });
         }
