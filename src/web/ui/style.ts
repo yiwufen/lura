@@ -242,6 +242,10 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .wbProjectRow[data-open] .arrow { transform: rotate(90deg); }
 .wbProjectRow .count { margin-left: auto; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 .wbSessionRow { height: 32px; gap: 0; animation: row-in 150ms var(--ds-ease-in-out); }
+/* 已上屏过的会话行（侧栏 5s 轮询会整树重建并把行节点移挂新容器）：CSS 动画在节点重新挂载时
+   会从头重放——若不加抑制，每次轮询整列都会从透明淡入一次（可见闪烁）。seen 行跳过入场动画，
+   只有真正新出现的行仍做一次 row-in。 */
+.wbSessionRow.seen { animation: none; }
 @keyframes row-in { from { opacity: 0; } }
 .wbSessionRow .slot { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; }
 .wbSessionRow .title { margin: 0 6px 0 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; }
@@ -280,6 +284,9 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .dashRow .badge { flex: none; }
 .dashRow .time { flex: none; font-size: 12px; }
 .dashRowActions { flex: none; display: inline-flex; gap: 6px; }
+/* 工作台内容整体收窄为居中列（阅读宽 820，margin auto）：宽屏右缘空白与左侧对称，不再偏置 */
+.dashCol { max-width: 820px; margin: 0 auto; }
+.dashCol > * + * { margin-top: 14px; }
 
 /* ---- 内容区 ---- */
 .contentScroll { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 28px 48px; }
@@ -487,7 +494,7 @@ pre {
 .launchCard label { display: block; font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
 .launchCard textarea { min-height: 84px; resize: vertical; }
 .launchCard .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
-/* 紧凑形态（工作台内嵌）：项目/图两列 + 单行底部（演示模式 + 高级 + 发起） */
+/* 紧凑形态（工作台内嵌）：项目/图两列 + 单行底部（高级 + 发起） */
 .launchCard.dashCompact .rowPair { display: grid; grid-template-columns: 220px 1fr; gap: 12px; }
 .launchCard.dashCompact .cell { display: block; }
 .launchCard.dashCompact .cell label { display: block; font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }

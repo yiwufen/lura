@@ -54,7 +54,8 @@ export function renderDashboard(main: HTMLElement): () => void {
     el('a', { href: hrefGraphs }, ['图库']),
     '挑一张现成的。',
   ]);
-  const scroll = el('div', { class: 'contentScroll' }, [launchCard, hint, listBox]);
+  // 内容收窄成居中的 dashCol：宽屏右缘不再留大片空白，左右留白对称（row/section 共享同一阅读宽）
+  const scroll = el('div', { class: 'contentScroll' }, [el('div', { class: 'dashCol' }, [launchCard, hint, listBox])]);
   main.append(el('div', { class: 'contentHead' }, [el('h1', {}, ['工作台'])]), scroll);
 
   let alive = true;
@@ -122,7 +123,7 @@ export function renderDashboard(main: HTMLElement): () => void {
           el('div', { class: 'glyph' }, ['◈']),
           el('h1', {}, ['dsh-orchestra']),
           el('p', {}, ['把一个交付任务交给一张 AI 图执行：过程、产物、失败原因，全程在这里可见。']),
-          el('p', {}, ['在上方写下任务即可发起第一个 run（默认演示模式，不耗 token）。']),
+          el('p', {}, ['在上方写下任务即可发起第一个 run。']),
           el('p', {}, ['想先做一张图？去「图工坊」聊着改，满意后定稿入图库。']),
           el('p', { class: 'muted' }, [
             'init / presets install / fetch / gc 仍是命令行动作——终端运行 ',

@@ -374,7 +374,7 @@ export function startWebServer(opts: {
         const b = body as Record<string, unknown>;
         const message = typeof b.message === 'string' ? b.message.trim() : '';
         if (message.length === 0) return jsonResponse(res, 400, { error: 'message required' });
-        const fake = b.fake !== false; // 防烧护栏：缺省 FAKE 桩（与发起弹层同语义）
+        const fake = b.fake === true; // web 不再提供演示模式：缺省真会话（显式 fake=true 仅供测试/自动化，产品面不展示）
         const plan = Array.isArray(b.plan)
           ? (b.plan as unknown[]).filter((x): x is string => typeof x === 'string')
           : undefined;

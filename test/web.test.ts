@@ -642,15 +642,15 @@ test('web 图库与注册图（M21）：清单 source / 单图预览 / run 图 r
   assert.ok(after.graphs.some((g) => g.id === 'single@1.0.0' && g.source === 'registered'), '沉淀图入清单');
 });
 
-test('web 图工坊端点（M22）：创建/快照/发消息/SSE/定稿 + 只读与防烧护栏', async (t) => {
+test('web 图工坊端点（M22）：创建/快照/发消息/SSE/定稿 + 只读与缺省真会话', async (t) => {
   const { existsSync } = await import('node:fs');
   const ctx = await setup(t);
 
-  // 创建（FAKE 缺省 + plan 注入行为序列）→ 202 + id
+  // 创建（显式 fake:true = FAKE 桩测试面，plan 注入行为序列）→ 202 + id
   const created = await j(`${ctx.api}/api/studio/sessions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: '做个登录功能图', plan: ['ok', 'invalid'] }),
+    body: JSON.stringify({ message: '做个登录功能图', fake: true, plan: ['ok', 'invalid'] }),
   });
   assert.equal(created.status, 202);
   const { id } = (await created.json()) as { id: string };
@@ -747,7 +747,7 @@ test('web 图工坊端点（M22）：创建/快照/发消息/SSE/定稿 + 只读
   assert.ok(sawNewTurn, 'SSE 推送第 4 轮帧');
   await reader.cancel().catch(() => undefined);
 
-  // 空消息 400；未知会话 404；缺省 fake=true 防烧护栏（缺省创建不再真跑）
+  // 空消息 400；未知会话 404（缺省 = 真会话：fake 仅显式 true 开启，产品面不提供演示模式）
   const empty = await j(`${ctx.api}/api/studio/sessions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -761,7 +761,7 @@ test('web 图工坊端点（M22）：创建/快照/发消息/SSE/定稿 + 只读
   const failing = await j(`${ctx.api}/api/studio/sessions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: '观测面用例', plan: ['fail'] }),
+    body: JSON.stringify({ message: '观测面用例', fake: true, plan: ['fail'] }),
   });
   assert.equal(failing.status, 202);
   const fid = ((await failing.json()) as { id: string }).id;
