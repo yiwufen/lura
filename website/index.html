@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>dsh-orchestra — 把任务交出去，把经过验证的交付收回来</title>
+  <meta name="description" content="一句话任务，dsh-orchestra 自组织一条「需求 → 架构 → 并行编码 → 独立验证」的 AI 节点图流水线：测试不过自动打回重修，交付以 git 提交快进回你的仓库。">
+  <meta property="og:title" content="dsh-orchestra — 把任务交出去，把经过验证的交付收回来">
+  <meta property="og:description" content="AI 端到端交付运行时，跑在你自己的机器上。">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">跳到内容</a>
+
+<nav class="nav">
+  <div class="nav-inner">
+    <a class="brand" href="#top" aria-label="dsh-orchestra 首页">
+      <svg width="22" height="22" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#101724"/><path d="M18 46 L32 32 L46 18" stroke="#3d5288" stroke-width="3" fill="none"/><circle cx="18" cy="46" r="6" fill="#3fb950"/><circle cx="32" cy="32" r="6" fill="#d29922"/><circle cx="46" cy="18" r="6" fill="#58a6ff"/></svg>
+      <span>dsh-orchestra</span>
+    </a>
+    <div class="nav-links">
+      <a href="#why">为什么</a>
+      <a href="#how">机制</a>
+      <a href="#proof">证据</a>
+      <a href="#start">上手</a>
+    </div>
+    <div class="nav-actions">
+      <a class="btn ghost" href="https://github.com/yiwufen/dsh-orchestra" target="_blank" rel="noopener">GitHub</a>
+      <a class="btn primary" href="#proof">看一次真实交付</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="hero-inner">
+    <p class="kicker">AI 端到端交付运行时 · 跑在你自己的机器上</p>
+    <h1>把任务交出去，<br>把经过验证的交付收回来。</h1>
+    <p class="sub">一句话任务，dsh-orchestra 自组织一条「需求 → 架构 → 并行编码 → 独立验证」的节点图流水线——测试不过自动打回重修，交付以 git 提交快进回你的仓库。</p>
+    <div class="cta-row">
+      <a class="btn primary lg" href="#proof">看一次真实交付</a>
+      <a class="btn ghost lg" href="https://github.com/yiwufen/dsh-orchestra" target="_blank" rel="noopener">GitHub</a>
+    </div>
+    <p class="install-chip"><code>npm install -g @lihangcz/dsh-orchestra</code></p>
+
+    <figure class="graph-fig reveal">
+      <div class="graph-frame">
+        <div class="flow-status"><span id="flowDot" class="dot idle"></span><span id="flowStatus">dev-flow@1.3.0 · 六节点交付流水线</span></div>
+        <svg id="flowSvg" viewBox="0 -22 980 420" role="img" aria-label="dev-flow 交付图：需求、架构、并行编码、独立验证到部署，带红回路由与人工门禁">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/>
+            </marker>
+          </defs>
+
+          <!-- 数据边 -->
+          <path id="e-ra"  class="edge" d="M136,200 H174" marker-end="url(#arr)"/>
+          <path id="e-ac"  class="edge" d="M302,200 H344" marker-end="url(#arr)"/>
+          <path id="e-c1t" class="edge" d="M472,64 C520,64 528,148 552,182" marker-end="url(#arr)"/>
+          <path id="e-c2t" class="edge" d="M472,200 H552" marker-end="url(#arr)"/>
+          <path id="e-c3t" class="edge" d="M472,336 C520,336 528,252 552,218" marker-end="url(#arr)"/>
+          <path id="e-td"  class="edge" d="M680,200 H764" marker-end="url(#arr)"/>
+          <path id="e-rt"  class="edge" d="M618,316 V226" marker-end="url(#arr)"/>
+
+          <!-- 路由边：verdict 红回 / 冲突直送 -->
+          <path id="e-fb" class="edge route red" d="M618,168 C618,-34 410,-34 410,168" marker-end="url(#arr)"/>
+          <path id="e-cf" class="edge route gold" d="M514,262 C514,326 528,340 552,340" marker-end="url(#arr)"/>
+
+          <text x="514" y="-4" class="rlabel" text-anchor="middle">on: verdict:red → 证据回带 coding 重修 · max 2</text>
+          <text x="340" y="160" class="glabel" text-anchor="end">fanout ×N</text>
+          <text x="520" y="292" class="glabel" text-anchor="end">on: conflict</text>
+
+          <!-- 节点 -->
+          <g id="n-req" class="gnode"><rect x="12" y="176" width="124" height="48" rx="10"/><text x="74" y="197" class="nname">requirement</text><text x="74" y="214" class="nsub">req-analyst</text></g>
+          <g id="n-arch" class="gnode"><rect x="178" y="176" width="124" height="48" rx="10"/><text x="240" y="197" class="nname">architecture</text><text x="240" y="214" class="nsub">arch</text></g>
+          <g id="n-cod1" class="gnode"><rect x="348" y="40" width="124" height="48" rx="10"/><text x="410" y="61" class="nname">coding-1</text><text x="410" y="78" class="nsub">coder</text></g>
+          <g id="n-cod2" class="gnode"><rect x="348" y="176" width="124" height="48" rx="10"/><text x="410" y="197" class="nname">coding-2</text><text x="410" y="214" class="nsub">coder</text></g>
+          <g id="n-cod3" class="gnode"><rect x="348" y="312" width="124" height="48" rx="10"/><text x="410" y="333" class="nname">coding-3</text><text x="410" y="350" class="nsub">coder</text></g>
+          <g id="n-test" class="gnode"><rect x="556" y="176" width="124" height="48" rx="10"/><text x="618" y="197" class="nname">testing</text><text x="618" y="214" class="nsub">tester</text></g>
+          <g id="n-res" class="gnode"><rect x="556" y="316" width="124" height="48" rx="10"/><text x="618" y="337" class="nname">resolve</text><text x="618" y="354" class="nsub">conflict-resolver</text></g>
+          <g id="n-dep" class="gnode"><rect x="768" y="176" width="124" height="48" rx="10"/><text x="830" y="197" class="nname">deploy</text><text x="830" y="214" class="nsub">deployer</text></g>
+
+          <!-- 人工门禁徽标（testing → deploy） -->
+          <g id="gate" class="gate">
+            <circle cx="724" cy="200" r="13"/>
+            <path class="lockbody" d="M719,197 v-3.5 a5,5 0 0 1 10,0 v3.5"/>
+            <rect class="lockbody" x="716.5" y="197" width="15" height="11" rx="2.5"/>
+            <text x="724" y="236" class="glabel" text-anchor="middle">manual-confirm</text>
+          </g>
+        </svg>
+        <div class="legend">
+          <span><i class="sw blue"></i>就绪</span>
+          <span><i class="sw yellow"></i>进行中</span>
+          <span><i class="sw green"></i>成功</span>
+          <span><i class="sw red"></i>失败 / 红回</span>
+          <span class="lg-gate">◉ 人工门禁</span>
+          <span class="lg-route">⤳ 冲突路由</span>
+        </div>
+      </div>
+      <figcaption>dev-flow@1.3.0 的真实结构与路由规则——动画为机制示意；逐字实测输出见<a href="#proof">证据区</a>。</figcaption>
+    </figure>
+  </div>
+</header>
+
+<main id="main">
+
+<section id="why" class="section">
+  <div class="section-inner">
+    <h2 class="reveal">为什么把整个任务丢给一个 agent，兑现不了</h2>
+    <p class="lead reveal">你已经试过：把大任务直接交给一个 AI agent。三种结局你都见过——这不是运气问题，是结构问题。</p>
+    <div class="cards">
+      <article class="card reveal">
+        <h3>「它说做完了，你不敢信」</h3>
+        <p>写代码的和验收的是同一个 agent：自我批改的验证不是验证。最后你还是逐行人审——你自己成了整条流水线的瓶颈。</p>
+        <p class="answer">▸ 验证者是<b>独立节点</b>：tester 与 coder 不同人格、不同契约；red 是路由事实，不是失败。</p>
+      </article>
+      <article class="card reveal">
+        <h3>「一条线串到底，快不起来」</h3>
+        <p>单个 agent 串行干活；想并行、分工、合并，全靠你在多个会话之间手工复制粘贴搬运上下文。</p>
+        <p class="answer">▸ 分工是图的<b>原生形态</b>：fanout 并行轨独立分支，fan-in 合并与冲突路由由流水线负责。</p>
+      </article>
+      <article class="card reveal">
+        <h3>「关掉会话，一切蒸发」</h3>
+        <p>过程困在对话里：断电即失忆；想复盘「当时它为什么这么改」，只能翻聊天记录。</p>
+        <p class="answer">▸ <b>事件溯源</b>：状态由事件日志推导，断电 resume、全程回放可审计。</p>
+      </article>
+    </div>
+    <p class="hook reveal">三种结局都是结构问题——结构问题，要用结构回答 ↓</p>
+  </div>
+</section>
+
+<section id="how" class="section alt">
+  <div class="section-inner">
+    <h2 class="reveal">结构如何兑现承诺</h2>
+    <p class="lead reveal">四个机制，每个都把「不可靠的智能单元」钉进可验证的结构里。</p>
+    <div class="mech-grid">
+      <article class="card reveal">
+        <h3>制品契约</h3>
+        <p>节点输出只有两种信道：约定路径的<b>文件</b>与 <b>git 提交</b>。运行时按契约收集登记，永不解析模型 stdout——「做完了」必须以制品的形式存在，才算数。</p>
+      </article>
+      <article class="card reveal">
+        <h3>独立验证 + 红回路由</h3>
+        <p>testing 与 coding 是不同节点。verdict red 时测试报告作为证据回带编码节点重修，反馈预算封顶——不收敛就诚实失败，绝不带红交付。</p>
+      </article>
+      <article class="card reveal">
+        <h3>事件溯源</h3>
+        <p>状态不是存出来的，是从事件日志<b>推导</b>出来的。断电、休眠、OOM 之后 resume 续跑；每一次路由与门禁决策全程留痕、可回放。</p>
+      </article>
+      <article class="card reveal">
+        <h3>git mainline 交付</h3>
+        <p>每个 run 产出一条集成线；<code>fetch</code> 用 <code>--ff-only</code> 快进回你的仓库，分叉时不代决、给手工指引——合并策略永远是你的 git 语义。</p>
+      </article>
+    </div>
+    <div class="graph-data reveal">
+      <div class="graph-data-text">
+        <h3>图是数据，不是代码</h3>
+        <p>交付流程编码为一份六个字段的 YAML，加载时过完整静态验证（类型流覆盖、DAG、成环路由必须带反馈预算……），执行器只跑冻结后的图。</p>
+        <p>想改流程：改数据，不改程序。</p>
+      </div>
+      <pre class="term-code"><code>graph: dev-flow@1.3.0
+nodes:
+  requirement:  { preset: req-analyst@1.x, produces: [spec] }
+  architecture: { preset: arch@1.x, consumes: [spec], produces: [arch] }
+  coding:
+    preset: coder@2.x
+    consumes: [spec, arch]
+    produces: [patch]
+    fanout: { source: arch, count: work_packages }
+  testing:      { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
+edges:
+  - { from: requirement, to: architecture }
+  - { from: [requirement, architecture], to: coding }
+  - { from: [requirement, coding], to: testing }
+  - { from: [coding, testing], to: deploy, when: verdict:green }
+failure_routes:
+  - { edge: coding->testing, on: verdict:red, goto: coding, with: [test-report], max: 2 }
+  - { edge: coding->testing, on: conflict, goto: resolve, with: [] }
+interrupts:
+  - { edge: testing->deploy, on: manual-confirm }
+<span class="c"># …（resolve/deploy 节点与 retry 段从略，全文见 graphs/dev-flow@1.3.0.yml）</span></code></pre>
+    </div>
+  </div>
+</section>
+
+<section id="proof" class="section">
+  <div class="section-inner">
+    <h2 class="reveal">证据：全部输出为实测</h2>
+    <p class="lead reveal">没有演示模式，没有录屏特效。以下是真模型真跑的逐字输出与运行数据，每条带 run id，可在交付报告与事件日志里回查。</p>
+
+    <div class="term reveal">
+      <div class="term-head"><i></i><i></i><i></i><span>真跑 · 人工门禁与放行（dev-flow@1.3.0，输出逐字实录）</span></div>
+      <pre class="term-code"><code><span class="p">$</span> dsh-orchestra run --project demo --task "实现用户登录接口" --graph dev-flow
+<span class="c">…前置节点跑完，部署前暂停（退出码 0）：</span>
+awaiting-confirm: 人工门禁：edge testing-&gt;deploy（manual-confirm）已触发，在跑实例已收尾…
+run: rmtmggnvcv1r8
+
+<span class="p">$</span> dsh-orchestra confirm --project demo --run rmtmggnvcv1r8
+<span class="ok">delivered: 图 dev-flow@1.3.0 全部 6 个节点成功交付</span></code></pre>
+    </div>
+
+    <div class="runs reveal">
+      <h3>真模型轮次（节选自实现实录，均 delivered）</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>run</th><th>图</th><th>墙钟</th><th>token</th><th>真实交付物</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">rmtitx9so8mri</td><td>dev-flow@1.1.0</td><td>201s</td><td>513.4k</td><td>truncate / words 双功能 + README 示例 + 7 个 node:test，fetch 快进回源仓库</td></tr>
+            <tr><td class="mono">rmtirmho7ot60</td><td>dev-flow@1.1.0</td><td>356s</td><td>781.7k</td><td>calc.py + 141 行测试 + README，3/3 节点单次尝试</td></tr>
+            <tr><td class="mono">rmti6gzq4162a</td><td>dev-flow@1.0.0</td><td>173s</td><td>—</td><td>tester verdict green 来自真实独立验证：导入检查、自测脚本跑通、<b>破坏性验证（故意改错断言，确认测试真的会红）</b>、回归</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="callout honest reveal">
+      <b>诚实地板：</b>失败永远说真话。重试耗尽且无路由兜底时如实判死，report 给出失败归因与重跑建议。「交付质量由结构保证」的意思包括：结构不保证永远成功，但保证失败不被美化。
+    </div>
+
+    <div class="facts reveal">
+      <span class="fact">231 项离线测试全绿</span>
+      <span class="fact">Apache-2.0 开源</span>
+      <span class="fact">设计文档与 ADR 全公开</span>
+      <span class="fact">运行时约 3k 行，可通读</span>
+    </div>
+    <p class="pending reveal">完整 dev-flow 真跑录屏制作中——先以文字实录顶位，录屏上线后逐帧可对。</p>
+  </div>
+</section>
+
+<section id="start" class="section alt">
+  <div class="section-inner">
+    <h2 class="reveal">上手：把第一个任务真正交出去</h2>
+    <p class="lead reveal">单轨真跑。第一次就见完整形态——并行编码、独立验证、部署前人工门禁。</p>
+
+    <div class="prereq reveal">
+      <h3>开始前（如实）</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>需要</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">Node.js ≥ 24 · git</td><td>运行时基线</td></tr>
+            <tr><td class="mono">dsh 在 PATH + 模型凭据</td><td>凭据沿用 <code>~/.dsh</code> 原位，orchestra 不复制、不代管任何密钥</td></tr>
+            <tr><td>真实 token 成本</td><td><code>presets install</code> 默认写入冒烟档模型；一次 dev-flow 全流程的实测量级见<a href="#proof">证据区</a>（数百 k token）</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="term reveal">
+      <div class="term-head"><i></i><i></i><i></i><span>六步 · 真跑（非演示）</span></div>
+      <pre class="term-code"><code><span class="c"># 1. 安装</span>
+<span class="p">$</span> npm install -g @lihangcz/dsh-orchestra
+
+<span class="c"># 2. 装入内置 preset 与模型配置（幂等；凭据沿用 ~/.dsh 原位）</span>
+<span class="p">$</span> dsh-orchestra presets install
+
+<span class="c"># 3. 注册项目：把你的 git 仓库作为交付基座（工作副本不被直接触碰）</span>
+<span class="p">$</span> dsh-orchestra init /path/to/your-repo --name demo
+
+<span class="c"># 4. 交出第一个任务——显式 dev-flow，保证撞见完整形态</span>
+<span class="p">$</span> dsh-orchestra run --project demo \
+    --task "给仓库实现一个中等粒度的新功能，要求附带测试" \
+    --graph dev-flow
+<span class="c">…部署前暂停等你放行：</span>
+awaiting-confirm: 人工门禁：edge testing-&gt;deploy（manual-confirm）已触发，在跑实例已收尾…
+
+<span class="c"># 5. 放行续跑（或 --abort 显式放弃）</span>
+<span class="p">$</span> dsh-orchestra confirm --project demo --run &lt;run-id&gt;
+
+<span class="c"># 6. 打开你的仓库</span>
+<span class="p">$</span> dsh-orchestra fetch --project demo --into /path/to/your-repo</code></pre>
+    </div>
+
+    <div class="callout reveal">
+      <b>首任务建议：</b>任务粒度决定体验。太小的任务会被默认 compose 路径收敛成单节点一杆到底；第一次建议给「一个功能 + 附带测试」量级的任务（例如给 CLI 加一个带参数校验的子命令、给页面加一个带校验的表单），让并行轨、独立验证、人工门禁都有登场机会。
+    </div>
+
+    <div class="callout payoff reveal">
+      <b>最后一步不是命令，是打开你的仓库：</b>一串不是你写的、每个都过了独立验证的 commit，已经快进落在你的分支上。<code>report</code> 可以逐件核对制品与溯源。
+    </div>
+  </div>
+</section>
+
+<section id="bounds" class="section">
+  <div class="section-inner">
+    <h2 class="reveal">边界与代价（如实）</h2>
+    <div class="faq">
+      <details class="reveal">
+        <summary>0.0.x 早期阶段意味着什么？</summary>
+        <p>命令面已稳定，能力面还窄。数据全部落在本机编排 home（默认 <code>~/.dsh-orchestra</code>），删目录即删数据——早期使用请把交付基座放在可重建的位置。</p>
+      </details>
+      <details class="reveal">
+        <summary>成本与凭据怎么算？</summary>
+        <p>模型凭据沿用 <code>~/.dsh</code> 原位配置，orchestra 不复制、不代管任何密钥；token 消耗真实发生、由你的模型账号结算。<code>presets install</code> 默认写入冒烟档模型，控制首次体验成本。</p>
+      </details>
+      <details class="reveal">
+        <summary>它不代决你的 git 语义</summary>
+        <p><code>fetch</code> 是 <code>--ff-only</code> 快进；你的仓库已分叉或有未提交变更时，把 mainline 留在 <code>FETCH_HEAD</code> 并打印手工处理指引。合并、rebase 还是 cherry-pick，永远由你决定。</p>
+      </details>
+      <details class="reveal">
+        <summary>web 界面只在本机</summary>
+        <p><code>dsh-orchestra web</code> 仅绑定 <code>127.0.0.1</code>，无认证、无远程访问——本机自用形态，不把你的代码暴露到网络上。</p>
+      </details>
+      <details class="reveal">
+        <summary>代码不出本机</summary>
+        <p>这是特性，不是妥协：验证跑在你真实的工具链与环境上（信号保真），仓库与凭据始终留在本机（数据本地性）。</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <div class="footer-brand">
+      <span class="mono">dsh-orchestra</span>
+      <p>把不可靠的智能单元，组装成可保证交付质量的图系统。</p>
+    </div>
+    <div class="footer-links">
+      <a href="https://github.com/yiwufen/dsh-orchestra/blob/main/docs/usage.md" target="_blank" rel="noopener">使用手册</a>
+      <a href="https://github.com/yiwufen/dsh-orchestra/blob/main/docs/design.md" target="_blank" rel="noopener">设计文档与 ADR</a>
+      <a href="https://github.com/yiwufen/dsh-orchestra/blob/main/docs/implementation.md" target="_blank" rel="noopener">实现实录</a>
+      <a href="https://github.com/yiwufen/dsh-orchestra" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://www.npmjs.com/package/@lihangcz/dsh-orchestra" target="_blank" rel="noopener">npm</a>
+      <a href="https://github.com/yiwufen/dsh-orchestra/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
+    </div>
+    <p class="footer-note">本站零依赖、纯静态、无构建链——官网即「薄运行时」哲学的现场演示。</p>
+  </div>
+</footer>
+
+<script src="assets/main.js"></script>
+</body>
+</html>
