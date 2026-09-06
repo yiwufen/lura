@@ -64,7 +64,7 @@ npm install -g @lihangcz/dsh-orchestra
 ```bash
 # 1. 安装内置 preset 与模型配置（幂等，可重复执行）
 dsh-orchestra presets install
-# installed: arch, coder, composer, conflict-resolver, deployer, generalist, req-analyst, tester
+# installed: arch, coder, composer, conflict-resolver, deployer, generalist, req-analyst, tester, ux-dev, ux-eval
 # presets: ~/.dsh-orchestra/presets
 # model patch: ~/.dsh-orchestra/dsh/model.patch.yml
 # node profile: 增强模式就绪（profile orchestra-node）
@@ -330,6 +330,7 @@ usage: web [--port <n>] [--home <dir>] [--presets <dir>]
 |---|---|---|
 | `compose` | 1.0.0 | 默认路径第一跳：composer 做结构粒度经济决策，产图制品 + 决策记录 |
 | `dev-flow` | 1.3.0 | 完整交付流水线：需求 → 架构 → 并行编码 → 独立验证 → 部署 + 反馈环 + 冲突路由 + 部署前人工门禁 |
+| `ux-loop` | 1.0.0 | 视觉迭代环：页面改进 ⇄ 模拟用户体验（视觉验收）红回环 + `.dsh/skills/` 经验沉淀 |
 
 ### dev-flow@1.3.0 细读
 
@@ -345,6 +346,18 @@ requirement(req-analyst) → architecture(arch) → coding(coder, fanout=工作�
 - **人工门禁**：部署前暂停等 `confirm`；
 - **retry**：`coding` 2 次（crash/contract），其余节点 crash 1 次。
 
+### ux-loop@1.0.0 细读（视觉迭代环）
+
+```
+dev(ux-dev) → ux(ux-eval)
+   ↑ verdict:red 反馈环(max 3) · with 回带 screenshot + ux-report
+```
+
+- **形态** = 终端验证者 + verdict 红回路由（v1 dev-flow@1.0 原始骨架换预言机）；无人工门禁——交付是惰性补丁分支，`fetch` 时人审页面 diff 与技能 diff；
+- **ux-eval**：vision 模型档 + mcp-playwright（浏览器截图看图，模拟用户操作验收）；报告 `ux-report.json` 出 green/red，截图伴随；服务起不来等 blocked = 非零退出 + stderr 死因（不冒充 red）；
+- **经验沉淀**：项目仓库 `.dsh/skills/` 下的技能文件（dsh 原生项目级技能发现，每个节点会话开工自动广告）——ux-eval 是唯一执笔者，操作中沉淀可复用事实、失效当场删改、**没有可写的就零提交（稳态安静合法）**；fetch 合入后下个 run 的所有节点自动携带；
+- 首条技能建议手写 bootstrap（如「如何构建并启动本项目页面」），之后由环维护。
+
 ## 内置 preset 一览
 
 | preset | 版本 | 角色 | 消耗 → 产出 | 预算（墙钟 / token） |
@@ -357,6 +370,8 @@ requirement(req-analyst) → architecture(arch) → coding(coder, fanout=工作�
 | `deployer` | 1.0.0 | 部署工程师：构建打包 + 部署记录，test-report 非 green 拒部署 | `patch`,`test-report` → `deploy-record`（file） | 1800s / 1M |
 | `composer` | 1.0.0 | 组合节点：结构粒度经济决策，产图 + 决策记录 | — → `graph`,`routing-decision`（file） | 1800s / 800k |
 | `generalist` | 1.0.0 | 通用交付工程师：单节点图一杆到底 | — → `patch`（git） | 1800s / 1.2M |
+| `ux-dev` | 1.0.0 | 前端体验开发：按视觉验收报告改进页面 | — → `page`（git） | 1800s / 800k |
+| `ux-eval` | 1.0.0 | 视觉体验验收（vision 档）：模拟用户操作看图验收 + `.dsh/skills/` 唯一执笔 | `page` → `page`（git 传递）+ `ux-report`,`screenshot` | 1800s / 1M |
 
 全部 preset `requires: [dsh]`（`--fake` 模式不消费该检查）。
 

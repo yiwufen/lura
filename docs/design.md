@@ -311,6 +311,12 @@ preset 看到的是自己 worktree 里的检出 + `inputs/` 里的物化文件�
 ① 生产者内环收敛（自测绿）
 ② 运行时按 Node Spec 的输出约定收集：
      类型 schema 校验、证据伴随检查、输出集完整性 —— 全部确定性检查，零 token
+     （git 信道产出的非空性对照 **run 起点**：产出须携带相对任务起点的真实变更。
+       2026-09-06 修订：原实现对照出芽基线[上游生产者分支 tip]，会把传递面生产者
+       ——消费上游分支、偶发自有提交——的稳态安静轮[零自有提交]误判为契约失败；
+       对照 run 起点后「你交上来的东西相对任务起点有没有真内容」语义自洽，
+       对从头生产的节点两种对照等价。代价：中段传递型节点零贡献不再被本条捕获，
+       兜底 = 下游契约、verdict 与交付审阅）
 ③ 登记：artifacts ref 追加 commit（内容=blob sha，版本身份=commit，.meta/ 写溯源证据）
 ④ 调度推进：文件信道物化到 inputs/；git 信道为消费者出芽 worktree
 ⑤ 消费者 job 文本 = 任务框架 + 输入指针清单
@@ -531,7 +537,7 @@ while run 未终态:
 | `outputs` 约定 | 各产出制品在工作区中的物化路径（运行时按此收集）；键集 ⊇ produces，可含证据伴随产物 | 已定 |
 | `completion_standard` | 内环完成标准——非空自由文本，逐字进 job 文本 | 已定（2026-08-31，D-6） |
 | `evidence_requirements` | 产出制品必须伴随的证据类型——`evidence: {patch: {requires: test-report}}`，键 ∈ produces、目标 ∈ outputs | 已定（2026-08-31，D-6） |
-| 模型与工具配置 | 模型路由、工具集、技能 | 已定（复用 dsh preset 机制） |
+| 模型与工具配置 | 模型路由、工具集、技能 | 已定（复用 dsh preset 机制）；**v6 增补（2026-09-06）**：node-spec 可选 `model: <变体名>` 声明本节点模型档（如视觉节点的 `vision`）——`presets install` 按变体写 `<home>/dsh/settings-<变体>.yaml` + patch（settings 文档换档是唯一生效路径：组装基座的 agent-default-model 行会被用户 settings 层遮蔽，§8.45 实测），spawn 按 spec 组装第三层 patch（仅声明处） | 已定（v6 增补） |
 | `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性；v4 增 daemon 存活探测（如 `docker info` 退出码，ADR-009 决策 8） | 已定（v4 增补） |
 | 权限边界 | 节点允许触碰的边界（网络、目录、部署目标） | 已定（机制 ⏳） |
 | 成本档位 | `budget: {wall_clock_s > 0 必填, max_attempts?, max_tokens?}`；v1 中图 retry 声明是重试权威，max_attempts 仅解析不决策。`max_tokens`（v1.5 起，可选正整数，四桶用量总和口径）：仅增强模式执行——软线（默认 80%）经节点代理协议 `inject` 收尾指令（轮次边界生效，幂等一次），硬限 `cancel` 优雅中止 + 宽限后 kill 兜底；黑盒模式无实时读数，墙钟兜底（协议缺席即降级，公理 3）。**v4 定稿（ADR-009 决策 7）**：墙钟档位 = 现值正式化（req/arch 900s、tester 1200s、coder 1800s、conflict-resolver 1800s）；max_tokens 档位落值 req/arch 600k、coder 1.2M（单轨）、tester 800k、conflict-resolver 1M（v3 实测单实例 300–500k 加余量）；run 级预算只汇总展示不执法（node_usage fold → status/report）；同 kind 连续失败重试退避（30s 起指数封顶 5min，contract 不退避） | 已定（v4 定稿） |

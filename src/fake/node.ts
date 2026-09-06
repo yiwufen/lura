@@ -243,6 +243,18 @@ async function main(): Promise<void> {
       await runGit(['commit', '-m', `fake(${plan.node}#i${plan.slot ?? 0}a${plan.attempt})`]);
     } else if (plan.mode === 'resolve-conflict') {
       await resolveConflictScene(plan);
+    } else if (plan.mode === 'ux-quiet') {
+      // v6（ux-loop）：传递面生产者稳态——零自有提交（契约非空性对照 run 起点的合法形态）
+    } else if (plan.mode === 'ux-precip') {
+      // v6：经验执笔——.dsh/skills/ 落技能条目并提交（eval 唯一写域）
+      const skill = join(process.cwd(), '.dsh', 'skills', `${plan.node}-${plan.attempt}.md`);
+      mkdirSync(dirname(skill), { recursive: true });
+      writeFileSync(
+        skill,
+        `---\nname: ${plan.node}-${plan.attempt}\ndescription: fake skill from ${plan.node}#${plan.attempt}\n---\n\nfake precip skill (${plan.node}#${plan.attempt})\n`,
+      );
+      await runGit(['add', '.dsh/skills']);
+      await runGit(['commit', '-m', `fake(${plan.node}#${plan.attempt}: skill)`]);
     } else {
       writeFileSync(join(process.cwd(), '.dsh-fake-change.txt'), `${plan.node}#${plan.attempt}\n`);
       await runGit(['add', '.dsh-fake-change.txt']);

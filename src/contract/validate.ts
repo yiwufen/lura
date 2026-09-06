@@ -13,7 +13,7 @@ export interface ContractInput {
   worktree: string;
   /** git 信道：实例分支；无 git 输出时可为 null */
   branch: string | null;
-  /** 出芽基线（diff 的对照端） */
+  /** diff 对照端（调用方传 run 起点——传递面生产者携带上游变更即满足；design §8.4② 2026-09-06 修订） */
   baseCommit: string;
   /** 有 on:fail 路由指入时必填：verdict 载体输出名（implementation §6.8） */
   verdictOutput: string | null;

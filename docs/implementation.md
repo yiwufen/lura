@@ -829,6 +829,18 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 4. **验收**：全量 **226 绿零回归**；真 `dsh web` 启动成功（`http://127.0.0.1:3080`，原报错消失）；dist 重建后 `dist/cli.js web` 读面实测四会话 turns/firstMessage 正确（迁移会话与真会话并存）。
 5. **真会话冒烟自然达成（§8.43 遗留呈报闭环）**：用户 9 月 5 日晚经 web 真跑图工坊（`stmtoctel221mk` 三轮真 dsh 档、图 `dev-accept@1.0.1` 验证通过；另 `stmto2akwrnk0s` 一轮）——M22 挂起的「真 dsh 会话端到端冒烟」已由用户实测等效完成，同时闭环 §8.43 的真轮回归复验（真轮可在含 zstd 档的根上正常创建会话）。
 
+### 8.45 视觉迭代环 ux-loop：契约对照点修正 + 模型变体装配 + 经验沉淀信道（2026-09-06，用户系列讨论定稿）
+
+**背景**：「用产品完善产品」的第一个落地任务——基于视觉大模型的前端迭代环（模拟用户体验评估 ⇄ 页面改进），并要求操作经验沉淀为可复用技能。设计经用户多轮拍板收敛：不打分不加约束；经验 = 仓库文件走完整制品信道（否决运行时经验库/历史注入/preset 内烤，T18.1 同族理由）；eval 唯一执笔（经验产于操作侧，dev 是外行）；**稳态零提交合法**（越熟练越沉默——否决人工盖章式最小提交）；不开口子改规则本身（否决 per-output 豁免标记）；无 wrap 终局节点、无人工门禁（fetch 即审阅点）。
+
+1. **契约非空性对照点修正（design §8.4② 修订，docs 先行）**：git 信道产出的非空 diff 检查原对照**出芽基线**（上游生产者分支 tip；`loop.ts` inflight 记 `base: sproutBase` 传入 `validateContract`）——传递面生产者（消费上游分支、偶发自有提交）的稳态安静轮会被误判契约失败。修正为对照 **run 起点**（`opts.base ?? f.base` 防御回退）：检查语义自洽为「你交上来的东西相对任务起点有没有真内容」；对从头生产的节点两种对照等价（既有行为不变，全量回归背书）。代价（已知情接受）：中段传递型节点零贡献不再被本条捕获，兜底 = 下游契约 + verdict + fetch 人审。
+2. **模型变体装配（design §13.1 v6 增补）**：node-spec 可选 `model: <变体>`（NAME_RE 词法）；`presets install` 扫描已装 preset 声明的变体，按 `MODEL_VARIANTS` 表写 `<home>/dsh/settings-<变体>.yaml` + `model.patch.<变体>.yml`（未知变体 fail-fast）；`realNodeExecutable` 组装第三层 `--patch`（全局模型档与节点叠加之间，仅声明处生效）。事实依据 = §8.45-5 冒烟：**dsh 组装基座的 agent-default-model 行配置会被用户 settings 层投影遮蔽，模型换档唯一生效路径是 settings 文档路径覆盖**（首跑实测踩坑：行 patch 无效，request.header 实锤仍为 flash 档拒图）。
+3. **两 preset + 图（纯数据）**：ux-dev（页面执行者——只修报告点名缺陷；消费技能不写技能）；ux-eval（`model: vision` + node.patch 挂 mcp-playwright；`page` git 传递 + `ux-report` verdict 载体 + `screenshot` 证据伴随；`.dsh/skills/` 唯一执笔，写域纪律 = 人格级[git 提交只碰技能目录]；blocked = 非零退出 + stderr 死因，不冒充 red）；ux-loop@1.0.0（dev→ux 红回 max 3）。**词序坑实录**：`with: [screenshot, ux-report]`——verdict 载体必须列 with 末位（`verdictOutputOf` 取末位命中节点输出者），首版 `[ux-report, screenshot]` 会令 screenshot.png 被当 verdict 载体解析即契约炸。
+4. **FAKE 桩扩展**：`ux-quiet`（git 生产者零自有提交——新契约规则的回归形态）/ `ux-precip`（`.dsh/skills/` 落条目提交——沉淀路径）；verdict 轮次复用 red-first/red-always。
+5. **冒烟实录（2026-09-06，单任务级×2，用户授权）**：headless + vision settings 路径覆盖 + mcp-playwright + 项目级 `.dsh/skills/` 四合一——① MCP 在 headless 正常挂载（navigate/snapshot/screenshot/console/evaluate 全可用，浏览器缺失自装）；② 视觉链路实证：`browser_take_screenshot` 工具结果**内嵌图像块**（type:image/png/1280×720）→ `deepseek-v4-flash-vision-exp` 直接消费像素，页面验收码/颜色/布局全对（`read_image` 为文件备选路径）；③ 技能发现实证：`<available_skills> serve-page` 会话内广告 → `skill` 工具按名加载 → 严格按技能起服务（端口即技能所写）。夹具存 `/tmp/ux-smoke/`（repo + patch + settings）。
+6. **验收**：ux-loop 离线矩阵 5 用例（红回收敛含 with 回带断言 / max=3 诚实地板 / 安静轮判绿 + ux 分支 run 起点之上仅 1 提交断言 / 沉淀轮 mainline 含 `.dsh/skills/` 条目 / blocked crash 重试 + 诚实终态）；presets 装配面断言（vision settings+patch 落盘、spec.model 解析、exec 三层 patch argv 顺序）；全量 **231 绿零回归**（期间观察到 2 次单例抖动均复跑即绿、web.test 独立三连跑 13×3 绿——判定为 web 图工坊 SSE 时序敏感的既有形态，§8.42 FAKE 时序盲区同族，非本变更引入）。bootstrap 首条技能 `.dsh/skills/start-web-ui.md`（手写；本仓 .gitignore 不挡 `.dsh/`）。
+7. **遗留呈报**：真跑自家 web UI 一轮（ux-loop 全链：页面改进 + 视觉验收 + 经验沉淀落分支 + fetch 审阅，单任务级真模型消耗）——待用户确认出发。
+
 ---
 
 ## 9. 风险清单
