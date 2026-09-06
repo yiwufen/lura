@@ -1,6 +1,6 @@
 ---
 name: start-web-ui
-description: Use when you need to build and serve this repository's web UI (dsh-orchestra) for visual inspection or testing. Covers install, build, and serving the built bundle.
+description: Use when you need to build and serve this repository's web UI (dsh-orchestra) for visual inspection or testing. Covers install, build, serving the built bundle, and the verified hash routes + dark/light theme inspection hooks for acceptance.
 invocation:
   modelInvocable: true
   userInvocable: true
@@ -14,6 +14,8 @@ invocation:
 
        npm install
 
+   （若提示 `esbuild postinstall blocked`，实测无害：esbuild 二进制已随 @esbuild/<platform> 包就位，`node_modules/.bin/esbuild --version` 可验证。）
+
 2. 构建（esbuild 产出 dist/web/）：
 
        npm run build
@@ -22,7 +24,31 @@ invocation:
 
        node dist/cli.js web --port 8788
 
-   页面入口：http://127.0.0.1:8788/ （hash 路由，`#/` 工作台、`#/studio` 图工坊）
+   verify：`curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8788/` 应返回 200。
+
+   页面入口：http://127.0.0.1:8788/
+
+## 已验证的 hash 路由（用于浏览器直达验收）
+
+| 路由 | 视图 |
+|---|---|
+| `#/` | 工作台（默认欢迎/发起表单 + 进行中 + 最近） |
+| `#/p/<project>/r/<run>` | run 详情 |
+| `#/p/<project>/r/<run>/n/<node>` | 节点会话（行 <a> 键盘可达） |
+| `#/graphs` | 图库 |
+| `#/graphs/<id>` | 图库深链（预选 + 预览） |
+| `#/studio` | 图工坊（空态新建 / 会话列表） |
+| `#/studio/<id>` | 会话视图（左聊天列 + 右工件列） |
+
+run id / 图 id / 会话 id：`curl -s http://127.0.0.1:8788/api/projects`（projects[].runs[].run）、`GET /api/studio/sessions`（sessions[].id）。
+
+## 暗/亮主题验收钩子（本轮实测）
+
+- 缺省暗色；亮色由 `<html data-theme>` 驱动 `style.ts` 别名层 + 少量浅底微调块。
+- 切换入口：侧栏 logo 行 `button.sbTheme`；按钮 `textContent` / `aria-label` / `title` 随态变化（`☀\uFE0E`=当前暗色→点按切亮；`☾\uFE0E`=当前亮色→点按切暗；`FE0E` 强制文字形态防 emoji 彩色渲染）。
+- 状态读取：`document.documentElement.getAttribute('data-theme')`；持久化于 `localStorage.getItem('dsh-theme')`（缺省/异常回落暗色）。刷新后不闪暗（index.html 首帧内联脚本先落 data-theme，键与 ui/theme.ts THEME_KEY 一致）。
+- 收起态（rail）时 `.frame[data-collapsed] .sbTheme{display:none}` —— 56px 单钮宽度让位隐藏，展开态随时可切（设计决定，非缺陷）。
+- 亮色可读性关注点：`body`/`input`/`button`/`badge`/`.gsvg` 各级；主操作蓝在浅底换深档（`rgb(37,99,235)`）+ 白字；文字三档取深；`color-scheme: light/dark` 随主题声明（原生控件/滚动条跟随）。
 
 验收后停掉服务（记录 pid 后 kill）。
-（出处：bootstrap 手写 2026-09-06，ux-loop 首轮实测后将由 ux-eval 维护更新）
+（出处：bootstrap 手写 2026-09-06；ux-loop 首轮实测后由 ux-eval 校验更新——路由表与主题钩子为 2026-09-06 实测确认）

@@ -6,6 +6,7 @@ import { el } from './util.ts';
 import { renderSidebar, type SidebarHandle } from './sidebar.ts';
 import { openLaunch } from './launch.ts';
 import { hrefGraphs, hrefStudio } from './router.ts';
+import { currentTheme, toggleTheme } from './theme.ts';
 
 export interface Shell {
   /** 内容区挂载点（路由视图渲染于此） */
@@ -26,6 +27,20 @@ export function buildShell(root: HTMLElement): Shell {
     toggle.title = nowCollapsed ? '展开侧栏' : '收起侧栏';
   };
   toggle.addEventListener('click', () => apply(!frame.hasAttribute('data-collapsed')));
+
+  // 主题开关（☀=当前暗色点按切亮；☾=当前亮色点按切暗；FE0E 强制文字形态防 emoji 彩色渲染）
+  const themeBtn = el('button', { class: 'sbIconButton sbTheme' }, []);
+  const reflectTheme = (): void => {
+    const isLight = currentTheme() === 'light';
+    themeBtn.textContent = isLight ? '☾\uFE0E' : '☀\uFE0E';
+    themeBtn.title = isLight ? '切换暗色模式' : '切换亮色模式';
+    themeBtn.setAttribute('aria-label', themeBtn.title);
+  };
+  themeBtn.addEventListener('click', () => {
+    toggleTheme();
+    reflectTheme();
+  });
+  reflectTheme();
 
   const brand = el(
     'button',
@@ -49,7 +64,7 @@ export function buildShell(root: HTMLElement): Shell {
 
   const sidebarCol = el('div', { class: 'sidebarCol' }, [
     el('div', { class: 'sbRoot' }, [
-      el('div', { class: 'sbLogoRow' }, [brand, toggle]),
+      el('div', { class: 'sbLogoRow' }, [brand, themeBtn, toggle]),
       newRun,
       railLinks,
       el('div', { class: 'sbRegion' }, [sidebar.node]),
