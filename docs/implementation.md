@@ -926,3 +926,10 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 ---
 
 *文档版本：v1 · 分支 `docs/design` · 依据本机 `@deepseek-ai/dsh` 安装逐包核实（路径见 §2）。*
+### 8.47 M24 验证结论上浮与图为中心的注意力呈现（2026-09-06，D-14，用户多轮 ux-loop 讨论拍板）
+
+1. **设计弧线（三版收敛，用户两次纠偏）**：初版按「delivered 特化第一屏」设计裁决区（verdictBox/需求卡/头部徽标），用户以「以偏盖全」否决——设计决策应围绕图来做，节点是注意力落点，内容进节点卡，页面不按终态特化重排；此前「diff 视图」与「完成自述制品」两项亦被否决（信任支点 = 独立验证结论，用户不重做代码审查；tester summary 够裁决）。任务文本是变长且将多模态的内容，不作页面标题（锚点回归 run id）。
+2. **机制（零新增，全部纯读复用）**：`collectVerdicts`（src/report/verdicts.ts）三源合流——verdict 比特取自 `contract_checked` 事件（v2/ADR-007 起路由推导源，不重读制品求值）；载体定位 = `verdictOutputOf` 查表（失败路由 scope.to 反查 + with 末位命中节点 outputs，FrozenGraph spec 数据驱动零硬编码节点名）；summary 全文 = 登记树 `git show` 纯读（不变量 5：制品内容不走事件流，与 ADR-014 图片制品同一模式）。图不可回读（显式路径图/preset 缺失）→ null 诚实缺席。三个消费面同一数据路径：web detail 载荷（`collectRunVerdicts` 组合入口）、CLI `report` 与 web `/report` 端点（`buildRunReport` 新增可选 `verdicts` 参数只做渲染，报告函数不依赖图解析）。
+3. **实测撞出的事实修正**：登记树条目路径 = `<inst>/<输出声明路径的 basename>`（loop.ts 登记拼法 `basename(o.path)`），非声明的全路径——首版按 `.dsh-outputs/test-report.json` 全路径拼 `git show` 路径必 404（report.test 首跑即抓），修为 basename 后绿。测试断言里的 `coding-2/test-report.json` 子串与此一致（此前未暴露差异因其本就是 basename 形态）。
+4. **注意力语义的实现细节**：① 图节点结论角标聚合取**节点最新 attempt** 的 verdict——red-first 修复环（testing#1 red → coding 重试 → testing#2 green）的中间轮红已被路由消费，任红即红会令 delivered run 的验证节点永远红灯，毁掉「红 = 现在别合入」的警报语义（web-ui.test 用例钉死）；② 抽屉注意力卡四区按序（结论/制品/过程/会话），结论区仅 verdict 载体实例有、制品区吃异步到达的制品树数据（refreshArts 回来补重绘抽屉）；「证据」按钮与制品区点击统一走 `openArtifact`（制品树点击的重试语义原样保留，缓存命中只滚动不重取）；③ layout() 三态特化溶解为统一序（图全态打头，failed 保留终态横幅），标题锚点回归 run id（runTitle 的任务截断分支删除）。
+5. **测试**：+4（report：收集（图反查载体/终轮 green/summary 上浮/非载体不在列/null 诚实缺席）+ 报告节与缺省不空节；web：detail 载荷端到端（gatedRun→confirm→delivered→verdicts[testing]=green+'fake testing#1'）+ report 头部一节；web-ui×2：角标聚合最新 attempt 语义 + SVG 渲染 red 不动相位色）。全量 240 绿零回归（首轮全量一次既有 SSE 抖动，复跑两次均绿——M23 收口已记录的同款）。
