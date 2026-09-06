@@ -53,7 +53,7 @@ docker build -t dsh-orchestra-web .
 docker run -d -p 8080:80 dsh-orchestra-web   # http://127.0.0.1:8080
 ```
 
-拉取 CI 镜像（push main 自动构建推送，`.github/workflows/website-image.yml`）：
+拉取 CI 镜像（push main 自动构建推送，`.github/workflows/website-image.yml`）；**完整部署文档**（ghcr 登录 / Caddy 域名绑定 / compose / 更新回滚 / 排查）见 [DEPLOY.md](DEPLOY.md)：
 
 ```bash
 # 私有 package：首次用 PAT（read:packages）登录
