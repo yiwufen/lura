@@ -86,3 +86,15 @@ export async function initProject(opts: {
   await git(['config', 'user.email', 'orchestra@local'], { gitDir: repoDir });
   return { root, repoDir, base, dirty };
 }
+
+/**
+ * 源同步（ADR-014）：run 启动前把源仓库最新 heads 覆盖进 bare 镜像。
+ * `--bare` clone 不写 remote.origin.fetch，必须显式 refspec；不 prune——
+ * run/* 内部 ref 不在 origin 广告中天然不动。empty 入口项目无 origin，跳过。
+ * 失败即抛：基线新鲜度是正确性问题，不静默用旧镜像。
+ */
+export async function syncMirror(repoDir: string): Promise<void> {
+  const hasOrigin = await gitOk(['config', '--get', 'remote.origin.url'], { gitDir: repoDir });
+  if (!hasOrigin) return;
+  await git(['fetch', 'origin', '+refs/heads/*:refs/heads/*'], { gitDir: repoDir });
+}

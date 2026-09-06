@@ -257,6 +257,68 @@ test('cli v4: fetch 把最新 delivered mainline 快进进用户副本；坏 run
   ok(bad.stdout.includes('error:'), bad.stdout + bad.stderr);
 });
 
+test('cli M23: run 前镜像源同步——init 后源仓库新提交进基线；--base 钉死指定分支 tip（ADR-014）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# base smoke\n' });
+  const home = join(root, 'home');
+  const initRes = await sh(process.execPath, [CLI, 'init', src, '--name', 'base-smoke', '--home', home]);
+  strictEqual(initRes.code, 0, initRes.stderr + initRes.stdout);
+
+  // init 之后源仓库前进：main 追加一笔 + 新分支 feat/line 再追加一笔（init 快照里都没有）
+  const g = (args: readonly string[]): Promise<string> =>
+    new Promise((resolve, reject) =>
+      execFile('git', args, { cwd: src }, (e, out) => (e ? reject(e) : resolve(String(out).trim()))));
+  writeFileSync(join(src, 'later.txt'), 'later\n');
+  await g(['add', '-A']);
+  await g(['commit', '-m', 'later']);
+  const mainTip = await g(['rev-parse', 'HEAD']);
+  await g(['checkout', '-b', 'feat/line']);
+  writeFileSync(join(src, 'branch.txt'), 'branch\n');
+  await g(['add', '-A']);
+  await g(['commit', '-m', 'branch']);
+  const branchTip = await g(['rev-parse', 'HEAD']);
+  await g(['checkout', 'main']);
+
+  const runStartedBase = async (runId: string): Promise<unknown> => {
+    const lines = readFileSync(join(home, 'projects', 'base-smoke', 'events', `${runId}.jsonl`), 'utf8').split('\n');
+    for (const line of lines) {
+      if (line.length === 0) continue;
+      const ev = JSON.parse(line) as { type?: string; base?: unknown };
+      if (ev.type === 'run_started') return ev.base;
+    }
+    return undefined;
+  };
+
+  const runBase = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'base-smoke', '--task', '分支基线冒烟',
+    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES, '--fake',
+    '--base', 'feat/line',
+  ]);
+  strictEqual(runBase.code, 0, runBase.stderr + runBase.stdout);
+  const id1 = /run: (r\S+)/.exec(runBase.stdout)?.[1]!;
+  strictEqual(await runStartedBase(id1), branchTip, '--base 应钉死分支 tip（镜像同步后）');
+
+  const runDefault = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'base-smoke', '--task', '缺省基线冒烟',
+    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  strictEqual(runDefault.code, 0, runDefault.stderr + runDefault.stdout);
+  const id2 = /run: (r\S+)/.exec(runDefault.stdout)?.[1]!;
+  strictEqual(await runStartedBase(id2), mainTip, '缺省基线 = 同步后 HEAD（含 init 后的 later 提交，非 init 快照）');
+
+  const badBase = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'base-smoke', '--task', 'x',
+    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES, '--fake',
+    '--base', 'no-such-branch',
+  ]);
+  strictEqual(badBase.code, 1);
+  ok(badBase.stdout.includes('error:'), badBase.stdout + badBase.stderr);
+});
+
 test('cli graphs register：注册 → 裸名引用 → 幂等/拒覆盖；保留字拒绝；resume 免重传', async (t: TestContext) => {
   const root = tmpRoot(t);
   const src = join(root, 'src');
