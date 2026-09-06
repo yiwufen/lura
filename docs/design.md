@@ -253,7 +253,7 @@ retry:
 
 ### 7.5 交付出口
 
-交付 = **mainline ref + 证据报告**（分支名、commit 范围、通过的验证、digest 绑定）。用户往自己工作副本里拿是 `git fetch + merge`——git 已经解决的问题，产品给一条便捷命令，**同一命令 v6 起在 web 动作面成按钮（ADR-014 受限形态：spawn CLI fetch、`--into` 界面显式提供、ff-only / 不可快进停下给手工指引的不代决语义一字不变）**。**推远程默认不做、明示才推**（C端应有的默认，也与用户 Git 纪律同构）。
+交付 = **mainline ref + 证据报告**（分支名、commit 范围、通过的验证、digest 绑定）。用户往自己工作副本里拿是 `git fetch + merge`——git 已经解决的问题，产品给一条便捷命令，**同一命令 v6 起在 web 动作面成按钮（ADR-014 受限形态：spawn CLI fetch、同步目标自动推导——本地路径源即用户工作副本，远程源界面显式提供并按项目记忆、ff-only / 不可快进停下给手工指引的不代决语义一字不变）**。**推远程默认不做、明示才推**（C端应有的默认，也与用户 Git 纪律同构）。
 
 ### 7.6 回收（细则 v4 定稿，ADR-009 决策 6）
 
@@ -618,7 +618,7 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 - **界面层非机制层**：零新事件类型、零新状态字段、六项运行时资产不动；图可视化 = 从冻结图数据机械生成的只读呈现，**不是编辑器**（制图第一性 = agent 构图，用户微调经构图会话表达，ADR-011 决策 3）；
 - **读面 = 纯函数复用**：事件日志 readAll + fold、git artifacts 读取（`ls-tree` / `git show`，图片制品按扩展名分派 image/* Content-Type）、交付报告（`buildRunReport` 纯读函数 server 直用）、分支清单（源同步后 `for-each-ref`，供发起表单起点分支选择，ADR-014）——与 status/report 同一数据路径；实时性 = SSE 增量尾读（镜像节点代理事件尾读的偏移轮询模式，事件日志单写者假设不变，server 只读）；客户端策略 = 收到事件即 refetch 详情（前端不复制 fold——状态推导只有一份）；
 - **动作面 = spawn CLI 子进程**：发起 run / confirm（含 --abort）/ resume / fetch（ADR-014：同步 run mainline 进用户工作副本）一律 spawn CLI（入口按 src/dist 双形态解析，同 FAKE_SCRIPT 先例），不进程内复用命令层——CLI 是唯一写路径；server 崩溃/退出不影响在跑 run（事件日志 + resume 语义兜底）；
-- **边界**：仅绑定 127.0.0.1（本机单用户）；fetch 界面化 = ADR-014 受限形态（ff-only 不代决 + `--into` 界面显式提供客户端记忆，服务器零新增状态）；gc / init / presets install 不界面化（破坏性 / 一次性环境装配）；
+- **边界**：仅绑定 127.0.0.1（本机单用户）；fetch 界面化 = ADR-014 受限形态（ff-only 不代决 + 同步目标自动推导：本地路径源取 origin 路径零输入、远程源界面提供并客户端按项目记忆，服务器零新增状态）；gc / init / presets install 不界面化（破坏性 / 一次性环境装配）；
 - **前端形态**：vanilla TS 零框架，esbuild 编译产物随包发（与 dist/cli.js 同型，`dependencies` 保持为零）；无 dist 体积硬预算（体积是观察信息非门禁；若引入框架，按 yaml 内联先例 license 声明 + 届时明示，独立决策）。**v6 重做（ADR-012）**：以 dsh web（deepseek-harness，MIT）为交互与视觉蓝本手工移植（工作区栏 / 会话列表 / 聊天视图骨架），不整仓 fork、不引框架，移植文件保留上游版权声明。
 
 信息架构（v6 重做定稿，ADR-012）——从 M19 的页面式三视图改为与 dsh web 同构的会话式壳层：
@@ -823,7 +823,7 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 
 **决策**：
 
-1. **fetch 界面化（修订 ADR-011 决策 3 不做清单，受限形态）**：web 动作面新增 fetch = spawn CLI `fetch`（CLI 唯一写路径纪律不变）；护栏 = 合并语义一字不改（ff-only；不可快进停下、界面呈现手工指引；退出码 1 是诚实停摆不是错误）+ `--into` 由用户在界面显式提供（客户端 localStorage 按项目记忆，服务器零新增状态）+ 仅 delivered run 可触发（server 预检 + CLI 自检双层）+ 仅 127.0.0.1（绑定边界即信任边界，与 CLI 同级：本机用户显式给的本地路径）。gc / init / presets install 维持不界面化。
+1. **fetch 界面化（修订 ADR-011 决策 3 不做清单，受限形态）**：web 动作面新增 fetch = spawn CLI `fetch`（CLI 唯一写路径纪律不变）；护栏 = 合并语义一字不改（ff-only；不可快进停下、界面呈现手工指引；退出码 1 是诚实停摆不是错误）+ 同步目标自动推导（本地路径源 = bare 仓 origin 路径即用户工作副本，零输入；远程源界面显式提供，客户端 localStorage 按项目记忆；服务器零新增状态——origin 路径是既有事实）+ 仅 delivered run 可触发（server 预检 + CLI 自检双层）+ 仅 127.0.0.1（绑定边界即信任边界，与 CLI 同级：本机用户显式给的本地路径）。gc / init / presets install 维持不界面化。
 2. **run 基线显式化**：CLI `run --base <ref>`（分支名 / commit / 内部 mainline ref 均可；rev-parse --verify 校验即防注入与诚实报错，拒绝 `-` 开头值）；出芽层零改动（`addWorktree` 本接受任意 ref，`run_started` 钉 rev-parse 出的 sha，resume/confirm 从日志钉死不受影响）。
 3. **镜像新鲜度**：每次 run 启动前对 bare 仓 `git fetch origin +refs/heads/*:refs/heads/*`（`--bare` clone 不写 fetch refspec，必须显式指定；不 prune——`run/*` 内部 ref 不在 origin 广告中天然不动；本地路径源零成本；URL 源失败诚实报错，不静默旧基线）；web 分支清单端点用同一同步（发起表单的分支选项与实际可运行基线一致）。取代「init 快照 + 用户手动 push」旧事实。
 4. **读面补齐（非机制）**：交付报告进 web（`buildRunReport` 纯读函数 server 直用，与 fold 同一数据路径，不 spawn）；图片制品按扩展名分派 Content-Type（png/jpg/gif/webp/svg → image/*），前端 `<img>` 渲染；`ls-tree` 加 `core.quotepath=false` 硬化非 ASCII 制品名（现网未触发，防御性）。

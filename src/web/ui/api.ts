@@ -128,6 +128,12 @@ export interface SpawnStatus {
   output: string;
 }
 
+/** 项目源信息（ADR-014：本地路径源的 intoDefault 即用户工作副本） */
+export interface SourceResp {
+  kind: 'local' | 'url' | 'empty';
+  intoDefault?: string;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   const text = await res.text();
@@ -168,6 +174,8 @@ export const api = {
   spawnStatus: (pid: number) => request<SpawnStatus>(`/api/spawns/${pid}`),
   branches: (slug: string) =>
     request<{ branches: string[] }>(`/api/projects/${encodeURIComponent(slug)}/branches`),
+  source: (slug: string) =>
+    request<SourceResp>(`/api/projects/${encodeURIComponent(slug)}/source`),
   report: (slug: string, runId: string) =>
     request<{ report: string }>(`${runBase(slug, runId)}/report`),
   /** 同步 mainline 进用户工作副本（ADR-014：spawn CLI fetch，ff-only 不代决） */

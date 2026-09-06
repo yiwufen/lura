@@ -806,6 +806,18 @@ test('web 图工坊端点（M22）：创建/快照/发消息/SSE/定稿 + 只读
 test('web M23：branches 随源同步刷新；report 端点透传交付报告；图片制品 Content-Type 分派（ADR-014）', async (t) => {
   const ctx = await setup(t);
 
+  // 源信息：本地路径源 → intoDefault 即用户工作副本（同步目标零输入推导）
+  const src = (await (await j(`${ctx.api}/api/projects/demo/source`)).json()) as {
+    kind: string;
+    intoDefault?: string;
+  };
+  assert.equal(src.kind, 'local');
+  assert.equal(src.intoDefault, ctx.src);
+
+  // 静态资产 no-cache：dist 重建后浏览器必须重验证（否则旧 main.js 里跑旧点击逻辑）
+  const page = await j(`${ctx.api}/`);
+  assert.equal((page.headers.get('cache-control') ?? '').includes('no-cache'), true);
+
   // init 后源仓库前进出新分支 feat/web——端点先同步镜像，清单应含新分支
   await gitIn(ctx.src, ['checkout', '-b', 'feat/web']);
   await gitIn(ctx.src, [...ID, 'commit', '--allow-empty', '-m', 'web branch']);

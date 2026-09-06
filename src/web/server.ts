@@ -498,6 +498,18 @@ export function startWebServer(opts: {
         return jsonResponse(res, 404, { error: `project '${slug}' not found` });
       }
 
+      // GET /api/projects/:slug/source —— 项目源信息（ADR-014：同步目标缺省推导——
+      // 本地路径源的 origin 就是用户工作副本，UI 零输入；远程源才需要手填一次）
+      if (req.method === 'GET' && parts[3] === 'source' && parts.length === 4) {
+        const origin = await git(['config', '--get', 'remote.origin.url'], { gitDir: repoDir }).catch(() => '');
+        const raw = origin.startsWith('file://') ? origin.slice('file://'.length) : origin;
+        const usable = raw.startsWith('/') && existsSync(join(raw, '.git'));
+        return jsonResponse(res, 200, {
+          kind: origin === '' ? 'empty' : raw.startsWith('/') ? 'local' : 'url',
+          ...(usable ? { intoDefault: raw } : {}),
+        });
+      }
+
       // GET /api/projects/:slug/runs
       if (req.method === 'GET' && parts[3] === 'runs' && parts.length === 4) {
         return jsonResponse(res, 200, { slug, runs: listRuns(home, slug, 200) });
@@ -876,11 +888,13 @@ export function startWebServer(opts: {
       statSync(file).isFile()
     ) {
       const ext = file.slice(file.lastIndexOf('.'));
-      res.writeHead(200, { 'Content-Type': types[ext] ?? 'application/octet-stream' });
+      // no-cache：dist 重建后浏览器必须重验证——无缓存头时启发式缓存会继续跑旧 main.js
+      // （用户实测「制品打不开」根因：服务端已是新 bundle，浏览器仍是旧 JS）
+      res.writeHead(200, { 'Content-Type': types[ext] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' });
       res.end(readFileSync(file));
       return;
     }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
     res.end(
       '<!doctype html><meta charset="utf-8"><title>dsh-orchestra</title>' +
         '<body style="font-family: system-ui; padding: 2rem"><h1>dsh-orchestra web</h1>' +

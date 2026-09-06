@@ -346,10 +346,9 @@ pre {
 .artView { scroll-margin-top: 16px; }
 /* 图片制品查看器（ADR-014 读面补齐） */
 .artImg { display: block; max-width: 100%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; margin-top: 4px; }
-/* 交付出口（ADR-014）：--into 输入 + 手工指引原文（不可快进时 CLI 输出不代决） */
-.syncLine { flex-wrap: wrap; row-gap: 6px; }
-.intoInput { flex: 1; min-width: 220px; }
-.syncGuide { margin: 6px 0 0; white-space: pre-wrap; max-height: 200px; }
+/* 交付出口（ADR-014）：同步动作常驻内容头（路径输入 + 按钮）；手工指引原文落正文（不可快进时 CLI 输出不代决） */
+.syncInto { width: 300px; max-width: 30vw; }
+.syncGuide { margin: 0 0 8px; white-space: pre-wrap; max-height: 200px; }
 
 /* 图视图（M19 刀 3 遗产，类名不动、重着色到暗色 token；光晕改底色防边线穿字） */
 #graph-view { overflow-x: auto; }

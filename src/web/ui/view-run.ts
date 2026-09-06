@@ -51,12 +51,34 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let lastG: GraphResp | null = null;
   let lastLib: GraphsResp | null = null; // 图库清单（「图不可回读」时给同名图跳转）
   let saveGraphNote: string | null = null; // 沉淀动作反馈（refresh 重绘保持）
-  // 交付出口（ADR-014）：同步动作反馈与 --into 记忆（客户端 localStorage，服务器零状态）
+  // 交付出口（ADR-014）：同步动作反馈与 --into 记忆（客户端 localStorage，服务器零状态）；
+  // 目标推导 = localStorage > 项目源路径（本地路径源即用户工作副本，远程源才手填）
   let syncNote: string | null = null;
   let syncBusy = false;
-  const syncGuideBox = el('div', {}); // 不可快进/失败的 CLI 输出原文（手工指引不代决）
-  const intoInput = el('input', { type: 'text', placeholder: '本地工作副本路径（含 .git）', class: 'intoInput mono' }) as HTMLInputElement;
-  intoInput.value = localStorage.getItem(`dsh-orchestra:fetchInto:${slug}`) ?? '';
+  let intoDirty = false; // 用户改过路径后不再自动回填
+  const syncGuideBox = el('div', {}); // 不可快进/失败的 CLI 输出原文（正文 metaBox 之后）
+  const intoInput = el('input', {
+    type: 'text',
+    placeholder: '本地工作副本路径',
+    class: 'syncInto mono',
+    title: '同步目标（本地工作副本）——本地路径项目自动取源路径，可改；成功后按项目记住',
+  }) as HTMLInputElement;
+  intoInput.addEventListener('input', () => {
+    intoDirty = true;
+  });
+  void (async (): Promise<void> => {
+    const saved = localStorage.getItem(`dsh-orchestra:fetchInto:${slug}`);
+    if (saved !== null && saved.length > 0) {
+      intoInput.value = saved;
+      return;
+    }
+    try {
+      const s = await api.source(slug);
+      if (s.intoDefault !== undefined && !intoDirty && intoInput.value === '') intoInput.value = s.intoDefault;
+    } catch {
+      // 源信息不可得（如 server 未同步起）——留给用户手填
+    }
+  })();
 
   const events = new RunEvents(eventsUrl(slug, runId), () => void refresh());
   const guard = setInterval(() => void refresh(), 5_000);
@@ -86,7 +108,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         ? [metaBox, graphBox, instsBox, artsBox, detailFold]
         : failed
           ? [metaBox, outcomeBox, graphBox, instsBox, artsBox, reportBox, detailFold]
-          : [metaBox, artsBox, reportBox, graphBox, instsBox, detailFold];
+          : [metaBox, syncGuideBox, artsBox, reportBox, graphBox, instsBox, detailFold];
     scroll.replaceChildren(errBox, ...order);
   }
 
@@ -118,14 +140,14 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     btn.addEventListener('click', () => {
       const into = intoInput.value.trim();
       if (into.length === 0) {
-        syncNote = '先填本地工作副本路径（含 .git 的仓库）';
-        if (lastD !== null) renderMeta(lastD, lastG);
+        syncNote = '同步目标为空——项目源是远程 URL 时手填一次（之后按项目记住）';
+        if (lastD !== null) renderHead(lastD);
         return;
       }
       syncBusy = true;
       syncNote = '已 spawn CLI fetch 子进程…';
       syncGuideBox.replaceChildren();
-      if (lastD !== null) renderMeta(lastD, lastG);
+      if (lastD !== null) renderHead(lastD);
       void api
         .fetchInto(slug, runId, into)
         .then(async ({ pid }) => {
@@ -139,7 +161,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
               if (Date.now() <= deadline) continue;
               syncBusy = false;
               syncNote = '同步仍在执行（超 30s）——完成后在本地 git log 确认';
-              if (lastD !== null) renderMeta(lastD, lastG);
+              if (lastD !== null) renderHead(lastD);
               return;
             }
             syncBusy = false;
@@ -154,14 +176,14 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
               syncNote = `同步失败（退出码 ${rec.code ?? '?'}）：`;
               syncGuideBox.replaceChildren(el('pre', { class: 'syncGuide' }, [rec.output.trim()]));
             }
-            if (lastD !== null) renderMeta(lastD, lastG);
+            if (lastD !== null) renderHead(lastD);
             return;
           }
         })
         .catch((e: Error) => {
           syncBusy = false;
           syncNote = `同步失败：${e.message}`;
-          if (lastD !== null) renderMeta(lastD, lastG);
+          if (lastD !== null) renderHead(lastD);
         });
     });
     return btn;
@@ -207,9 +229,18 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     renderHeadActions(d);
   }
 
-  /** 动作常驻内容头（等门禁时不用滚就能拍板）；动作错误落 errBox */
+  /** 动作常驻内容头（等门禁时不用滚就能拍板）；动作错误落 errBox。
+   *  delivered 的动作 = 交付出口「同步到本地」——run 的最终决策与放行/放弃同一位置（用户实测二轮反馈：埋在概要区不像动作）。 */
   function renderHeadActions(d: RunDetail): void {
     if (d.terminal !== null) {
+      if (d.terminal.status === 'delivered') {
+        headActions.replaceChildren(
+          intoInput,
+          syncBtn(),
+          ...(syncNote !== null ? [el('span', { class: 'muted' }, [syncNote])] : []),
+        );
+        return;
+      }
       headActions.replaceChildren();
       return;
     }
@@ -291,22 +322,11 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       d.run?.task !== undefined
         ? el('details', { class: 'task-fold' }, [el('summary', { class: 'muted' }, ['任务全文']), el('div', { class: 'task-quote' }, [d.run.task])])
         : el('div', { class: 'muted' }, ['（旧日志无任务记录）']);
-    // 交付出口动作行（仅 delivered）：决策信息（上方报告/制品）与决策动作同界面闭环（ADR-014）
-    const syncLine =
-      d.terminal?.status === 'delivered'
-        ? el('div', { class: 'kv syncLine' }, [
-            el('span', { class: 'muted' }, ['同步到本地']),
-            intoInput,
-            syncBtn(),
-            ...(syncNote !== null ? [el('span', { class: 'muted' }, [syncNote])] : []),
-          ])
-        : null;
     metaBox.replaceChildren(
       kv,
       ...(terminalLine !== null ? [terminalLine] : []),
       graphLine,
       ...(adoptedLine !== null ? [adoptedLine] : []),
-      ...(syncLine !== null ? [syncLine, ...(syncGuideBox.childElementCount > 0 ? [syncGuideBox] : [])] : []),
       taskQuote,
     );
   }
