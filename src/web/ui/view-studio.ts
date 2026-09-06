@@ -1,6 +1,6 @@
 /**
  * `#/studio` 图工坊（M22，ADR-011 决策 5 / ADR-013）：聊天构图的工作区落点。
- * 两形态：无会话 = 新建表单（FAKE 默认勾选防烧）+ 历史会话列表；`#/studio/:id` = 会话视图——
+ * 两形态：无会话 = 新建表单 + 历史会话列表（web 不再提供演示模式——缺省真会话）；`#/studio/:id` = 会话视图——
  * 布局按「对象先撞进眼睛」：当前草稿图 = 画布主列（验证徽标/定稿按钮挂画布头，错误原文贴画布下，
  * 决策记录画布下折叠），聊天退窄侧列（每轮 headless 会话档多档拼接，server 折叠行）+ 发送框贴聊天列底。
  * 验证结果只呈现不自动打回（事实注入在 task 组装侧，ADR-013 决策 2）。
@@ -26,15 +26,10 @@ function renderStudioHome(main: HTMLElement): undefined {
   const errBox = el('div', {});
   const listBox = el('div', { class: 'studioList' });
   const message = el('textarea', { placeholder: '想要一张什么样的图？描述任务形态与节点分工（首条消息）' }) as HTMLTextAreaElement;
-  const fake = el('input', { type: 'checkbox' }) as HTMLInputElement;
-  fake.checked = true; // 防烧护栏：默认演示模式（真会话走 composer 人格 + 真模型）
   const create = el('button', { class: 'primary' }, ['开始构图会话']);
   const card = el('div', { class: 'instCard', style: 'max-width:640px' }, [
     el('div', { class: 'kv' }, [message]),
-    el('div', { class: 'kv' }, [
-      el('span', { class: 'check' }, [fake, '演示模式（离线假节点，不耗 token；取消勾选 = 真模型，对应 CLI --fake）']),
-      create,
-    ]),
+    el('div', { class: 'kv' }, [create]),
   ]);
   create.addEventListener('click', () => {
     const text = message.value.trim();
@@ -45,7 +40,7 @@ function renderStudioHome(main: HTMLElement): undefined {
     create.disabled = true;
     errBox.replaceChildren(el('div', { class: 'muted' }, ['会话创建中…']));
     void api
-      .studioCreate({ message: text, fake: fake.checked })
+      .studioCreate({ message: text })
       .then((r) => {
         location.hash = hrefStudioSession(r.id);
       })

@@ -1,6 +1,7 @@
 /**
  * 发起 run 表单共用件（从 launch 弹层抽出，供弹层与工作台落地页共用）：表单语义单源——
- * FAKE 默认勾选防烧护栏不变；POST 202 只回 pid——新 run 经列表差集轮询发现后跳转（15s 诚实超时提示）。
+ * web 不再提供演示模式（缺省真跑，不展示 fake）；run 级 token 预算默认 0.8M（800000）。
+ * POST 202 只回 pid——新 run 经列表差集轮询发现后跳转（15s 诚实超时提示）。
  */
 import { api } from './api.ts';
 import { el, errorBar } from './util.ts';
@@ -26,10 +27,8 @@ export function buildLaunchForm(opts: {
   const slugSel = el('select') as HTMLSelectElement;
   const task = el('textarea', { placeholder: '要交付什么？（任务文本，必填）' }) as HTMLTextAreaElement;
   const graphSel = el('select') as HTMLSelectElement;
-  const fake = el('input', { type: 'checkbox' }) as HTMLInputElement;
-  fake.checked = true; // 防烧护栏：默认 FAKE 桩（M19 刀 2 以来不变）
-  const budget = el('input', { type: 'number', min: '1', placeholder: 'token 数（如 200000）——留空 = CLI 默认' }) as HTMLInputElement;
-  const inject = el('input', { type: 'text', placeholder: '仅演示模式生效：node=行为（逗号分隔，如 testing=timeout）' }) as HTMLInputElement;
+  const budget = el('input', { type: 'number', min: '1', placeholder: '清空 = CLI 默认（不设预算）' }) as HTMLInputElement;
+  budget.value = '800000'; // run 级 token 预算默认 0.8M（800000 token）
   const jobs = el('input', { type: 'number', min: '1', placeholder: '留空 = 默认档位' }) as HTMLInputElement;
   const status = el('div', { class: 'launchStatus' }, []);
   const submit = el('button', { class: 'primary' }, ['发起']);
@@ -41,8 +40,7 @@ export function buildLaunchForm(opts: {
     {},
     [
       el('summary', {}, ['高级']),
-      el('div', { class: 'row' }, [el('label', {}, ['run 级 token 预算']), budget]),
-      el('div', { class: 'row' }, [el('label', {}, ['FAKE 行为注入']), inject]),
+      el('div', { class: 'row' }, [el('label', {}, ['run 级 token 预算（默认 0.8M）']), budget]),
       el('div', { class: 'row' }, [el('label', {}, ['并发槽']), jobs]),
     ],
   );
@@ -56,12 +54,7 @@ export function buildLaunchForm(opts: {
       ? [
         el('div', { class: 'rowPair' }, [cellProject, cellGraph]),
         el('div', { class: 'row' }, [task]),
-        el('div', { class: 'foot dashFoot' }, [
-          el('label', { class: 'check', title: '离线假节点，不耗 token——默认勾选防误烧，对应 CLI --fake' }, [fake, '演示模式（不耗 token）']),
-          advDetails,
-          el('span', { class: 'grow' }),
-          submit,
-        ]),
+        el('div', { class: 'foot dashFoot' }, [advDetails, el('span', { class: 'grow' }), submit]),
         status,
       ]
       : [
@@ -69,7 +62,6 @@ export function buildLaunchForm(opts: {
         cellProject,
         el('div', { class: 'row' }, [el('label', {}, ['任务']), task]),
         cellGraph,
-        el('div', { class: 'row check' }, [fake, '演示模式（离线假节点，不耗 token——默认勾选防误烧，对应 CLI --fake）']),
         advDetails,
         status,
         el('div', { class: 'foot' }, [...(onCancel !== undefined ? [cancel] : []), submit]),
@@ -114,10 +106,9 @@ export function buildLaunchForm(opts: {
     }
     submit.disabled = true;
     status.replaceChildren(el('span', {}, ['已 spawn CLI 子进程，等待 run 出现…']));
-    const body: Record<string, unknown> = { task: task.value, fake: fake.checked };
+    const body: Record<string, unknown> = { task: task.value };
     if (graphSel.value !== '') body.graph = graphSel.value;
     if (budget.value !== '') body.budget = Number(budget.value);
-    if (inject.value.trim() !== '') body.inject = inject.value.trim();
     if (jobs.value !== '') body.jobs = Number(jobs.value);
     void api
       .postRun(slug, body)

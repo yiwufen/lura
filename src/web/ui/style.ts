@@ -487,7 +487,7 @@ pre {
 .launchCard label { display: block; font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
 .launchCard textarea { min-height: 84px; resize: vertical; }
 .launchCard .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
-/* 紧凑形态（工作台内嵌）：项目/图两列 + 单行底部（演示模式 + 高级 + 发起） */
+/* 紧凑形态（工作台内嵌）：项目/图两列 + 单行底部（高级 + 发起） */
 .launchCard.dashCompact .rowPair { display: grid; grid-template-columns: 220px 1fr; gap: 12px; }
 .launchCard.dashCompact .cell { display: block; }
 .launchCard.dashCompact .cell label { display: block; font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
