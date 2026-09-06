@@ -7,6 +7,8 @@ import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
 import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
+import { convergeRows } from '../src/web/ui/view-session.ts';
+import type { ChatRow } from '../src/web/dshsessions.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
 import type { RunDetail } from '../src/web/ui/api.ts';
 
@@ -335,4 +337,19 @@ test('web-ui debounce：窗口内合并为一次触发', async () => {
   bump();
   await sleep(80);
   assert.equal(n, 2, '再次调用正常触发');
+});
+
+test('web-ui 会话记录收敛：工具调用与无正文回合折叠，正文对话保序', () => {
+  const rows: ChatRow[] = [
+    { kind: 'user', time: 1, text: '任务' },
+    { kind: 'assistant', time: 2, text: '', reasoning: '纯思考回合', usage: { input: 1 } },
+    { kind: 'tool', time: 3, name: 'bash', callId: 'c1', argsPreview: '{}', hasResult: true },
+    { kind: 'assistant', time: 4, text: '查到了', reasoning: '思路', usage: { input: 2 } },
+    { kind: 'tool', time: 5, name: 'edit', callId: 'c2', argsPreview: '{}', hasResult: true, isError: true },
+    { kind: 'tool', time: 6, name: 'read', callId: 'c3', argsPreview: '{}', hasResult: false },
+    { kind: 'assistant', time: 7, text: '完工' },
+  ];
+  const out = convergeRows(rows);
+  assert.deepEqual(out.map((r) => r.kind), ['user', 'assistant', 'assistant']);
+  assert.deepEqual(out.map((r) => r.text), ['任务', '查到了', '完工']);
 });

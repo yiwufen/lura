@@ -148,6 +148,29 @@ test('dshsessions: 未知事件类型与未知内容块宽容过闸（词表可�
   strictEqual(a.text, '[block:fancy-block]可见', '未知块占位不吞、文本块保留');
 });
 
+test('dshsessions: assistant 内容块的 tool-call 不占位（工具调用由 tool/call 独立成行，重复占位是噪音）', () => {
+  const rows = foldChatRows(parseSessionLog([
+    HEADER,
+    ASSISTANT(1, [
+      { type: 'reasoning', text: '想想' },
+      { type: 'tool-call', name: 'bash', arguments: '{"cmd":"ls"}' },
+      { type: 'text', text: '跑完' },
+    ]),
+    TOOL_CALL(2, 'c1', 'bash', '{"cmd":"ls"}'),
+    TOOL_RESULT(3, 'c1', false),
+  ].join('\n')).events);
+  const a = rows[0] as Extract<(typeof rows)[number], { kind: 'assistant' }>;
+  strictEqual(a.text, '跑完', 'tool-call 块不进可见文本');
+  strictEqual(a.reasoning, '想想');
+  strictEqual((rows[1] as Extract<(typeof rows)[number], { kind: 'tool' }>).name, 'bash');
+  // 纯工具回合（无 text 块）→ 空正文，不产 [block:tool-call] 占位（视图据此收敛折叠）
+  const rows2 = foldChatRows(parseSessionLog([
+    HEADER,
+    ASSISTANT(4, [{ type: 'reasoning', text: '想想' }, { type: 'tool-call', name: 'bash', arguments: '{}' }]),
+  ].join('\n')).events);
+  strictEqual((rows2[0] as Extract<(typeof rows2)[number], { kind: 'assistant' }>).text, '');
+});
+
 test('dshsessions: 长参数截断为 200 字符预览（行模型不携带全量参数）', () => {
   const long = 'x'.repeat(500);
   const rows = foldChatRows(parseSessionLog([HEADER, TOOL_CALL(0, 'c1', 'edit', long)].join('\n')).events);
