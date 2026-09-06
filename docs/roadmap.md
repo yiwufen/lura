@@ -390,7 +390,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 > 设计依据 design ADR-014（D-13，用户拍板）：ux-loop 真实使用实测交付闭环断裂——合并决策信息（制品/报告）在 web、决策动作（同步 mainline 进本地工作副本）只在 CLI；伴生坑 = repo.git 永不更新（用户手动 push 维持基线）+ run 无法指定起点分支。护栏：fetch 界面化受限形态（spawn CLI / ff-only 不代决 / `--into` 界面显式提供客户端记忆 / 仅 127.0.0.1）；读面补齐为纯函数复用，零机制新增。
 
-### 当前状态：进行中
+### 当前状态：已收口（2026-09-06：C1 docs（ADR-014/D-13 + 本节扩排）→ C2 CLI（--base + syncMirror，实测发现 --bare clone 不写 fetch refspec 必须显式指定）→ C3 server 三端点 + 图片分派 + quotepath → C4 UI 五处 → C5 收口，全量 234 绿零回归；真实数据 API 级实测通过（branches/report/png）；**遗留呈报：浏览器级验收在本会话环境不可执行**（browser-use 后端为空 + chromium 缺 libnspr4 系统库），验收钩子已沉淀 `.dsh/skills/start-web-ui.md` 待下轮 ux-loop 执行；随刀清偿文档欠账 = 1a2a35b 演示模式下架未同步 usage.md 两处陈旧描述。实测结论见 implementation §8.46）
 
 | 任务 | 依赖 |
 |---|---|
