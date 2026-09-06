@@ -2,8 +2,8 @@ import { join } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { ok, strictEqual } from 'node:assert';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { makeSrcRepo, stubDshOnPath, tmpRoot, IDENTITY } from './helpers.ts';
 import type { TestContext } from 'node:test';
 
 stubDshOnPath();
@@ -156,7 +156,7 @@ test('cli: init 显式注册项目 + 脏文件警告；status 无 --run 列全�
 test('cli: 未知命令与缺参给出用法提示（退出码 2）', async () => {
   const bad = await sh(process.execPath, [CLI, 'bogus']);
   strictEqual(bad.code, 2);
-  ok(bad.stdout.includes('commands: init | run | resume | confirm | fetch | status | report | gc | presets install'));
+  ok(bad.stdout.includes('commands: init | run | resume | confirm | fetch | merge | pr | status | report | gc | presets install'));
   const noTask = await sh(process.execPath, [CLI, 'run', '--project', 'x']);
   strictEqual(noTask.code, 2);
   ok(noTask.stdout.includes('usage: run'));
@@ -212,7 +212,13 @@ test('cli: SIGINT 中断 → resume 命令续跑 delivered（T4.2 端到端）',
   ok(statusRes.stdout.includes('requirement-2: succeeded'), `应产生 crash 重试实例: ${statusRes.stdout}`);
 });
 
-test('cli v4: fetch 把最新 delivered mainline 快进进用户副本；坏 run 拒绝', async (t: TestContext) => {
+/** 用户副本内的 git 便捷调用（-C cwd，输出 trim） */
+function q(cwd: string, args: readonly string[]): Promise<string> {
+  return new Promise((resolve, reject) =>
+    execFile('git', ['-C', cwd, ...args], (e, out) => (e ? reject(e) : resolve(String(out).trim()))));
+}
+
+test('cli M25: fetch 物化 mainline 同名分支——当前分支/HEAD 零触碰、幂等、坏 run 拒绝（ADR-015）', async (t: TestContext) => {
   const root = tmpRoot(t);
   const src = join(root, 'src');
   await makeSrcRepo(src, { 'README.md': '# fetch smoke\n' });
@@ -220,8 +226,59 @@ test('cli v4: fetch 把最新 delivered mainline 快进进用户副本；坏 run
 
   const runRes = await sh(process.execPath, [
     CLI, 'run',
-    '--project', 'fetch-smoke',
-    '--task', 'fetch 冒烟',
+    '--project', 'fetch-mat',
+    '--task', 'fetch 物化',
+    '--source', src,
+    '--graph', V2_GRAPH,
+    '--home', home,
+    '--presets', FIXTURES,
+    '--fake',
+  ]);
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+  ok(runRes.stdout.includes('base: main@'), `缺省 base 显式展示（ADR-015）：${runRes.stdout}`);
+  const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
+  ok(runId !== undefined, runRes.stdout);
+  const headBefore = await q(src, ['rev-parse', 'HEAD']);
+
+  const fetchRes = await sh(process.execPath, [
+    CLI, 'fetch', '--project', 'fetch-mat', '--into', src, '--home', home,
+  ]);
+  strictEqual(fetchRes.code, 0, fetchRes.stderr + fetchRes.stdout);
+  ok(fetchRes.stdout.includes('已物化'), fetchRes.stdout);
+
+  // 物化只写 run/* 命名空间：同名分支落在 mainline tip；当前分支与 HEAD 原样
+  strictEqual(await q(src, ['rev-parse', '--abbrev-ref', 'HEAD']), 'main');
+  strictEqual(await q(src, ['rev-parse', 'HEAD']), headBefore, '当前检出分支 HEAD 零触碰');
+  const mainlineSha = await new Promise<string>((resolve, reject) =>
+    execFile('git', [
+      '--git-dir', join(home, 'projects', 'fetch-mat', 'repo.git'),
+      'rev-parse', `refs/heads/run/${runId}/mainline`,
+    ], (e, out) => (e ? reject(e) : resolve(String(out).trim()))));
+  strictEqual(await q(src, ['rev-parse', `refs/heads/run/${runId}/mainline`]), mainlineSha, '同名分支 = mainline tip');
+
+  // 幂等：分支已存在同 tip 再物化仍零退出
+  const again = await sh(process.execPath, [
+    CLI, 'fetch', '--project', 'fetch-mat', '--into', src, '--home', home,
+  ]);
+  strictEqual(again.code, 0, again.stderr + again.stdout);
+
+  const bad = await sh(process.execPath, [
+    CLI, 'fetch', '--project', 'fetch-mat', '--into', src, '--run', 'rnope', '--home', home,
+  ]);
+  strictEqual(bad.code, 1);
+  ok(bad.stdout.includes('error:'), bad.stdout + bad.stderr);
+});
+
+test('cli M25: merge 本地出口——物化 + --no-ff 合入当前检出分支；幂等已是最新；冲突 abort 停摆不代决', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  const { head: base0 } = await makeSrcRepo(src, { 'README.md': '# merge smoke\n' });
+  const home = join(root, 'home');
+
+  const runRes = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'merge-mat',
+    '--task', 'merge 出口',
     '--source', src,
     '--graph', V2_GRAPH,
     '--home', home,
@@ -231,30 +288,149 @@ test('cli v4: fetch 把最新 delivered mainline 快进进用户副本；坏 run
   strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
   const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
 
-  const fetchRes = await sh(process.execPath, [
-    CLI, 'fetch', '--project', 'fetch-smoke', '--into', src, '--home', home,
+  const mergeRes = await sh(process.execPath, [
+    CLI, 'merge', '--project', 'merge-mat', '--into', src, '--home', home,
   ]);
-  strictEqual(fetchRes.code, 0, fetchRes.stderr + fetchRes.stdout);
-  ok(fetchRes.stdout.includes('已快进'), fetchRes.stdout);
+  strictEqual(mergeRes.code, 0, mergeRes.stderr + mergeRes.stdout);
+  ok(mergeRes.stdout.includes('已合并') && mergeRes.stdout.includes('→ main'), mergeRes.stdout);
 
-  // 用户副本 HEAD == mainline tip（快进落到 run 交付线）
-  const { execFile } = await import('node:child_process');
-  const head = await new Promise<string>((resolve, reject) =>
-    execFile('git', ['-C', src, 'rev-parse', 'HEAD'], (e, out) => (e ? reject(e) : resolve(String(out).trim()))),
-  );
+  // --no-ff：HEAD 是双亲合并提交（可整体 revert 的集成线）
+  const parents = (await q(src, ['rev-list', '--parents', '-n', '1', 'HEAD'])).split(/\s+/);
+  strictEqual(parents.length, 3, `合并提交应有两个父：${parents.join(' ')}`);
+
+  // 幂等：mainline 已在历史内（Already up to date）
+  const again = await sh(process.execPath, [
+    CLI, 'merge', '--project', 'merge-mat', '--into', src, '--home', home,
+  ]);
+  strictEqual(again.code, 0, again.stderr + again.stdout);
+  ok(again.stdout.includes('已是最新'), again.stdout);
+
+  // 冲突：用户本地改写 .dsh-fake-change.txt 后提交，再以原基线跑新 run（add/add 撞同文件）
+  writeFileSync(join(src, '.dsh-fake-change.txt'), 'local edit\n');
+  await q(src, [...IDENTITY, 'add', '-A']);
+  await q(src, [...IDENTITY, 'commit', '-m', 'local diverge']);
+  const run2 = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'merge-mat',
+    '--task', '冲突 run',
+    '--graph', V2_GRAPH,
+    '--home', home,
+    '--presets', FIXTURES,
+    '--fake',
+    '--base', base0,
+  ]);
+  strictEqual(run2.code, 0, run2.stderr + run2.stdout);
+  const conflict = await sh(process.execPath, [
+    CLI, 'merge', '--project', 'merge-mat', '--into', src, '--home', home,
+  ]);
+  strictEqual(conflict.code, 1, `冲突 = 诚实停摆非异常路径：${conflict.stdout}${conflict.stderr}`);
+  ok(conflict.stdout.includes('不代决') && conflict.stdout.includes('手工处理'), conflict.stdout);
+  strictEqual(await q(src, ['status', '--porcelain']), '', 'merge --abort 后工作区干净');
+});
+
+test('cli M25: pr 托管出口——gh 前置检查先于推送（缺件不悬置）；假 gh 全链 push+建 PR；无 origin 诚实拒绝', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# pr smoke\n' });
+  const home = join(root, 'home');
+
+  const runRes = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'pr-mat',
+    '--task', 'pr 出口',
+    '--source', src,
+    '--graph', V2_GRAPH,
+    '--home', home,
+    '--presets', FIXTURES,
+    '--fake',
+  ]);
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+  const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
   const mainlineSha = await new Promise<string>((resolve, reject) =>
     execFile('git', [
-      '--git-dir', join(home, 'projects', 'fetch-smoke', 'repo.git'),
+      '--git-dir', join(home, 'projects', 'pr-mat', 'repo.git'),
       'rev-parse', `refs/heads/run/${runId}/mainline`,
-    ], (e, out) => (e ? reject(e) : resolve(String(out).trim()))),
-  );
-  strictEqual(head, mainlineSha);
+    ], (e, out) => (e ? reject(e) : resolve(String(out).trim()))));
 
-  const bad = await sh(process.execPath, [
-    CLI, 'fetch', '--project', 'fetch-smoke', '--into', src, '--run', 'rnope', '--home', home,
+  // 远程 = 本地 bare 仓（离线等价）；用户副本从 origin clone
+  const origin = join(root, 'origin.git');
+  const into = join(root, 'into');
+  await new Promise<void>((resolve, reject) => execFile('git', ['clone', '--bare', src, origin], (e) => (e ? reject(e) : resolve())));
+  await new Promise<void>((resolve, reject) => execFile('git', ['clone', origin, into], (e) => (e ? reject(e) : resolve())));
+  const originHas = async (): Promise<boolean> =>
+    await new Promise<boolean>((resolve) =>
+      execFile('git', ['--git-dir', origin, 'rev-parse', '--verify', '-q', `refs/heads/run/${runId}/mainline`], (e) => resolve(e === null)));
+
+  // ① gh 不可用：不推送、不开 PR（避免悬置分支），给手工等价命令
+  const noGh = await sh(process.execPath, [
+    CLI, 'pr', '--project', 'pr-mat', '--into', into, '--home', home, '--gh', '/nonexistent/gh',
   ]);
-  strictEqual(bad.code, 1);
-  ok(bad.stdout.includes('error:'), bad.stdout + bad.stderr);
+  strictEqual(noGh.code, 1, noGh.stdout + noGh.stderr);
+  ok(noGh.stdout.includes('gh 不可用') && noGh.stdout.includes('手工等价命令'), noGh.stdout);
+  strictEqual(await originHas(), false, 'gh 前置检查先于推送——origin 未收到分支');
+
+  // ② 假 gh（记录 argv、打印 PR URL）全链：物化 → push origin → gh pr create
+  const ghLog = join(root, 'gh-args.txt');
+  const fakeGh = join(root, 'gh');
+  writeFileSync(fakeGh, `#!/bin/sh\necho "$@" >> ${ghLog}\necho https://example.test/pr/7\n`, { mode: 0o755 });
+  const prRes = await sh(process.execPath, [
+    CLI, 'pr', '--project', 'pr-mat', '--into', into, '--home', home, '--gh', fakeGh,
+  ]);
+  strictEqual(prRes.code, 0, prRes.stderr + prRes.stdout);
+  ok(prRes.stdout.includes('已开 PR') && prRes.stdout.includes('https://example.test/pr/7'), prRes.stdout);
+  strictEqual(await originHas(), true, '分支已推上 origin');
+  const onOrigin = await new Promise<string>((resolve, reject) =>
+    execFile('git', ['--git-dir', origin, 'rev-parse', `refs/heads/run/${runId}/mainline`], (e, out) => (e ? reject(e) : resolve(String(out).trim()))));
+  strictEqual(onOrigin, mainlineSha, 'origin 上同名分支 = mainline tip');
+  const ghArgs = readFileSync(ghLog, 'utf8');
+  ok(ghArgs.includes('--base main') && ghArgs.includes(`--head run/${runId}/mainline`), `gh 调用契约：${ghArgs}`);
+
+  // ③ 无 remote origin：诚实拒绝（物化已完成——事实层不动，集成层缺远程）
+  const noOrigin = join(root, 'noorigin');
+  await makeSrcRepo(noOrigin, { 'README.md': '# no origin\n' });
+  const noRemote = await sh(process.execPath, [
+    CLI, 'pr', '--project', 'pr-mat', '--into', noOrigin, '--home', home,
+  ]);
+  strictEqual(noRemote.code, 1, noRemote.stdout + noRemote.stderr);
+  ok(noRemote.stdout.includes('无 remote origin'), noRemote.stdout);
+});
+
+test('cli M25: base 缺省 = main——源仓无 main 时不静默回退 HEAD 诚实拒绝；显式 --base 逃生门（ADR-015）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  mkdirSync(src, { recursive: true });
+  await q(src, ['init', '--initial-branch', 'master']);
+  writeFileSync(join(src, 'README.md'), '# master only\n');
+  await q(src, [...IDENTITY, 'add', '-A']);
+  await q(src, [...IDENTITY, 'commit', '-m', 'base']);
+  const home = join(root, 'home');
+
+  const res = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'nomain',
+    '--task', '无 main 源仓',
+    '--source', src,
+    '--graph', V2_GRAPH,
+    '--home', home,
+    '--presets', FIXTURES,
+    '--fake',
+  ]);
+  strictEqual(res.code, 1, res.stdout + res.stderr);
+  ok(res.stdout.includes('镜像中解析不到 main'), res.stdout);
+
+  const res2 = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'nomain',
+    '--task', '无 main 源仓',
+    '--source', src,
+    '--graph', V2_GRAPH,
+    '--home', home,
+    '--presets', FIXTURES,
+    '--fake',
+    '--base', 'master',
+  ]);
+  strictEqual(res2.code, 0, res2.stderr + res2.stdout);
+  ok(res2.stdout.includes('base: master@'), `显式 --base 解析结果展示：${res2.stdout}`);
 });
 
 test('cli M23: run 前镜像源同步——init 后源仓库新提交进基线；--base 钉死指定分支 tip（ADR-014）', async (t: TestContext) => {
