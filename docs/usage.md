@@ -157,7 +157,7 @@ dsh-orchestra web
 - **图（冻结图 + 执行叠加，可交互)**：从冻结图数据机械生成的只读 SVG——最长路径分层布局（层深 = 到入口的最长数据边距离），节点标 preset 与 fanout 声明，数据边标 `when` 出口谓词，人工门禁徽标与路由回边（`on/goto/max/with`）挂靠其引用边绘制；执行随事件流实时叠加：节点着色（绿=成功、黄=进行、蓝=就绪、红=失败、无实例不着色）、fanout 轨数（×N）、attempt、token。图来源三形态：采纳图制品 / 内置图可完整呈现；**显式路径图诚实降级**——不画假图，给一句人话解释 + 图库同名图跳转（注明另一版本仅供参考）+「为什么画不出？以后怎么看？」折叠（含 `graphs register` 注册指引）。**点击节点**：选中高亮 + 右侧抽屉列出该节点的实例明细（attempt / fanout 轨 / 相位 / 分支 / token / 失败原因 / worktree 路径），每张实例卡可「查看会话」进入节点会话视图；再点同一节点或按 Esc 取消。
 - **实例时间线**（相位/attempt/分支/token/失败原因一列）与**制品**树（按实例分组 + `.meta` 溯源 + 点击文件就地展开内容并滚入视口，超 512KB 截断；**截图等图片制品按图片渲染**，png/jpg/jpeg/gif/webp/svg；再点已打开的制品收起，拉取失败再点重试）——两者的先后随运行状态重排（见上）。compose 两段式的 run 在概要区「采纳切换」行有**「沉淀入图库」**按钮（= CLI `graphs save`，幂等）——把 composer 现场构的图沉淀为可复用的命名资产。
 - **交付报告**（折叠，终态 run）：`report` 命令的同一份文案（mainline / 节点时间线 / 制品溯源 / token 成本 / 失败归因与重跑建议），展开时按需拉取——合并决策的证据面。
-- **同步到本地**（delivered run 内容头动作，与放行/放弃/resume 同一位置，= CLI `fetch`）：同步目标**自动推导**——本地路径注册的项目直接取源仓库路径（零输入），远程源或想改目标时在旁输入框填一次（按项目记忆在浏览器 localStorage，服务器不存）；点击后 `git fetch` + `ff-only` 快进；**不可快进（已分叉/有未提交变更）时界面呈现 CLI 手工指引原文**——mainline 已取到 `FETCH_HEAD`，merge / cherry-pick / rebase 由你决定，运行时不代决。
+- **同步到本地**（delivered run 内容头动作，与放行/放弃/resume 同一位置，= CLI `fetch`）：**零输入**——本地路径注册的项目，点按钮即同步回源仓库；远程源的项目点击后才展开一次路径输入（按项目记住，之后又是纯按钮）。不可快进（已分叉/有未提交变更）时界面呈现 CLI 手工指引原文——mainline 已取到 `FETCH_HEAD`，merge / cherry-pick / rebase 由你决定，运行时不代决。
 - **细节**（折叠）：决策记录（composer 现场构图的产物；直接指定图时如实说明没有）、人工门禁与路由触发记录。
 
 **节点会话**（`…/n/<inst>`）：只读回放该实例里 dsh 智能体的工作过程——user 任务、assistant 回复（最小 markdown 渲染：代码块/列表/粗体；思考过程折叠可展开）、工具调用行（名称/参数/结果态）。运行中的实例走 SSE 增量推送（live），终态走归档全量。**诚实降级**：演示模式（FAKE 桩）节点不产生 dsh 会话；真跑实例若会话档缺失（未产生/被清理）或格式版本不识别，只显示原因不显示内容。会话档读取尊重 `$DSH_HOME`（缺省 `~/.dsh`），web 对其只读。
@@ -282,7 +282,7 @@ usage: report --project <slug> --run <id> [--home <dir>]
 usage: fetch --project <slug> --into <本地仓库路径> [--run <id>] [--home <dir>]
 ```
 
-把 run 的 mainline 拉进你的工作副本：`git fetch` + `merge --ff-only`。`--run` 缺省取最新 delivered run；只拉 delivered 的 run（未交付的没有可取的 mainline）。不可快进（已分叉/有未提交变更）时把 mainline 留在 `FETCH_HEAD` 并打印手工处理指引，退出码 1——合并策略是你的 git 语义，运行时不代决。**web 端 delivered run 页的「同步到本地」按钮即此命令**（`--into` 由界面提供并按项目记忆在浏览器本地，服务器不存路径）。
+把 run 的 mainline 拉进你的工作副本：`git fetch` + `merge --ff-only`。`--run` 缺省取最新 delivered run；只拉 delivered 的 run（未交付的没有可取的 mainline）。不可快进（已分叉/有未提交变更）时把 mainline 留在 `FETCH_HEAD` 并打印手工处理指引，退出码 1——合并策略是你的 git 语义，运行时不代决。**web 端 delivered run 页的「同步到本地」按钮即此命令**（本地源项目零输入直达源仓库；远程源在界面填一次目标并按项目记住，服务器不存路径）。
 
 ### gc
 

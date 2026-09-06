@@ -81,10 +81,11 @@ run id / 图 id / 会话 id：`curl -s http://127.0.0.1:8788/api/projects`（pro
   grep 中文要用转义形式；而 ASCII 锚点 `0.8M`、`800000` 可直搜。浏览器 snapshot 才是权威视觉判据。
 
 ## 交付出口验收钩子（M23/ADR-014，本轮 API 级实测过、浏览器级待执行）
-- run 详情（delivered）**内容头动作区**（与放行/放弃/resume 同位置）：`input.syncInto`（自动推导同步目标）+
-  `button`「同步到本地」（busy 态「同步中…」禁用）+ 结果 note span。目标推导序 = `localStorage['dsh-orchestra:fetchInto:<slug>']`
-  > `GET /api/projects/<slug>/source` 的 `intoDefault`（本地路径源 = 源仓库路径，实测 orchestra 自动填
-  `/home/wsl_ywf/dsh-orchestra` 零输入）> 手填一次（远程 URL 源）；用户改过输入后不再自动回填。
+- run 详情（delivered）**内容头动作区**（与放行/放弃/resume 同位置）：**本地源项目 = 纯按钮零输入**——
+  `button`「同步到本地」点击即同步回源仓库（目标 = `GET /api/projects/<slug>/source` 的 `intoDefault`，实测 orchestra
+  自动取 `/home/wsl_ywf/dsh-orchestra`）；**无常驻输入框**（`input.syncInto` 仅在远程源点击按钮后展开一次，占位
+  「本地工作副本路径（填一次，按项目记住）」，确认即同步并写 `localStorage['dsh-orchestra:fetchInto:<slug>']`，下次纯按钮）。
+  远程源按钮文案「同步到本地…」（带省略号 = 需要一次输入）。
 - 同步三路：① code 0 → 头部 note「已快进——mainline 落入本地工作副本」；② code 1（不可快进=真分叉或脏工作区）→
   note + 正文 `pre.syncGuide`（metaBox 之后）呈现 CLI 手工指引原文（合并策略不代决）；③ 其他 code → note「同步失败（退出码 N）」+ 输出原文。
   **注意「Already up to date」是 code 0**（FETCH_HEAD 为祖先），构造非快进必须 mainline 与 into 各有新提交（§8.46-3 坑）。

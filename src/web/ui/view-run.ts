@@ -51,34 +51,90 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let lastG: GraphResp | null = null;
   let lastLib: GraphsResp | null = null; // 图库清单（「图不可回读」时给同名图跳转）
   let saveGraphNote: string | null = null; // 沉淀动作反馈（refresh 重绘保持）
-  // 交付出口（ADR-014）：同步动作反馈与 --into 记忆（客户端 localStorage，服务器零状态）；
-  // 目标推导 = localStorage > 项目源路径（本地路径源即用户工作副本，远程源才手填）
+  // 交付出口（ADR-014）：同步零输入——本地路径源 = 源仓库即用户工作副本，纯按钮直达；
+  // 远程源系统无从得知工作副本位置，点击后才展开一次输入（localStorage 按项目记住，服务器零状态）
   let syncNote: string | null = null;
   let syncBusy = false;
-  let intoDirty = false; // 用户改过路径后不再自动回填
+  let sourceInto: string | null = null; // 本地路径源的 origin（source 端点异步到达）
   const syncGuideBox = el('div', {}); // 不可快进/失败的 CLI 输出原文（正文 metaBox 之后）
-  const intoInput = el('input', {
-    type: 'text',
-    placeholder: '本地工作副本路径',
-    class: 'syncInto mono',
-    title: '同步目标（本地工作副本）——本地路径项目自动取源路径，可改；成功后按项目记住',
-  }) as HTMLInputElement;
-  intoInput.addEventListener('input', () => {
-    intoDirty = true;
-  });
-  void (async (): Promise<void> => {
+  const remoteBox = el('span', {}); // 远程源的展开输入（点「同步到本地…」才出现）
+  void api
+    .source(slug)
+    .then((s) => {
+      sourceInto = s.intoDefault ?? null;
+      // 按钮可用性取决于 target 是否可推导——source 到达后刷新一次头部动作区
+      if (!syncBusy && lastD !== null && lastD.terminal?.status === 'delivered') renderHead(lastD);
+    })
+    .catch(() => {}); // 源信息不可得 → 远程源路径：点击按钮后手填一次
+
+  function syncTarget(): string | null {
     const saved = localStorage.getItem(`dsh-orchestra:fetchInto:${slug}`);
-    if (saved !== null && saved.length > 0) {
-      intoInput.value = saved;
-      return;
-    }
-    try {
-      const s = await api.source(slug);
-      if (s.intoDefault !== undefined && !intoDirty && intoInput.value === '') intoInput.value = s.intoDefault;
-    } catch {
-      // 源信息不可得（如 server 未同步起）——留给用户手填
-    }
-  })();
+    if (saved !== null && saved.length > 0) return saved;
+    return sourceInto;
+  }
+
+  /** 远程源的一次性输入（无常驻输入框）：确认即记住，下次回到纯按钮 */
+  function showRemoteInput(): void {
+    const inp = el('input', {
+      type: 'text',
+      placeholder: '本地工作副本路径（填一次，按项目记住）',
+      class: 'syncInto mono',
+    }) as HTMLInputElement;
+    const go = el('button', { class: 'primary' }, ['同步']);
+    go.addEventListener('click', () => {
+      const v = inp.value.trim();
+      if (v.length === 0) return;
+      localStorage.setItem(`dsh-orchestra:fetchInto:${slug}`, v);
+      remoteBox.replaceChildren();
+      void doSync(v);
+    });
+    remoteBox.replaceChildren(inp, go);
+    if (lastD !== null) renderHead(lastD);
+    inp.focus();
+  }
+
+  function doSync(into: string): void {
+    syncBusy = true;
+    syncNote = '同步中…';
+    syncGuideBox.replaceChildren();
+    if (lastD !== null) renderHead(lastD);
+    void api
+      .fetchInto(slug, runId, into)
+      .then(async ({ pid }) => {
+        // 终态 run 无事件驱动刷新，轮询子进程退出即结果（本地 git 快，30s 超时如实交代）
+        const deadline = Date.now() + 30_000;
+        for (;;) {
+          await new Promise((r) => setTimeout(r, 500));
+          const rec = await api.spawnStatus(pid).catch(() => null);
+          if (rec === null) throw new Error('spawn 记录不可查（server 已重启？）——稍后在本地 git log 确认结果');
+          if (!rec.exited) {
+            if (Date.now() <= deadline) continue;
+            syncBusy = false;
+            syncNote = '同步仍在执行（超 30s）——完成后在本地 git log 确认';
+            if (lastD !== null) renderHead(lastD);
+            return;
+          }
+          syncBusy = false;
+          if (rec.code === 0) {
+            syncNote = '已快进——mainline 落入本地工作副本';
+            syncGuideBox.replaceChildren();
+          } else if (rec.code === 1) {
+            syncNote = '不可快进——合并策略由你决定（指引见正文）：';
+            syncGuideBox.replaceChildren(el('pre', { class: 'syncGuide' }, [rec.output.trim()]));
+          } else {
+            syncNote = `同步失败（退出码 ${rec.code ?? '?'}）——详情见正文`;
+            syncGuideBox.replaceChildren(el('pre', { class: 'syncGuide' }, [rec.output.trim()]));
+          }
+          if (lastD !== null) renderHead(lastD);
+          return;
+        }
+      })
+      .catch((e: Error) => {
+        syncBusy = false;
+        syncNote = `同步失败：${e.message}`;
+        if (lastD !== null) renderHead(lastD);
+      });
+  }
 
   const events = new RunEvents(eventsUrl(slug, runId), () => void refresh());
   const guard = setInterval(() => void refresh(), 5_000);
@@ -133,58 +189,24 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     return btn;
   }
 
-  /** 同步到本地（ADR-014 受限形态）：spawn CLI fetch；code 1 = 诚实停摆，手工指引原文呈现不代决 */
+  /** 同步到本地（ADR-014 受限形态）：本地源纯按钮直达源仓库；远程源点击展开一次输入。
+   *  spawn CLI fetch；code 1 = 诚实停摆，手工指引原文呈现不代决。 */
   function syncBtn(): HTMLElement {
-    const btn = el('button', { class: 'primary' }, [syncBusy ? '同步中…' : '同步到本地']);
+    const ready = syncTarget() !== null;
+    const btn = el(
+      'button',
+      { class: 'primary', ...(ready ? {} : { title: '选择本地工作副本（填一次，按项目记住）' }) },
+      [syncBusy ? '同步中…' : ready ? '同步到本地' : '同步到本地…'],
+    );
     if (syncBusy) btn.disabled = true;
     btn.addEventListener('click', () => {
-      const into = intoInput.value.trim();
-      if (into.length === 0) {
-        syncNote = '同步目标为空——项目源是远程 URL 时手填一次（之后按项目记住）';
-        if (lastD !== null) renderHead(lastD);
+      if (syncBusy) return;
+      const into = syncTarget();
+      if (into === null) {
+        showRemoteInput();
         return;
       }
-      syncBusy = true;
-      syncNote = '已 spawn CLI fetch 子进程…';
-      syncGuideBox.replaceChildren();
-      if (lastD !== null) renderHead(lastD);
-      void api
-        .fetchInto(slug, runId, into)
-        .then(async ({ pid }) => {
-          // 终态 run 无事件驱动刷新，轮询子进程退出即结果（本地 git 快，30s 超时如实交代）
-          const deadline = Date.now() + 30_000;
-          for (;;) {
-            await new Promise((r) => setTimeout(r, 500));
-            const rec = await api.spawnStatus(pid).catch(() => null);
-            if (rec === null) throw new Error('spawn 记录不可查（server 已重启？）——稍后在本地 git log 确认结果');
-            if (!rec.exited) {
-              if (Date.now() <= deadline) continue;
-              syncBusy = false;
-              syncNote = '同步仍在执行（超 30s）——完成后在本地 git log 确认';
-              if (lastD !== null) renderHead(lastD);
-              return;
-            }
-            syncBusy = false;
-            if (rec.code === 0) {
-              localStorage.setItem(`dsh-orchestra:fetchInto:${slug}`, into);
-              syncNote = '已快进——mainline 落入本地工作副本';
-              syncGuideBox.replaceChildren();
-            } else if (rec.code === 1) {
-              syncNote = '不可快进（本地已分叉或有未提交变更）——mainline 在 FETCH_HEAD，合并策略由你决定：';
-              syncGuideBox.replaceChildren(el('pre', { class: 'syncGuide' }, [rec.output.trim()]));
-            } else {
-              syncNote = `同步失败（退出码 ${rec.code ?? '?'}）：`;
-              syncGuideBox.replaceChildren(el('pre', { class: 'syncGuide' }, [rec.output.trim()]));
-            }
-            if (lastD !== null) renderHead(lastD);
-            return;
-          }
-        })
-        .catch((e: Error) => {
-          syncBusy = false;
-          syncNote = `同步失败：${e.message}`;
-          if (lastD !== null) renderHead(lastD);
-        });
+      void doSync(into);
     });
     return btn;
   }
@@ -230,13 +252,14 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   }
 
   /** 动作常驻内容头（等门禁时不用滚就能拍板）；动作错误落 errBox。
-   *  delivered 的动作 = 交付出口「同步到本地」——run 的最终决策与放行/放弃同一位置（用户实测二轮反馈：埋在概要区不像动作）。 */
+   *  delivered 的动作 = 交付出口「同步到本地」——run 的最终决策与放行/放弃同一位置；
+   *  本地源零输入纯按钮，远程源点击后才展开一次输入（无常驻输入框）。 */
   function renderHeadActions(d: RunDetail): void {
     if (d.terminal !== null) {
       if (d.terminal.status === 'delivered') {
         headActions.replaceChildren(
-          intoInput,
           syncBtn(),
+          remoteBox,
           ...(syncNote !== null ? [el('span', { class: 'muted' }, [syncNote])] : []),
         );
         return;

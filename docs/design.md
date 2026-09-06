@@ -823,7 +823,7 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 
 **决策**：
 
-1. **fetch 界面化（修订 ADR-011 决策 3 不做清单，受限形态）**：web 动作面新增 fetch = spawn CLI `fetch`（CLI 唯一写路径纪律不变）；护栏 = 合并语义一字不改（ff-only；不可快进停下、界面呈现手工指引；退出码 1 是诚实停摆不是错误）+ 同步目标自动推导（本地路径源 = bare 仓 origin 路径即用户工作副本，零输入；远程源界面显式提供，客户端 localStorage 按项目记忆；服务器零新增状态——origin 路径是既有事实）+ 仅 delivered run 可触发（server 预检 + CLI 自检双层）+ 仅 127.0.0.1（绑定边界即信任边界，与 CLI 同级：本机用户显式给的本地路径）。gc / init / presets install 维持不界面化。
+1. **fetch 界面化（修订 ADR-011 决策 3 不做清单，受限形态）**：web 动作面新增 fetch = spawn CLI `fetch`（CLI 唯一写路径纪律不变）；护栏 = 合并语义一字不改（ff-only；不可快进停下、界面呈现手工指引；退出码 1 是诚实停摆不是错误）+ 同步目标零输入（本地路径源 = bare 仓 origin 路径即用户工作副本，**纯按钮直达，无常驻输入框**；远程源点击后才展开一次输入，客户端 localStorage 按项目记忆；服务器零新增状态——origin 路径是既有事实）+ 仅 delivered run 可触发（server 预检 + CLI 自检双层）+ 仅 127.0.0.1（绑定边界即信任边界，与 CLI 同级：本机用户显式给的本地路径）。gc / init / presets install 维持不界面化。
 2. **run 基线显式化**：CLI `run --base <ref>`（分支名 / commit / 内部 mainline ref 均可；rev-parse --verify 校验即防注入与诚实报错，拒绝 `-` 开头值）；出芽层零改动（`addWorktree` 本接受任意 ref，`run_started` 钉 rev-parse 出的 sha，resume/confirm 从日志钉死不受影响）。
 3. **镜像新鲜度**：每次 run 启动前对 bare 仓 `git fetch origin +refs/heads/*:refs/heads/*`（`--bare` clone 不写 fetch refspec，必须显式指定；不 prune——`run/*` 内部 ref 不在 origin 广告中天然不动；本地路径源零成本；URL 源失败诚实报错，不静默旧基线）；web 分支清单端点用同一同步（发起表单的分支选项与实际可运行基线一致）。取代「init 快照 + 用户手动 push」旧事实。
 4. **读面补齐（非机制）**：交付报告进 web（`buildRunReport` 纯读函数 server 直用，与 fold 同一数据路径，不 spawn）；图片制品按扩展名分派 Content-Type（png/jpg/gif/webp/svg → image/*），前端 `<img>` 渲染；`ls-tree` 加 `core.quotepath=false` 硬化非 ASCII 制品名（现网未触发，防御性）。
