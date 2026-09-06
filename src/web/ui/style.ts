@@ -280,6 +280,9 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .dashRow .badge { flex: none; }
 .dashRow .time { flex: none; font-size: 12px; }
 .dashRowActions { flex: none; display: inline-flex; gap: 6px; }
+/* 工作台内容整体收窄为居中列（阅读宽 820，margin auto）：宽屏右缘空白与左侧对称，不再偏置 */
+.dashCol { max-width: 820px; margin: 0 auto; }
+.dashCol > * + * { margin-top: 14px; }
 
 /* ---- 内容区 ---- */
 .contentScroll { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 28px 48px; }

@@ -54,7 +54,8 @@ export function renderDashboard(main: HTMLElement): () => void {
     el('a', { href: hrefGraphs }, ['图库']),
     '挑一张现成的。',
   ]);
-  const scroll = el('div', { class: 'contentScroll' }, [launchCard, hint, listBox]);
+  // 内容收窄成居中的 dashCol：宽屏右缘不再留大片空白，左右留白对称（row/section 共享同一阅读宽）
+  const scroll = el('div', { class: 'contentScroll' }, [el('div', { class: 'dashCol' }, [launchCard, hint, listBox])]);
   main.append(el('div', { class: 'contentHead' }, [el('h1', {}, ['工作台'])]), scroll);
 
   let alive = true;
