@@ -4,6 +4,7 @@ import { parseHash, hrefGraphsId } from '../src/web/ui/router.ts';
 import { relativeTimeLabel, dotClass } from '../src/web/ui/util.ts';
 import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt, splitUsage, fmtDuration, failureKindLabel } from '../src/web/ui/util.ts';
 import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
+import { nodeDecl } from '../src/web/ui/graphDecl.ts';
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
 import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
@@ -117,7 +118,7 @@ function devFlowDoc(): GraphDoc {
       { scope: { kind: 'edge', from: 'coding', to: 'testing' }, on: { raw: 'conflict', kind: 'conflict' }, goto: 'resolve', with: [] },
     ],
     interrupts: [{ edge: { from: 'testing', to: 'deploy' }, on: { raw: 'manual-confirm', kind: 'manual-confirm' } }],
-    retry: {},
+    retry: { requirement: { max: 1, on: ['crash'] } },
   };
 }
 
@@ -172,6 +173,49 @@ test('web-ui graph SVG：节点带 data-node 锚点 + 选中态 gsel 只落命�
   assert.ok(!svg.includes('gsel" data-node="a"'), '未选中节点无 gsel');
   const plain = graphSVG(mkDoc(['a'], []), new Map(), { gates: [], routes: [] });
   assert.ok(plain.includes('class="gnode" data-node="a"'), '无叠加无选中时裸 class');
+});
+
+test('web-ui 节点声明读面：点开图看节点配置（preset/fanout/重试/边 when/门禁/条件路由）', () => {
+  const doc = devFlowDoc();
+  // coding：preset + fanout 声明 + 入边(fan-in) 与出边(when/门禁共用边)
+  const coding = nodeDecl(doc, 'coding');
+  assert.ok(coding !== null);
+  assert.equal(coding!.preset, 'coder@2.x');
+  assert.deepEqual(coding!.consumes, ['spec', 'arch']);
+  assert.deepEqual(coding!.produces, ['patch']);
+  assert.deepEqual(coding!.fanout, { source: 'arch', count: 'work_packages' });
+  assert.equal(coding!.inEdges.length, 1, 'fan-in 边 [requirement,architecture]→coding');
+  assert.equal(coding!.inEdges[0]!.members.join(','), 'requirement,architecture');
+  assert.equal(coding!.outEdges.length, 2, 'coding→testing 与 coding→deploy（同走廊）');
+  assert.ok(coding!.outEdges.every((e) => e.to === 'testing' || e.to === 'deploy'));
+  // testing：verdict 载体——入边 when 无，出边带 when:verdict:green + 门禁 manual-confirm
+  const testing = nodeDecl(doc, 'testing');
+  assert.ok(testing !== null);
+  assert.equal(testing!.outEdges[0]!.to, 'deploy');
+  assert.equal(testing!.outEdges[0]!.when, 'verdict:green');
+  assert.equal(testing!.outEdges[0]!.gate, 'manual-confirm', '人工门禁挂同一条数据边');
+  assert.equal(testing!.routes.length, 2, 'verdict:red 与 conflict 路由触发端都是 testing');
+  assert.deepEqual(
+    testing!.routes.map((r) => `${r.on}->${r.goto}`).sort(),
+    ['conflict->resolve', 'verdict:red->coding'],
+  );
+  // coding 也命中同两条路由（引用边成员 / goto 目标）
+  assert.equal(coding!.routes.length, 2);
+  // deploy：终点节点——入边带 when + 门禁；自身无路由
+  const deploy = nodeDecl(doc, 'deploy');
+  assert.ok(deploy !== null);
+  assert.equal(deploy!.inEdges.length, 1);
+  assert.equal(deploy!.inEdges[0]!.members.join(','), 'coding,testing');
+  assert.equal(deploy!.inEdges[0]!.gate, 'manual-confirm');
+  assert.equal(deploy!.routes.length, 0);
+  // retry 呈现：requirement 有 max 1 on [crash]（与 graphs/dev-flow@1.3.0.yml 一致）
+  const requirement = nodeDecl(doc, 'requirement');
+  assert.ok(requirement !== null);
+  assert.equal(requirement!.consumes.length, 0);
+  assert.equal(requirement!.inEdges.length, 0, '入口节点无入边');
+  assert.deepEqual(requirement!.retry, { max: 1, on: ['crash'] });
+  // 未声明节点 → null（调用方诚实降级）
+  assert.equal(nodeDecl(doc, 'ghost'), null);
 });
 
 test('web-ui markdown：先转义后替换——注入字符全部实体化（XSS 基础）', () => {

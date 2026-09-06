@@ -2,6 +2,7 @@ import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type Artif
 import { el, errorBar, phaseClass, truncate, splitUsage, fmtDuration, failureKindLabel } from './util.ts';
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG } from './graph.ts';
+import { nodeDeclCard } from './graphDecl.ts';
 import { hrefGraphsId, hrefSession } from './router.ts';
 
 /** 图片制品（ADR-014 读面补齐）：server 端点按同一扩展名集分派 image/* Content-Type */
@@ -431,7 +432,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     graphBox.replaceChildren(h2, legend, holder);
   }
 
-  /** 刀 2b：选中节点的实例明细抽屉（fanout 多轨/重试多 attempt 逐实例成卡） */
+  /** 刀 2b：选中节点的实例明细抽屉（fanout 多轨/重试多 attempt 逐实例成卡）。
+   *  顶部先落节点声明卡（图内配置：preset/输入输出/边条件/门禁/路由——做出来的图也能读配置），
+   *  再列该节点的运行实例（过程信息）。 */
   function renderDrawer(d: RunDetail, g: GraphResp | null): void {
     if (selectedNode === null) {
       drawer.classList.add('off');
@@ -445,7 +448,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       renderGraph(d, g);
       renderDrawer(d, g);
     });
-    const decl = g?.graph?.nodes[selectedNode];
+    const declCard = g?.graph !== undefined && g.graph.nodes[selectedNode] !== undefined ? nodeDeclCard(g.graph, selectedNode) : null;
     const insts = d.insts.filter((i) => i.node === selectedNode);
     const cards: HTMLElement[] = [];
     for (const i of insts) {
@@ -473,11 +476,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     }
     drawer.replaceChildren(
       el('div', { class: 'head' }, [el('h3', { class: 'mono' }, [selectedNode]), close]),
-      el(
-        'div',
-        { class: 'sub' },
-        [decl !== undefined ? `${decl.preset.raw}${decl.fanout !== undefined ? ' · fanout' : ''}` : '（图数据不可读，节点声明缺失）'],
-      ),
+      ...(declCard !== null
+        ? [declCard]
+        : [el('div', { class: 'sub' }, ['（图数据不可读，节点声明缺失）'])]),
       ...(insts.length === 0
         ? [el('div', { class: 'muted', style: 'margin-top:12px' }, ['该节点尚无实例——未调度（上游 when 未过/门禁未放行）或未物化'])]
         : cards),

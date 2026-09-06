@@ -14,6 +14,7 @@ import {
 import { el, errorBar, relativeTimeLabel, taskExcerpt } from './util.ts';
 import { chatRowNode } from './chat.ts';
 import { graphSVG } from './graph.ts';
+import { nodeDeclCard } from './graphDecl.ts';
 import { hrefStudio, hrefStudioSession } from './router.ts';
 import type { ChatRow } from '../dshsessions.ts';
 import type { GraphDoc } from '../../graph/schema.ts';
@@ -148,6 +149,10 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
   let busy = false;
   let finalized = '';
   let seenTurns = -1;
+  const drawer = el('div', { class: 'nodeDrawer off' }); // 画布节点点开 → 声明配置（与 run 页抽屉同壳）
+  let canvasSel: string | null = null; // 画布中被点开的节点（跨轮重绘保留，节点消失即收起）
+  let lastSnap: StudioSnapshot | null = null; // 最近一帧快照：节点点开/Esc 用它在原状态上重绘画布
+  let lastGraph: GraphDoc | null = null;
 
   send.addEventListener('click', () => {
     const text = input.value.trim();
@@ -174,12 +179,14 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
       el('a', { class: 'muted', href: hrefStudio }, ['← 图工坊']),
     ]),
     el('div', { class: 'studioShell' }, [canvasCol, chatCol]),
+    drawer,
   );
 
   let alive = true;
   let es: EventSource | undefined;
 
   function draw(s: StudioSnapshot): void {
+    lastSnap = s;
     busy = s.busy;
     send.disabled = s.busy || !s.active;
     send.textContent = s.busy ? '本轮进行中…' : '发送';
@@ -236,6 +243,11 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
     }
 
     // 画布：草稿图 = 对象。徽标/定稿挂画布头；错误原文与决策记录贴画布（它们描述的是图，不是聊天）
+    if (s.graph === undefined) {
+      // 本轮工件不可读/未过验证 → 画布没有可点的节点，选中与声明源一并清掉
+      canvasSel = null;
+      lastGraph = null;
+    }
     const a = s.artifact;
     const headParts: HTMLElement[] = [];
     const bodyParts: HTMLElement[] = [];
@@ -267,9 +279,20 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
       });
       headParts.push(finalize);
       if (s.graph !== undefined) {
+        lastGraph = s.graph as GraphDoc;
+        if (canvasSel !== null && lastGraph.nodes[canvasSel] === undefined) canvasSel = null; // 图更新后节点消失 → 收起选中
         const holder = el('div', { class: 'gsvg-wrap' });
-        holder.innerHTML = graphSVG(s.graph as GraphDoc, new Map(), { gates: [], routes: [] });
+        holder.innerHTML = graphSVG(lastGraph, new Map(), { gates: [], routes: [] }, canvasSel);
+        holder.addEventListener('click', (ev) => {
+          const hit = (ev.target as Element).closest('g.gnode');
+          const name = hit?.getAttribute('data-node') ?? null;
+          if (name === null || lastSnap === null) return;
+          canvasSel = canvasSel === name ? null : name;
+          draw(lastSnap); // 原快照上重绘（选中态随画布重建）
+          paintDrawer();
+        });
         bodyParts.push(holder);
+        headParts.push(el('span', { class: 'muted' }, ['· 点节点看声明']));
       }
       if (a.decision !== undefined) {
         bodyParts.push(
@@ -282,7 +305,37 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
     }
     canvasHead.replaceChildren(...headParts);
     canvasBody.replaceChildren(...bodyParts);
+    paintDrawer(); // 每帧同步抽屉（图更新/节点消失即收起）
   }
+
+  /** 节点声明抽屉（与 run 页同壳 .nodeDrawer）：只读呈现该节点的配置声明 */
+  function paintDrawer(): void {
+    if (canvasSel === null || lastGraph === null || lastGraph.nodes[canvasSel] === undefined) {
+      drawer.classList.add('off');
+      drawer.replaceChildren();
+      return;
+    }
+    drawer.classList.remove('off');
+    const close = el('button', {}, ['关闭']);
+    close.addEventListener('click', () => {
+      canvasSel = null;
+      if (lastSnap !== null) draw(lastSnap);
+      paintDrawer();
+    });
+    const card = nodeDeclCard(lastGraph, canvasSel);
+    drawer.replaceChildren(
+      el('div', { class: 'head' }, [el('h3', { class: 'mono' }, [canvasSel]), close]),
+      ...(card !== null ? [card] : []),
+    );
+  }
+
+  const onEsc = (ev: KeyboardEvent): void => {
+    if (ev.key !== 'Escape' || canvasSel === null) return;
+    canvasSel = null;
+    if (lastSnap !== null) draw(lastSnap);
+    paintDrawer();
+  };
+  window.addEventListener('keydown', onEsc);
 
   void api
     .studioSnapshot(id)
@@ -307,5 +360,6 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
   return () => {
     alive = false;
     es?.close();
+    window.removeEventListener('keydown', onEsc);
   };
 }

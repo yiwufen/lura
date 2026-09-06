@@ -406,6 +406,12 @@ pre {
 .instCard .mono { word-break: break-all; }
 .instCard .muted { word-break: break-all; }
 .instCard button { margin-top: 4px; }
+/* 节点声明卡（图库预览 / run 抽屉 / 图工坊画布共用）：点开节点看的图内配置行 */
+.nodeDecl .declSec { font-size: 11px; color: var(--dsw-alias-label-tertiary); margin: 8px 0 2px; }
+.nodeDecl .declLine {
+  font: 12px ui-monospace, Consolas, monospace; color: var(--dsw-alias-label-secondary);
+  white-space: pre-wrap; word-break: break-word; margin: 2px 0;
+}
 
 /* ---- 节点会话视图（刀 2c）：三事件气泡 ---- */
 .chat { display: flex; flex-direction: column; gap: 10px; max-width: 880px; margin-top: 10px; }
