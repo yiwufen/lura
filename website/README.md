@@ -62,7 +62,7 @@ docker pull ghcr.io/yiwufen/dsh-orchestra-web:latest
 docker run -d -p 80:80 ghcr.io/yiwufen/dsh-orchestra-web:latest
 ```
 
-标签语义：`latest` / `sha-<短哈希>` 跟随 main；`v*` tag 推送时额外打版本号标签（与 npm-release 对齐）。
+标签语义：`latest`（跟随指针）/ `sha-<短哈希>`（不可变锚点）——官网版本 = commit，npm 版本号不进镜像标签。
 
 ## 与主仓的隔离
 

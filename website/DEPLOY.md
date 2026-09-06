@@ -4,9 +4,10 @@
 
 | 标签 | 语义 |
 |---|---|
-| `latest` | 跟随 main 最新 |
-| `sha-<短哈希>` | main 某次推送的精确版本（当前 `sha-5d742e9`） |
-| `<版本号>`（如 `0.0.1`） | push `v*` tag 时额外打的锚点（与 npm-release 对齐） |
+| `latest` | 跟随 main 最新（唯一允许移动的标签） |
+| `sha-<短哈希>` | main 某次推送的精确版本，不可变（当前 `sha-5d742e9`） |
+
+官网的版本 = 它所在的提交；npm 版本号不进镜像标签（两个版本宇宙不混用）。
 
 ## 1. 部署机前置
 
@@ -93,7 +94,7 @@ CI 每次 push main 自动推新 `latest` + `sha-<短哈希>`：
 docker compose pull && docker compose up -d     # 跟随 latest（静态站重启为亚秒级闪断，可忽略）
 ```
 
-回滚 / 锁定：把镜像标签改成目标 `sha-<短哈希>`（main 提交历史对应）或版本号标签，`docker compose up -d`。
+回滚 / 锁定：把镜像标签改成目标 `sha-<短哈希>`（main 提交历史对应），`docker compose up -d`。
 
 ## 7. 缓存语义
 
