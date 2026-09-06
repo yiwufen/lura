@@ -28,6 +28,11 @@ invocation:
 
    页面入口：http://127.0.0.1:8788/
 
+   ⚠️ 端口占用坑（本轮实测）：同 worktree 先前轮次可能残留 `node dist/cli.js web --port <P>`
+   仍占着 8787/8788（`ss -ltnp | grep :8788` 有 LISTEN 即占用）。重新起服务会 EADDRINUSE 秒死；
+   别去 kill 其他会话的 server——换个空闲端口即可（如 --port 8789），仅本机回环，`curl` 探 200。
+   同 worktree 残留旧进程加载的是改动前的 dist，验收前务必用**新起**的这个服务进程，别复用旧端口进程。
+
 ## 已验证的 hash 路由（用于浏览器直达验收）
 
 | 路由 | 视图 |
@@ -51,21 +56,29 @@ run id / 图 id / 会话 id：`curl -s http://127.0.0.1:8788/api/projects`（pro
 - 亮色可读性关注点：`body`/`input`/`button`/`badge`/`.gsvg` 各级；主操作蓝在浅底换深档（`rgb(37,99,235)`）+ 白字；文字三档取深；`color-scheme: light/dark` 随主题声明（原生控件/滚动条跟随）。
 
 ## 工作台（#/）居中验收钩子（本轮实测确认）
-
 - 内容列 `.dashCol { max-width:820px; margin:0 auto; }`（style.ts）把工作台内容收窄成居中阅读宽；`.contentHead`（"工作台"标题条，左右对齐 padding 14/28px）与 `.contentScroll` 不参与居中，仅 `.dashCol` 在内容区水平居中。
 - 验收方法：用 `getBoundingClientRect()` 比较 `.dashCol` 与 `.centerCol` 的左右边距，两侧差值 ≤1px 即对称。实测：1600 视口两侧各 260px，1280 视口各 100px——均对称。
 - 该修复已在 dev-1 基线内置（非本轮新增），ux-eval 只需实测确认生效。
-
 ## 验收时的坑（本轮实测）
-
 - **旧服务可能不是你刚构建的产物**：`node dist/cli.js web` 运行后，`packageRoot()` 从 `dist/cli.js` 所在目录向上找首个含 package.json 的目录作为包根。若本工作树含已存在的旧 8787/8788 服务进程（来自其它 worktree/安装态），它读的是**别的包根的 dist/web**，`curl .../main.js | sha256sum` 会和你刚构建的 `dist/web/main.js` 不一致。验收前务必比对哈希；不一致就 kill 旧进程、用 `node dist/cli.js web --port <port>` 从本工作树重新起，避免拿到过期前端。
 - **快照 ref 会被轮询失效**：工作台每 5s `api.projects()` 刷新并 `listBox.replaceChildren(...)`，Playwright 拿到的元素 ref 会在下一次轮询后失效（click 报 "Ref not found"）。交互测试改用 DOM 选择器点，例如 `a.dashRowMain[href*="/r/"]` 的 `element.click()`（browser_evaluate），不要依赖此前 snapshot 的 ref。
 ## 侧栏会话列表闪烁验收钩子（本轮实测）
-
 - 左栏「项目/进行中」会话列表（`sidebar.ts` 的 `wbSessionRow`，即任务所称项目栏）每 5s 轮询 `/api/projects` 全量重绘一次；`curl http://127.0.0.1:8788/api/projects` 返回 `projects[].runs[]` 即为该数据源。
 - 闪烁根因是 CSS 入场动画：`.wbSessionRow { animation: row-in 150ms ... }`，`@keyframes row-in { from { opacity: 0 } }`。整树 `replaceChildren()` 重建会把行节点移挂新容器而重放动画，遂每次轮询整列从透明淡入（可见闪烁）。
 - 修复机制（验收对照点）：行按 key 跨轮询复用同个 DOM 节点（`rowCache`），对已上屏过的行加 `.wbSessionRow.seen { animation: none }` 抑制重放，仅真正新行做一次入场。
 - 验证手法（闪烁是 150ms 瞬时态，单帧截图难卡点，用运行时量测作主证据、截图作旁证）：① 连续 ~7s（覆盖 ≥1 个轮询周期）以 requestAnimationFrame 采样所有 `.wbSessionRow` 的 `getComputedStyle().opacity` 最小值应恒为 1、且 `getAnimations()` 中无 `row-in` 在跑；② 标记某行再等 6s，`sameNodeReused` 应为 true 且 `classList.contains('seen')` 为 true、`animationName` 为 `none`；③ 网络面应有每 5s 一次 `GET /api/projects => 200`。
 
+## 发起表单契约钩子（fake 下架 + run 级预算默认 0.8M，本轮实测）
+- run 级 token 预算字段藏在发起表单收起态的 `高级` `<details>` 里：点开 `高级` 后才能看到
+  `run 级 token 预算（默认 0.8M）` 标签与 `800000` 的 number 输入（`.dsh/skills` 视觉验收要点开看，别只截首屏）。
+  预算默认在共享的 `buildLaunchForm` 里设置（`budget.value = '800000'`），工作台内嵌紧凑形态与「＋ 发起 run」弹层
+  （`#/p/<project>/r/<run>` 页左上角 `＋ 发起 run`）走同一函数，两处都应预填 800000。
+- fake/演示模式已下架：发起表单（工作台内嵌 + 弹层）与图工坊 `#/studio` 新建会话表单都不再有「演示模式」复选框；
+  run 详情（`#/p/<project>/r/<run>`）头部也不再有「演示模式（FAKE）/真模型」徽标，只显示状态徽标（delivered/running/失败）。
+  侧栏/工作台里残存的「此时…有 fake 模式…」「FAKE 轮」等字样是**历史 run 标题**（数据行），不是 UI 控件，别误判为泄漏。
+- 服务工作正常时 console 无 error、`/api/*` 全部 200；截图给 .dsh-outputs/screenshot.png。
+- bundle 字符串检查坑：dist/web/main.js 经 esbuild minify，中文会被转成 unicode 转义（如 `\u9884\u7B97`=预算），
+  grep 中文要用转义形式；而 ASCII 锚点 `0.8M`、`800000` 可直搜。浏览器 snapshot 才是权威视觉判据。
+
 验收后停掉服务（记录 pid 后 kill）。
-（出处：bootstrap 手写 2026-09-06；ux-loop 首轮实测后由 ux-eval 校验更新——路由表与主题钩子为 2026-09-06 实测确认；工作台居中钩子与「旧服务哈希比对 / ref 轮询失效」两个坑为 ux-1 轮实测后补充）
+（出处：bootstrap 手写 2026-09-06；ux-loop 各轮 ux-eval 实测持续更新——路由表/主题/居中/闪烁/发起表单契约钩子与实测坑按段落内标注）

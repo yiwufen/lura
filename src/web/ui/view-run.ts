@@ -155,8 +155,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     if (d.summary.awaitingGate) notes.push('run 停在人工门禁——用右上角按钮放行（续跑下游）或放弃（下游 cancelled，终态 aborted）');
     else if (d.terminal === null && d.orphans.length > 0) notes.push(`检测到 ${d.orphans.length} 个孤儿实例——右上角 resume 重放处理`);
     const kv = el('div', { class: 'kv' }, [
-      ...(d.run?.fake === true ? [el('span', { class: 'badge' }, ['演示模式（FAKE）'])] : []),
-      ...(d.run?.fake === false ? [el('span', { class: 'badge b-amber' }, ['真模型'])] : []),
       el('span', { class: 'muted' }, [`${d.summary.done}/${d.summary.total} 实例结束${failed > 0 ? ` · ${failed} 失败` : ''}`]),
       el('span', { class: 'muted' }, [`时长 ${fmtDuration(d.durationS)}`]),
       el('span', { class: 'muted', title: `${d.tokens.covered}/${d.tokens.of} 实例上报用量` }, [

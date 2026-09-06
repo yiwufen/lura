@@ -123,7 +123,7 @@ export function renderDashboard(main: HTMLElement): () => void {
           el('div', { class: 'glyph' }, ['◈']),
           el('h1', {}, ['dsh-orchestra']),
           el('p', {}, ['把一个交付任务交给一张 AI 图执行：过程、产物、失败原因，全程在这里可见。']),
-          el('p', {}, ['在上方写下任务即可发起第一个 run（默认演示模式，不耗 token）。']),
+          el('p', {}, ['在上方写下任务即可发起第一个 run。']),
           el('p', {}, ['想先做一张图？去「图工坊」聊着改，满意后定稿入图库。']),
           el('p', { class: 'muted' }, [
             'init / presets install / fetch / gc 仍是命令行动作——终端运行 ',
