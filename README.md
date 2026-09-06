@@ -31,7 +31,7 @@ npm install -g @lihangcz/dsh-orchestra
 ```bash
 # 1. 安装内置 preset 与模型配置到编排 home（默认 ~/.dsh-orchestra）
 dsh-orchestra presets install
-# installed: arch, coder, composer, conflict-resolver, deployer, generalist, req-analyst, tester
+# installed: arch, coder, composer, conflict-resolver, deployer, generalist, req-analyst, tester, ux-dev, ux-eval
 # model patch: ~/.dsh-orchestra/dsh/model.patch.yml
 
 # 2. 注册项目：任选一个本地 git 仓库作为交付基座

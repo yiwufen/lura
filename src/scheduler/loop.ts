@@ -476,7 +476,9 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       spec: node.spec,
       worktree: f.wt,
       branch: f.branch,
-      baseCommit: f.base,
+      // 非空性对照 run 起点（design §8.4② 2026-09-06 修订）：传递面生产者携带上游变更即满足，
+      // 稳态零自有提交合法；f.base（出芽基线）仅作 run 无起点时的防御回退
+      baseCommit: opts.base ?? f.base,
       verdictOutput: verdictOutputOf(g, node),
     });
     log.append({
@@ -788,6 +790,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         presetId: node.spec.id,
         jobText: job.text,
         profile: !opts.noPlugin && enhancedProfileReady() ? 'orchestra-node' : 'headless',
+        ...(node.spec.model !== undefined ? { modelVariant: node.spec.model } : {}),
       });
       // git 信道节点必须在 worktree 内 commit，而 worktree 的 git 元数据在 repo.git（cwd 外）；
       // dsh sandbox-policy 的 workspace-write 每会话只有一个可写根（session cwd），

@@ -311,6 +311,12 @@ preset 看到的是自己 worktree 里的检出 + `inputs/` 里的物化文件�
 ① 生产者内环收敛（自测绿）
 ② 运行时按 Node Spec 的输出约定收集：
      类型 schema 校验、证据伴随检查、输出集完整性 —— 全部确定性检查，零 token
+     （git 信道产出的非空性对照 **run 起点**：产出须携带相对任务起点的真实变更。
+       2026-09-06 修订：原实现对照出芽基线[上游生产者分支 tip]，会把传递面生产者
+       ——消费上游分支、偶发自有提交——的稳态安静轮[零自有提交]误判为契约失败；
+       对照 run 起点后「你交上来的东西相对任务起点有没有真内容」语义自洽，
+       对从头生产的节点两种对照等价。代价：中段传递型节点零贡献不再被本条捕获，
+       兜底 = 下游契约、verdict 与交付审阅）
 ③ 登记：artifacts ref 追加 commit（内容=blob sha，版本身份=commit，.meta/ 写溯源证据）
 ④ 调度推进：文件信道物化到 inputs/；git 信道为消费者出芽 worktree
 ⑤ 消费者 job 文本 = 任务框架 + 输入指针清单
@@ -531,7 +537,7 @@ while run 未终态:
 | `outputs` 约定 | 各产出制品在工作区中的物化路径（运行时按此收集）；键集 ⊇ produces，可含证据伴随产物 | 已定 |
 | `completion_standard` | 内环完成标准——非空自由文本，逐字进 job 文本 | 已定（2026-08-31，D-6） |
 | `evidence_requirements` | 产出制品必须伴随的证据类型——`evidence: {patch: {requires: test-report}}`，键 ∈ produces、目标 ∈ outputs | 已定（2026-08-31，D-6） |
-| 模型与工具配置 | 模型路由、工具集、技能 | 已定（复用 dsh preset 机制） |
+| 模型与工具配置 | 模型路由、工具集、技能 | 已定（复用 dsh preset 机制）；**v6 增补（2026-09-06）**：node-spec 可选 `model: <变体名>` 声明本节点模型档（如视觉节点的 `vision`）——`presets install` 按变体写 `<home>/dsh/settings-<变体>.yaml` + patch（settings 文档换档是唯一生效路径：组装基座的 agent-default-model 行会被用户 settings 层遮蔽，§8.45 实测），spawn 按 spec 组装第三层 patch（仅声明处） | 已定（v6 增补） |
 | `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性；v4 增 daemon 存活探测（如 `docker info` 退出码，ADR-009 决策 8） | 已定（v4 增补） |
 | 权限边界 | 节点允许触碰的边界（网络、目录、部署目标） | 已定（机制 ⏳） |
 | 成本档位 | `budget: {wall_clock_s > 0 必填, max_attempts?, max_tokens?}`；v1 中图 retry 声明是重试权威，max_attempts 仅解析不决策。`max_tokens`（v1.5 起，可选正整数，四桶用量总和口径）：仅增强模式执行——软线（默认 80%）经节点代理协议 `inject` 收尾指令（轮次边界生效，幂等一次），硬限 `cancel` 优雅中止 + 宽限后 kill 兜底；黑盒模式无实时读数，墙钟兜底（协议缺席即降级，公理 3）。**v4 定稿（ADR-009 决策 7）**：墙钟档位 = 现值正式化（req/arch 900s、tester 1200s、coder 1800s、conflict-resolver 1800s）；max_tokens 档位落值 req/arch 600k、coder 1.2M（单轨）、tester 800k、conflict-resolver 1M（v3 实测单实例 300–500k 加余量）；run 级预算只汇总展示不执法（node_usage fold → status/report）；同 kind 连续失败重试退避（30s 起指数封顶 5min，contract 不退避） | 已定（v4 定稿） |
@@ -802,7 +808,7 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 3. **产物与验证（无豁免）**：每轮产物 = cwd 下 `.dsh-outputs/graph.yml`（+ `routing-decision.json`，对齐 composer outputs 约定），直读后过同一 `loadGraph` 静态验证；验证结果只呈现（徽标 + 错误清单）。聊天记录不成为状态源——**状态 = 产物文件**。
 4. **会话档呈现 = 多档拼接**：每轮 headless 自写一档（`projectKey(cwd)` 同目录、createdAt 区分）；web 呈现按时间序拼接各档 `foldChatRows` 为连续聊天——M20 读路径（projectKey 反查/首帧 header/折叠）全复用，仅从「取最新一档」扩为「按序枚举拼接」。
 5. **定稿入库 = spawn CLI `graphs register <产物文件>`**：orchestra 自身写动作仍走 CLI 唯一写路径；M21 `registerGraphContent` 执法（验证/内置名保留/幂等拒覆盖）原样生效。
-6. **FAKE 桩 = headless 的接口级模拟**：被 spawn 的独立脚本（argv = task 文本、env `FAKE_STUDIO_PLAN` 注入每轮行为序列）→ 按 plan 写会话档**新档** + `.dsh-outputs` 工件 → stdout 打印回复退出——读路径与工件链路在 FAKE 下与真会话零差异。**桩档 = 与真 dsh 同格式的 zstd 多帧档**（§8.43 实测修正：dsh 会话后端在首次触碰时做全根级编码检查——同根下任何相反后缀的 `session.*` 都令真轮创建即拒，「A root belongs to one encoding」，故初版「明文 session.jsonl」是实现缺陷）；硬约束对齐 dsh 读写侧：首帧仅 header 行且唯一 `\n` 在末尾、`version: 0`、header `cwd` 绝对路径、事件行 `seq` 从 0 连续、`ZSTD_c_checksumFlag` 对齐写侧。plan 另含 `'fail'` 行为（stderr 死因 + exit 1 不写档）模拟真轮秒死供观测面回归。真会话端到端冒烟 = 授权点（单任务级 token，FAKE 矩阵先行）。
+6. **FAKE 桩 = headless 的接口级模拟**：被 spawn 的独立脚本（argv = task 文本、env `FAKE_STUDIO_PLAN` 注入每轮行为序列）→ 按 plan 写会话档**新档** + `.dsh-outputs` 工件 → stdout 打印回复退出——读路径与工件链路在 FAKE 下与真会话零差异。**桩档 = 与真 dsh 同格式的 zstd 多帧档**（§8.43 实测修正：dsh 会话后端在首次触碰时做全根级编码检查——同根下任何相反后缀的 `session.*` 都令真轮创建即拒，「A root belongs to one encoding」，故初版「明文 session.jsonl」是实现缺陷）；硬约束对齐 dsh 读写侧：首帧仅 header 行且唯一 `\n` 在末尾、`version: 0`、header `cwd` 绝对路径、事件行 `seq` 从 0 连续、`ZSTD_c_checksumFlag` 对齐写侧。plan 另含 `'fail'` 行为（stderr 死因 + exit 1 不写档）模拟真轮秒死供观测面回归。真会话端到端冒烟 = 授权点（单任务级 token，FAKE 矩阵先行）。**桩档落点（2026-09-06 实测修订）= 会话目录本地 `.dsh-sessions/`**（dsh 同布局 `<projectKey(cwd)>/<sid>/`，读路径 `listSessionArchives` 换根复用，读面按 createdAt 序合并本地根与 dsh 会话根）——**桩档不进 dsh 会话根**：真 dsh workspace 对全会话根做跨项目目录的会话 id 唯一性检查，重名即拒启动（实测：桩固定 id `studio-<轮>` 令真实 `~/.dsh` 中 21 组测试残留 + 走查会话跨目录重名，`dsh web` 起不来）；本地根同时使「删会话目录即删会话」对 FAKE 会话完整成立（含对话档）。真会话档仍由 dsh 写入其会话根（dsh 自派全局唯一 id，无此问题）。
 7. **边界**：构图会话不建 git 基座、不物化 worktree（产物只是文件，git 审计在定稿入注册处时发生）；不进事件词表（run 之外）；不做 CLI 终端交互形态（web 图工坊是唯一交互面）；轮次失败观测（exitCode/stderr）= server 内存态随快照/SSE 呈现——观测面非状态源，重启即失（与活跃表同生命周期）。
 
 **理由**：实测否决长驻 stdin 管道（dsh 无此形态，tui 非管道友好）——每轮进程形态把回合完成判定、crash 隔离、超时治理全部交给进程模型，server 侧只剩机械组装与拼接，新契约面为零。

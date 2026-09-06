@@ -64,7 +64,7 @@ npm install -g @lihangcz/dsh-orchestra
 ```bash
 # 1. 安装内置 preset 与模型配置（幂等，可重复执行）
 dsh-orchestra presets install
-# installed: arch, coder, composer, conflict-resolver, deployer, generalist, req-analyst, tester
+# installed: arch, coder, composer, conflict-resolver, deployer, generalist, req-analyst, tester, ux-dev, ux-eval
 # presets: ~/.dsh-orchestra/presets
 # model patch: ~/.dsh-orchestra/dsh/model.patch.yml
 # node profile: 增强模式就绪（profile orchestra-node）
@@ -150,7 +150,7 @@ dsh-orchestra web
 
 **图库**（侧栏「图库」入口）：注册图（`<home>/graphs/`）与内置图并列成清单（来源徽标 + 节点数），点击预览图结构（分层 SVG + 元信息：节点/边/路由/门禁），「用此图发起 run」直接打开发起弹层并预选该图；路径与命令行说明收在「数据与命令行」折叠里。注册图的写入口在 CLI（`graphs register` / run 详情沉淀按钮 / 图工坊定稿）——web 是呈现面。
 
-**图工坊**（侧栏「构图」组入口，`#/studio`）：与 agent 聊天制作和调整图。会话视图排版 = **图画布占主列**（草稿图就是对象）：验证徽标（绿「验证通过」/ 红「静态验证未通过」）与「定稿入图库」按钮挂画布头，图结构预览占主视口，红态错误清单原文贴画布下方，构图决策记录画布下折叠；**聊天退窄侧列**（气泡按轮拼接，你的消息为主行、组装上下文全文折叠可展开），发送框贴聊天列底部不随聊天滚动。流程：写首条消息（描述想要的图）→ 每轮消息后 agent 更新图工件 → 工件过**与运行时完全相同的静态验证** → 满意后「定稿入图库」（= CLI `graphs register`，幂等）→ 图库可预览/一键发起。机制（ADR-013）：每轮一次受管 headless 进程（composer 人格，双 `--patch`），会话由 dsh 自身持久化；上一轮的图现状与验证结果原文会随下一轮携带（agent 可见），但修正与否由你的消息主导——系统不自动打回。**会话列表**行 = 首条消息摘要 + 轮数/验证态/失败轮标记 + 相对时间（首轮即失败的会话也在列——降透明弱化并标注「未完成首轮」，点开可看死因 stderr）。**演示模式开关默认勾选**（= CLI `--fake`，离线假节点、零 token；取消即真会话——消耗真模型 token，且需 `presets install` 已装、dsh 凭据在位）。边界：server 重启后历史会话只读（继续对话开新会话），失败轮死因属内存观测面、重启后不可回看；每轮全量上下文重组，token 随轮线性增长（构图会话轮数量级小）；会话产物就是 `<home>/studio/<id>/.dsh-outputs/graph.yml` 文件——删目录即删会话。
+**图工坊**（侧栏「构图」组入口，`#/studio`）：与 agent 聊天制作和调整图。会话视图排版 = **图画布占主列**（草稿图就是对象）：验证徽标（绿「验证通过」/ 红「静态验证未通过」）与「定稿入图库」按钮挂画布头，图结构预览占主视口，红态错误清单原文贴画布下方，构图决策记录画布下折叠；**聊天退窄侧列**（气泡按轮拼接，你的消息为主行、组装上下文全文折叠可展开），发送框贴聊天列底部不随聊天滚动。流程：写首条消息（描述想要的图）→ 每轮消息后 agent 更新图工件 → 工件过**与运行时完全相同的静态验证** → 满意后「定稿入图库」（= CLI `graphs register`，幂等）→ 图库可预览/一键发起。机制（ADR-013）：每轮一次受管 headless 进程（composer 人格，双 `--patch`），会话由 dsh 自身持久化；上一轮的图现状与验证结果原文会随下一轮携带（agent 可见），但修正与否由你的消息主导——系统不自动打回。**会话列表**行 = 首条消息摘要 + 轮数/验证态/失败轮标记 + 相对时间（首轮即失败的会话也在列——降透明弱化并标注「未完成首轮」，点开可看死因 stderr）。**演示模式开关默认勾选**（= CLI `--fake`，离线假节点、零 token；取消即真会话——消耗真模型 token，且需 `presets install` 已装、dsh 凭据在位）。边界：server 重启后历史会话只读（继续对话开新会话），失败轮死因属内存观测面、重启后不可回看；每轮全量上下文重组，token 随轮线性增长（构图会话轮数量级小）；会话产物就是 `<home>/studio/<id>/.dsh-outputs/graph.yml` 文件——删目录即删会话（演示模式的对话档也在该目录 `.dsh-sessions/` 下，随目录一并删除；真会话的对话档由 dsh 存于 `~/.dsh/sessions/`）。
 
 **run 会话**布局随运行状态重排（「关注什么就先看到什么」）：内容头常驻 = 任务标题 + run id + 状态徽标 + **动作按钮**（等待门禁时「放行 / 放弃」、否则「resume」——不用滚动就能拍板）；正文第一屏给当前最该看的对象——**失败 run = 死因块置顶**（终态徽标 + 失败原因 + mainline），**成功 run = 制品打头**（交付物第一问），**运行中 = 图打头**；决策记录 / 人工门禁 / 路由属参考细节，收进默认折叠的「细节」组。头部下方的概要行：实例进度「N/M 实例结束（含失败数）」+ 人读时长 + token 总量/分项 + 任务全文折叠。
 
@@ -330,6 +330,7 @@ usage: web [--port <n>] [--home <dir>] [--presets <dir>]
 |---|---|---|
 | `compose` | 1.0.0 | 默认路径第一跳：composer 做结构粒度经济决策，产图制品 + 决策记录 |
 | `dev-flow` | 1.3.0 | 完整交付流水线：需求 → 架构 → 并行编码 → 独立验证 → 部署 + 反馈环 + 冲突路由 + 部署前人工门禁 |
+| `ux-loop` | 1.0.0 | 视觉迭代环：页面改进 ⇄ 模拟用户体验（视觉验收）红回环 + `.dsh/skills/` 经验沉淀 |
 
 ### dev-flow@1.3.0 细读
 
@@ -345,6 +346,18 @@ requirement(req-analyst) → architecture(arch) → coding(coder, fanout=工作�
 - **人工门禁**：部署前暂停等 `confirm`；
 - **retry**：`coding` 2 次（crash/contract），其余节点 crash 1 次。
 
+### ux-loop@1.0.0 细读（视觉迭代环）
+
+```
+dev(ux-dev) → ux(ux-eval)
+   ↑ verdict:red 反馈环(max 3) · with 回带 screenshot + ux-report
+```
+
+- **形态** = 终端验证者 + verdict 红回路由（v1 dev-flow@1.0 原始骨架换预言机）；无人工门禁——交付是惰性补丁分支，`fetch` 时人审页面 diff 与技能 diff；
+- **ux-eval**：vision 模型档 + mcp-playwright（浏览器截图看图，模拟用户操作验收）；报告 `ux-report.json` 出 green/red，截图伴随；服务起不来等 blocked = 非零退出 + stderr 死因（不冒充 red）；
+- **经验沉淀**：项目仓库 `.dsh/skills/` 下的技能文件（dsh 原生项目级技能发现，每个节点会话开工自动广告）——ux-eval 是唯一执笔者，操作中沉淀可复用事实、失效当场删改、**没有可写的就零提交（稳态安静合法）**；fetch 合入后下个 run 的所有节点自动携带；
+- 首条技能建议手写 bootstrap（如「如何构建并启动本项目页面」），之后由环维护。
+
 ## 内置 preset 一览
 
 | preset | 版本 | 角色 | 消耗 → 产出 | 预算（墙钟 / token） |
@@ -357,6 +370,8 @@ requirement(req-analyst) → architecture(arch) → coding(coder, fanout=工作�
 | `deployer` | 1.0.0 | 部署工程师：构建打包 + 部署记录，test-report 非 green 拒部署 | `patch`,`test-report` → `deploy-record`（file） | 1800s / 1M |
 | `composer` | 1.0.0 | 组合节点：结构粒度经济决策，产图 + 决策记录 | — → `graph`,`routing-decision`（file） | 1800s / 800k |
 | `generalist` | 1.0.0 | 通用交付工程师：单节点图一杆到底 | — → `patch`（git） | 1800s / 1.2M |
+| `ux-dev` | 1.0.0 | 前端体验开发：按视觉验收报告改进页面 | — → `page`（git） | 1800s / 60M |
+| `ux-eval` | 1.0.0 | 视觉体验验收（vision 档）：模拟用户操作看图验收 + `.dsh/skills/` 唯一执笔 | `page` → `page`（git 传递）+ `ux-report`,`screenshot` | 1800s / 60M |
 
 全部 preset `requires: [dsh]`（`--fake` 模式不消费该检查）。
 

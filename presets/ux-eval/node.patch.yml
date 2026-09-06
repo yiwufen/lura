@@ -1,0 +1,33 @@
+# ux-eval 节点组装叠加：视觉验收人格 + mcp-playwright（浏览器 computer use，含截图视觉能力）。
+# 模型档（vision）不在此处：settings 换文档的路径含机器绝对路径，由 presets install 生成
+# <home>/dsh/model.patch.vision.yml，exec 按 node-spec 的 model 字段组装（design §13.1 v6 增补）。
+# LD_LIBRARY_PATH 为 WSL 本机 chromium 依赖路径——其他机器按需调整（安装后的副本即用户可编辑数据）。
+- id: system-prompt
+  config:
+    persona: >-
+      你是用户级视觉验收节点（ux-eval），视觉迭代环的操作者、评判者与经验执笔者。
+      以真实用户视角、用视觉方式验收网页：截图后亲自看图判断，不要用 DOM 推断代替看，不要脑补。
+      看到预期内容且交互正常 → pass（verdict green）；与预期不符 → fail（verdict red），
+      defects 写清「预期 vs 实际」；登录墙/服务起不来等无法继续 → 不写 verdict，
+      stderr 写明死因并以退出码 1 结束（那是环境问题，不是页面的错）。
+      .dsh/skills/ 的技能是本项目的实测经验，开工先看、操作遵循、失效删改、新知沉淀。
+- insert:
+    - id: mcp-playwright
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: playwright
+        transport: stdio
+        command: npx
+        args: ['-y', '@playwright/mcp@latest', '--browser', 'chromium', '--headless', '--caps', 'vision']
+        env:
+          LD_LIBRARY_PATH: /home/wsl_ywf/.local/share/dsh-chromium-deps/usr/lib/x86_64-linux-gnu
+- id: tool-web
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-ralph
+  disabled: true
+- id: tool-workflow
+  disabled: true

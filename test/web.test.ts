@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { mkdirSync } from 'node:fs';
 import type { TestContext } from 'node:test';
 import { tmpRoot, makeSrcRepo, stubDshOnPath } from './helpers.ts';
 import { initProject } from '../src/repo/project.ts';
@@ -27,10 +28,13 @@ interface Ctx {
 async function setup(t: TestContext): Promise<Ctx> {
   const tmp = tmpRoot(t);
   const home = join(tmp, 'home');
+  // dshHome 夹具必传：会话读面（studio 档/节点会话）不隔离会扫到真实 ~/.dsh（2026-09-06 实测泄漏面）
+  const dshHome = join(tmp, 'dshhome');
+  mkdirSync(dshHome, { recursive: true });
   const src = await makeSrcRepo(join(tmp, 'src'), { 'README.md': 'hello\n' });
   const proj = await initProject({ home, slug: 'demo', source: { kind: 'local', path: src.path } });
   const registry = loadRegistry(PRESETS);
-  const { port, close } = await startWebServer({ home, presetsDir: PRESETS, port: 0 });
+  const { port, close } = await startWebServer({ home, presetsDir: PRESETS, dshHome, port: 0 });
   t.after(() => close());
   return { root: proj.root, home, repoDir: proj.repoDir, base: src.head, registry, api: `http://127.0.0.1:${port}` };
 }
