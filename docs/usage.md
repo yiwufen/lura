@@ -32,7 +32,7 @@
 | **preset 节点** | 图的节点是 dsh preset：一个带人格与工具禁用清单的 agent 角色（需求分析师、编码工程师……），外加一份 `node-spec.yml` 契约侧车（消耗/产出制品、预算、环境要求）。 |
 | **制品契约** | 节点输出只有两种信道：**file 信道**（写进工作区 `.dsh-outputs/` 约定路径的文件）与 **git 信道**（提交到节点分支的代码）。运行时按契约收集并登记，不解析模型 stdout。 |
 | **图** | 图是 YAML 数据（`graph/nodes/edges/failure_routes/interrupts/retry` 六字段），加载时过完整静态验证，执行器只跑冻结后的图。 |
-| **mainline** | run 成功后的集成线（`refs/heads/run/<id>/mainline`），`fetch` 把它快进回你的仓库。 |
+| **mainline** | run 成功后的集成线（`refs/heads/run/<id>/mainline`）。`fetch` 把它物化为你仓库的**同名分支**，`merge` / `pr` 出口把它合入 main（本地合并或 PR，同一集成语义）。 |
 
 两个「home」不要混淆：
 
@@ -91,14 +91,16 @@ dsh-orchestra web
 2. **取消勾选「演示模式」**：默认勾选是防烧护栏（= CLI `--fake`，离线假节点不耗 token）；首次建议真跑，模型凭据沿用 `~/.dsh` 原位；
 3. 提交后自动跳转 run 会话：实时图监督（节点着色、fanout 轨数、token 用量），点击节点看实例明细，可点开**节点会话**只读回放智能体的工作过程；
 4. 部署前停在人工门禁：工作台「等待确认」区行内**放行**（或放弃），run 页头部也有常驻按钮；
-5. run 会话页审阅**制品树**（逐件 `.meta` 溯源、内容就地展开），然后回终端取回交付：
+5. run 会话页审阅**制品树**（逐件 `.meta` 溯源、内容就地展开），然后取回交付——起点是缺省 main，产出分支合入 main 是完整主干闭环（ADR-015）：
 
 ```bash
 dsh-orchestra fetch --project demo --into /path/to/your-repo
-# 已快进：run rmtmgg0ou1kyp 的 mainline（ba16ec0f8b）已落入 /path/to/your-repo
+# 已物化：run rmtmgg0ou1kyp 的 mainline（ba16ec0f8b）→ 本地分支 run/rmtmgg0ou1kyp/mainline
+# 集成：merge …（合入当前检出分支）/ pr …（推送并开 PR）/ 或自行 merge、cherry-pick
+dsh-orchestra merge --project demo --into /path/to/your-repo   # 本地出口：--no-ff 合入当前检出分支
 ```
 
-`init` / `presets install` / `fetch` / `gc` 走 CLI——web 是呈现面，不代决你的合并语义。首任务建议「一个功能 + 附带测试」量级；过小的任务在缺省「现场构图」（compose 两段式）下会被收敛为单节点一杆到底。界面全景与各视图细节见[Web 界面](#web-界面)。
+`init` / `presets install` / `gc` 走 CLI；`fetch` / `merge` / `pr` 是交付出口便捷命令（web delivered run 页有同语义三按钮）；`pr` 需要副本有 origin 与 `gh`。首任务建议「一个功能 + 附带测试」量级；过小的任务在缺省「现场构图」（compose 两段式）下会被收敛为单节点一杆到底。界面全景与各视图细节见[Web 界面](#web-界面)。
 
 ## 命令行模式
 
@@ -160,7 +162,7 @@ dsh-orchestra web
 界面 = 左侧**工作区栏** + 右侧内容区（hash 路由，可直达、刷新、回退；侧栏可收起为窄条，收起态保留「发起 run」「图工坊」「图库」图标入口）：
 
 - **工作区栏**：顶部「发起 run」按钮与搜索框；下方三组自上而下——**「进行中」**（跨项目的活跃 run：等门禁/运行中，状态点脉冲，打开侧栏即看到「谁在跑、谁等我」）、**「构图」**（图工坊 / 图库两个入口）、**「项目」**（按项目分组列出 run 会话，项目按最近活跃排序——每行一个 run，状态点（运行中/等门禁/已交付/失败；失败为菱形，不靠颜色也能认）+ 任务摘要 + 相对时间，5s 轮询刷新新 run；零 run 的项目也列出（标注「无 run」））。搜索态下「进行中」组隐去、只留命中项目。
-- **发起 run**：两个入口同一张表单（语义单源）——工作台页首的**紧凑内嵌表单**（打开即填）与侧栏按钮的**弹层**（可从任意页呼出）。字段：任务描述 + 项目/图下拉（内置图清单，缺省 = agent 现场构图、两段式交付）+ **起点分支**下拉（缺省 = 源仓库默认分支；选项随所选项目加载，发起即 CLI `--base`，见 [run](#run)）+ 高级折叠里的 run 级 token 预算（默认 0.8M）/ 并发槽。提交后自动发现新 run 并跳转（离线试跑走 CLI `--fake`，web 表单不提供演示模式）。
+- **发起 run**：两个入口同一张表单（语义单源）——工作台页首的**紧凑内嵌表单**（打开即填）与侧栏按钮的**弹层**（可从任意页呼出）。字段：任务描述 + 项目/图下拉（内置图清单，缺省 = agent 现场构图、两段式交付）+ **起点分支**下拉（**缺省 = main 并显式选中展示**——缺省不是隐形协议；选项随所选项目加载，发起即 CLI `--base`，解析结果随 run 启动行 `base: <ref>@<sha>` 展示，见 [run](#run)）+ 高级折叠里的 run 级 token 预算（默认 0.8M）/ 并发槽。提交后自动发现新 run 并跳转（离线试跑走 CLI `--fake`，web 表单不提供演示模式）。
 
 | 路由 | 视图 |
 |---|---|
@@ -183,14 +185,14 @@ dsh-orchestra web
 - **图（冻结图 + 执行叠加，可交互)**：从冻结图数据机械生成的只读 SVG——最长路径分层布局（层深 = 到入口的最长数据边距离），节点标 preset 与 fanout 声明，数据边标 `when` 出口谓词，人工门禁徽标与路由回边（`on/goto/max/with`）挂靠其引用边绘制；执行随事件流实时叠加：节点着色（绿=成功、黄=进行、蓝=就绪、红=失败、无实例不着色）、fanout 轨数（×N）、attempt、token；**验证节点带结论角标**（右上角绿/红实心圆——扫图即答「验证过没过」；红 = 独立验证报告 red，是路由事实不改相位色；角标取节点最新 attempt，修复环的中间轮红不冒充终态红）。图来源三形态：采纳图制品 / 内置图可完整呈现；**显式路径图诚实降级**——不画假图，给一句人话解释 + 图库同名图跳转（注明另一版本仅供参考）+「为什么画不出？以后怎么看？」折叠（含 `graphs register` 注册指引）。**点击节点**：选中高亮 + 右侧**节点注意力卡**（fanout 多轨/重试多 attempt 逐实例成卡，四区按序）——**结论区**（验证节点才有：green/red 徽标 + summary 原文 + 「证据」直达测试报告制品）、**制品区**（该实例登记的制品，点击在卡内就地展开——内容不出右栏；正文制品树的点击仍在原位展开）、**过程区**（attempt / fanout 轨 / 相位 / 分支 / token / 失败原因 / worktree 路径）、**会话入口**（「查看会话」进入节点会话视图）；再点同一节点或按 Esc 取消。
 - **实例时间线**（相位/attempt/分支/token/失败原因一列）与**制品**树（按实例分组 + `.meta` 溯源 + 点击文件就地展开内容并滚入视口，超 512KB 截断；**截图等图片制品按图片渲染**，png/jpg/jpeg/gif/webp/svg；再点已打开的制品收起，拉取失败再点重试）。compose 两段式的 run 在概要区「采纳切换」行有**「沉淀入图库」**按钮（= CLI `graphs save`，幂等）——把 composer 现场构的图沉淀为可复用的命名资产。
 - **交付报告**（折叠，终态 run）：`report` 命令的同一份文案（头部**验证结论一节**（verdict + summary 原文，验证节点的独立结论）/ mainline / 节点时间线 / 制品溯源 / token 成本 / 失败归因与重跑建议），展开时按需拉取——合并决策的完整存档面。
-- **同步到本地**（delivered run 内容头动作，与放行/放弃/resume 同一位置，= CLI `fetch`）：**零输入**——本地路径注册的项目，点按钮即同步回源仓库；远程源的项目点击后才展开一次路径输入（按项目记住，之后又是纯按钮）。不可快进（已分叉/有未提交变更）时界面呈现 CLI 手工指引原文——mainline 已取到 `FETCH_HEAD`，merge / cherry-pick / rebase 由你决定，运行时不代决。
+- **交付出口三动作**（delivered run 内容头，与放行/放弃/resume 同一位置；均 spawn CLI 同语义命令，ADR-015）：**同步到本地**（= `fetch`：物化 `run/<id>/mainline` 同名分支，只写运行时命名空间，当前分支/工作区零触碰）→ **合并进本地**（= `merge`：`--no-ff` 合入 `--into` 当前检出分支，merge commit 可整体 revert；冲突 abort 停摆给手工指引不代决）→ **推送并开 PR**（= `pr`：push origin + `gh pr create --base main`；缺 gh/无 origin/失败诚实给出手工等价命令）。目标推导**零输入**——本地路径注册的项目按钮直达源仓库；远程源的项目点击后才展开一次路径输入（按项目记住，之后又是纯按钮）。
 - **细节**（折叠）：决策记录（composer 现场构图的产物；直接指定图时如实说明没有）、人工门禁与路由触发记录。
 
 **节点会话**（`…/n/<inst>`）：只读回放该实例里 dsh 智能体的工作过程——记录按用户注意力收敛，呈现正文对话：user 任务与 assistant 回复（最小 markdown 渲染：代码块/列表/粗体；思考过程折叠可展开），**工具调用不显示**（工具行与无正文的纯工具回合一并折叠，头部注明收敛条数）。运行中的实例走 SSE 增量推送（live），终态走归档全量。**诚实降级**：演示模式（FAKE 桩）节点不产生 dsh 会话；真跑实例若会话档缺失（未产生/被清理）或格式版本不识别，只显示原因不显示内容。会话档读取尊重 `$DSH_HOME`（缺省 `~/.dsh`），web 对其只读。
 
 **实时性**：run 会话与节点会话均 SSE 驱动自动刷新（防抖合并），5s 保险轮询兜底断连；run 终态即停订阅；图工坊会话视图 SSE 快照流（每轮一帧）。
 
-**边界**：web 是呈现面不是机制层——图不可拖拽编辑（构图走图工坊的构图会话），不能干预执行中的节点；**同步交付物已界面化**（delivered run 页「同步到本地」，语义与 `fetch` 完全一致，ADR-014）；`init` / `presets install` / `gc` 仍走 CLI。
+**边界**：web 是呈现面不是机制层——图不可拖拽编辑（构图走图工坊的构图会话），不能干预执行中的节点；**交付出口已界面化**（delivered run 页三动作：同步到本地 / 合并进本地 / 推送并开 PR，语义与 `fetch` / `merge` / `pr` 完全一致，ADR-014/015）；`init` / `presets install` / `gc` 仍走 CLI。
 
 ## 命令参考
 
@@ -235,7 +237,7 @@ usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>
 | `--project` / `--task` | 必填。task 是任务原文，会作为节点任务文本送达各节点。 |
 | `--source` | 项目不存在时的隐式注册源（仅本地路径）。 |
 | `--graph` | 图选择（见下）。缺省 = 内置 `compose` 两段式。 |
-| `--base` | 起点分支 / commit（rev-parse 可解析即可，含内部 `run/<id>/mainline`）。缺省 = 同步后的源仓库 HEAD。**每次 run 启动前先从源同步镜像**——`--base` 写你本地当前分支名即可拿到最新 tip；启动时 rev-parse 校验，坏 ref 诚实拒绝。基线 commit 钉进 `run_started` 事件，resume/confirm 不受后续分支移动影响。 |
+| `--base` | 起点分支 / commit（rev-parse 可解析即可，含内部 `run/<id>/mainline`——叠加交付链）。**缺省 = main（ADR-015 显式缺省，不是隐形协议）**：解析结果随启动行 `base: <ref>@<sha10>` 打印，镜像无 main（源仓无 main / 仓库为空）且未显式指定时诚实拒绝。**每次 run 启动前先从源同步镜像**——本地路径源写你本地当前分支名即可拿到最新 tip；基线 commit 钉进 `run_started` 事件，resume/confirm 不受后续分支移动影响。 |
 | `--budget` | 正整数 token 数。**只是 composer 决策的输入事实，运行时不执法**——真正的墙钟/token 上限在每个 preset 的 `budget:` 段。 |
 | `--fake` | 桩执行（离线、不耗 token）。run 级身份：记入 `run_started` 事件，后续 `resume`/`confirm` 缺省跟随（见下）。 |
 | `--inject` | 故障注入，必须伴随 `--fake`，见[高级](#高级故障注入-inject)。 |
@@ -308,7 +310,23 @@ usage: report --project <slug> --run <id> [--home <dir>]
 usage: fetch --project <slug> --into <本地仓库路径> [--run <id>] [--home <dir>]
 ```
 
-把 run 的 mainline 拉进你的工作副本：`git fetch` + `merge --ff-only`。`--run` 缺省取最新 delivered run；只拉 delivered 的 run（未交付的没有可取的 mainline）。不可快进（已分叉/有未提交变更）时把 mainline 留在 `FETCH_HEAD` 并打印手工处理指引，退出码 1——合并策略是你的 git 语义，运行时不代决。**web 端 delivered run 页的「同步到本地」按钮即此命令**（本地源项目零输入直达源仓库；远程源在界面填一次目标并按项目记住，服务器不存路径）。
+**物化**（ADR-015）：把 run 的 mainline 写成你工作副本的**同名分支** `run/<id>/mainline`——只写运行时命名空间，你的当前分支与工作区零触碰；分支起点即 run 基线，分叉结构上不可能。同名分支已被你移动/改写时诚实拒绝不覆盖（重置：`git branch -f run/<id>/mainline <sha>`）。`--run` 缺省取最新 delivered run；只认 delivered（未交付的没有可集成的 mainline）。集成决策（合到哪、怎么合）完全归你——`merge` / `pr` 出口，或自行 git。**web 端 delivered run 页「同步到本地」按钮即此命令**（目标推导：本地源项目零输入直达源仓库；远程源界面填一次并按项目记忆）。
+
+### merge
+
+```
+usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--home <dir>]
+```
+
+**本地集成出口**：物化 + 在 `--into` **当前检出分支**上 `git merge --no-ff`——合并提交即集成线（可整体 `git revert -m 1`），与 run 内 fan-in 集成线同构。幂等（mainline 已在历史内 = 已是最新，退出 0）；冲突或本地未提交变更挡路 = `merge --abort` 回滚 + 手工指引诚实停摆（退出码 1，不代决）。显式动作即你的决策：运行时不选策略、不 checkout、不碰其他分支——请在想合入的分支检出状态下执行。**web 端「合并进本地」按钮即此命令**。
+
+### pr
+
+```
+usage: pr --project <slug> --into <本地仓库路径> [--run <id>] [--base main] [--gh <path>] [--home <dir>]
+```
+
+**托管集成出口**：物化 + `git push origin run/<id>/mainline` + `gh pr create --base <main> --head run/<id>/mainline`——推远程只发生在此显式命令内（「明示才推」）。护栏：`gh` 前置检查**先于推送**（缺 gh 不推、不开 PR，避免悬置分支）；副本无 origin / 推送失败 / 建 PR 失败（如同 head 的 PR 已存在、凭据/网络）= 诚实报错并给出等价手工命令，退出码 1。推送前刷新 origin，run 基线落后 `origin/<base>` 时给警示不阻断（冲突在 PR 层消化）。`--base` 缺省 main；`--gh` 覆盖 gh 可执行路径（或环境变量 `DSH_ORCHESTRA_GH`）。**web 端「推送并开 PR」按钮即此命令**（gh 可执行继承运行 `web` 的环境）。
 
 ### gc
 
@@ -349,8 +367,8 @@ usage: web [--port <n>] [--home <dir>] [--presets <dir>]
 
 | 码 | 含义 |
 |---|---|
-| 0 | `delivered`；`awaiting-confirm`（门禁暂停是预期暂停）；`aborted`；status/report/gc/presets install/init/fetch 快进成功 |
-| 1 | `failed`；运行时异常（输出 `error: <原因>`）；fetch 不可快进 |
+| 0 | `delivered`；`awaiting-confirm`（门禁暂停是预期暂停）；`aborted`；status/report/gc/presets install/init/fetch 物化成功/merge 成功或已是最新/pr 成功开 PR |
+| 1 | `failed`；运行时异常（输出 `error: <原因>`）；merge 冲突停摆（不代决，附手工指引）；pr 缺件/失败停摆（附手工等价命令）；fetch 同名分支冲突拒绝 |
 | 2 | usage 错误 / 未知命令 |
 | 130 / 143 | SIGINT / SIGTERM 中断（run 未终态，可 resume） |
 
@@ -514,8 +532,11 @@ refs/run/<id>/artifacts          # 制品树（file 信道制品 + 溯源，repo
 | `project '<slug>' not initialized at …; pass --source <git-url\|path> or run init first` | 先 `init`（或 run 带 `--source`） |
 | `no event log for run '<id>' at <path>` | run id 不属于该项目（`status --project <slug>` 查全部 run id） |
 | `run '<id>' used graph '…' which is neither registered nor builtin; …` | resume/confirm 找不到 run 用的自定义图——重传 `--graph`，或先 `graphs register` 注册（之后按 id 自动回查） |
-| `project '<slug>' 没有 delivered run——无可拉取的 mainline` | fetch 只拉 delivered run |
-| `已 fetch … 但当前分支无法快进（已分叉或有未提交变更）` | 在你的仓库里手工 `git merge FETCH_HEAD`（或 cherry-pick / rebase） |
+| `project '<slug>' 没有 delivered run——无可拉取的 mainline` | fetch/merge/pr 只认 delivered run |
+| `本地分支 run/<id>/mainline 已存在且 tip 不一致…不覆盖` | 你移动过该物化分支——确认废弃可 `git branch -f run/<id>/mainline <sha>` 重置后重试 |
+| `镜像中解析不到 main…传 --base <ref> 显式指定起点` | 源仓无 main 分支（或空仓）而 `--base` 未显式指定（ADR-015 缺省 = main 不静默回退） |
+| `合并没有完成（…冲突，或本地未提交变更挡路）——运行时不代决` | 在 `--into` 里处理未提交变更后手工 `git merge run/<id>/mainline`，就地解冲突提交 |
+| `gh 不可用（不在 PATH…）——不推送、不开 PR` | 装 gh 或用输出里的手工等价命令（`git push` + `gh pr create`）；也可 `--gh <path>` 指定可执行 |
 | `节点 '<node>' 第 N 次尝试失败（<kind>）… 按诚实地板判 run 终态失败` | 重试耗尽且图未声明升级路由——不静默降级；看 `report` 的失败归因，修任务或图后重跑 |
 | `--inject requires --fake` / `--budget 须为正整数 token 数…` / `bad --inject spec …` | 参数错误，见 usage 行 |
 | `git <args> failed (exit N): …` | git 调用失败，附 stderr 尾部；多为源仓状态问题 |
