@@ -361,6 +361,16 @@ pre {
 .lg-run { border-color: var(--dsw-static-deepseek-450); background: rgba(86, 134, 254, 0.15); }
 .lg-ready { border-color: var(--dsw-static-blue-400); background: rgba(96, 165, 250, 0.12); }
 .lg-fail { border-color: var(--dsw-static-red-400); background: rgba(242, 90, 90, 0.12); }
+/* 验证结论角标（D-14）：节点右上角实心圆 + 图例圆点——red 是路由事实，与相位色（attempt 失败）语义分离 */
+.lg-vgreen, .lg-vred { width: 10px; height: 10px; border-radius: 50%; border: none; }
+.lg-vgreen { background: var(--dsw-static-green-500); }
+.lg-vred { background: var(--dsw-static-red-400); }
+.gsvg .gv { stroke: var(--dsw-alias-bg-base); stroke-width: 1.5; }
+.gsvg .gv-green { fill: var(--dsw-static-green-500); }
+.gsvg .gv-red { fill: var(--dsw-static-red-400); }
+.gvbadge { display: inline-flex; align-items: center; border-radius: 999px; padding: 1px 8px; font-size: 12px; }
+.gvbadge.bv-green { background: rgba(34, 197, 94, 0.16); color: var(--dsw-static-green-400); }
+.gvbadge.bv-red { background: rgba(242, 90, 90, 0.16); color: var(--dsw-static-red-400); }
 .gsvg-wrap { width: fit-content; min-width: 100%; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-base); padding: 8px; }
 .gsvg .gnode rect { fill: var(--dsw-alias-bg-layer-2); stroke: var(--dsw-alias-border-l3); stroke-width: 1.2; }
 .gsvg .gnode.gn-ok rect { stroke: var(--dsw-static-green-500); stroke-width: 1.8; }
@@ -406,6 +416,11 @@ pre {
 .instCard .mono { word-break: break-all; }
 .instCard .muted { word-break: break-all; }
 .instCard button { margin-top: 4px; }
+/* 注意力卡结论区（D-14）：verdict 徽标 + summary 原文同行，证据按钮跟排 */
+.verdictLine { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+.verdictLine button { margin-top: 0; }
+.drawerArts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.drawerArts .artJump { margin-top: 0; padding: 1px 8px; font-size: 12px; }
 
 /* ---- 节点会话视图（刀 2c）：三事件气泡 ---- */
 .chat { display: flex; flex-direction: column; gap: 10px; max-width: 880px; margin-top: 10px; }

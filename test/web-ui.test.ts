@@ -353,3 +353,33 @@ test('web-ui 会话记录收敛：工具调用与无正文回合折叠，正文�
   assert.deepEqual(out.map((r) => r.kind), ['user', 'assistant', 'assistant']);
   assert.deepEqual(out.map((r) => r.text), ['任务', '查到了', '完工']);
 });
+
+test('web-ui graph 聚合（M24）：verdict 角标取节点最新 attempt——中间红不冒充终态红（D-14）', () => {
+  const insts = [
+    { inst: 'testing-1', node: 'testing', attempt: 1, phase: 'succeeded' },
+    { inst: 'testing-2', node: 'testing', attempt: 2, phase: 'succeeded' },
+  ] as RunDetail['insts'];
+  const mk = (inst: string, verdict: 'green' | 'red'): RunDetail['verdicts'][number] => ({
+    inst, node: 'testing', verdict, path: `${inst}/test-report.json`, summary: null,
+  });
+  // red-first 修复环终态：testing#1 red 已被路由消费 → 终轮 green，角标必须 green（红灯语义 = 现在别合入）
+  const fixed = aggregateInsts(insts, [mk('testing-1', 'red'), mk('testing-2', 'green')]);
+  assert.equal(fixed.get('testing')!.verdict, 'green');
+  // 终轮 red → 红；非载体节点（无 verdict）→ 缺省
+  const red = aggregateInsts(insts, [mk('testing-1', 'red'), mk('testing-2', 'red')]);
+  assert.equal(red.get('testing')!.verdict, 'red');
+  const none = aggregateInsts([{ inst: 'x-1', node: 'x', attempt: 1, phase: 'succeeded' }] as RunDetail['insts'], []);
+  assert.equal(none.get('x')!.verdict, undefined);
+});
+
+test('web-ui graph SVG（M24）：verdict 角标实心圆渲染，red 不动相位色', () => {
+  const doc = mkDoc(['dev', 'ux'], [{ from: 'dev', to: 'ux' }]);
+  const overlay = new Map([
+    ['dev', { tracks: 1, attempt: 1, phase: 'succeeded', verdict: 'green' as const }],
+    ['ux', { tracks: 1, attempt: 1, phase: 'succeeded', verdict: 'red' as const }],
+  ]);
+  const svg = graphSVG(doc, overlay, { gates: [], routes: [] });
+  assert.ok(svg.includes('gv gv-green'), 'green 角标');
+  assert.ok(svg.includes('gv gv-red'), 'red 角标');
+  assert.ok(!svg.includes('gn-fail'), 'red 是路由事实，不触发失败相位色');
+});

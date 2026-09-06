@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ok, strictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
@@ -8,6 +9,7 @@ import { loadV2Graph } from './helpers.ts';
 import { runGraph, type RunResult } from '../src/scheduler/loop.ts';
 import { EventLog } from '../src/events/log.ts';
 import { buildRunReport } from '../src/report/run.ts';
+import { collectVerdicts } from '../src/report/verdicts.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
 
@@ -144,4 +146,38 @@ test('report v5: 采纳单节点图终态失败——失败归因给 --graph dev
   ok(advice.includes('--project demo'), advice);
   ok(advice.includes('--task "误路由演示"'), advice);
   ok(advice.includes('误路由唯一补救'), advice);
+});
+
+test('report M24: 验证结论上浮——collectVerdicts 图反查载体 + 登记树 summary + 报告头部一节（D-14）', async (t: TestContext) => {
+  const p = await setup(t);
+  const graph = loadV2Graph(registry);
+  const result = await runGraph({
+    root: p.root, repoDir: p.repoDir, base: p.base, graph, task: '给玩具加乘方',
+    fake: { behaviors: { testing: 'red-first' } },
+  });
+  strictEqual(result.status, 'delivered', result.why);
+  const events = new EventLog(join(p.root, 'events', `${result.runId}.jsonl`)).readAll();
+  const graphText = readFileSync(join(import.meta.dirname, 'fixtures', 'graphs', 'dev-flow@1.1.0.yml'), 'utf8');
+
+  const verdicts = await collectVerdicts({ repoDir: p.repoDir, runId: result.runId, events, graphText, presetsDir: FIXTURES });
+  ok(verdicts !== null, '图可回读 → 收集成立');
+  // red-first：testing#1 red（路由事实，历史轮）→ coding 重试 → testing#2 green（终轮）
+  const final = verdicts!.find((v) => v.node === 'testing' && v.inst === 'testing-2');
+  ok(final !== undefined, '终轮 testing 在列');
+  strictEqual(final!.verdict, 'green');
+  strictEqual(final!.summary, 'fake testing#2', 'summary 全文从登记树制品上浮');
+  ok(final!.path.startsWith('testing-2/'), `证据路径在实例命名空间：${final!.path}`);
+  // 载体 = 图数据反查（verdict 路由触发端）；coding 有 test-report 制品但非载体 → 不在列
+  ok(verdicts!.every((v) => v.node === 'testing'), `仅 verdict 载体在列：${JSON.stringify(verdicts!.map((v) => v.node))}`);
+
+  // 报告头部一节：结论行含 verdict 与 summary 原文
+  const text = await buildRunReport({ repoDir: p.repoDir, runId: result.runId, events, verdicts });
+  ok(text.includes('── 验证结论 ──'), text.slice(0, 400));
+  ok(text.includes('testing testing-2 green——fake testing#2'), text);
+
+  // 图不可回读（显式路径图同型）→ 诚实缺席；报告无该节
+  const none = await collectVerdicts({ repoDir: p.repoDir, runId: result.runId, events, graphText: null, presetsDir: FIXTURES });
+  strictEqual(none, null);
+  const textBare = await buildRunReport({ repoDir: p.repoDir, runId: result.runId, events });
+  ok(!textBare.includes('── 验证结论 ──'), 'verdicts 缺省时报告不出现空节');
 });

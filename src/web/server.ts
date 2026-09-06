@@ -15,6 +15,7 @@ import { lsArtifacts } from '../repo/artifacts/materialize.ts';
 import { EventLog } from '../events/log.ts';
 import { fold } from '../events/fold.ts';
 import { buildRunReport } from '../report/run.ts';
+import { collectRunVerdicts } from '../report/verdicts.ts';
 import { parseGraph } from '../graph/schema.ts';
 import { builtinGraphDir, registeredGraphDir, resolveGraphFile } from '../graph/resolve.ts';
 import { loadRegistry } from '../nodespec/registry.ts';
@@ -568,12 +569,19 @@ export function startWebServer(opts: {
         }
         const state = fold(loaded.events);
 
-        // GET /runs/:id —— 详情 JSON（fold 全量 + token 合计 + 决策记录）
+        // GET /runs/:id —— 详情 JSON（fold 全量 + token 合计 + 决策记录 + 验证结论，D-14）
         if (req.method === 'GET' && parts.length === 5) {
           const ref = artifactsRef(runId);
           const decision = state.adopted
             ? await readArtifactJson(repoDir, ref, `${state.adopted.inst}/routing-decision.json`)
             : null;
+          const verdicts = await collectRunVerdicts({
+            repoDir,
+            runId,
+            events: loaded.events,
+            home,
+            presetsDir: presetsDir ?? join(home, 'presets'),
+          });
           const t0 = loaded.events.length > 0 ? new Date(loaded.events[0]!.t).getTime() : 0;
           const t1 =
             loaded.events.length > 0
@@ -589,6 +597,7 @@ export function startWebServer(opts: {
             run: state.run,
             adopted: state.adopted,
             decision,
+            verdicts,
             gates: state.gates,
             routes: state.routes,
             orphans: state.orphans,
@@ -655,7 +664,14 @@ export function startWebServer(opts: {
 
         // GET /runs/:id/report —— 交付报告（buildRunReport 纯读函数直用，与 CLI report 同一数据路径，不 spawn）
         if (req.method === 'GET' && parts[5] === 'report' && parts.length === 6) {
-          const report = await buildRunReport({ repoDir, runId, events: loaded.events, slug });
+          const verdicts = await collectRunVerdicts({
+            repoDir,
+            runId,
+            events: loaded.events,
+            home,
+            presetsDir: presetsDir ?? join(home, 'presets'),
+          });
+          const report = await buildRunReport({ repoDir, runId, events: loaded.events, slug, verdicts });
           return jsonResponse(res, 200, { report });
         }
 

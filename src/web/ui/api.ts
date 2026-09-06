@@ -33,6 +33,14 @@ export interface RunDetail {
   run: { id: string; status: string; graph: string; base: string; task?: string; fake?: boolean } | null;
   adopted: { graph: string; inst: string; path: string } | null;
   decision: unknown;
+  /** 验证结论（D-14 裁决依据面）：逐 verdict 载体实例；null = 图不可回读诚实缺席 */
+  verdicts: {
+    inst: string;
+    node: string;
+    verdict: 'green' | 'red';
+    path: string;
+    summary: string | null;
+  }[] | null;
   gates: { from: string; to: string; on: string; seq: number }[];
   routes: { from: string; to: string; on: string; with: string[]; seq: number }[];
   orphans: string[];

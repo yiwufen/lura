@@ -61,10 +61,15 @@ export interface NodeOverlay {
   tracks: number;
   attempt: number;
   token?: string;
+  /** 验证结论聚合（D-14）：任一 red → red，否则有 green → green；非 verdict 载体节点缺省 */
+  verdict?: 'green' | 'red';
 }
 
 /** 实例 → 节点级叠加聚合；usage 是 fmtTokens 字符串（非数值不可加总），多轨 join 截断 */
-export function aggregateInsts(insts: RunDetail['insts']): Map<string, NodeOverlay> {
+export function aggregateInsts(
+  insts: RunDetail['insts'],
+  verdicts?: RunDetail['verdicts'],
+): Map<string, NodeOverlay> {
   const acc = new Map<string, { phases: string[]; tracks: number; attempt: number; tokens: string[] }>();
   for (const i of insts) {
     let a = acc.get(i.node);
@@ -85,10 +90,17 @@ export function aggregateInsts(insts: RunDetail['insts']): Map<string, NodeOverl
           : a.phases.includes('ready') ? 'ready'
             : a.phases.some((p) => p === 'succeeded' || p === 'delivered') ? 'succeeded'
               : undefined;
+    // verdict 角标取节点最新 attempt（中间轮红已被路由消费，不冒充终态红——红灯语义 = 现在别合入）
+    const attOf = new Map(insts.filter((i) => i.node === node).map((i) => [i.inst, i.attempt]));
+    const maxAtt = attOf.size > 0 ? Math.max(...attOf.values()) : 0;
+    const latest = (verdicts ?? []).filter((v) => attOf.get(v.inst) === maxAtt);
+    const verdict =
+      latest.some((v) => v.verdict === 'red') ? 'red' : latest.some((v) => v.verdict === 'green') ? 'green' : undefined;
     out.set(node, {
       tracks: a.tracks,
       attempt: a.attempt,
       ...(phase !== undefined ? { phase } : {}),
+      ...(verdict !== undefined ? { verdict } : {}),
       ...(a.tokens.length > 0 ? { token: truncate(a.tokens.join('/'), 14) } : {}),
     });
   }
@@ -191,6 +203,11 @@ export function graphSVG(
     if (o !== undefined && o.attempt > 1) parts.push(`att${o.attempt}`);
     if (o?.token !== undefined) parts.push(o.token);
     const overlayLine = parts.length > 0 ? truncate(parts.join(' · '), 20) : '';
+    // 验证结论角标（D-14）：右上角实心圆——red 是路由事实不改相位色（gn-fail 仍属 attempt 失败）
+    const vbadge =
+      o?.verdict !== undefined
+        ? `<circle class="gv gv-${o.verdict}" cx="${r(x(name) + NODE_W - 9)}" cy="${r(y(name) + 10)}" r="5"><title>验证 ${o.verdict}</title></circle>`
+        : '';
     svg.push(
       `<g class="gnode${cls.length > 0 ? ` ${cls}` : ''}${selected === name ? ' gsel' : ''}" data-node="${escapeHtml(name)}">`,
       `<rect x="${r(x(name))}" y="${r(y(name))}" width="${NODE_W}" height="${NODE_H}" rx="7" />`,
@@ -199,6 +216,7 @@ export function graphSVG(
       overlayLine.length > 0
         ? `<text class="goverlay" x="${r(x(name) + 9)}" y="${r(y(name) + 46)}">${escapeHtml(overlayLine)}</text>`
         : '',
+      vbadge,
       `</g>`,
     );
   }

@@ -1,5 +1,5 @@
 import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp } from './api.ts';
-import { el, errorBar, phaseClass, truncate, splitUsage, fmtDuration, failureKindLabel } from './util.ts';
+import { el, errorBar, phaseClass, splitUsage, fmtDuration, failureKindLabel } from './util.ts';
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG } from './graph.ts';
 import { hrefGraphsId, hrefSession } from './router.ts';
@@ -14,10 +14,10 @@ function isImagePath(p: string): boolean {
 /**
  * `#/p/:slug/r/:id` run 会话（M20 T20.3 起寄宿于壳层内容区）：fold 全量 JSON 的呈现面 +
  * SSE 通知驱动的防抖 refetch（+5s 保险轮询兜底）；终态即停订阅。
- * 布局按「对象先撞进眼睛」组织（T22.3 后 UX 轮）：动作（放行/放弃/resume）常驻内容头；
- * 正文区块随运行状态重排——失败 = 死因置顶，成功 = 制品（交付物）提前，运行中 = 图打头；
+ * 布局（D-14 图为中心）：图对全部运行状态打头（正文不按终态特化重排）；节点可点开——
+ * 节点注意力卡四区（结论/制品/过程/会话），验证结论（verdict+summary）在卡内上浮；
  * 决策记录/人工门禁/路由为参考细节，收进默认折叠的「细节」组。
- * 图节点可点选 → 右侧抽屉呈现实例明细（attempt/slot/相位/用量/worktree）；节点会话视图 = 刀 2c。
+ * 图节点可点选 → 右侧抽屉呈现实例明细；节点会话视图 = 刀 2c。
  */
 export function renderRun(main: HTMLElement, slug: string, runId: string): () => void {
   const errBox = el('div', {});
@@ -155,16 +155,19 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   };
   window.addEventListener('keydown', onKey);
 
-  /** 正文重排（对象随状态切换）：失败 = 死因打头；终态成功 = 制品打头（报告随后——决策信息齐了再动手）；
-   * 运行/门禁 = 图打头。报告仅终态呈现（运行中随事件增长，呈现无锚）。 */
+  /** 正文布局（D-14：图对全部运行状态打头，正文不按终态特化重排）：
+   *  failed 保留终态横幅（why/mainline 是 run 级事实）；报告仅终态呈现（运行中随事件增长，呈现无锚）。 */
   function layout(d: RunDetail): void {
     const failed = d.terminal !== null && d.terminal.status === 'failed';
-    const order: HTMLElement[] =
-      d.terminal === null
-        ? [metaBox, graphBox, instsBox, artsBox, detailFold]
-        : failed
-          ? [metaBox, outcomeBox, graphBox, instsBox, artsBox, reportBox, detailFold]
-          : [metaBox, syncGuideBox, artsBox, reportBox, graphBox, instsBox, detailFold];
+    const order: HTMLElement[] = [
+      metaBox,
+      ...(failed ? [outcomeBox] : [syncGuideBox]),
+      graphBox,
+      instsBox,
+      artsBox,
+      ...(d.terminal !== null ? [reportBox] : []),
+      detailFold,
+    ];
     scroll.replaceChildren(errBox, ...order);
   }
 
@@ -238,12 +241,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   });
 
   function renderHead(d: RunDetail): void {
-    // 标题以任务文本为主（人类记忆锚点），run id 退为旁注
-    if (d.run?.task !== undefined && d.run.task.length > 0) {
-      headTitle.textContent = truncate(d.run.task, 42);
-      headTitle.title = d.run.task;
-      headTitle.classList.remove('mono');
-    }
+    // 标题锚点 = run id（D-14：任务文本是变长且将多模态的内容，不作标题；全文在正文折叠块）
     headStatus.replaceChildren(
       el('span', { class: `badge ${phaseClass(d.summary.status)}` }, [d.summary.status]),
       ...(d.summary.awaitingGate ? [el('span', { class: 'badge b-blue' }, ['等待门禁确认'])] : []),
@@ -410,6 +408,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       ['run', '进行'],
       ['ready', '就绪'],
       ['fail', '失败'],
+      ['vgreen', '验证 green'],
+      ['vred', '验证 red'],
     ];
     const legend = el('div', { class: 'kv glegend' }, [
       el('span', { class: 'muted' }, ['执行叠加：']),
@@ -421,7 +421,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const holder = el('div', { class: 'gsvg-wrap' });
     holder.innerHTML = graphSVG(
       g.graph,
-      aggregateInsts(d.insts),
+      aggregateInsts(d.insts, d.verdicts),
       {
         gates: d.gates.map((x) => ({ from: x.from, to: x.to })),
         routes: d.routes.map((x) => ({ from: x.from, to: x.to, on: x.on })),
@@ -431,7 +431,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     graphBox.replaceChildren(h2, legend, holder);
   }
 
-  /** 刀 2b：选中节点的实例明细抽屉（fanout 多轨/重试多 attempt 逐实例成卡） */
+  /** 刀 2b：节点注意力卡（D-14 四区：结论/制品/过程/会话；fanout 多轨/重试多 attempt 逐实例成卡） */
   function renderDrawer(d: RunDetail, g: GraphResp | null): void {
     if (selectedNode === null) {
       drawer.classList.add('off');
@@ -453,12 +453,50 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       openSession.addEventListener('click', () => {
         location.hash = hrefSession(slug, runId, i.inst);
       });
+      // 结论区（D-14 裁决依据面）：verdict 比特 + summary 原文 + 证据直达——合入决策的信任支点
+      const v = d.verdicts?.find((x) => x.inst === i.inst) ?? null;
+      const verdictZone =
+        v !== null
+          ? [
+              el('div', { class: 'kv verdictLine' }, [
+                el('span', { class: `gvbadge bv-${v.verdict}` }, [`验证 ${v.verdict}`]),
+                v.summary !== null ? el('span', {}, [v.summary]) : el('span', { class: 'muted' }, ['（summary 制品不可读）']),
+                ...(v.path.length > 0
+                  ? [(() => {
+                      const b = el('button', {}, ['证据']);
+                      b.addEventListener('click', () => openArtifact(v.path));
+                      return b;
+                    })()]
+                  : []),
+              ]),
+            ]
+          : [];
+      // 制品区：该实例登记的制品（arts 异步到达，null 时留空行——refreshArts 回来会重绘抽屉）
+      const files = (arts?.items ?? [])
+        .map((it) => it.path)
+        .filter((p) => p.startsWith(`${i.inst}/`) && !p.startsWith('.meta/'));
+      const filesZone =
+        files.length > 0
+          ? [
+              el('div', { class: 'kv drawerArts' }, [
+                el('span', { class: 'muted' }, ['制品：']),
+                ...files.map((p) => {
+                  const b = el('button', { class: 'mono artJump' }, [p.slice(i.inst.length + 1)]);
+                  b.addEventListener('click', () => openArtifact(p));
+                  return b;
+                }),
+              ]),
+            ]
+          : [];
+      // 过程区（参考细节）：attempt/用量/失败原因/检出
       cards.push(
         el('div', { class: 'instCard' }, [
           el('div', { class: 'kv' }, [
             el('span', { class: 'mono' }, [i.inst]),
             el('span', { class: `badge ${phaseClass(i.phase)}` }, [i.phase]),
           ]),
+          ...verdictZone,
+          ...filesZone,
           el('div', { class: 'kv muted' }, [
             i.slot !== undefined ? `attempt ${i.attempt} · fanout 轨 ${i.slot}` : `attempt ${i.attempt}`,
           ]),
@@ -565,6 +603,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       if (!alive) return;
       arts = next;
       drawArts();
+      // 抽屉制品区吃同一数据（异步到达晚于首绘）——有选中节点时补一次重绘
+      if (selectedNode !== null && lastD !== null) renderDrawer(lastD, lastG);
     } catch {
       // 制品树读取失败保持原状（详情主请求的异常已呈现于 errBox）
     }
@@ -574,6 +614,17 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
    * refresh 周期重建树会丢内容——已取文本缓存于 openedContent，重绘时同步回填（不重取、不滚动）。 */
   let viewerHost: HTMLElement | null = null;
   let openedContent: string | null = null;
+
+  /** 打开制品查看器（制品树与节点注意力卡的证据/制品区共用入口）：
+   *  同路径且文本在手 = 只滚动不重取；内容缺失（首开/上次失败）= 重取（防「读取…」挂死）。 */
+  function openArtifact(path: string): void {
+    const cached = openedPath === path && openedContent !== null;
+    openedPath = path;
+    if (!cached && !isImagePath(path)) openedContent = null;
+    drawArts();
+    if (viewerHost !== null) viewerHost.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!cached && !isImagePath(path)) void fetchArtifact(path);
+  }
 
   function renderViewerInto(host: HTMLElement, path: string, text: string): void {
     const close = el('button', {}, ['关闭']);
@@ -633,20 +684,14 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       for (const it of items) {
         const item = el('div', { class: `art-item mono${openedPath === it.path ? ' open' : ''}` }, [it.path]);
         item.addEventListener('click', () => {
-          // 再点已打开项 = 收起（toggle）；文本制品仅在内容在手时收起——拉取失败/加载中再点 = 重试，
-          // 否则会停在「读取…」占位符且永不发请求（ux 实测缺陷，ADR-014 随刀修复）
+          // 再点已打开项 = 收起（toggle）；打开/重试统一走 openArtifact（ux 实测：拉取失败再点须可重试，ADR-014）
           if (openedPath === it.path && (isImagePath(it.path) || openedContent !== null)) {
             openedPath = null;
             openedContent = null;
             drawArts();
             return;
           }
-          const refetch = openedPath !== it.path || (!isImagePath(it.path) && openedContent === null);
-          openedPath = it.path;
-          if (!isImagePath(it.path)) openedContent = null;
-          drawArts();
-          if (viewerHost !== null) viewerHost.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          if (refetch && !isImagePath(it.path)) void fetchArtifact(it.path);
+          openArtifact(it.path);
         });
         tree.append(item);
       }

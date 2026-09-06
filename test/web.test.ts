@@ -956,3 +956,36 @@ test('web M23：POST fetch 同步 mainline 进 --into（spawn CLI）；未 deliv
   assert.equal(rec2.code, 1, '不可快进 = 诚实停摆非错误路径');
   assert.ok(rec2.output.includes('手工处理'), `手工指引随输出呈现：${rec2.output}`);
 });
+
+test('web M24：detail 载荷透出验证结论（verdict+summary 上浮）+ report 头部一节（D-14，collectRunVerdicts 纯读）', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+  const confirm = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(confirm.status, 202);
+  await until(async () => {
+    const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+      terminal: { status: string } | null;
+    };
+    return detail.terminal?.status === 'delivered';
+  }, 30_000);
+
+  // detail 载荷：testing 是 verdict 载体（图反查），summary 全文自登记树上浮
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    verdicts: { inst: string; node: string; verdict: string; path: string; summary: string | null }[] | null;
+  };
+  assert.ok(detail.verdicts !== null, '内置图可回读 → 收集成立');
+  const testing = detail.verdicts!.filter((v) => v.node === 'testing');
+  assert.equal(testing.length, 1, `仅 testing 是载体：${JSON.stringify(detail.verdicts)}`);
+  assert.equal(testing[0]!.verdict, 'green');
+  assert.equal(testing[0]!.summary, 'fake testing#1');
+  assert.equal(testing[0]!.path, 'testing-1/test-report.json');
+
+  // report 端点同一数据路径：头部验证结论一节
+  const rep = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/report`)).json()) as { report: string };
+  assert.ok(rep.report.includes('── 验证结论 ──'), '报告头部 verdict 一节');
+  assert.ok(rep.report.includes('testing testing-1 green——fake testing#1'), rep.report.slice(0, 300));
+});

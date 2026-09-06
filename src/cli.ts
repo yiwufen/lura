@@ -26,6 +26,7 @@ import { fmtTokens } from './scheduler/nodeevents.ts';
 import { EventLog } from './events/log.ts';
 import { fold, type FoldState } from './events/fold.ts';
 import { buildRunReport } from './report/run.ts';
+import { collectRunVerdicts } from './report/verdicts.ts';
 
 interface Args {
   flags: Map<string, string>;
@@ -495,7 +496,16 @@ async function cmdReport(args: Args): Promise<number> {
   if (!existsSync(file)) {
     throw new Error(`no event log for run '${run}' at ${file}`);
   }
-  const text = await buildRunReport({ repoDir, runId: run, events: new EventLog(file).readAll(), slug });
+  const events = new EventLog(file).readAll();
+  // 验证结论上浮（D-14）：与 web detail/report 同一纯读数据路径（collectRunVerdicts）
+  const verdicts = await collectRunVerdicts({
+    repoDir,
+    runId: run,
+    events,
+    home,
+    presetsDir: args.flags.get('presets') ?? join(home, 'presets'),
+  });
+  const text = await buildRunReport({ repoDir, runId: run, events, slug, verdicts });
   process.stdout?.write?.(`${text}\n`);
   return 0;
 }
