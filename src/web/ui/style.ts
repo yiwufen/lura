@@ -344,6 +344,11 @@ pre {
 .art-item::before { content: '· '; }
 /* 制品查看器滚入视口时与内容头保持间距 */
 .artView { scroll-margin-top: 16px; }
+/* 图片制品查看器（ADR-014 读面补齐） */
+.artImg { display: block; max-width: 100%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; margin-top: 4px; }
+/* 交付出口（ADR-014）：同步动作常驻内容头（路径输入 + 按钮）；手工指引原文落正文（不可快进时 CLI 输出不代决） */
+.syncInto { width: 300px; max-width: 30vw; }
+.syncGuide { margin: 0 0 8px; white-space: pre-wrap; max-height: 200px; }
 
 /* 图视图（M19 刀 3 遗产，类名不动、重着色到暗色 token；光晕改底色防边线穿字） */
 #graph-view { overflow-x: auto; }
@@ -356,6 +361,16 @@ pre {
 .lg-run { border-color: var(--dsw-static-deepseek-450); background: rgba(86, 134, 254, 0.15); }
 .lg-ready { border-color: var(--dsw-static-blue-400); background: rgba(96, 165, 250, 0.12); }
 .lg-fail { border-color: var(--dsw-static-red-400); background: rgba(242, 90, 90, 0.12); }
+/* 验证结论角标（D-14）：节点右上角实心圆 + 图例圆点——red 是路由事实，与相位色（attempt 失败）语义分离 */
+.lg-vgreen, .lg-vred { width: 10px; height: 10px; border-radius: 50%; border: none; }
+.lg-vgreen { background: var(--dsw-static-green-500); }
+.lg-vred { background: var(--dsw-static-red-400); }
+.gsvg .gv { stroke: var(--dsw-alias-bg-base); stroke-width: 1.5; }
+.gsvg .gv-green { fill: var(--dsw-static-green-500); }
+.gsvg .gv-red { fill: var(--dsw-static-red-400); }
+.gvbadge { display: inline-flex; align-items: center; border-radius: 999px; padding: 1px 8px; font-size: 12px; }
+.gvbadge.bv-green { background: rgba(34, 197, 94, 0.16); color: var(--dsw-static-green-400); }
+.gvbadge.bv-red { background: rgba(242, 90, 90, 0.16); color: var(--dsw-static-red-400); }
 .gsvg-wrap { width: fit-content; min-width: 100%; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-base); padding: 8px; }
 .gsvg .gnode rect { fill: var(--dsw-alias-bg-layer-2); stroke: var(--dsw-alias-border-l3); stroke-width: 1.2; }
 .gsvg .gnode.gn-ok rect { stroke: var(--dsw-static-green-500); stroke-width: 1.8; }
@@ -401,6 +416,18 @@ pre {
 .instCard .mono { word-break: break-all; }
 .instCard .muted { word-break: break-all; }
 .instCard button { margin-top: 4px; }
+/* 注意力卡结论区（D-14）：verdict 徽标 + summary 原文同行，证据按钮跟排 */
+.verdictLine { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+.verdictLine button { margin-top: 0; }
+.drawerArts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.drawerArts .artJump { margin-top: 0; padding: 1px 8px; font-size: 12px; }
+/* 抽屉内联查看区（D-14 视觉实测修正）：点开的制品在卡内就地展开，内容不出右栏 */
+.dvView { margin-top: 8px; border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 8px; }
+.dvView .dvHead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dvView .dvHead button { margin-top: 0; }
+.dvView .dvLoad { margin: 4px 0; }
+.dvView pre { max-height: 45vh; overflow: auto; margin: 4px 0 0; }
+.dvView .artImg { max-width: 100%; margin-top: 4px; }
 
 /* ---- 节点会话视图（刀 2c）：三事件气泡 ---- */
 .chat { display: flex; flex-direction: column; gap: 10px; max-width: 880px; margin-top: 10px; }
@@ -494,8 +521,10 @@ pre {
 .launchCard label { display: block; font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
 .launchCard textarea { min-height: 84px; resize: vertical; }
 .launchCard .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
-/* 紧凑形态（工作台内嵌）：项目/图两列 + 单行底部（高级 + 发起） */
-.launchCard.dashCompact .rowPair { display: grid; grid-template-columns: 220px 1fr; gap: 12px; }
+/* 图 × 起点分支两列（弹层形态） */
+.launchCard .rowPair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+/* 紧凑形态（工作台内嵌）：项目/图/起点分支三列 + 单行底部（高级 + 发起） */
+.launchCard.dashCompact .rowPair { display: grid; grid-template-columns: 220px 1fr 200px; gap: 12px; margin-top: 0; }
 .launchCard.dashCompact .cell { display: block; }
 .launchCard.dashCompact .cell label { display: block; font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
 .launchCard.dashCompact .row { margin-top: 10px; }

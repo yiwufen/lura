@@ -33,6 +33,14 @@ export interface RunDetail {
   run: { id: string; status: string; graph: string; base: string; task?: string; fake?: boolean } | null;
   adopted: { graph: string; inst: string; path: string } | null;
   decision: unknown;
+  /** 验证结论（D-14 裁决依据面）：逐 verdict 载体实例；null = 图不可回读诚实缺席 */
+  verdicts: {
+    inst: string;
+    node: string;
+    verdict: 'green' | 'red';
+    path: string;
+    summary: string | null;
+  }[] | null;
   gates: { from: string; to: string; on: string; seq: number }[];
   routes: { from: string; to: string; on: string; with: string[]; seq: number }[];
   orphans: string[];
@@ -71,6 +79,8 @@ export interface ArtifactsResp {
 export interface PostRunBody {
   task: string;
   graph?: string;
+  /** 起点分支（ADR-014 --base；缺省 = 源仓库 HEAD） */
+  base?: string;
   fake?: boolean;
   budget?: number;
   inject?: string;
@@ -126,6 +136,12 @@ export interface SpawnStatus {
   output: string;
 }
 
+/** 项目源信息（ADR-014：本地路径源的 intoDefault 即用户工作副本） */
+export interface SourceResp {
+  kind: 'local' | 'url' | 'empty';
+  intoDefault?: string;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   const text = await res.text();
@@ -148,6 +164,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const runBase = (slug: string, runId: string): string =>
   `/api/projects/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runId)}`;
 
+/** 制品内容 URL（图片直连 <img> 用；与 artifactText 同一编码规则） */
+export const artifactUrl = (slug: string, runId: string, path: string): string =>
+  `${runBase(slug, runId)}/artifacts/${path.split('/').map(encodeURIComponent).join('/')}`;
+
 export const api = {
   projects: () => request<ProjectsResp>('/api/projects'),
   graphs: () => request<GraphsResp>('/api/graphs'),
@@ -160,13 +180,25 @@ export const api = {
       body: JSON.stringify(body),
     }),
   spawnStatus: (pid: number) => request<SpawnStatus>(`/api/spawns/${pid}`),
+  branches: (slug: string) =>
+    request<{ branches: string[] }>(`/api/projects/${encodeURIComponent(slug)}/branches`),
+  source: (slug: string) =>
+    request<SourceResp>(`/api/projects/${encodeURIComponent(slug)}/source`),
+  report: (slug: string, runId: string) =>
+    request<{ report: string }>(`${runBase(slug, runId)}/report`),
+  /** 同步 mainline 进用户工作副本（ADR-014：spawn CLI fetch，ff-only 不代决） */
+  fetchInto: (slug: string, runId: string, into: string) =>
+    request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/fetch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ into }),
+    }),
   detail: (slug: string, runId: string) => request<RunDetail>(runBase(slug, runId)),
   graph: (slug: string, runId: string) => request<GraphResp>(`${runBase(slug, runId)}/graph`),
   graphById: (id: string) => request<GraphResp>(`/api/graphs/${encodeURIComponent(id)}`),
   artifacts: (slug: string, runId: string) => request<ArtifactsResp>(`${runBase(slug, runId)}/artifacts`),
   artifactText: async (slug: string, runId: string, path: string): Promise<string> => {
-    const encoded = path.split('/').map(encodeURIComponent).join('/');
-    const res = await fetch(`${runBase(slug, runId)}/artifacts/${encoded}`);
+    const res = await fetch(artifactUrl(slug, runId, path));
     if (!res.ok) throw new Error(`制品读取失败：${res.status}`);
     return res.text();
   },

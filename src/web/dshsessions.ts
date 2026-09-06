@@ -251,14 +251,18 @@ interface ContentBlockIsh {
   text?: unknown;
 }
 
-/** content 块数组 → 可见文本：text 块原样拼接，reasoning 块走独立字段（不进可见文本），未知块占位（诚实，不吞）。 */
+/**
+ * content 块数组 → 可见文本：text 块原样拼接；reasoning 块走独立字段（不进可见文本）；
+ * tool-call 块不占位——它就是 tool/call 事件折叠出的独立工具行（重复占位是噪音）；
+ * 其余未知块占位（诚实，不吞）。
+ */
 function textOf(content: unknown): string {
   if (!Array.isArray(content)) return '';
   const parts: string[] = [];
   for (const b of content as ContentBlockIsh[]) {
-    if (b !== null && typeof b === 'object' && b.type === 'text' && typeof b.text === 'string') parts.push(b.text);
-    else if (b !== null && typeof b === 'object' && b.type === 'reasoning') continue;
-    else if (b !== null && typeof b === 'object' && typeof b.type === 'string') parts.push(`[block:${b.type}]`);
+    if (b === null || typeof b !== 'object' || typeof b.type !== 'string') continue;
+    if (b.type === 'text' && typeof b.text === 'string') parts.push(b.text);
+    else if (b.type !== 'reasoning' && b.type !== 'tool-call') parts.push(`[block:${b.type}]`);
   }
   return parts.join('');
 }

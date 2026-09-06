@@ -7,6 +7,8 @@ import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
 import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
+import { convergeRows } from '../src/web/ui/view-session.ts';
+import type { ChatRow } from '../src/web/dshsessions.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
 import type { RunDetail } from '../src/web/ui/api.ts';
 
@@ -335,4 +337,49 @@ test('web-ui debounce：窗口内合并为一次触发', async () => {
   bump();
   await sleep(80);
   assert.equal(n, 2, '再次调用正常触发');
+});
+
+test('web-ui 会话记录收敛：工具调用与无正文回合折叠，正文对话保序', () => {
+  const rows: ChatRow[] = [
+    { kind: 'user', time: 1, text: '任务' },
+    { kind: 'assistant', time: 2, text: '', reasoning: '纯思考回合', usage: { input: 1 } },
+    { kind: 'tool', time: 3, name: 'bash', callId: 'c1', argsPreview: '{}', hasResult: true },
+    { kind: 'assistant', time: 4, text: '查到了', reasoning: '思路', usage: { input: 2 } },
+    { kind: 'tool', time: 5, name: 'edit', callId: 'c2', argsPreview: '{}', hasResult: true, isError: true },
+    { kind: 'tool', time: 6, name: 'read', callId: 'c3', argsPreview: '{}', hasResult: false },
+    { kind: 'assistant', time: 7, text: '完工' },
+  ];
+  const out = convergeRows(rows);
+  assert.deepEqual(out.map((r) => r.kind), ['user', 'assistant', 'assistant']);
+  assert.deepEqual(out.map((r) => r.text), ['任务', '查到了', '完工']);
+});
+
+test('web-ui graph 聚合（M24）：verdict 角标取节点最新 attempt——中间红不冒充终态红（D-14）', () => {
+  const insts = [
+    { inst: 'testing-1', node: 'testing', attempt: 1, phase: 'succeeded' },
+    { inst: 'testing-2', node: 'testing', attempt: 2, phase: 'succeeded' },
+  ] as RunDetail['insts'];
+  const mk = (inst: string, verdict: 'green' | 'red'): RunDetail['verdicts'][number] => ({
+    inst, node: 'testing', verdict, path: `${inst}/test-report.json`, summary: null,
+  });
+  // red-first 修复环终态：testing#1 red 已被路由消费 → 终轮 green，角标必须 green（红灯语义 = 现在别合入）
+  const fixed = aggregateInsts(insts, [mk('testing-1', 'red'), mk('testing-2', 'green')]);
+  assert.equal(fixed.get('testing')!.verdict, 'green');
+  // 终轮 red → 红；非载体节点（无 verdict）→ 缺省
+  const red = aggregateInsts(insts, [mk('testing-1', 'red'), mk('testing-2', 'red')]);
+  assert.equal(red.get('testing')!.verdict, 'red');
+  const none = aggregateInsts([{ inst: 'x-1', node: 'x', attempt: 1, phase: 'succeeded' }] as RunDetail['insts'], []);
+  assert.equal(none.get('x')!.verdict, undefined);
+});
+
+test('web-ui graph SVG（M24）：verdict 角标实心圆渲染，red 不动相位色', () => {
+  const doc = mkDoc(['dev', 'ux'], [{ from: 'dev', to: 'ux' }]);
+  const overlay = new Map([
+    ['dev', { tracks: 1, attempt: 1, phase: 'succeeded', verdict: 'green' as const }],
+    ['ux', { tracks: 1, attempt: 1, phase: 'succeeded', verdict: 'red' as const }],
+  ]);
+  const svg = graphSVG(doc, overlay, { gates: [], routes: [] });
+  assert.ok(svg.includes('gv gv-green'), 'green 角标');
+  assert.ok(svg.includes('gv gv-red'), 'red 角标');
+  assert.ok(!svg.includes('gn-fail'), 'red 是路由事实，不触发失败相位色');
 });

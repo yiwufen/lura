@@ -46,6 +46,7 @@ invocation:
 | `#/studio/<id>` | 会话视图（左聊天列 + 右工件列） |
 
 run id / 图 id / 会话 id：`curl -s http://127.0.0.1:8788/api/projects`（projects[].runs[].run）、`GET /api/studio/sessions`（sessions[].id）。
+节点会话档：`GET /api/projects/<slug>/runs/<runId>/insts/<inst>/session` → `{available,mode:'live'|'archived',header,rows[]}`（inst 即 URL `/n/<node>` 里的 node 名）。
 
 ## 暗/亮主题验收钩子（本轮实测）
 
@@ -79,6 +80,32 @@ run id / 图 id / 会话 id：`curl -s http://127.0.0.1:8788/api/projects`（pro
 - 服务工作正常时 console 无 error、`/api/*` 全部 200；截图给 .dsh-outputs/screenshot.png。
 - bundle 字符串检查坑：dist/web/main.js 经 esbuild minify，中文会被转成 unicode 转义（如 `\u9884\u7B97`=预算），
   grep 中文要用转义形式；而 ASCII 锚点 `0.8M`、`800000` 可直搜。浏览器 snapshot 才是权威视觉判据。
+
+## 节点会话收敛验收钩子（本轮实测）
+- `#/p/<project>/r/<run>/n/<node>` 节点会话视图按用户注意力收敛（`view-session.ts` `convergeRows`）：只呈现正文对话——
+  `kind==='user'` 的行与**有正文**（`text!==''`）的 `assistant` 行；**工具调用行（`kind==='tool'`）与无正文的纯工具 assistant 回合一并折叠**。
+  头部如实注记：`N 条消息`（N=收敛后行数），有折叠时追加 `工具调用过程已收敛（M 条不显示）`（M=原行数-N）。
+- 收敛逻辑 = `rows.filter(r => !(r.kind==='tool' || (r.kind==='assistant' && r.text==='')))`；`textOf` 对 assistant 内容块的
+  `tool-call` 块不再产 `[block:tool-call]` 占位（它与 tool/call 折叠出的独立工具行重复，是噪音）；未知块占位语义不变（fancy-block 用例留证）。
+- 实测样例（归档）：run `rmtpitlwlbo47` / inst `dev-1`，原 121 条（user 4 / assistant 47 / tool 70）→ 收敛后 19 条（user 4 + assistant 15）、折叠 102；
+  头部显示 `已归档 · 会话 <uuid> · 开始于 … · 19 条消息` + `工具调用过程已收敛（102 条不显示）`；`.chat` 内无任何 `msg tool` 行、无 bash/read/edit 等工具调用文本。
+- 验证手法：`document.querySelector('.chat').children.length` 应 = 收敛行数；逐行 `className` 前缀只应是 `msg user`/`msg assistant`（无 tool）。
+  live/archived 共用 `drawRows`→`convergeRows`（live SSE 增量帧同规则）；图工坊聊天列（`#/studio/<id>`）共用行渲染**不**收敛（交互态工具行保留）。
+
+## 交付出口验收钩子（M23/ADR-014，本轮 API 级实测过、浏览器级待执行）
+- run 详情（delivered）**内容头动作区**（与放行/放弃/resume 同位置）：**本地源项目 = 纯按钮零输入**——
+  `button`「同步到本地」点击即同步回源仓库（目标 = `GET /api/projects/<slug>/source` 的 `intoDefault`，实测 orchestra
+  自动取 `/home/wsl_ywf/dsh-orchestra`）；**无常驻输入框**（`input.syncInto` 仅在远程源点击按钮后展开一次，占位
+  「本地工作副本路径（填一次，按项目记住）」，确认即同步并写 `localStorage['dsh-orchestra:fetchInto:<slug>']`，下次纯按钮）。
+  远程源按钮文案「同步到本地…」（带省略号 = 需要一次输入）。
+- 同步三路：① code 0 → 头部 note「已快进——mainline 落入本地工作副本」；② code 1（不可快进=真分叉或脏工作区）→
+  note + 正文 `pre.syncGuide`（metaBox 之后）呈现 CLI 手工指引原文（合并策略不代决）；③ 其他 code → note「同步失败（退出码 N）」+ 输出原文。
+  **注意「Already up to date」是 code 0**（FETCH_HEAD 为祖先），构造非快进必须 mainline 与 into 各有新提交（§8.46-3 坑）。
+- 交付报告：终态 run 正文有 `details.fold`（summary 含「交付报告」），展开惰性拉取 `pre` 全文（与 CLI `report` 同一数据路径）；运行中 run 不出现。
+- 制品点击三态：首次点击展开（文本走 `pre`，图片走 `img.artImg` 直连制品端点）；**再点已打开项 = 收起**；拉取失败后再点 = 重试（旧版挂在「读取 …」占位符的缺陷已修）。图片制品（png/jpg/jpeg/gif/webp/svg）server 按 `Content-Type: image/*` 返回，截图应显示为图片不是乱码文本。
+- 发起表单「起点分支」：`.launchCard` 内 label「起点分支（缺省 = 源仓库默认分支）」的 `select`，选项随所选项目加载（`GET /api/projects/<slug>/branches`，端点先做源镜像同步）；缺省空 value = 跟随源仓库 HEAD。POST body 带 `base` → CLI `--base`。
+- **旧 bundle 缓存坑（§8.46-6 实锤）**：静态响应已带 `Cache-Control: no-cache`，但 (a) no-cache 头在 server 进程内存——**改 server 代码后旧 web 进程必须重启**才发新头/新端点；(b) 浏览器里已缓存的旧 index.html/main.js 要**最后一次硬刷新（Ctrl+Shift+R）**才换掉，此后每次重建 dist 即时生效。验收前确认：`curl -sI <host>/main.js | grep -i cache` 有 `no-cache`，且页面里能找到 `input.syncInto`（找不到 = 还在跑旧 JS）。
+- API 直查（不起浏览器也能验收）：`curl /api/projects/<slug>/source`（local 源返回 `intoDefault`）、`/api/projects/<slug>/branches`（含源仓库当前分支）、`.../runs/<id>/report`（`{"report":"交付报告 · run …"}`）、`.../runs/<id>/artifacts/<inst>/screenshot.png -o /dev/null -w '%{content_type}'`（应 `image/png`）、POST `.../runs/<id>/fetch` body `{"into":"<路径>"}` → 202 `{pid}`，轮询 `/api/spawns/<pid>` 看 exited/code/output。
 
 验收后停掉服务（记录 pid 后 kill）。
 （出处：bootstrap 手写 2026-09-06；ux-loop 各轮 ux-eval 实测持续更新——路由表/主题/居中/闪烁/发起表单契约钩子与实测坑按段落内标注）

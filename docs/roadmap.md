@@ -386,6 +386,42 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.11 M23 · 交付出口 web 化与 run 基线显式化（离线 + FAKE）——任务级扩排（2026-09-06）
+
+> 设计依据 design ADR-014（D-13，用户拍板）：ux-loop 真实使用实测交付闭环断裂——合并决策信息（制品/报告）在 web、决策动作（同步 mainline 进本地工作副本）只在 CLI；伴生坑 = repo.git 永不更新（用户手动 push 维持基线）+ run 无法指定起点分支。护栏：fetch 界面化受限形态（spawn CLI / ff-only 不代决 / `--into` 界面显式提供客户端记忆 / 仅 127.0.0.1）；读面补齐为纯函数复用，零机制新增。
+
+### 当前状态：已收口（2026-09-06：C1 docs（ADR-014/D-13 + 本节扩排）→ C2 CLI（--base + syncMirror，实测发现 --bare clone 不写 fetch refspec 必须显式指定）→ C3 server 三端点 + 图片分派 + quotepath → C4 UI 五处 → C5 收口，全量 234 绿零回归；真实数据 API 级实测通过（branches/report/png）；**遗留呈报：浏览器级验收在本会话环境不可执行**（browser-use 后端为空 + chromium 缺 libnspr4 系统库），验收钩子已沉淀 `.dsh/skills/start-web-ui.md` 待下轮 ux-loop 执行；随刀清偿文档欠账 = 1a2a35b 演示模式下架未同步 usage.md 两处陈旧描述。实测结论见 implementation §8.46）
+
+| 任务 | 依赖 |
+|---|---|
+| T23.0 文档前置：design ADR-014 + §7.3/§7.5/§16-9/§18 修订 + 本节扩排 + §8 D-13，先行 docs commit | — |
+| T23.1 CLI：`run --base <ref>`（rev-parse 校验、拒 `-` 开头）+ `syncMirror`（run 启动前源同步，显式 refspec、不 prune、失败诚实报错）+ cli 测试（同步生效 / --base 钉死分支 tip） | T23.0 |
+| T23.2 web 读面：GET branches（同步后 for-each-ref 排除 run/*）、GET report（buildRunReport 直用）、制品图片 Content-Type 分派 + quotepath 硬化 + web 测试矩阵 | T23.0 |
+| T23.3 web 动作面与 UI：POST fetch（delivered 守卫 → spawn CLI）+ 同步块（into 输入 + localStorage 记忆 + spawn 轮询 + 手工指引呈现）+ 制品点击修复（re-click 收起/失败重试）+ 报告折叠块 + 发起表单起点分支 + web 测试 | T23.1/T23.2 |
+| T23.4 收口：全量测试零回归 + 浏览器实测（点击开收重试/图片/报告/同步两路/带分支发起）+ usage/README 同步 + implementation 实录回写 + 本节收口标记 | T23.3 |
+
+**验收**：web 端交付闭环成立（delivered run 页面：看报告与制品 → 点同步 → mainline 进本地工作副本，不可快进时界面给手工指引）；`run --base` 基线钉死指定分支 tip 且镜像同步后基线含源仓库最新提交；`npm test` 全绿零回归。gate：全程 FAKE 级零 token。
+
+---
+
+## 3.12 M24 · 验证结论上浮与图为中心的注意力呈现（离线 + FAKE）——任务级扩排（2026-09-06）
+
+> 设计依据 D-14（用户拍板，多轮 ux-loop 讨论）：M23 补齐交付决策动作（fetch 按钮）但**决策依据缺席**——测试结论早在契约制品（`test-report.json` 的 verdict + summary），运行时只消费 verdict 比特供路由（contract/validate.ts 只解析 verdict 字段），summary 全文被丢弃，交付报告/制品树从不打开制品内容（信息在、通道断，与 M23 前的 fetch 闭环断裂同构）。设计原则：**设计决策围绕图来做**（图是 run 的地图，节点是注意力落点，内容进节点注意力卡，页面不按终态特化重排——用户否决前一版「delivered 特化第一屏」的以偏盖全方案）；**不做 diff 视图**（信任支点 = 独立验证结论，用户不重做代码审查）；**不加完成自述制品**（tester summary 够裁决）；**任务不作页面标题**（变长且将多模态的内容，标题锚点 = run id）。
+
+### 当前状态：已收口（2026-09-06：T24.0 docs（77da657）→ T24.1–T24.3 一刀代码（0270a89）→ T24.4 收口，全量 240 绿零回归（+4：报告收集与节 / web detail+report 端到端 / 角标聚合与渲染）。实测结论见 implementation §8.47：登记树条目 = inst/basename（首跑撞出修正）；角标聚合取节点最新 attempt（中间轮红已被路由消费，不冒充终态红）；浏览器级验收仍受环境限制（M23 遗留呈报同款），验收钩子 `.dsh/skills/start-web-ui.md` 随下轮 ux-loop 执行）
+
+| 任务 | 依赖 |
+|---|---|
+| T24.0 文档前置：design §7.3（run 会话主视图改写：图为中心/节点注意力卡/结论角标/标题锚点）+ §7.5（裁决依据面）+ 本节扩排 + D-14，先行 docs commit | — |
+| T24.1 verdict 纯读：`collectVerdicts`（contract_checked 事件 verdict 比特 + `verdictOutputOf` 图反查载体 + 登记树 `git show` 读 summary；图不可回读诚实缺席）+ web detail 载荷补逐实例 verdict + web 测试 | T24.0 |
+| T24.2 CLI 报告：buildRunReport 头部 verdict 一节（同一 collectVerdicts，报告只做渲染）+ report 测试 | T24.1 |
+| T24.3 web UI：图节点结论角标（graphSVG，red 是路由事实不改相位色）+ 节点注意力卡四区（结论/制品/过程/会话，证据点击直达制品查看器）+ layout() 三态特化溶解（图全态打头，failed 留终态横幅）+ 标题锚点回归 run id + web-ui 测试 | T24.1 |
+| T24.4 收口：全量测试零回归 + implementation §8 实录 + usage web 面同步 + 本节收口标记 | T24.2/T24.3 |
+
+**验收**：delivered run 在 web 一图一卡内取得裁决依据（角标答方向、验证节点注意力卡答内容——summary 原文 + 证据直达）；CLI 报告头部含 verdict 一节；过程记账（attempt/token/时长）不再占据 delivered 态第一注意力层；FAKE verdict 夹具复用（桩已产 `{verdict, summary}` 制品）；零新机制、零新事件、零状态字段。gate：全程 FAKE 级零 token。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
@@ -443,7 +479,9 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | D-10 | v6 用户面方向与顺序（2026-09-04） | **web 先行**（图注册处/聊天构图随后）：M19 web 核心内部**三刀拆分**（刀 1 server+API 含文档前置 → 刀 2 前端最小闭环 → 刀 3 图可视化），每刀独立 commit/独立验收；技术形态与功能集见 ADR-011（node:http / spawn CLI / SSE / 零框架前端 / 无体积硬预算——「体积预算」提案被否决）；图注册处 = `<home>/graphs/`；构图会话 = 独立于 run（B 架构，否决 run 内暂停形态）。监督回路分析（agent 构图 = 制图第一性，用户角色 = 审阅者）为决策依据 |
 | D-11 | v6 web 重做（2026-09-04） | **路径 B：vanilla TS 克隆 dsh web 信息架构与视觉**（否决整仓 fork 与引 React，ADR-012 决策 1）；**节点会话查看 = 只读 `~/.dsh/sessions` 读路径**（运行中 worktree 明文尾读 / 终态 zstd 反查解码，机制零新增，ADR-012 决策 3）；**v6 重排**：插入新 M20 = Web 重做，原图注册处顺延 M21、聊天构图顺延 M22（ADR-012 决策 4）。构图会话执行路径仍开放（提案倾向 dsh 轻路径，design §16-10，M22/T22.0 前置） |
 | D-12 | 构图会话执行路径 + compose-flow 漂移处置（2026-09-04） | **构图执行路径 = A：直接调 dsh 轻路径**（spawn 交互式 dsh 会话承载构图对话，每轮读图工件过静态验证，定稿入注册处；否决 B 复用 run 模型——需为多轮交互扩 run 语义，design §16-10 已定稿）；**compose-flow 漂移处置 = ① 桩随发行版契约更新**（coder@2.x + architecture 节点；compose-flow 离线矩阵改用发行版契约内存注册表——fixtures 注册表一 id 一版本无法多版本共存，契约字段以随包 `presets/` 为准、environment 剥除以保无 dsh 环境可跑；落地见 implementation §8.33） |
+| D-13 | 交付出口 web 化与 run 基线显式化（2026-09-06） | **fetch 界面化放行（修订 ADR-011 决策 3 不做清单，受限形态见 ADR-014）**：spawn CLI + ff-only 不代决 + `--into` 界面显式提供（客户端记忆，服务器零状态）+ 仅 delivered + 仅 127.0.0.1；**run 基线显式化**：`--base <ref>` + run 启动前镜像源同步（取代用户手动 push 进 bare 仓的隐性协议）；**读面补齐**：交付报告 / 图片制品 / 分支清单。依据 = ux-loop 真实使用实测：决策信息与决策动作分属 web 与终端则交付闭环断裂，大部分用户不用 CLI |
+| D-14 | 裁决依据面：验证结论上浮与图为中心的注意力呈现（2026-09-06） | **验证结论（verdict + summary）上浮到决策发生处**：web 图节点结论角标 + 节点注意力卡（结论/制品/过程/会话四区）+ CLI 报告头部 verdict 节；载体定位 = 图数据反查（verdictOutputOf 查表，spec 数据驱动），summary = 登记树 `git show` 纯读（制品内容不走事件流）。**设计决策围绕图**（节点是注意力落点，内容进节点卡），否决按终态特化第一屏（以偏盖全）；**不做 diff 视图**（信任支点 = 独立验证，用户不重做代码审查）；**不加完成自述制品**；**任务不作页面标题**（变长且将多模态，锚点 = run id）。依据 = ux-loop 实测：测试结论在契约制品里但报告只有过程记账（attempt/token/时长），用户须手翻制品树才知道「凭什么信」 |
 
 ---
 
-*文档版本：v1.14（v6 重排：插入新 M20「web 重做」——dsh web 蓝本壳 + 节点会话读面，原图注册处顺延 M21、聊天构图顺延 M22，ADR-012/D-11；v1.13 为 v6 扩排 M19–M21）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.16（M24 验证结论上浮与图为中心扩排，D-14；v1.15 为 M23 交付出口 web 化扩排；v1.14 为 v6 重排 M20 插入；v1.13 为 v6 扩排 M19–M21）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§3.11/§3.12/§4 顺序推进，阶段 gate 按 §7 执行。*

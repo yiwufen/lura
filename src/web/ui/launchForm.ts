@@ -27,6 +27,7 @@ export function buildLaunchForm(opts: {
   const slugSel = el('select') as HTMLSelectElement;
   const task = el('textarea', { placeholder: '要交付什么？（任务文本，必填）' }) as HTMLTextAreaElement;
   const graphSel = el('select') as HTMLSelectElement;
+  const baseSel = el('select') as HTMLSelectElement;
   const budget = el('input', { type: 'number', min: '1', placeholder: '清空 = CLI 默认（不设预算）' }) as HTMLInputElement;
   budget.value = '800000'; // run 级 token 预算默认 0.8M（800000 token）
   const jobs = el('input', { type: 'number', min: '1', placeholder: '留空 = 默认档位' }) as HTMLInputElement;
@@ -46,13 +47,14 @@ export function buildLaunchForm(opts: {
   );
   const cellProject = el('div', { class: 'cell' }, [el('label', {}, ['项目']), slugSel]);
   const cellGraph = el('div', { class: 'cell' }, [el('label', {}, ['图（缺省 = agent 现场构图，两段式交付）']), graphSel]);
+  const cellBase = el('div', { class: 'cell' }, [el('label', {}, ['起点分支（缺省 = 源仓库默认分支）']), baseSel]);
 
   const card = el(
     'div',
     { class: `launchCard${compact ? ' dashCompact' : ''}`, ...(heading !== undefined ? { role: 'dialog', 'aria-label': heading } : {}) },
     compact
       ? [
-        el('div', { class: 'rowPair' }, [cellProject, cellGraph]),
+        el('div', { class: 'rowPair' }, [cellProject, cellGraph, cellBase]),
         el('div', { class: 'row' }, [task]),
         el('div', { class: 'foot dashFoot' }, [advDetails, el('span', { class: 'grow' }), submit]),
         status,
@@ -61,7 +63,7 @@ export function buildLaunchForm(opts: {
         ...(heading !== undefined ? [el('h2', {}, [heading])] : []),
         cellProject,
         el('div', { class: 'row' }, [el('label', {}, ['任务']), task]),
-        cellGraph,
+        el('div', { class: 'rowPair' }, [cellGraph, cellBase]),
         advDetails,
         status,
         el('div', { class: 'foot' }, [...(onCancel !== undefined ? [cancel] : []), submit]),
@@ -74,6 +76,26 @@ export function buildLaunchForm(opts: {
   };
   task.addEventListener('input', clearValidation);
   slugSel.addEventListener('change', clearValidation);
+
+  // 起点分支（ADR-014 --base）：随所选项目加载（端点先做源同步，选项即 run 实际可解析的基线）
+  const branchDefault = (): HTMLElement => {
+    const o = el('option', {}, ['（源仓库默认分支）']);
+    o.value = '';
+    return o;
+  };
+  const loadBranches = (projSlug: string): void => {
+    if (projSlug === '') return;
+    void api
+      .branches(projSlug)
+      .then(({ branches }) => {
+        const prev = baseSel.value;
+        baseSel.replaceChildren(branchDefault());
+        for (const b of branches) baseSel.append(el('option', { value: b }, [b]));
+        if ([...baseSel.options].some((o) => o.value === prev)) baseSel.value = prev;
+      })
+      .catch(() => baseSel.replaceChildren(branchDefault())); // 清单失败保留缺省项——run 时 CLI 诚实校验
+  };
+  slugSel.addEventListener('change', () => loadBranches(slugSel.value));
 
   void (async (): Promise<void> => {
     try {
@@ -93,6 +115,7 @@ export function buildLaunchForm(opts: {
         if (g.id === prefillGraphId) opt.selected = true;
         graphSel.append(opt);
       }
+      if (slugSel.value !== '') loadBranches(slugSel.value);
     } catch (e) {
       status.replaceChildren(errorBar((e as Error).message));
     }
@@ -108,6 +131,7 @@ export function buildLaunchForm(opts: {
     status.replaceChildren(el('span', {}, ['已 spawn CLI 子进程，等待 run 出现…']));
     const body: Record<string, unknown> = { task: task.value };
     if (graphSel.value !== '') body.graph = graphSel.value;
+    if (baseSel.value !== '') body.base = baseSel.value;
     if (budget.value !== '') body.budget = Number(budget.value);
     if (jobs.value !== '') body.jobs = Number(jobs.value);
     void api

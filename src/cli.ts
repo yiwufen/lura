@@ -8,7 +8,7 @@
  */
 import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { defaultHome, initProject } from './repo/project.ts';
+import { defaultHome, initProject, syncMirror } from './repo/project.ts';
 import { git } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
@@ -26,6 +26,7 @@ import { fmtTokens } from './scheduler/nodeevents.ts';
 import { EventLog } from './events/log.ts';
 import { fold, type FoldState } from './events/fold.ts';
 import { buildRunReport } from './report/run.ts';
+import { collectRunVerdicts } from './report/verdicts.ts';
 
 interface Args {
   flags: Map<string, string>;
@@ -183,7 +184,7 @@ async function cmdRun(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const task = args.flags.get('task');
   if (!slug || !task) {
-    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
+    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
@@ -195,6 +196,18 @@ async function cmdRun(args: Args): Promise<number> {
       throw new Error(`project '${slug}' not initialized at ${root}; pass --source <git-url|path> or run init first`);
     }
     await initProject({ home, slug, source: { kind: 'local', path: source } });
+  }
+
+  // 基线（ADR-014）：先源同步再解析——--base 的分支名来自源仓库当前状态，
+  // 缺省 = 同步后的 HEAD；rev-parse --verify 即校验，坏 ref 诚实拒绝
+  const baseArg = args.flags.get('base');
+  if (baseArg !== undefined && (baseArg.length === 0 || baseArg.startsWith('-'))) {
+    throw new Error(`--base ${JSON.stringify(baseArg)} 无效（不能为空、不能以 - 开头）`);
+  }
+  await syncMirror(repoDir);
+  const base = await revParse(repoDir, baseArg ?? 'HEAD');
+  if (baseArg !== undefined && base === null) {
+    throw new Error(`--base ${baseArg} 在镜像中解析不到 commit（分支名/commit 源自源仓库，检查拼写）`);
   }
 
   const presetsDir = args.flags.get('presets');
@@ -224,7 +237,7 @@ async function cmdRun(args: Args): Promise<number> {
   const result = await runGraph({
     root,
     repoDir,
-    base: await revParse(repoDir, 'HEAD'),
+    base,
     graph,
     task,
     jobs: args.flags.get('jobs') ? Number(args.flags.get('jobs')) : undefined,
@@ -483,7 +496,16 @@ async function cmdReport(args: Args): Promise<number> {
   if (!existsSync(file)) {
     throw new Error(`no event log for run '${run}' at ${file}`);
   }
-  const text = await buildRunReport({ repoDir, runId: run, events: new EventLog(file).readAll(), slug });
+  const events = new EventLog(file).readAll();
+  // 验证结论上浮（D-14）：与 web detail/report 同一纯读数据路径（collectRunVerdicts）
+  const verdicts = await collectRunVerdicts({
+    repoDir,
+    runId: run,
+    events,
+    home,
+    presetsDir: args.flags.get('presets') ?? join(home, 'presets'),
+  });
+  const text = await buildRunReport({ repoDir, runId: run, events, slug, verdicts });
   process.stdout?.write?.(`${text}\n`);
   return 0;
 }

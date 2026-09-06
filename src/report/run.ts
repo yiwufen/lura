@@ -10,6 +10,7 @@ import { lsArtifacts } from '../repo/artifacts/materialize.ts';
 import { gitBuffer } from '../repo/git.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import type { Envelope } from '../events/types.ts';
+import type { InstVerdict } from './verdicts.ts';
 
 type ExitedEv = Extract<Envelope, { type: 'exited' }>;
 type ContractEv = Extract<Envelope, { type: 'contract_checked' }>;
@@ -63,6 +64,8 @@ export async function buildRunReport(opts: {
   events: Envelope[];
   /** 重跑建议命令里的项目名（cmdReport 传入；缺省时建议省略 --project 段） */
   slug?: string;
+  /** 验证结论（D-14 裁决依据面）：调用方经 collectRunVerdicts 纯读收集后传入，报告只渲染；null = 图不可回读诚实缺席 */
+  verdicts?: InstVerdict[] | null;
 }): Promise<string> {
   const { repoDir, runId, events } = opts;
   const state = fold(events);
@@ -106,6 +109,15 @@ export async function buildRunReport(opts: {
     }
   }
   if (state.terminal?.mainline) out.push(`mainline：${state.terminal.mainline}`);
+  // ── 验证结论（D-14 裁决依据面）：合入决策的信任支点，置于报告头部——
+  //    verdict 比特来自事件，summary 全文来自登记树 verdict 制品（collectRunVerdicts 纯读）
+  if (opts.verdicts !== undefined && opts.verdicts !== null && opts.verdicts.length > 0) {
+    out.push('── 验证结论 ──');
+    for (const v of opts.verdicts) {
+      const sum = v.summary !== null ? `——${v.summary}` : '';
+      out.push(`  ${v.node} ${v.inst} ${v.verdict}${sum}`);
+    }
+  }
   out.push('');
 
   // ── 节点时间线：每节点逐 attempt（成功 = 制品与耗时；失败 = kind 与缺失明细）

@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
 import type { TestContext } from 'node:test';
 import { tmpRoot, makeSrcRepo, stubDshOnPath } from './helpers.ts';
 import { initProject } from '../src/repo/project.ts';
@@ -10,6 +11,7 @@ import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
 import { startWebServer } from '../src/web/server.ts';
+import { registerArtifacts } from '../src/repo/artifacts/registry.ts';
 import { packageRoot } from '../src/pkgroot.ts';
 
 /** 发包 preset 契约与内置图一致（coder 2.1.0 等），比 fixtures 更接近用户真实面 */
@@ -23,6 +25,8 @@ interface Ctx {
   base: string;
   registry: ReturnType<typeof loadRegistry>;
   api: string;
+  src: string;
+  tmp: string;
 }
 
 async function setup(t: TestContext): Promise<Ctx> {
@@ -36,8 +40,15 @@ async function setup(t: TestContext): Promise<Ctx> {
   const registry = loadRegistry(PRESETS);
   const { port, close } = await startWebServer({ home, presetsDir: PRESETS, dshHome, port: 0 });
   t.after(() => close());
-  return { root: proj.root, home, repoDir: proj.repoDir, base: src.head, registry, api: `http://127.0.0.1:${port}` };
+  return { root: proj.root, home, repoDir: proj.repoDir, base: src.head, registry, api: `http://127.0.0.1:${port}`, src: src.path, tmp };
 }
+
+/** 测试内 git 快捷方式（带提交身份，不依赖机器全局 git config） */
+function gitIn(cwd: string, args: readonly string[]): Promise<string> {
+  return new Promise((resolve, reject) =>
+    execFile('git', args, { cwd }, (e, out) => (e ? reject(e) : resolve(String(out).trim()))));
+}
+const ID = ['-c', 'user.name=web-test', '-c', 'user.email=web@test'];
 
 async function until(cond: () => Promise<boolean> | boolean, ms = 30_000): Promise<void> {
   const deadline = Date.now() + ms;
@@ -790,4 +801,191 @@ test('web 图工坊端点（M22）：创建/快照/发消息/SSE/定稿 + 只读
   const okRow = listed.sessions.find((s) => s.id === id);
   assert.ok(okRow !== undefined, '正常会话在列');
   assert.ok(okRow!.firstMessage!.includes('登录功能'), `首条消息摘要：${okRow!.firstMessage}`);
+});
+
+test('web M23：branches 随源同步刷新；report 端点透传交付报告；图片制品 Content-Type 分派（ADR-014）', async (t) => {
+  const ctx = await setup(t);
+
+  // 源信息：本地路径源 → intoDefault 即用户工作副本（同步目标零输入推导）
+  const src = (await (await j(`${ctx.api}/api/projects/demo/source`)).json()) as {
+    kind: string;
+    intoDefault?: string;
+  };
+  assert.equal(src.kind, 'local');
+  assert.equal(src.intoDefault, ctx.src);
+
+  // 静态资产 no-cache：dist 重建后浏览器必须重验证（否则旧 main.js 里跑旧点击逻辑）
+  const page = await j(`${ctx.api}/`);
+  assert.equal((page.headers.get('cache-control') ?? '').includes('no-cache'), true);
+
+  // init 后源仓库前进出新分支 feat/web——端点先同步镜像，清单应含新分支
+  await gitIn(ctx.src, ['checkout', '-b', 'feat/web']);
+  await gitIn(ctx.src, [...ID, 'commit', '--allow-empty', '-m', 'web branch']);
+  const br = (await (await j(`${ctx.api}/api/projects/demo/branches`)).json()) as { branches: string[] };
+  assert.ok(br.branches.includes('main'), `含默认分支：${JSON.stringify(br.branches)}`);
+  assert.ok(br.branches.includes('feat/web'), `同步后含新分支：${JSON.stringify(br.branches)}`);
+  assert.ok(!br.branches.some((b) => b.startsWith('run/')), '内部 run/* ref 不进清单');
+
+  // 交付报告：与 CLI report 同一数据路径（buildRunReport 纯读直用）
+  const runId = await gatedRun(ctx);
+  const confirm = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(confirm.status, 202);
+  await until(async () => {
+    const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+      terminal: { status: string } | null;
+    };
+    return detail.terminal?.status === 'delivered';
+  }, 30_000);
+  const rep = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/report`)).json()) as { report: string };
+  assert.ok(rep.report.includes('mainline'), `报告含 mainline 行：${rep.report.slice(0, 160)}`);
+  assert.ok(rep.report.includes('制品'), '报告含制品树块');
+
+  // 图片制品：按扩展名分派 image/*（其余维持 text/plain）
+  const png = join(ctx.tmp, 'shot.png');
+  writeFileSync(png, Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+  await registerArtifacts(ctx.repoDir, runId, [{ path: 'ux-1/shot.png', file: png }], {
+    run: runId,
+    node: 'ux',
+    attempt: 1,
+    inst: 'ux-1',
+    preset: 'ux-eval@1.0.0',
+  });
+  const img = await j(`${ctx.api}/api/projects/demo/runs/${runId}/artifacts/ux-1/shot.png`);
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get('content-type'), 'image/png');
+  const md = await j(`${ctx.api}/api/projects/demo/runs/${runId}/artifacts/requirement-1/spec.md`);
+  assert.equal(md.status, 200);
+  assert.ok((md.headers.get('content-type') ?? '').startsWith('text/plain'), '文本制品维持 text/plain');
+});
+
+test('web M23：POST fetch 同步 mainline 进 --into（spawn CLI）；未 delivered 拒绝；不可快进呈现手工指引（ADR-014）', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+
+  // 门禁未放行（awaitingGate）非 delivered → 400 预检拒绝
+  const early = await j(`${ctx.api}/api/projects/demo/runs/${runId}/fetch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ into: ctx.src }),
+  });
+  assert.equal(early.status, 400);
+
+  // 缺 into → 400
+  const noInto = await j(`${ctx.api}/api/projects/demo/runs/${runId}/fetch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(noInto.status, 400);
+
+  const confirm = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(confirm.status, 202);
+  await until(async () => {
+    const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+      terminal: { status: string } | null;
+    };
+    return detail.terminal?.status === 'delivered';
+  }, 30_000);
+
+  // 用户工作副本 = 从源仓库 clone（HEAD 与 run base 同源，可快进）
+  const into = join(ctx.tmp, 'into');
+  await new Promise<void>((resolve, reject) =>
+    execFile('git', ['clone', ctx.src, into], (e) => (e ? reject(e) : resolve())));
+
+  const res = await j(`${ctx.api}/api/projects/demo/runs/${runId}/fetch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ into }),
+  });
+  assert.equal(res.status, 202);
+  const pid = ((await res.json()) as { pid: number }).pid;
+  await until(async () => {
+    const rec = (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { exited: boolean };
+    return rec.exited;
+  });
+  const rec = (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { code: number | null; output: string };
+  assert.equal(rec.code, 0, `fetch 子进程零退出：${rec.output}`);
+  assert.ok(rec.output.includes('已快进'), rec.output);
+  const head = await gitIn(into, ['rev-parse', 'HEAD']);
+  const mainlineSha = await new Promise<string>((resolve, reject) =>
+    execFile(
+      'git',
+      ['--git-dir', ctx.repoDir, 'rev-parse', `refs/heads/run/${runId}/mainline`],
+      (e, out) => (e ? reject(e) : resolve(String(out).trim())),
+    ));
+  assert.equal(head, mainlineSha, '用户副本 HEAD 已落在 mainline tip');
+
+  // 不可快进：into 本地新增提交 → 再同步 = 诚实停摆（code 1 + 手工指引，不代决）
+  // 不可快进：新 run 的 mainline（含新提交）× into 本地新提交 = 真分叉 → 诚实停摆（code 1 + 手工指引）
+  const runId2 = await gatedRun(ctx);
+  const confirm2 = await j(`${ctx.api}/api/projects/demo/runs/${runId2}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(confirm2.status, 202);
+  await until(async () => {
+    const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId2}`)).json()) as {
+      terminal: { status: string } | null;
+    };
+    return detail.terminal?.status === 'delivered';
+  }, 30_000);
+  writeFileSync(join(into, 'local.txt'), 'diverge\n');
+  await gitIn(into, [...ID, 'add', '-A']);
+  await gitIn(into, [...ID, 'commit', '-m', 'local diverge']);
+  const res2 = await j(`${ctx.api}/api/projects/demo/runs/${runId2}/fetch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ into }),
+  });
+  assert.equal(res2.status, 202);
+  const pid2 = ((await res2.json()) as { pid: number }).pid;
+  await until(async () => {
+    const rec = (await (await j(`${ctx.api}/api/spawns/${pid2}`)).json()) as { exited: boolean };
+    return rec.exited;
+  });
+  const rec2 = (await (await j(`${ctx.api}/api/spawns/${pid2}`)).json()) as { code: number | null; output: string };
+  assert.equal(rec2.code, 1, '不可快进 = 诚实停摆非错误路径');
+  assert.ok(rec2.output.includes('手工处理'), `手工指引随输出呈现：${rec2.output}`);
+});
+
+test('web M24：detail 载荷透出验证结论（verdict+summary 上浮）+ report 头部一节（D-14，collectRunVerdicts 纯读）', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+  const confirm = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(confirm.status, 202);
+  await until(async () => {
+    const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+      terminal: { status: string } | null;
+    };
+    return detail.terminal?.status === 'delivered';
+  }, 30_000);
+
+  // detail 载荷：testing 是 verdict 载体（图反查），summary 全文自登记树上浮
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    verdicts: { inst: string; node: string; verdict: string; path: string; summary: string | null }[] | null;
+  };
+  assert.ok(detail.verdicts !== null, '内置图可回读 → 收集成立');
+  const testing = detail.verdicts!.filter((v) => v.node === 'testing');
+  assert.equal(testing.length, 1, `仅 testing 是载体：${JSON.stringify(detail.verdicts)}`);
+  assert.equal(testing[0]!.verdict, 'green');
+  assert.equal(testing[0]!.summary, 'fake testing#1');
+  assert.equal(testing[0]!.path, 'testing-1/test-report.json');
+
+  // report 端点同一数据路径：头部验证结论一节
+  const rep = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/report`)).json()) as { report: string };
+  assert.ok(rep.report.includes('── 验证结论 ──'), '报告头部 verdict 一节');
+  assert.ok(rep.report.includes('testing testing-1 green——fake testing#1'), rep.report.slice(0, 300));
 });

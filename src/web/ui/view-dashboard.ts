@@ -126,7 +126,7 @@ export function renderDashboard(main: HTMLElement): () => void {
           el('p', {}, ['在上方写下任务即可发起第一个 run。']),
           el('p', {}, ['想先做一张图？去「图工坊」聊着改，满意后定稿入图库。']),
           el('p', { class: 'muted' }, [
-            'init / presets install / fetch / gc 仍是命令行动作——终端运行 ',
+            'init / presets install / gc 仍是命令行动作——终端运行 ',
             el('code', {}, ['dsh-orchestra --help']),
             ' 查看。',
           ]),
