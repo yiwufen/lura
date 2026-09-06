@@ -28,6 +28,11 @@ invocation:
 
    页面入口：http://127.0.0.1:8788/
 
+   ⚠️ 端口占用坑（本轮实测）：同 worktree 先前轮次可能残留 `node dist/cli.js web --port <P>`
+   仍占着 8787/8788（`ss -ltnp | grep :8788` 有 LISTEN 即占用）。重新起服务会 EADDRINUSE 秒死；
+   别去 kill 其他会话的 server——换个空闲端口即可（如 --port 8789），仅本机回环，`curl` 探 200。
+   同 worktree 残留旧进程加载的是改动前的 dist，验收前务必用**新起**的这个服务进程，别复用旧端口进程。
+
 ## 已验证的 hash 路由（用于浏览器直达验收）
 
 | 路由 | 视图 |
@@ -50,5 +55,18 @@ run id / 图 id / 会话 id：`curl -s http://127.0.0.1:8788/api/projects`（pro
 - 收起态（rail）时 `.frame[data-collapsed] .sbTheme{display:none}` —— 56px 单钮宽度让位隐藏，展开态随时可切（设计决定，非缺陷）。
 - 亮色可读性关注点：`body`/`input`/`button`/`badge`/`.gsvg` 各级；主操作蓝在浅底换深档（`rgb(37,99,235)`）+ 白字；文字三档取深；`color-scheme: light/dark` 随主题声明（原生控件/滚动条跟随）。
 
+## 发起表单契约钩子（fake 下架 + run 级预算默认 0.8M，本轮实测）
+
+- run 级 token 预算字段藏在发起表单收起态的 `高级` `<details>` 里：点开 `高级` 后才能看到
+  `run 级 token 预算（默认 0.8M）` 标签与 `800000` 的 number 输入（`.dsh/skills` 视觉验收要点开看，别只截首屏）。
+  预算默认在共享的 `buildLaunchForm` 里设置（`budget.value = '800000'`），工作台内嵌紧凑形态与「＋ 发起 run」弹层
+  （`#/p/<project>/r/<run>` 页左上角 `＋ 发起 run`）走同一函数，两处都应预填 800000。
+- fake/演示模式已下架：发起表单（工作台内嵌 + 弹层）与图工坊 `#/studio` 新建会话表单都不再有「演示模式」复选框；
+  run 详情（`#/p/<project>/r/<run>`）头部也不再有「演示模式（FAKE）/真模型」徽标，只显示状态徽标（delivered/running/失败）。
+  侧栏/工作台里残存的「此时…有 fake 模式…」「FAKE 轮」等字样是**历史 run 标题**（数据行），不是 UI 控件，别误判为泄漏。
+- 服务工作正常时 console 无 error、`/api/*` 全部 200；截图给 .dsh-outputs/screenshot.png。
+- bundle 字符串检查坑：dist/web/main.js 经 esbuild minify，中文会被转成 unicode 转义（如 `\u9884\u7B97`=预算），
+  grep 中文要用转义形式；而 ASCII 锚点 `0.8M`、`800000` 可直搜。浏览器 snapshot 才是权威视觉判据。
+
 验收后停掉服务（记录 pid 后 kill）。
-（出处：bootstrap 手写 2026-09-06；ux-loop 首轮实测后由 ux-eval 校验更新——路由表与主题钩子为 2026-09-06 实测确认）
+（出处：bootstrap 手写 2026-09-06；ux-loop 首轮实测后由 ux-eval 校验更新——路由表与主题钩子为 2026-09-06 实测确认；发起表单契约钩子 + 端口占用坑为 ux-loop 二轮 ux-eval 实测补充）
