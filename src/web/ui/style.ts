@@ -396,7 +396,9 @@ pre {
 .gsvg .gnode rect { fill: var(--dsw-alias-bg-layer-2); stroke: var(--dsw-alias-border-l3); stroke-width: 1.2; }
 .gsvg .gnode.gn-ok rect { stroke: var(--dsw-static-green-500); stroke-width: 1.8; }
 .gsvg .gnode.gn-ok .gname { fill: var(--dsw-static-green-400); }
-.gsvg .gnode.gn-run rect { stroke: var(--dsw-static-deepseek-450); stroke-width: 1.8; }
+.gsvg .gnode.gn-run rect { stroke: var(--dsw-static-deepseek-450); stroke-width: 1.8; animation: gn-breathe 2.2s ease-in-out infinite; }
+/* 运行中节点边框呼吸（相位连续由 view-run 渲染后按固定纪元回拨 animation-delay——run 详情整树重绘不归零重放） */
+@keyframes gn-breathe { 0%, 100% { stroke-opacity: 1; } 50% { stroke-opacity: 0.4; } }
 .gsvg .gnode.gn-run .gname { fill: var(--dsw-static-deepseek-400); }
 .gsvg .gnode.gn-ready rect { stroke: var(--dsw-static-blue-400); stroke-width: 1.8; }
 .gsvg .gnode.gn-ready .gname { fill: var(--dsw-static-blue-400); }
