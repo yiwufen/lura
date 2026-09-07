@@ -42,7 +42,17 @@ export interface PresetSpecView {
   evidence: Record<string, { requires: string }>;
   budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number };
   environment?: { requires: string[]; daemons?: string[] };
+  /** node-spec `model` 字段 = 模型档变体名（如 'vision'），不是实际型号；实际型号查 GET /api/models */
   model?: string;
+}
+
+/** 本 orchestration home 的实际工作模型档（GET /api/models，读 <home>/dsh/settings*.yaml agent-default-model）：
+ *  preset 未声明 model 变体的节点走 default；声明变体（如 ux-eval 的 vision）走 variants[变体名]。 */
+export interface ModelEnv {
+  /** 缺省档实际型号（settings.yaml agent-default-model.model） */
+  default?: string;
+  /** 变体名 → 实际型号（settings-<变体>.yaml） */
+  variants: Record<string, string>;
 }
 
 export interface RunDetail {
@@ -189,6 +199,7 @@ export const api = {
   projects: () => request<ProjectsResp>('/api/projects'),
   graphs: () => request<GraphsResp>('/api/graphs'),
   presets: () => request<{ dir: string; presets: PresetSpecView[] }>('/api/presets'),
+  models: () => request<ModelEnv>('/api/models'),
   runs: (slug: string) =>
     request<{ slug: string; runs: RunSummary[] }>(`/api/projects/${encodeURIComponent(slug)}/runs`),
   postRun: (slug: string, body: PostRunBody) =>

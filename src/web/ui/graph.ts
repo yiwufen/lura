@@ -124,12 +124,36 @@ function overlayClass(phase: string | undefined): string {
   return '';
 }
 
+/**
+ * 图节点实际模型标注（run 读面）：node name → 该节点实际工作模型的型号名（如 'deepseek-v4-flash'）。
+ * 数据源 = preset 注册表 spec.model（变体名，如 'vision'）join /api/models 的变体档型号；
+ * 未声明变体的节点走缺省档型号。非空时节点框增高一档并在 preset 行下多绘一行 .gmodel——
+ * 几何按图统一（同图节点等高），不传标注的调用方（图库/图工坊预览：图无固定模型）输出与缺省完全一致。
+ */
+export type NodeModelTags = Readonly<Record<string, string>>;
+
 export function graphSVG(
   doc: GraphDoc,
   overlay: Map<string, NodeOverlay>,
   fired: GraphFired,
   selected?: string | null,
+  modelTags?: NodeModelTags,
 ): string {
+  const tags = modelTags ?? {};
+  const hasModelTag = Object.values(tags).some((s) => s.length > 0);
+  // 有模型标注的图：节点框 50→64，文字行 19/32/45/57（name/preset/model/overlay）；
+  // 无标注保持 19/34/46 原几何（图库/图工坊等无标注调用零变化）。
+  const boxH = hasModelTag ? 64 : NODE_H;
+  const yName = 19;
+  const yPreset = hasModelTag ? 32 : 34;
+  const yModel = 45;
+  const yOverlay = hasModelTag ? 57 : 46;
+  // .gmodel 型号行不截断（型号 = 用户要看的完整事实，截断会吞掉区分后缀如 -vision-exp）→ 有标注的图
+  // 节点框按最长型号动态放宽：10px 比例字形按 6px/字符估算（.gpreset 22 字符 ≈ 内宽 132 同口径，
+  // 实测 28 字符 ≈ 146px）+ 左右 9px 内衬；上限防放宽框侵入下一层（层距 = NODE_W + COL_GAP）。
+  // 无标注调用（图库/图工坊）nodeW 恒 = NODE_W，输出零变化。
+  const estModelLen = hasModelTag ? Math.max(...Object.values(tags).map((s) => s.length)) : 0;
+  const nodeW = hasModelTag ? Math.min(Math.max(NODE_W, estModelLen * 6 + 18), NODE_W + COL_GAP - 24) : NODE_W;
   const pos = layoutGraph(doc);
   const layers = Object.values(pos).map((p) => p.layer);
   const rows = Object.values(pos).map((p) => p.row);
@@ -150,9 +174,9 @@ export function graphSVG(
   const botExtra = anyBelow ? BOW + 26 : 0;
 
   const x = (n: string): number => PAD + (pos[n]?.layer ?? 0) * (NODE_W + COL_GAP);
-  const y = (n: string): number => PAD + topExtra + (pos[n]?.row ?? 0) * (NODE_H + ROW_GAP);
-  const W = PAD * 2 + maxLayer * (NODE_W + COL_GAP) + NODE_W;
-  const H = PAD * 2 + topExtra + maxRow * (NODE_H + ROW_GAP) + NODE_H + botExtra;
+  const y = (n: string): number => PAD + topExtra + (pos[n]?.row ?? 0) * (boxH + ROW_GAP);
+  const W = PAD * 2 + maxLayer * (NODE_W + COL_GAP) + nodeW;
+  const H = PAD * 2 + topExtra + maxRow * (boxH + ROW_GAP) + boxH + botExtra;
 
   const svg: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" class="gsvg">`,
@@ -167,10 +191,10 @@ export function graphSVG(
   const whenTexts: string[] = [];
   for (const e of doc.edges) {
     for (const f of e.from) {
-      const x1 = x(f) + NODE_W;
-      const y1 = y(f) + NODE_H / 2;
+      const x1 = x(f) + nodeW;
+      const y1 = y(f) + boxH / 2;
       const x2 = x(e.to);
-      const y2 = y(e.to) + NODE_H / 2;
+      const y2 = y(e.to) + boxH / 2;
       const span = (pos[e.to]?.layer ?? 0) - (pos[f]?.layer ?? 0);
       const d =
         span > 1
@@ -179,9 +203,9 @@ export function graphSVG(
       svg.push(`<path class="gedge" d="${d}" />`);
     }
     if (e.when !== undefined) {
-      const fromX = e.from.reduce((s, m) => s + x(m) + NODE_W, 0) / e.from.length;
-      const fromY = e.from.reduce((s, m) => s + y(m) + NODE_H / 2, 0) / e.from.length;
-      const midY = (fromY + y(e.to) + NODE_H / 2) / 2;
+      const fromX = e.from.reduce((s, m) => s + x(m) + nodeW, 0) / e.from.length;
+      const fromY = e.from.reduce((s, m) => s + y(m) + boxH / 2, 0) / e.from.length;
+      const midY = (fromY + y(e.to) + boxH / 2) / 2;
       // 两行 tspan（when / 谓词）：谓词原文常宽于层间走廊（72px），单行必然压两侧节点框
       const cx = r((fromX + x(e.to)) / 2);
       whenTexts.push(
@@ -191,13 +215,15 @@ export function graphSVG(
     }
   }
 
-  // 节点：名 + preset（fanout 声明）+ 叠加行（轨数/attempt/token），着色 class 随聚合相位。
-  // data-node 是刀 2b 交互锚点（view 层事件委托按它命中节点）；gsel = 选中态（跨 refresh 由 view 层持有）。
+  // 节点：名 + preset（fanout 声明）+ 模型标注行（.gmodel，run 读面）+ 叠加行（轨数/attempt/token），
+  // 着色 class 随聚合相位。data-node 是刀 2b 交互锚点（view 层事件委托按它命中节点）；
+  // gsel = 选中态（跨 refresh 由 view 层持有）。
   // 绘制序 = 边线 → 节点框 → when/门禁/回边文字：走廊窄于长标签，标注压框时靠 halo 保持可读（框不遮字）。
   for (const [name, decl] of Object.entries(doc.nodes)) {
     const o = overlay.get(name);
     const cls = o === undefined ? '' : overlayClass(o.phase);
     const presetLine = truncate(decl.preset.raw + (decl.fanout !== undefined ? ' · fanout' : ''), 22);
+    const modelTag = tags[name] ?? '';
     const parts: string[] = [];
     if (o !== undefined && o.tracks > 1) parts.push(`×${o.tracks}`);
     if (o !== undefined && o.attempt > 1) parts.push(`att${o.attempt}`);
@@ -206,15 +232,18 @@ export function graphSVG(
     // 验证结论角标（D-14）：右上角实心圆——red 是路由事实不改相位色（gn-fail 仍属 attempt 失败）
     const vbadge =
       o?.verdict !== undefined
-        ? `<circle class="gv gv-${o.verdict}" cx="${r(x(name) + NODE_W - 9)}" cy="${r(y(name) + 10)}" r="5"><title>验证 ${o.verdict}</title></circle>`
+        ? `<circle class="gv gv-${o.verdict}" cx="${r(x(name) + nodeW - 9)}" cy="${r(y(name) + 10)}" r="5"><title>验证 ${o.verdict}</title></circle>`
         : '';
     svg.push(
       `<g class="gnode${cls.length > 0 ? ` ${cls}` : ''}${selected === name ? ' gsel' : ''}" data-node="${escapeHtml(name)}">`,
-      `<rect x="${r(x(name))}" y="${r(y(name))}" width="${NODE_W}" height="${NODE_H}" rx="7" />`,
-      `<text class="gname" x="${r(x(name) + 9)}" y="${r(y(name) + 19)}">${escapeHtml(name)}</text>`,
-      `<text class="gpreset" x="${r(x(name) + 9)}" y="${r(y(name) + 34)}">${escapeHtml(presetLine)}</text>`,
+      `<rect x="${r(x(name))}" y="${r(y(name))}" width="${nodeW}" height="${boxH}" rx="7" />`,
+      `<text class="gname" x="${r(x(name) + 9)}" y="${r(y(name) + yName)}">${escapeHtml(name)}</text>`,
+      `<text class="gpreset" x="${r(x(name) + 9)}" y="${r(y(name) + yPreset)}">${escapeHtml(presetLine)}</text>`,
+      modelTag.length > 0
+        ? `<text class="gmodel" x="${r(x(name) + 9)}" y="${r(y(name) + yModel)}">${escapeHtml(modelTag)}</text>`
+        : '',
       overlayLine.length > 0
-        ? `<text class="goverlay" x="${r(x(name) + 9)}" y="${r(y(name) + 46)}">${escapeHtml(overlayLine)}</text>`
+        ? `<text class="goverlay" x="${r(x(name) + 9)}" y="${r(y(name) + yOverlay)}">${escapeHtml(overlayLine)}</text>`
         : '',
       vbadge,
       `</g>`,
@@ -228,10 +257,10 @@ export function graphSVG(
   for (const it of doc.interrupts) {
     const member = doc.edges.find((e) => e.to === it.edge.to && e.from.includes(it.edge.from));
     if (member === undefined) continue;
-    const x1 = x(it.edge.from) + NODE_W;
-    const y1 = y(it.edge.from) + NODE_H / 2;
+    const x1 = x(it.edge.from) + nodeW;
+    const y1 = y(it.edge.from) + boxH / 2;
     const x2 = x(it.edge.to);
-    const y2 = y(it.edge.to) + NODE_H / 2;
+    const y2 = y(it.edge.to) + boxH / 2;
     const gateHit = fired.gates.some((g) => g.from === it.edge.from && g.to === it.edge.to);
     const gx = r((x1 + x2) / 2);
     const gy = r((y1 + y2) / 2) + 16;
@@ -255,17 +284,17 @@ export function graphSVG(
     let lx: number;
     let ly: number;
     if (backward) {
-      const sx = x(trigger) + NODE_W / 2 + off;
-      const sy = y(trigger) + NODE_H;
-      const ex = x(goto) + NODE_W / 2;
-      const ey = y(goto) + NODE_H;
+      const sx = x(trigger) + nodeW / 2 + off;
+      const sy = y(trigger) + boxH;
+      const ex = x(goto) + nodeW / 2;
+      const ey = y(goto) + boxH;
       d = `M ${r(sx)} ${r(sy)} C ${r(sx)} ${r(sy + BOW)}, ${r(ex)} ${r(ey + BOW)}, ${r(ex)} ${r(ey)}`;
       lx = (sx + ex) / 2;
       ly = Math.max(sy, ey) + BOW * 0.78 + k * 11;
     } else {
-      const sx = x(trigger) + NODE_W / 2 + off;
+      const sx = x(trigger) + nodeW / 2 + off;
       const sy = y(trigger);
-      const ex = x(goto) + NODE_W / 2;
+      const ex = x(goto) + nodeW / 2;
       const ey = y(goto);
       d = `M ${r(sx)} ${r(sy)} C ${r(sx)} ${r(sy - BOW)}, ${r(ex)} ${r(ey - BOW)}, ${r(ex)} ${r(ey)}`;
       lx = (sx + ex) / 2;

@@ -1,8 +1,9 @@
-import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp, type PresetSpecView } from './api.ts';
+import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp, type PresetSpecView, type ModelEnv } from './api.ts';
+import { el, errorBar, phaseClass, splitUsage, fmtDuration, failureKindLabel } from './util.ts';
 import { el, errorBar, phaseClass, splitUsage, fmtDuration, failureKindLabel, truncate } from './util.ts';
 import { RunEvents } from './sse.ts';
-import { aggregateInsts, graphSVG } from './graph.ts';
-import { loadSpecs, renderNodeInfo } from './nodeinfo.ts';
+import { aggregateInsts, graphSVG, type NodeModelTags } from './graph.ts';
+import { loadModels, loadSpecs, renderNodeInfo, specOf } from './nodeinfo.ts';
 import { hrefGraphsId, hrefSession } from './router.ts';
 
 /** 图片制品（ADR-014 读面补齐）：server 端点按同一扩展名集分派 image/* Content-Type */
@@ -44,11 +45,17 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   const headBar = el('div', { class: 'contentHead' }, [headTitle, headTask, headStatus, headActions]);
   const drawer = el('div', { class: 'nodeDrawer off' });
 
-  // 节点契约卡数据源（preset 契约清单，会话级缓存）；到达后选中态补绘一次
+  // 节点契约卡数据源（preset 契约清单 + 本 home 模型档，会话级缓存）；到达后补绘一次——
+  // 图可能已先画过（当时数据未到、无模型标注），统一补一次带标注的幂等重绘（renderGraph innerHTML 幂等）
   let specs: PresetSpecView[] | null = null;
-  void loadSpecs().then((s) => {
+  let models: ModelEnv | null = null;
+  void Promise.all([loadSpecs(), loadModels()]).then(([s, m]) => {
     specs = s;
-    if (selectedNode !== null && lastD !== null) renderDrawer(lastD, lastG);
+    models = m;
+    if (lastD !== null && lastG !== null) {
+      renderGraph(lastD, lastG);
+      if (selectedNode !== null) renderDrawer(lastD, lastG);
+    }
   });
 
   // 正文区块（各自带 h2 标题——顺序随运行状态重排，见 layout()）
@@ -568,12 +575,16 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       ['vgreen', '验证 green'],
       ['vred', '验证 red'],
     ];
+    // 型号行说明只在实际有标注时出现（specs/模型档不可得 = 无标注，图例不悬空解释）
+    const modelTags = nodeModelTags(g);
+    const hasModelTags = Object.values(modelTags).some((s) => s.length > 0);
     const legend = el('div', { class: 'kv glegend' }, [
       el('span', { class: 'muted' }, ['执行叠加：']),
       ...legendItems.map(([k, label]) =>
         el('span', { class: 'lgspan' }, [el('i', { class: `lg lg-${k}` }), ` ${label}`]),
       ),
       el('span', { class: 'muted' }, ['· 虚线弯边 = 失败路由回边（触发后变实线红）·「门禁」= 该边需人工确认后才放行']),
+      ...(hasModelTags ? [el('span', { class: 'muted' }, ['· 框内型号行（如 deepseek-v4-flash）= 节点实际工作模型'])] : []),
     ]);
     const holder = el('div', { class: 'gsvg-wrap' });
     holder.innerHTML = graphSVG(
@@ -584,9 +595,25 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         routes: d.routes.map((x) => ({ from: x.from, to: x.to, on: x.on })),
       },
       selectedNode,
+      modelTags,
     );
     graphBox.replaceChildren(h2, legend, holder);
     alignBreathe(holder);
+  }
+
+  /** 图节点 → 实际工作模型标注（run 页读面）：节点 preset 注册表 join 本 home 模型档——
+   *  声明 model 变体的节点取变体档型号（ux-eval 的 vision → settings-vision.yaml 的 deepseek-v4-flash-vision-exp），
+   *  未声明的取缺省档型号（settings.yaml 的 deepseek-v4-flash）；契约/模型档不可得或 preset 未命中 = 缺席不造假。
+   *  图库/图工坊不传标注（图本身无固定模型——型号是 run 环境事实，不是图声明）。 */
+  function nodeModelTags(g: GraphResp): NodeModelTags {
+    const out: Record<string, string> = {};
+    if (specs === null || models === null || !g.available || g.graph === undefined) return out;
+    for (const [name, decl] of Object.entries(g.graph.nodes)) {
+      const spec = specOf(decl, specs).spec;
+      const m = spec !== null ? (spec.model !== undefined ? models.variants[spec.model] : models.default) : undefined;
+      if (m !== undefined && m.length > 0) out[name] = m;
+    }
+    return out;
   }
 
   /** 抽屉内联查看器开关：同路径再点 = 收起；文本惰性拉取（512KB 截断同正文查看器）。

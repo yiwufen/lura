@@ -20,6 +20,7 @@ import { parseGraph } from '../graph/schema.ts';
 import { builtinGraphDir, registeredGraphDir, resolveGraphFile } from '../graph/resolve.ts';
 import { loadRegistry } from '../nodespec/registry.ts';
 import { readPresetMeta } from '../nodespec/meta.ts';
+import { readModelEnv } from './modelenv.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { spawnCli, spawnRecord } from './spawn.ts';
@@ -497,6 +498,13 @@ export function startWebServer(opts: {
         ...(s.model !== undefined ? { model: s.model } : {}),
       }));
       return jsonResponse(res, 200, { dir: registry.dir, presets });
+    }
+
+    // GET /api/models —— 本 home 实际工作模型档（<home>/dsh/settings*.yaml agent-default-model）：
+    // 预设未声明 model 变体走 default，声明变体（ux-eval 的 vision）走 variants[变体名]。
+    // run 图节点标注「实际使用模型」的环境事实源（型号不入 preset 契约，display 层按需查）
+    if (req.method === 'GET' && parts.length === 2 && parts[1] === 'models') {
+      return jsonResponse(res, 200, readModelEnv(home));
     }
 
     // /api/projects/:slug/...

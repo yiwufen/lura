@@ -5,7 +5,7 @@
  * 降级为图内声明展示，不猜。图库预览、图工坊画布与 run 节点注意力卡（契约区）共用。
  */
 import type { GraphDoc, GraphNodeDecl } from '../../graph/schema.ts';
-import { api, type PresetSpecView } from './api.ts';
+import { api, type PresetSpecView, type ModelEnv } from './api.ts';
 import { el, fmtDuration } from './util.ts';
 
 /** preset 引用范围命中（镜像 graph/schema rangeMatches 语义：UI 层对 server 模块只做
@@ -69,6 +69,16 @@ export function loadSpecs(): Promise<PresetSpecView[] | null> {
       .catch(() => null);
   }
   return specsPromise;
+}
+
+let modelsPromise: Promise<ModelEnv | null> | null = null;
+
+/** 本 home 实际工作模型档（模块级缓存；失败 = null 诚实降级）——run 图节点标注型号用 */
+export function loadModels(): Promise<ModelEnv | null> {
+  if (modelsPromise === null) {
+    modelsPromise = api.models().catch(() => null);
+  }
+  return modelsPromise;
 }
 
 /** 契约卡本体。presets === null = 清单读取中或不可读（诚实标注后降级为图内声明）。 */

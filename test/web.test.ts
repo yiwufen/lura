@@ -222,6 +222,30 @@ test('web preset 契约清单：/api/presets 全字段（图节点详情「能�
   assert.ok(coder.budget.wall_clock_s > 0, '预算事实');
 });
 
+test('web 实际模型档：/api/models 读 <home>/dsh/settings*.yaml（缺省档 + 变体档真实型号）', async (t) => {
+  const ctx = await setup(t);
+  // setup 的 home 无 dsh 资产 → 诚实空档
+  const empty = (await (await j(`${ctx.api}/api/models`)).json()) as { default?: string; variants: Record<string, string> };
+  assert.equal(empty.default, undefined, '缺 settings.yaml = default 缺席不造假');
+  assert.deepEqual(empty.variants, {}, '无变体档 = variants 空');
+
+  // 种一份 install 同型的 settings 档（agent-default-model）
+  mkdirSync(join(ctx.home, 'dsh'), { recursive: true });
+  writeFileSync(
+    join(ctx.home, 'dsh', 'settings.yaml'),
+    'agent-default-model:\n  provider: deepseek-official\n  model: deepseek-v4-flash\n',
+  );
+  writeFileSync(
+    join(ctx.home, 'dsh', 'settings-vision.yaml'),
+    'agent-default-model:\n  provider: deepseek-official\n  model: deepseek-v4-flash-vision-exp\n',
+  );
+  writeFileSync(join(ctx.home, 'dsh', 'settings-corrupt.yaml'), 'agent-default-model: [broken');
+  const full = (await (await j(`${ctx.api}/api/models`)).json()) as { default?: string; variants: Record<string, string> };
+  assert.equal(full.default, 'deepseek-v4-flash', '缺省档实际型号（settings.yaml）');
+  assert.equal(full.variants['vision'], 'deepseek-v4-flash-vision-exp', '变体档真实型号（非变体名 vision）');
+  assert.equal(Object.keys(full.variants).length, 1, '坏 YAML 变体档跳过（诚实缺席）');
+});
+
 test('nodespec preset.yml 人读元数据：解析与诚实降级（缺目录/坏 YAML/字段非字符串）', (t) => {
   const shipped = readPresetMeta(PRESETS, 'arch');
   assert.equal(shipped.name, '架构师', '发包 preset 人读名');

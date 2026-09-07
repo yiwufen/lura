@@ -176,6 +176,28 @@ test('web-ui graph SVG：节点带 data-node 锚点 + 选中态 gsel 只落命�
   assert.ok(plain.includes('class="gnode" data-node="a"'), '无叠加无选中时裸 class');
 });
 
+test('web-ui graph SVG：节点实际模型标注（.gmodel）——有标注几何 64/无标注零变化（图库不传标注）', () => {
+  const doc = mkDoc(['a', 'b'], [{ from: 'a', to: 'b' }]);
+  const overlay = new Map([['a', { tracks: 1, attempt: 1, phase: 'succeeded' as const, token: '1k' }]]);
+  const tags: Parameters<typeof graphSVG>[4] = { a: 'deepseek-v4-flash', b: 'deepseek-v4-flash-vision-exp' };
+  const tagged = graphSVG(doc, overlay, { gates: [], routes: [] }, null, tags);
+  assert.ok(tagged.includes('class="gmodel"'), '模型标注行 .gmodel 存在');
+  assert.ok(tagged.includes('>deepseek-v4-flash</text>'), '未声明变体的节点 = 缺省档实际型号');
+  assert.ok(tagged.includes('>deepseek-v4-flash-vision-exp</text>'), '声明变体的节点 = 变体档实际型号（真实型号非变体名 vision）');
+  assert.ok(tagged.includes('height="64"'), '有标注的图节点框增高到 64 容纳第四行');
+  assert.ok(tagged.includes('width="186"'), '最长型号 28 字符 → 节点框放宽到 186（型号行不截断不越框）');
+  assert.ok(!tagged.includes('vision 模型档'), '标注是实际型号名，不是模型档/变体名');
+  // 型号 ≤22 字符（估宽 ≤ NODE_W）不触发放宽——保持 150 原宽；无标注调用同左（图库/图工坊零变化）
+  const short = graphSVG(doc, overlay, { gates: [], routes: [] }, null, { a: 'deepseek-v4-flash', b: 'deepseek-v4-flash' });
+  assert.ok(short.includes('width="150"'), '短型号不触发放宽（原宽可容纳）');
+  // 无标注调用（图库/图工坊预览）输出与缺省完全一致：几何 50、无 gmodel 行、叠加仍在第三行
+  const plain = graphSVG(doc, overlay, { gates: [], routes: [] });
+  assert.ok(!plain.includes('gmodel'), '无标注调用零变化（不含 gmodel 行）');
+  assert.ok(plain.includes('height="50"'), '无标注调用保持原节点框几何');
+  assert.ok(plain.includes('width="150"'), '无标注调用保持原节点框宽');
+  assert.ok(plain.includes('class="goverlay"') && plain.includes('>1k</text>'), '无标注调用叠加行原样');
+});
+
 test('web-ui markdown：先转义后替换——注入字符全部实体化（XSS 基础）', () => {
   const html = renderMarkdown('**<script>alert(1)</script>** `<img onerror="x">`');
   assert.ok(!html.includes('<script>') && !html.includes('<img'), '原文注入字符不得存活');
