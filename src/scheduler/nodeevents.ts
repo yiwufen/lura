@@ -147,12 +147,17 @@ export function refineFailureKind(
   return 'crash';
 }
 
-/** C 端用量可读化（status/report 共用）：总 token + 四桶分项，未知字段不计入 */
+/** C 端用量可读化（status/report/web 共用）：总 token + 四桶分项，未知字段不计入。
+ * 数量级升档：千级 k、百万级 M（进位即升档，显示层不出现 1000.0k）。 */
 export function fmtTokens(tokens: Record<string, number>): string {
-  const k = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+  const unit = (n: number): string => {
+    if (n >= 999_950) return `${(n / 1_000_000).toFixed(1)}M`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+    return String(n);
+  };
   const i = tokens.uncachedInputTokens ?? 0;
   const o = tokens.outputTokens ?? 0;
   const cr = tokens.cacheReadTokens ?? 0;
   const cw = tokens.cacheWriteTokens ?? 0;
-  return `${k(i + o + cr + cw)} tok（in ${k(i)} / out ${k(o)} / cacheR ${k(cr)} / cacheW ${k(cw)}）`;
+  return `${unit(i + o + cr + cw)} tok（in ${unit(i)} / out ${unit(o)} / cacheR ${unit(cr)} / cacheW ${unit(cw)}）`;
 }

@@ -100,6 +100,24 @@ test('NodeEventTail：增量消费、半行不取、facts 终读含尾部补全'
   deepStrictEqual(fmtTokens(USAGE), '7.9k tok（in 1.2k / out 340 / cacheR 5.6k / cacheW 780）');
 });
 
+test('fmtTokens 数量级升档：千级 k、百万级 M、进位即升档（不出现 1000.0k）', () => {
+  deepStrictEqual(
+    fmtTokens({ uncachedInputTokens: 89_800, outputTokens: 131_400, cacheReadTokens: 3_004_300, cacheWriteTokens: 0 }),
+    '3.2M tok（in 89.8k / out 131.4k / cacheR 3.0M / cacheW 0）',
+    '单个分项跨入百万级 → 该项升 M，总量随之升档',
+  );
+  deepStrictEqual(
+    fmtTokens({ uncachedInputTokens: 999_950, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }),
+    '1.0M tok（in 1.0M / out 0 / cacheR 0 / cacheW 0）',
+    'k 位四舍五入到 1000.0 即升 M 档',
+  );
+  deepStrictEqual(
+    fmtTokens({ uncachedInputTokens: 999_949, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }),
+    '999.9k tok（in 999.9k / out 0 / cacheR 0 / cacheW 0）',
+    'k 位未进位仍驻 k 档',
+  );
+});
+
 // ── e2e：FAKE 桩 = 协议参考实现 ──
 
 test('e2e 增强链路：hello/usage 落事件、fold 推导增强态与用量、report 汇总成本', async (t: TestContext) => {

@@ -259,6 +259,13 @@ test('web-ui splitUsage/fmtDuration/failureKindLabel：呈现层纯函数（UX �
     ['输入 89.8k', '输出 131.4k', '缓存读 3004.3k'],
     '零值分项（cacheW 0）不呈现',
   );
+  const big = splitUsage('3.2M tok（in 89.8k / out 131.4k / cacheR 3.0M / cacheW 0）');
+  assert.equal(big.total, '3.2M', '数量级升 M 后总量后缀同样反解');
+  assert.deepEqual(
+    big.parts.map((p) => `${p.label} ${p.value}`),
+    ['输入 89.8k', '输出 131.4k', '缓存读 3.0M'],
+    'M 后缀分项识别 + 零值分项不呈现',
+  );
   const zero = splitUsage('0 tok（in 0 / out 0 / cacheR 0 / cacheW 0）');
   assert.equal(zero.total, '0');
   assert.equal(zero.parts.length, 0, '全零 → 无分项');
