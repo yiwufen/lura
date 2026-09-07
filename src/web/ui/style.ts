@@ -423,6 +423,8 @@ pre {
 .gsvg .gnode.gn-fail .gname { fill: var(--dsw-static-red-400); }
 .gsvg .gname { font: 600 12.5px ui-monospace, Consolas, monospace; fill: var(--dsw-alias-label-primary); }
 .gsvg .gpreset { font: 10px system-ui, sans-serif; fill: var(--dsw-alias-label-tertiary); }
+/* run 图节点实际工作模型标注（.gmodel）：与 token 叠加行（.goverlay mono）区分字形，同 preset 行的比例字形但高一级色阶 */
+.gsvg .gmodel { font: 500 10px system-ui, sans-serif; fill: var(--dsw-alias-label-secondary); }
 .gsvg .goverlay { font: 10px ui-monospace, Consolas, monospace; fill: var(--dsw-alias-label-secondary); }
 .gsvg .gedge { stroke: var(--dsw-static-neutral-bluish-600); stroke-width: 1.1; fill: none; marker-end: url(#arr); }
 .gsvg .gwhen { font: 10px ui-monospace, Consolas, monospace; fill: var(--dsw-static-blue-400); }
