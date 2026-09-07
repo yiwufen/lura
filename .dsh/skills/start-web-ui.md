@@ -107,5 +107,14 @@ run id / 图 id / 会话 id：`curl -s http://127.0.0.1:8788/api/projects`（pro
 - **旧 bundle 缓存坑（§8.46-6 实锤）**：静态响应已带 `Cache-Control: no-cache`，但 (a) no-cache 头在 server 进程内存——**改 server 代码后旧 web 进程必须重启**才发新头/新端点；(b) 浏览器里已缓存的旧 index.html/main.js 要**最后一次硬刷新（Ctrl+Shift+R）**才换掉，此后每次重建 dist 即时生效。验收前确认：`curl -sI <host>/main.js | grep -i cache` 有 `no-cache`，且页面里能找到 `input.syncInto`（找不到 = 还在跑旧 JS）。
 - API 直查（不起浏览器也能验收）：`curl /api/projects/<slug>/source`（local 源返回 `intoDefault`）、`/api/projects/<slug>/branches`（含源仓库当前分支）、`.../runs/<id>/report`（`{"report":"交付报告 · run …"}`）、`.../runs/<id>/artifacts/<inst>/screenshot.png -o /dev/null -w '%{content_type}'`（应 `image/png`）、POST `.../runs/<id>/fetch` body `{"into":"<路径>"}` → 202 `{pid}`，轮询 `/api/spawns/<pid>` 看 exited/code/output。
 
+## token 用量展示数量级升档验收钩子（本轮实测）
+- 共享契约：`fmtTokens`（src/scheduler/nodeevents.ts）产 `N tok（in X / out Y / cacheR Z / cacheW W）`，数量级 k/M 升档——
+  档位阈值 = 999,950（`≥999950` 升 M；`≥1000` 升 k；否则原数）。**显示层永不出现「1000.0k」**：999,949→"999.9k"、999,950→"1.0M"。
+  web 侧 `splitUsage`（src/web/ui/util.ts）反解 `[\d.]+[kM]?` 后缀（总量为 M 时也识别，不再整体退回原文；零值分项不呈现）。
+- 展示位（web）：run 详情 meta 行 `token <total> · 输入 · 输出 · 缓存读 · 缓存写`；图节点叠加行（fanout 聚合）`<N> tok`；实例时间线 token 列；实例卡。
+- 快速 API 预检（不起浏览器）：`curl /api/projects/<slug>/runs/<id>` 的 `tokens.total` 即 fmtTokens 串；扫全部 run 找 M 档样例最省事。
+- 实测样例（M 档）：logkit `rmtl6j9w3ghb5` → `3.2M tok（in 89.8k / out 131.4k / cacheR 3.0M / cacheW 0）`；图 coding 节点叠加 `1.1M tok`。
+  边界样例（<1M 仍 k）：deploykit `rmtl14wdywjgn` → `965.4k tok（in 55.5k / out 56.4k / cacheR 853.4k / cacheW 0）`。
+
 验收后停掉服务（记录 pid 后 kill）。
 （出处：bootstrap 手写 2026-09-06；ux-loop 各轮 ux-eval 实测持续更新——路由表/主题/居中/闪烁/发起表单契约钩子与实测坑按段落内标注）
