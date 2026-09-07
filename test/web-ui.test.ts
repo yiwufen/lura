@@ -185,11 +185,16 @@ test('web-ui graph SVG：节点实际模型标注（.gmodel）——有标注几
   assert.ok(tagged.includes('>deepseek-v4-flash</text>'), '未声明变体的节点 = 缺省档实际型号');
   assert.ok(tagged.includes('>deepseek-v4-flash-vision-exp</text>'), '声明变体的节点 = 变体档实际型号（真实型号非变体名 vision）');
   assert.ok(tagged.includes('height="64"'), '有标注的图节点框增高到 64 容纳第四行');
+  assert.ok(tagged.includes('width="186"'), '最长型号 28 字符 → 节点框放宽到 186（型号行不截断不越框）');
   assert.ok(!tagged.includes('vision 模型档'), '标注是实际型号名，不是模型档/变体名');
+  // 型号 ≤22 字符（估宽 ≤ NODE_W）不触发放宽——保持 150 原宽；无标注调用同左（图库/图工坊零变化）
+  const short = graphSVG(doc, overlay, { gates: [], routes: [] }, null, { a: 'deepseek-v4-flash', b: 'deepseek-v4-flash' });
+  assert.ok(short.includes('width="150"'), '短型号不触发放宽（原宽可容纳）');
   // 无标注调用（图库/图工坊预览）输出与缺省完全一致：几何 50、无 gmodel 行、叠加仍在第三行
   const plain = graphSVG(doc, overlay, { gates: [], routes: [] });
   assert.ok(!plain.includes('gmodel'), '无标注调用零变化（不含 gmodel 行）');
   assert.ok(plain.includes('height="50"'), '无标注调用保持原节点框几何');
+  assert.ok(plain.includes('width="150"'), '无标注调用保持原节点框宽');
   assert.ok(plain.includes('class="goverlay"') && plain.includes('>1k</text>'), '无标注调用叠加行原样');
 });
 

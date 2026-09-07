@@ -148,6 +148,12 @@ export function graphSVG(
   const yPreset = hasModelTag ? 32 : 34;
   const yModel = 45;
   const yOverlay = hasModelTag ? 57 : 46;
+  // .gmodel 型号行不截断（型号 = 用户要看的完整事实，截断会吞掉区分后缀如 -vision-exp）→ 有标注的图
+  // 节点框按最长型号动态放宽：10px 比例字形按 6px/字符估算（.gpreset 22 字符 ≈ 内宽 132 同口径，
+  // 实测 28 字符 ≈ 146px）+ 左右 9px 内衬；上限防放宽框侵入下一层（层距 = NODE_W + COL_GAP）。
+  // 无标注调用（图库/图工坊）nodeW 恒 = NODE_W，输出零变化。
+  const estModelLen = hasModelTag ? Math.max(...Object.values(tags).map((s) => s.length)) : 0;
+  const nodeW = hasModelTag ? Math.min(Math.max(NODE_W, estModelLen * 6 + 18), NODE_W + COL_GAP - 24) : NODE_W;
   const pos = layoutGraph(doc);
   const layers = Object.values(pos).map((p) => p.layer);
   const rows = Object.values(pos).map((p) => p.row);
@@ -169,7 +175,7 @@ export function graphSVG(
 
   const x = (n: string): number => PAD + (pos[n]?.layer ?? 0) * (NODE_W + COL_GAP);
   const y = (n: string): number => PAD + topExtra + (pos[n]?.row ?? 0) * (boxH + ROW_GAP);
-  const W = PAD * 2 + maxLayer * (NODE_W + COL_GAP) + NODE_W;
+  const W = PAD * 2 + maxLayer * (NODE_W + COL_GAP) + nodeW;
   const H = PAD * 2 + topExtra + maxRow * (boxH + ROW_GAP) + boxH + botExtra;
 
   const svg: string[] = [
@@ -185,7 +191,7 @@ export function graphSVG(
   const whenTexts: string[] = [];
   for (const e of doc.edges) {
     for (const f of e.from) {
-      const x1 = x(f) + NODE_W;
+      const x1 = x(f) + nodeW;
       const y1 = y(f) + boxH / 2;
       const x2 = x(e.to);
       const y2 = y(e.to) + boxH / 2;
@@ -197,7 +203,7 @@ export function graphSVG(
       svg.push(`<path class="gedge" d="${d}" />`);
     }
     if (e.when !== undefined) {
-      const fromX = e.from.reduce((s, m) => s + x(m) + NODE_W, 0) / e.from.length;
+      const fromX = e.from.reduce((s, m) => s + x(m) + nodeW, 0) / e.from.length;
       const fromY = e.from.reduce((s, m) => s + y(m) + boxH / 2, 0) / e.from.length;
       const midY = (fromY + y(e.to) + boxH / 2) / 2;
       // 两行 tspan（when / 谓词）：谓词原文常宽于层间走廊（72px），单行必然压两侧节点框
@@ -226,11 +232,11 @@ export function graphSVG(
     // 验证结论角标（D-14）：右上角实心圆——red 是路由事实不改相位色（gn-fail 仍属 attempt 失败）
     const vbadge =
       o?.verdict !== undefined
-        ? `<circle class="gv gv-${o.verdict}" cx="${r(x(name) + NODE_W - 9)}" cy="${r(y(name) + 10)}" r="5"><title>验证 ${o.verdict}</title></circle>`
+        ? `<circle class="gv gv-${o.verdict}" cx="${r(x(name) + nodeW - 9)}" cy="${r(y(name) + 10)}" r="5"><title>验证 ${o.verdict}</title></circle>`
         : '';
     svg.push(
       `<g class="gnode${cls.length > 0 ? ` ${cls}` : ''}${selected === name ? ' gsel' : ''}" data-node="${escapeHtml(name)}">`,
-      `<rect x="${r(x(name))}" y="${r(y(name))}" width="${NODE_W}" height="${boxH}" rx="7" />`,
+      `<rect x="${r(x(name))}" y="${r(y(name))}" width="${nodeW}" height="${boxH}" rx="7" />`,
       `<text class="gname" x="${r(x(name) + 9)}" y="${r(y(name) + yName)}">${escapeHtml(name)}</text>`,
       `<text class="gpreset" x="${r(x(name) + 9)}" y="${r(y(name) + yPreset)}">${escapeHtml(presetLine)}</text>`,
       modelTag.length > 0
@@ -251,7 +257,7 @@ export function graphSVG(
   for (const it of doc.interrupts) {
     const member = doc.edges.find((e) => e.to === it.edge.to && e.from.includes(it.edge.from));
     if (member === undefined) continue;
-    const x1 = x(it.edge.from) + NODE_W;
+    const x1 = x(it.edge.from) + nodeW;
     const y1 = y(it.edge.from) + boxH / 2;
     const x2 = x(it.edge.to);
     const y2 = y(it.edge.to) + boxH / 2;
@@ -278,17 +284,17 @@ export function graphSVG(
     let lx: number;
     let ly: number;
     if (backward) {
-      const sx = x(trigger) + NODE_W / 2 + off;
+      const sx = x(trigger) + nodeW / 2 + off;
       const sy = y(trigger) + boxH;
-      const ex = x(goto) + NODE_W / 2;
+      const ex = x(goto) + nodeW / 2;
       const ey = y(goto) + boxH;
       d = `M ${r(sx)} ${r(sy)} C ${r(sx)} ${r(sy + BOW)}, ${r(ex)} ${r(ey + BOW)}, ${r(ex)} ${r(ey)}`;
       lx = (sx + ex) / 2;
       ly = Math.max(sy, ey) + BOW * 0.78 + k * 11;
     } else {
-      const sx = x(trigger) + NODE_W / 2 + off;
+      const sx = x(trigger) + nodeW / 2 + off;
       const sy = y(trigger);
-      const ex = x(goto) + NODE_W / 2;
+      const ex = x(goto) + nodeW / 2;
       const ey = y(goto);
       d = `M ${r(sx)} ${r(sy)} C ${r(sx)} ${r(sy - BOW)}, ${r(ex)} ${r(ey - BOW)}, ${r(ex)} ${r(ey)}`;
       lx = (sx + ex) / 2;
