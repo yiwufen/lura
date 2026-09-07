@@ -29,9 +29,10 @@ function renderStudioHome(main: HTMLElement): undefined {
   const listBox = el('div', { class: 'studioList' });
   const message = el('textarea', { placeholder: '想要一张什么样的图？描述任务形态与节点分工（首条消息）' }) as HTMLTextAreaElement;
   const create = el('button', { class: 'primary' }, ['开始构图会话']);
-  const card = el('div', { class: 'instCard', style: 'max-width:640px' }, [
-    el('div', { class: 'kv' }, [message]),
-    el('div', { class: 'kv' }, [create]),
+  // 新建会话面板：与发起 run 面板同一设计语法（layer-2 面板 + 底部动作行），输入框是首要创作面
+  const card = el('div', { class: 'studioCreate' }, [
+    message,
+    el('div', { class: 'studioCreateFoot' }, [create]),
   ]);
   create.addEventListener('click', () => {
     const text = message.value.trim();
@@ -59,7 +60,7 @@ function renderStudioHome(main: HTMLElement): undefined {
       { class: 'contentScroll' },
       [
         errBox,
-        el('div', { class: 'muted', style: 'margin:4px 0 10px' }, [
+        el('div', { class: 'muted studioIntro' }, [
           '和 agent 聊天做图：每轮消息后它更新图，并当场过与运行时相同的静态验证——绿徽标可定稿入图库，',
           '红徽标附错误原文（也会随下一轮带给 agent 参考）；改不改由你的消息说了算。',
         ]),

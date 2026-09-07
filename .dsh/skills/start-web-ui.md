@@ -67,6 +67,11 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - **`<details>` 是否真收起，看 details 元素自身**：`details.getBoundingClientRect().height ≈ summary`
   高度（内容未被绘制）或 `details.open`；勿用子元素 getBoundingClientRect——closed `<details>` 的
   子元素仍保留布局盒（rect 非零），会误判为「可见」。
+- **焦点态量测先确认 `:focus` 命中再信 computed style**：`el.focus()` 后同一条 evaluate 里立刻读
+  `getComputedStyle(el).borderColor/boxShadow`，偶发读到**未应用焦点规则的旧值**（border 不变、
+  box-shadow none），误判成「焦点态没实现」。可靠做法 = 先断言 `document.activeElement===el` 与
+  `el.matches(':focus')` 为真、隔一拍再读 computed style，或用 CSSOM（`document.styleSheets` 扫
+  `:focus` 规则）核对声明存在；焦点态判据只认这两者同时为真后的量测。
 
 ## 已验证的 hash 路由（浏览器直达）
 
@@ -167,6 +172,25 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - 验证：`document.querySelector('.chat').children.length` = 收敛行数；逐行 className 前缀只应是
   `msg user`/`msg assistant`（无 tool）。live SSE 增量帧与归档全量同规则。
 - 图工坊聊天列**另行**走「按轮分组」（见下节）——两处纪律不同，别混用判据。
+
+## 图工坊新建会话面板（#/studio 空态）
+
+- 布局 = **同列宽三件**（`.studioIntro` 介绍文案 + `.studioCreate` 新建面板 + `.studioList` 会话列表）全部
+  `max-width:720px`，左缘与宽度三件一致（验收拿三者的 `getBoundingClientRect().left/.width` 比对 ≤1px）。
+- `.studioCreate` 是**首要验收对象**（曾作「demo 化」整改）：layer-2 面板——`background: var(--dsw-alias-bg-layer-2)` +
+  `border:1px solid var(--dsw-alias-border-l2)` + 圆角 16 + 内衬 `16px 18px 14px` + `display:flex; flex-direction:column; gap:12px`；
+  textarea 为首要创作面（min-height 108 / max-height 300 / resize vertical / 内衬 12×14 / 圆角 12 / 字 14·行高 22），
+  CTA 收进底部动作行 `.studioCreateFoot`（`display:flex; justify-content:flex-end`）。
+- 三个构建 CTA（开始构图会话 / 发送 / 定稿入图库）同规格：`.studioCreate button.primary`、
+  `.studioChat .composerBar button.primary`、`.studioCanvasHead button.primary`
+  = `min-height:38px; padding:7px 18px; border-radius:10px; font-size:14px; font-weight:500`。
+- 焦点态（暗/亮两档）：`textarea:focus` → `border-color:var(--dsw-static-deepseek-450)`(暗 rgb(86,134,254))
+  + `box-shadow:0 0 0 3px rgba(103,158,254,0.18)`；`button.primary:focus-visible` → `rgba(103,158,254,0.38)`。
+  亮色主题覆盖块（`:root[data-theme='light']`）换深档：按钮底 `rgb(37,99,235)`+白字，焦点边 `rgb(37,99,235)`+
+  光晕 `rgba(37,99,235,0.15/0.3)`。占位色统一 `.studioCreate textarea::placeholder` 等 →
+  `var(--dsw-alias-label-tertiary)`（暗 rgb(173,178,184)·亮 rgb(101,103,107)）。
+- 空输入校验：点「开始构图会话」且 textarea 为空 → `.contentScroll .error` 出红条「先写下首条消息」
+  （注意 **不是** `.studioErrors`——那是会话视图的错误盒类名）。
 
 ## 图工坊会话（#/studio/<id>）
 
