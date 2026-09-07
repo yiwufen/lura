@@ -1,6 +1,8 @@
 name: website-image
 
 # 官网镜像交付：push main → ghcr 镜像 latest + sha-<short>（部署机随时可拉）。
+# docs 使用手册在镜像构建期由 docs/usage.md 现场渲染（Dockerfile builder 阶段）——
+# 仓库不提交渲染产物，无手工同步步、无新鲜度门禁（§8.52）。
 # 版本语义 = commit：latest 是跟随指针，sha- 是不可变锚点；npm 版本号不进镜像标签（两个版本宇宙不混用，npm-release 流程不变）。
 # 镜像：ghcr.io/yiwufen/dsh-orchestra-web（私有仓库 → 首次推送创建私有 package；部署机拉取需 PAT（read:packages）先 docker login ghcr.io）。
 on:
@@ -18,15 +20,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      - name: 文档产物新鲜度校验（改了 docs/usage.md 必须重跑 render-docs.mjs）
-        run: |
-          node website/scripts/render-docs.mjs
-          git diff --exit-code -- website/docs/
-
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
@@ -43,7 +36,7 @@ jobs:
       - name: 构建并推送
         uses: docker/build-push-action@v6
         with:
-          context: ./website
+          context: .
           file: ./website/Dockerfile
           push: true
           tags: ${{ steps.tags.outputs.tags }}

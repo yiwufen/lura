@@ -7,22 +7,24 @@
 ```
 website/
   index.html            # 单页七屏：Hero / 为什么 / 机制 / 示例 / 上手 / 边界 / Footer
-  docs/usage.html       # 使用手册（生成物：node website/scripts/render-docs.mjs）
+  docs/                 # 使用手册产物目录（生成物不入 git，镜像构建期自动渲染）
   scripts/render-docs.mjs # 零依赖 md→html 渲染器（只覆盖本项目文档 markdown 子集）
   assets/style.css      # 深色工程风，零框架
   assets/docs.css       # 文档页内容样式（复用主站变量）
   assets/main.js        # 滚动显现 + 导航态 + dev-flow 图动画时序（零依赖）
   assets/img/favicon.svg
-  Dockerfile            # nginx:alpine 单阶段（无构建步）
+  Dockerfile            # nginx:alpine 多阶段：builder（node）渲染 docs，nginx 层交付
   nginx.conf            # utf-8 + gzip + 静态资产缓存
 ```
 
 ## 文档同步（闭源：无公开仓库，文档住官网）
 
-源文件是仓库 `docs/usage.md`；改文档后重跑一次，产物提交：
+源文件是仓库 `docs/usage.md`；**改文档零手工步**——镜像构建期由 Dockerfile builder 阶段自动渲染
+（`.dockerignore` 白名单只放行 `website/` 与 `docs/usage.md`），产物不入 git，无新鲜度门禁可违反。
+本地预览渲染效果时才需要手工跑：
 
 ```bash
-node website/scripts/render-docs.mjs
+node website/scripts/render-docs.mjs   # 产物 website/docs/usage.html（已 gitignore）
 ```
 
 `design.md` / `implementation.md` 默认**不发布**（内部设计真理；闭源策略下公开全套设计推导是独立决策，要发布时在脚本 PAGES 里加一行）。
@@ -45,11 +47,10 @@ python3 -m http.server 8123   # http://127.0.0.1:8123
 
 ## Docker 部署
 
-本地构建：
+本地构建（上下文 = 仓库根，docs 源文件现场渲染进镜像）：
 
 ```bash
-cd website
-docker build -t dsh-orchestra-web .
+docker build -f website/Dockerfile -t dsh-orchestra-web .
 docker run -d -p 8080:80 dsh-orchestra-web   # http://127.0.0.1:8080
 ```
 
@@ -68,7 +69,7 @@ docker run -d -p 80:80 ghcr.io/yiwufen/dsh-orchestra-web:latest
 
 - npm 发布白名单 `files: ["dist", "graphs", "presets"]` 不包含 website/（`npm pack --dry-run` 可复核）；
 - 测试通配 `test/*.test.ts` 扫不到本目录；
-- 本目录无 package.json、无构建链，不触碰主仓零依赖纪律。
+- 本目录无 package.json（文档渲染零依赖、在镜像构建期完成），不触碰主仓零依赖纪律。
 
 ## 待办资产
 
