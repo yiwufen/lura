@@ -10,6 +10,7 @@ export function openLaunch(prefillSlug?: string, prefillGraphId?: string): void 
   const close = (): void => {
     mask.remove();
     window.removeEventListener('keydown', onKey);
+    form.dispose();
   };
   const form = buildLaunchForm({ prefillSlug, prefillGraphId, heading: '发起 run', onCancel: close, onNavigate: close });
   const mask = el('div', { class: 'launchMask' }, [form.node]);

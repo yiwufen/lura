@@ -8,6 +8,7 @@ import { specOf, outputLine, fmtTokenCap, presetDescLine } from '../src/web/ui/n
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
 import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
+import { parseArchivedList, filterVisible } from '../src/web/ui/projectArchive.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
 import type { ChatRow } from '../src/web/dshsessions.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
@@ -443,4 +444,19 @@ test('web-ui 节点契约读面：presetDescLine 人话行合成与诚实缺席'
   assert.equal(presetDescLine({ name: '', description: '' }), null, '空串字段 = 缺席');
   assert.equal(presetDescLine({ name: undefined, description: undefined }), null, '元数据全缺 = 缺席不造假');
   assert.equal(presetDescLine(null), null, 'spec 未命中 = 缺席');
+});
+
+test('web-ui 项目归档偏好：parseArchivedList 容错（坏 JSON/非数组/非字符串成员丢弃）', () => {
+  assert.deepEqual(parseArchivedList(null), []);
+  assert.deepEqual(parseArchivedList('["bkit","logkit"]'), ['bkit', 'logkit']);
+  assert.deepEqual(parseArchivedList('["bkit",1,null,{},"logkit"]'), ['bkit', 'logkit'], '非字符串成员丢弃');
+  assert.deepEqual(parseArchivedList('not-json'), []);
+  assert.deepEqual(parseArchivedList('{"a":1}'), [], '非数组 = 空');
+});
+
+test('web-ui 项目归档偏好：filterVisible 过滤已归档项目（空集原样返回）', () => {
+  const items = [{ slug: 'a', runs: [] }, { slug: 'b', runs: [] }, { slug: 'c', runs: [] }];
+  assert.deepEqual(filterVisible(items, new Set(['b'])).map((p) => p.slug), ['a', 'c']);
+  assert.equal(filterVisible(items, new Set()).length, 3, '无归档 = 原样');
+  assert.deepEqual(filterVisible([], new Set(['x'])), []);
 });
