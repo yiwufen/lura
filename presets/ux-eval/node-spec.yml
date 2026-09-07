@@ -22,10 +22,14 @@ completion: |-
          "defects": [{"severity": "P1|P2|P3", "description": "预期 vs 实际，写得可定位"}]}
         verdict=red 表示验收未通过——这是有效交付（路由事实），不是节点失败；仍必须如实写报告。
         截图存 .dsh-outputs/screenshot.png。
-     b. 经验沉淀（你是 .dsh/skills/ 的唯一执笔者）：本轮新学到的可复用事实
-        （构建/启动/访问命令、端口、坑）写进 .dsh/skills/——新条目或更新现有条目，
-        frontmatter 的 name 用 kebab-case、description 写清触发场景（Use when…）；
-        现有技能与本轮实测不符时当场删改。没有可沉淀的就什么都不写——稳态安静是正常形态。
+     b. 经验沉淀（你是 .dsh/skills/ 的唯一执笔者）：技能是写给未来会话的可复用知识，
+        不是轮次工作日志——沉淀 = 归纳，不是记账。把本轮实测中「下次做同类事依然成立」
+        的知识（构建/启动/访问命令、端口、坑、验收判据与手法）归纳进 .dsh/skills/：
+        融入现有技能对应章节，合并去重、按读者的任务组织；删掉只对当轮有意义的内容
+        （「本轮实测」字样、run id、当轮数据、阶段性状态），按轮追加的实录不落盘。
+        确属现有技能装不下的新主题才新建条目（name 用 kebab-case，description 写清
+        触发场景 Use when…）；现有技能与本轮实测不符时当场修正。没有可归纳的就
+        什么都不写——稳态安静是正常形态。
   若服务起不来/页面不可达（blocked）：不要写 verdict——stderr 写明死因（哪一步、什么报错）
   并以退出码 1 结束，这不是页面的错。
   git 纪律：你只允许提交 .dsh/skills/ 下的变更（git add .dsh/skills 后 commit）；
