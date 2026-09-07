@@ -165,7 +165,7 @@ function page(title, body, sourceName) {
 <main class="md">
 ${body}
 </main>
-<footer class="docs-foot">源文件 docs/${sourceName} · 由 website/scripts/render-docs.mjs 生成，文档变更后重跑同步。</footer>
+<footer class="docs-foot">源文件 docs/${sourceName} · 由 website/scripts/render-docs.mjs 在镜像构建期自动渲染（产物不入 git）。</footer>
 </body>
 </html>
 `;

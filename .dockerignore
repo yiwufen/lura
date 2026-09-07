@@ -1,0 +1,7 @@
+# 镜像构建上下文白名单：官网静态资产 + 文档源 + 渲染脚本，其余一律不进上下文
+*
+!website/
+website/docs/
+!docs/
+docs/*
+!docs/usage.md

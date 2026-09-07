@@ -7,3 +7,5 @@ node_modules/
 packages/node-plugin/dist/
 dist/
 *.tgz
+
+website/docs/
