@@ -8,6 +8,7 @@ import { api, type ProjectsResp, type RunSummary } from './api.ts';
 import { el, dotClass, errorBar, relativeTimeLabel, truncate } from './util.ts';
 import { hrefGraphs, hrefRun, hrefStudio } from './router.ts';
 import { buildLaunchForm } from './launchForm.ts';
+import { filterVisible, onArchivedChanged, readArchivedSlugs } from './projectArchive.ts';
 
 export interface RunRef {
   slug: string;
@@ -116,7 +117,8 @@ export function renderDashboard(main: HTMLElement): () => void {
   }
 
   function draw(data: ProjectsResp): void {
-    const { gate, running, recent } = partitionRuns(data.projects);
+    // 归档项目整体隐身（视图偏好，projectArchive.ts）：run 行也不再出现（跨分组一致）
+    const projects = filterVisible(data.projects, readArchivedSlugs());
     if (data.projects.length === 0) {
       listBox.replaceChildren(
         el('div', { class: 'welcome' }, [
@@ -134,6 +136,14 @@ export function renderDashboard(main: HTMLElement): () => void {
       );
       return;
     }
+    if (projects.length === 0) {
+      // 项目全部归档：不发欢迎页（数据还在），给恢复指引（侧栏「项目 · 已归档」）
+      listBox.replaceChildren(
+        el('div', { class: 'wbEmpty' }, ['（项目已全部归档——左侧「项目 · 已归档（N）」可恢复，run 数据原样保留）']),
+      );
+      return;
+    }
+    const { gate, running, recent } = partitionRuns(projects);
     const sections: HTMLElement[] = [];
     const s1 = section('等待确认——run 停在人工门禁', gate.map(gateRow));
     if (s1 !== null) sections.push(s1);
@@ -156,8 +166,12 @@ export function renderDashboard(main: HTMLElement): () => void {
 
   timer = setInterval(() => void refresh(), 5_000);
   void refresh();
+  // 归档变化即时重绘（工作台 run 分组与表单项目选项与侧栏一致隐身）
+  const unsubArch = onArchivedChanged(() => void refresh());
   return () => {
     alive = false;
     clearInterval(timer);
+    unsubArch();
+    form.dispose();
   };
 }

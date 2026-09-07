@@ -6,10 +6,13 @@
 import { api } from './api.ts';
 import { el, errorBar } from './util.ts';
 import { hrefRun } from './router.ts';
+import { filterVisible, onArchivedChanged, readArchivedSlugs } from './projectArchive.ts';
 
 export interface LaunchFormHandle {
   node: HTMLElement;
   focus(): void;
+  /** 卸载时退订归档变化监听（弹层关闭/工作台视图卸载） */
+  dispose(): void;
 }
 
 export function buildLaunchForm(opts: {
@@ -97,14 +100,32 @@ export function buildLaunchForm(opts: {
   };
   slugSel.addEventListener('change', () => loadBranches(slugSel.value));
 
+  /** 项目下拉填充（归档项目不出现在发起表单——与侧栏/工作台一致的项目隐身语义） */
+  const fillSlugs = (list: { slug: string }[], keep: string | undefined): void => {
+    slugSel.replaceChildren();
+    for (const p of list) {
+      const opt = el('option', { value: p.slug }, [p.slug]);
+      if (p.slug === keep) opt.selected = true;
+      slugSel.append(opt);
+    }
+  };
+  /** 归档变化后重拉项目选项（保持原选中；原项目被归档则回落首个可见项目，分支随之刷新） */
+  const reloadProjects = async (): Promise<void> => {
+    try {
+      const prev = slugSel.value;
+      const { projects } = await api.projects();
+      fillSlugs(filterVisible(projects, readArchivedSlugs()), prev);
+      if (slugSel.value !== '' && slugSel.value !== prev) loadBranches(slugSel.value);
+    } catch {
+      // 拉取失败保留现选项（既有表单不打断）
+    }
+  };
+  const unsubArch = onArchivedChanged(() => void reloadProjects());
+
   void (async (): Promise<void> => {
     try {
       const [projects, graphs] = await Promise.all([api.projects(), api.graphs()]);
-      for (const p of projects.projects) {
-        const opt = el('option', { value: p.slug }, [p.slug]);
-        if (p.slug === prefillSlug) opt.selected = true;
-        slugSel.append(opt);
-      }
+      fillSlugs(filterVisible(projects.projects, readArchivedSlugs()), prefillSlug);
       // el() 不落空串属性（style 惯例），option 的空 value 必须显式设——否则 value 退化为
       // 占位文本本身、被当 --graph 参数发给 CLI 立即失败（浏览器验收实锤）
       const composerDefault = el('option', {}, ['（agent 现场构图——缺省）']);
@@ -174,5 +195,5 @@ export function buildLaunchForm(opts: {
     );
   }
 
-  return { node: card, focus: (): void => task.focus() };
+  return { node: card, focus: (): void => task.focus(), dispose: unsubArch };
 }
