@@ -4,6 +4,7 @@ import { parseHash, hrefGraphsId } from '../src/web/ui/router.ts';
 import { relativeTimeLabel, dotClass } from '../src/web/ui/util.ts';
 import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt, splitUsage, fmtDuration, failureKindLabel } from '../src/web/ui/util.ts';
 import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
+import { specOf, outputLine, fmtTokenCap, presetDescLine } from '../src/web/ui/nodeinfo.ts';
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
 import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
@@ -389,4 +390,57 @@ test('web-ui graph SVG（M24）：verdict 角标实心圆渲染，red 不动相�
   assert.ok(svg.includes('gv gv-green'), 'green 角标');
   assert.ok(svg.includes('gv gv-red'), 'red 角标');
   assert.ok(!svg.includes('gn-fail'), 'red 是路由事实，不触发失败相位色');
+});
+
+test('web-ui 节点契约读面：specOf 命中 / 版本不符 / 未命中（诚实降级判据）', () => {
+  const presets = [
+    {
+      id: 'coder',
+      version: '2.1.0',
+      consumes: ['spec', 'arch'],
+      produces: ['patch'],
+      outputs: {
+        patch: { channel: 'git' as const },
+        'test-report': { channel: 'file' as const, path: '.dsh-outputs/test-report.json' },
+      },
+      completion: '按规格实现变更',
+      evidence: { patch: { requires: 'test-report' } },
+      budget: { wall_clock_s: 1800, max_attempts: 2, max_tokens: 1_200_000 },
+    },
+  ];
+  const decl = {
+    preset: { id: 'coder', range: '2.x', raw: 'coder@2.x' },
+    consumes: ['spec'],
+    produces: ['patch'],
+  };
+  const hit = specOf(decl, presets);
+  assert.equal(hit.spec?.version, '2.1.0');
+  assert.equal(hit.rangeMiss, false);
+  // 注册表有该 id 但版本不在引用范围 → rangeMiss（一 id 一版本注册表，诚实标注）
+  const stale = specOf({ ...decl, preset: { id: 'coder', range: '1.x', raw: 'coder@1.x' } }, presets);
+  assert.equal(stale.spec?.version, '2.1.0');
+  assert.equal(stale.rangeMiss, true);
+  const absent = specOf({ ...decl, preset: { id: 'ghost', range: null, raw: 'ghost' } }, presets);
+  assert.equal(absent.spec, null);
+  assert.equal(absent.rangeMiss, false);
+});
+
+test('web-ui 节点契约读面：outputLine 双信道人话 / fmtTokenCap', () => {
+  assert.equal(
+    outputLine('test-report', { channel: 'file', path: '.dsh-outputs/test-report.json' }),
+    'test-report = 文件 .dsh-outputs/test-report.json（file 信道）',
+  );
+  assert.ok(outputLine('patch', { channel: 'git' }).includes('git 信道'), 'git 信道指向分支提交');
+  assert.equal(fmtTokenCap(1_200_000), '1.2M');
+  assert.equal(fmtTokenCap(600_000), '600k');
+  assert.equal(fmtTokenCap(800), '800');
+});
+
+test('web-ui 节点契约读面：presetDescLine 人话行合成与诚实缺席', () => {
+  assert.equal(presetDescLine({ name: '架构师', description: '读规格产出冻结接口与工作包分解' }), '架构师：读规格产出冻结接口与工作包分解');
+  assert.equal(presetDescLine({ name: '架构师', description: undefined }), '架构师', '只有名 = 单段不成对');
+  assert.equal(presetDescLine({ name: undefined, description: '读规格产出冻结接口' }), '读规格产出冻结接口', '只有描述 = 原样');
+  assert.equal(presetDescLine({ name: '', description: '' }), null, '空串字段 = 缺席');
+  assert.equal(presetDescLine({ name: undefined, description: undefined }), null, '元数据全缺 = 缺席不造假');
+  assert.equal(presetDescLine(null), null, 'spec 未命中 = 缺席');
 });

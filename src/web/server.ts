@@ -19,6 +19,7 @@ import { collectRunVerdicts } from '../report/verdicts.ts';
 import { parseGraph } from '../graph/schema.ts';
 import { builtinGraphDir, registeredGraphDir, resolveGraphFile } from '../graph/resolve.ts';
 import { loadRegistry } from '../nodespec/registry.ts';
+import { readPresetMeta } from '../nodespec/meta.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { spawnCli, spawnRecord } from './spawn.ts';
@@ -301,7 +302,7 @@ export function startWebServer(opts: {
       return jsonResponse(res, 200, { home, projects });
     }
 
-    // /api/graphs 与 /api/presets（构图/发起的选单数据）；图清单 = 注册处 + 内置并列（M21）
+    // /api/graphs 与 /api/presets（图库/图工坊预览与节点契约读面的数据源）；图清单 = 注册处 + 内置并列（M21）
     if (req.method === 'GET' && parts.length === 2 && parts[1] === 'graphs') {
       const graphs: { id: string; nodes: number; source: string }[] = [];
       const seen = new Set<string>();
@@ -479,14 +480,21 @@ export function startWebServer(opts: {
       }
     }
     if (req.method === 'GET' && parts.length === 2 && parts[1] === 'presets') {
-      const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
+      // 全字段契约（node-spec 原文事实 + preset.yml 人读元数据 join）：图节点详情「能做什么/产出什么」的数据源（design §18 契约读面）
+      const presetsDirResolved = presetsDir ?? join(home, 'presets');
+      const registry = loadRegistry(presetsDirResolved);
       const presets = [...registry.specs.values()].map((s) => ({
         id: s.id,
         version: s.version,
+        ...readPresetMeta(presetsDirResolved, s.id),
         consumes: s.consumes,
         produces: s.produces,
+        outputs: s.outputs,
+        completion: s.completion,
+        evidence: s.evidence,
         budget: s.budget,
         environment: s.environment,
+        ...(s.model !== undefined ? { model: s.model } : {}),
       }));
       return jsonResponse(res, 200, { dir: registry.dir, presets });
     }

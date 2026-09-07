@@ -7,6 +7,7 @@ import type { TestContext } from 'node:test';
 import { tmpRoot, makeSrcRepo, stubDshOnPath } from './helpers.ts';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
+import { readPresetMeta } from '../src/nodespec/meta.ts';
 import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
@@ -186,6 +187,56 @@ test('web 图端点三形态：内置图 / 采纳图 / 显式路径图诚实降�
   assert.equal(degraded.available, false);
   assert.equal(degraded.graphId, 'webonly@1.0.0');
   assert.ok(degraded.reason.length > 0);
+});
+
+test('web preset 契约清单：/api/presets 全字段（图节点详情「能做什么/产出什么」的数据源）', async (t) => {
+  const ctx = await setup(t);
+  const r = (await (await j(`${ctx.api}/api/presets`)).json()) as {
+    dir: string;
+    presets: {
+      id: string;
+      version: string;
+      name?: string;
+      description?: string;
+      consumes: string[];
+      produces: string[];
+      outputs: Record<string, { channel: string; path?: string }>;
+      completion: string;
+      evidence: Record<string, { requires: string }>;
+      budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number };
+    }[];
+  };
+  assert.ok(r.presets.length >= 8, `发包 preset 全量在册，实得 ${r.presets.length}`);
+  const coder = r.presets.find((p) => p.id === 'coder');
+  if (coder === undefined) throw new Error('coder preset 不在契约清单');
+  assert.ok(coder.completion.length > 0, '完成标准原文（节点「能做什么」）');
+  assert.ok(coder.name !== undefined && coder.name.length > 0, 'preset.yml 人读名 join（契约卡人话行）');
+  assert.ok(
+    coder.description !== undefined && coder.description.includes('test-report'),
+    'preset.yml 人读描述 join（含产出事实）',
+  );
+  assert.equal(coder.outputs.patch!.channel, 'git', 'patch 走 git 信道');
+  assert.equal(coder.outputs['test-report']!.channel, 'file', 'test-report 走 file 信道');
+  assert.equal(coder.outputs['test-report']!.path, '.dsh-outputs/test-report.json');
+  assert.equal(coder.evidence.patch!.requires, 'test-report', '证据伴随规则');
+  assert.ok(coder.budget.wall_clock_s > 0, '预算事实');
+});
+
+test('nodespec preset.yml 人读元数据：解析与诚实降级（缺目录/坏 YAML/字段非字符串）', (t) => {
+  const shipped = readPresetMeta(PRESETS, 'arch');
+  assert.equal(shipped.name, '架构师', '发包 preset 人读名');
+  assert.ok((shipped.description ?? '').length > 0, '发包 preset 人读描述');
+
+  const bad = tmpRoot(t);
+  assert.deepEqual(readPresetMeta(join(bad, 'missing'), 'arch'), {}, '目录缺失 = 空对象');
+
+  mkdirSync(join(bad, 'broken'), { recursive: true });
+  writeFileSync(join(bad, 'broken', 'preset.yml'), 'name: [unclosed\n  description: {oops');
+  assert.deepEqual(readPresetMeta(bad, 'broken'), {}, '坏 YAML = 空对象不抛');
+
+  mkdirSync(join(bad, 'wrongtypes'), { recursive: true });
+  writeFileSync(join(bad, 'wrongtypes', 'preset.yml'), 'name: 42\ndescription:\n  nested: true\n');
+  assert.deepEqual(readPresetMeta(bad, 'wrongtypes'), {}, '字段非字符串/空 = 对应缺席');
 });
 
 test('web 制品端点：树 + 溯源 + 内容 + 路径校验', async (t) => {

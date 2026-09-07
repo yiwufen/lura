@@ -450,6 +450,24 @@ pre {
 .dvView pre { max-height: 45vh; overflow: auto; margin: 4px 0 0; }
 .dvView .artImg { max-width: 100%; margin-top: 4px; }
 
+/* ---- 节点契约卡（图节点详情：preset 契约 join，图库/图工坊/run 抽屉共用） ---- */
+.nodeInfoCard {
+  border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px;
+  background: var(--dsw-alias-bg-base); padding: 10px 12px; margin-top: 10px; font-size: 12.5px;
+}
+.nodeInfoCard .kv { margin: 3px 0; }
+.nodeInfoCard .nodeInfoHead { align-items: baseline; gap: 8px; }
+.nodeInfoCard .nodeInfoDesc { margin: 5px 0 3px; }
+.nodeInfoCard .nodeInfoCompletion { margin-top: 6px; }
+.nodeInfoCard .nodeInfoCompletion summary { cursor: pointer; color: var(--dsw-alias-label-secondary); }
+.nodeInfoCard pre {
+  white-space: pre-wrap; word-break: break-word; margin: 6px 0 0; font-size: 11.5px; line-height: 1.55;
+  max-height: 240px; overflow: auto; padding: 8px 10px;
+  background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px;
+}
+/* 图库/图工坊预览：未选节点时的占位提示 */
+.gNodeHint { margin-top: 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+
 /* ---- 节点会话视图（刀 2c）：三事件气泡 ---- */
 .chat { display: flex; flex-direction: column; gap: 10px; max-width: 880px; margin-top: 10px; }
 .msg { font-size: 13px; line-height: 1.6; border-radius: 12px; padding: 9px 13px; }
@@ -523,8 +541,16 @@ pre {
 .composerBar button { flex: none; }
 .studioChat .composerBar { border-top: 1px solid var(--dsw-alias-border-l1); padding: 10px 12px 12px; }
 .studioChat .composerBar textarea { min-height: 52px; }
-/* 组装上下文气泡：用户消息前置加粗，全文折叠 */
-.studioTask summary { cursor: pointer; font-size: 11.5px; color: var(--dsw-alias-label-tertiary); margin-top: 6px; }
+/* 多轮对话观感（构图会话按轮组织）：轮标显式同一会话的推进；每轮内部过程（组装上下文/
+   环境注入/工具调用）折叠为审计路径，正文回复留在主流 */
+.studioTurnNo { margin: 10px 0 2px; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+.studioTurnNo:first-child { margin-top: 0; }
+.studioFold { margin: 2px 0; }
+.studioFold summary { cursor: pointer; font-size: 11.5px; color: var(--dsw-alias-label-tertiary); padding: 2px 0; }
+.studioFold summary:hover { color: var(--dsw-alias-label-secondary); }
+.studioFold .studioErrors { max-height: 180px; margin-top: 6px; }
+.studioFold .msg.tool { margin: 2px 0 0; }
+.studioPending { font-size: 12px; }
 .studioTask .studioTaskYou { font-weight: 600; white-space: pre-wrap; }
 
 /* ---- 发起 run 弹层 ---- */
