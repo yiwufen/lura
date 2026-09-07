@@ -60,7 +60,10 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   （如 `a.dashRowMain[href*="/r/"]` 的 `element.click()`），不依赖旧 snapshot 的 ref。
 - **瞬时态（动画/闪烁）单帧截图卡不住**：用运行时量测作主证据、截图作旁证——连续多秒（覆盖至少一个
   轮询/动画周期）以 requestAnimationFrame 采样目标元素的 computed style / `getAnimations()`，
-  再配 DOM 节点复用标记断言。
+  再配 DOM 节点复用标记断言。**每帧重取元素**：采样窗口常跨过被测容器的整树重绘（run 详情图 / 侧栏
+   每 5s 或 SSE 重建），缓存下来的元素引用会被 detach——对已 detach 元素 `getComputedStyle` 回空串
+   （`parseFloat('')=NaN`），采样尾部会整段变 null。每帧 `document.querySelector` 重取目标再测就不会被
+   重绘打断，且能顺带看到 `animation-delay` 被回拨、`currentTime` 连续不归零（相位对齐生效的证据）。
 - **`<details>` 是否真收起，看 details 元素自身**：`details.getBoundingClientRect().height ≈ summary`
   高度（内容未被绘制）或 `details.open`；勿用子元素 getBoundingClientRect——closed `<details>` 的
   子元素仍保留布局盒（rect 非零），会误判为「可见」。
