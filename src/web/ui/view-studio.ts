@@ -10,10 +10,12 @@ import {
   studioStreamUrl,
   type StudioSnapshot,
   type StudioSummary,
+  type PresetSpecView,
 } from './api.ts';
 import { el, errorBar, relativeTimeLabel, taskExcerpt } from './util.ts';
 import { chatRowNode } from './chat.ts';
 import { graphSVG } from './graph.ts';
+import { loadSpecs, renderNodeInfo } from './nodeinfo.ts';
 import { hrefStudio, hrefStudioSession } from './router.ts';
 import type { ChatRow } from '../dshsessions.ts';
 import type { GraphDoc } from '../../graph/schema.ts';
@@ -178,8 +180,17 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
 
   let alive = true;
   let es: EventSource | undefined;
+  // 画布节点契约读面（design §18）：SSE 全量重绘由 lastSnap 回放，选中态/契约数据跨帧保持
+  let selNode: string | null = null;
+  let specs: PresetSpecView[] | null = null;
+  let lastSnap: StudioSnapshot | null = null;
+  void loadSpecs().then((s) => {
+    specs = s;
+    if (alive && lastSnap !== null && selNode !== null) draw(lastSnap);
+  });
 
   function draw(s: StudioSnapshot): void {
+    lastSnap = s;
     busy = s.busy;
     send.disabled = s.busy || !s.active;
     send.textContent = s.busy ? '本轮进行中…' : '发送';
@@ -267,9 +278,21 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
       });
       headParts.push(finalize);
       if (s.graph !== undefined) {
+        const doc = s.graph as GraphDoc;
         const holder = el('div', { class: 'gsvg-wrap' });
-        holder.innerHTML = graphSVG(s.graph as GraphDoc, new Map(), { gates: [], routes: [] });
+        holder.innerHTML = graphSVG(doc, new Map(), { gates: [], routes: [] }, selNode);
+        holder.addEventListener('click', (ev) => {
+          const name = (ev.target as Element).closest('g.gnode')?.getAttribute('data-node') ?? null;
+          if (name === null || lastSnap === null) return;
+          selNode = selNode === name ? null : name; // 再点同节点取消（与 run 图/图库一致）
+          draw(lastSnap);
+        });
         bodyParts.push(holder);
+        bodyParts.push(
+          selNode === null
+            ? el('div', { class: 'gNodeHint' }, ['点图上的节点，看它能做什么、产出什么。'])
+            : renderNodeInfo(doc, selNode, specs),
+        );
       }
       if (a.decision !== undefined) {
         bodyParts.push(

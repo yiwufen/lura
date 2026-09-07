@@ -450,6 +450,22 @@ pre {
 .dvView pre { max-height: 45vh; overflow: auto; margin: 4px 0 0; }
 .dvView .artImg { max-width: 100%; margin-top: 4px; }
 
+/* ---- 节点契约卡（图节点详情：preset 契约 join，图库/图工坊/run 抽屉共用） ---- */
+.nodeInfoCard {
+  border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px;
+  background: var(--dsw-alias-bg-base); padding: 10px 12px; margin-top: 10px; font-size: 12.5px;
+}
+.nodeInfoCard .kv { margin: 3px 0; }
+.nodeInfoCard .nodeInfoHead { align-items: baseline; gap: 8px; }
+.nodeInfoCard .nodeInfoCompletion { margin-top: 6px; }
+.nodeInfoCard .nodeInfoCompletion summary { cursor: pointer; color: var(--dsw-alias-label-secondary); }
+.nodeInfoCard pre {
+  white-space: pre-wrap; word-break: break-word; margin: 6px 0 0; font-size: 11.5px;
+  max-height: 40vh; overflow: auto;
+}
+/* 图库/图工坊预览：未选节点时的占位提示 */
+.gNodeHint { margin-top: 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+
 /* ---- 节点会话视图（刀 2c）：三事件气泡 ---- */
 .chat { display: flex; flex-direction: column; gap: 10px; max-width: 880px; margin-top: 10px; }
 .msg { font-size: 13px; line-height: 1.6; border-radius: 12px; padding: 9px 13px; }

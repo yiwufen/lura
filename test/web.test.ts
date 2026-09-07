@@ -188,6 +188,32 @@ test('web 图端点三形态：内置图 / 采纳图 / 显式路径图诚实降�
   assert.ok(degraded.reason.length > 0);
 });
 
+test('web preset 契约清单：/api/presets 全字段（图节点详情「能做什么/产出什么」的数据源）', async (t) => {
+  const ctx = await setup(t);
+  const r = (await (await j(`${ctx.api}/api/presets`)).json()) as {
+    dir: string;
+    presets: {
+      id: string;
+      version: string;
+      consumes: string[];
+      produces: string[];
+      outputs: Record<string, { channel: string; path?: string }>;
+      completion: string;
+      evidence: Record<string, { requires: string }>;
+      budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number };
+    }[];
+  };
+  assert.ok(r.presets.length >= 8, `发包 preset 全量在册，实得 ${r.presets.length}`);
+  const coder = r.presets.find((p) => p.id === 'coder');
+  if (coder === undefined) throw new Error('coder preset 不在契约清单');
+  assert.ok(coder.completion.length > 0, '完成标准原文（节点「能做什么」）');
+  assert.equal(coder.outputs.patch!.channel, 'git', 'patch 走 git 信道');
+  assert.equal(coder.outputs['test-report']!.channel, 'file', 'test-report 走 file 信道');
+  assert.equal(coder.outputs['test-report']!.path, '.dsh-outputs/test-report.json');
+  assert.equal(coder.evidence.patch!.requires, 'test-report', '证据伴随规则');
+  assert.ok(coder.budget.wall_clock_s > 0, '预算事实');
+});
+
 test('web 制品端点：树 + 溯源 + 内容 + 路径校验', async (t) => {
   const ctx = await setup(t);
   const runId = await gatedRun(ctx);
