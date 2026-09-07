@@ -90,7 +90,18 @@ run id / 图 id / 会话 id：`curl -s http://127.0.0.1:8788/api/projects`（pro
 - 实测样例（归档）：run `rmtpitlwlbo47` / inst `dev-1`，原 121 条（user 4 / assistant 47 / tool 70）→ 收敛后 19 条（user 4 + assistant 15）、折叠 102；
   头部显示 `已归档 · 会话 <uuid> · 开始于 … · 19 条消息` + `工具调用过程已收敛（102 条不显示）`；`.chat` 内无任何 `msg tool` 行、无 bash/read/edit 等工具调用文本。
 - 验证手法：`document.querySelector('.chat').children.length` 应 = 收敛行数；逐行 `className` 前缀只应是 `msg user`/`msg assistant`（无 tool）。
-  live/archived 共用 `drawRows`→`convergeRows`（live SSE 增量帧同规则）；图工坊聊天列（`#/studio/<id>`）共用行渲染**不**收敛（交互态工具行保留）。
+  live/archived 共用 `drawRows`→`convergeRows`（live SSE 增量帧同规则）；图工坊聊天列（`#/studio/<id>`）**另行**走「按轮分组」（见下节），工具行折叠进每轮「内部过程」，**不**保留在主行流。
+
+## 构图会话按轮分组验收钩子（M22 构图聊天真多轮，本轮实测）
+- `#/studio/<id>` 构图会话聊天按「构图会话第 N 轮」组装行分组（`view-studio.ts` `splitStudioTurns`/`studioTurnNodes`/`buildStudioChat`）：
+  每轮 = 轮标（`第 N 轮`）+ 你的消息气泡（`.studioTaskYou`，从组装任务行末行 `用户消息：…` 提炼）+ 该轮回复（**有正文**的 assistant 行）为主流；
+  组装上下文原文 / 环境注入 / 工具调用折叠进每轮 `details.studioFold` 的「第 N 轮内部过程（M 条：组装上下文 / 工具调用等）」（原文全保留可展开审计）。meta 如实注记
+  `N 轮 · K 条消息`（K = 用户气泡数 + 有正文回复数；轮标/折叠不计）+ 有折叠时追加 `内部过程已折叠（R 条不显示）`（R = 折叠行数 + 无正文思考/用量行数，后者按 view-session 收敛纪律不呈现、只计入 R）。
+- **真多轮判定（不是假多轮）**：上下文跨轮真实承接——第 2+ 轮的组装任务行含 `当前图（.dsh-outputs/graph.yml…）` + `上轮静态验证：…`；真实会话第 4 轮能逐条召回前 3 轮。
+- 实测样例（归档）：真实 4 轮会话 `stmtoctel221mk`，原 252 行（user 8 / assistant 102 / tool 142）→ 按轮分组后 4 轮 · 24 条可见（4 用户气泡 + 20 有正文回复）、折叠 228（142 tool + 4 环境注入 + 82 无正文思考）；meta 显示
+  `空闲 · 4 轮 · 24 条消息 · 内部过程已折叠（228 条不显示） · 只读`；`.chat` 主流 0 条 `msg tool`、0 条无正文 assistant。第 4 轮回复「记忆梳理：已把过去几轮固化进 …第 1 轮 … 第 2 轮 … 第 3 轮 …」即真多轮记忆实证。
+- 验证手法：① DOM 计数——`document.querySelectorAll('.studioTurnNo').length` = 轮数；`.studioTaskYou` 各轮用户消息提炼正确；`.studioFold summary` 每轮一条；meta 的 `N 轮 · K 条消息`；② 泄漏检查——`[...document.querySelectorAll('.msg.tool')].filter(n=>!n.closest('.studioFold')).length` 应 = 0（工具行全部在折叠内）；
+  ③ 折叠真收起判据——**用 `details.getBoundingClientRect().height ≈ summary 高度`（实战 foldHeight=26 vs 子元素高和 1871，即内容未被绘制）或 `details.open`，勿用子元素 getBoundingClientRect**：closed `<details>` 的子元素仍保留布局盒（rect 非零）会误判为「可见」，必须看 details 元素自身高度；④ FAKE 干净行形态——`fake=true` 会话（服务端 API 直发 `POST /api/studio/sessions` body `{message, fake:true, plan:['ok','ok',…]}`，缺省产品面不展示 fake、仅测试/自动化缝）每轮只 user+assistant 两行，折叠内恰 1 条（组装上下文原文）。
 
 ## 交付出口验收钩子（M23/ADR-014，本轮 API 级实测过、浏览器级待执行）
 - run 详情（delivered）**内容头动作区**（与放行/放弃/resume 同位置）：**本地源项目 = 纯按钮零输入**——

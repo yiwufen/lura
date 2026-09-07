@@ -115,22 +115,105 @@ function renderStudioHome(main: HTMLElement): undefined {
 }
 
 /**
- * 构图任务行 → 聊天气泡：用户消息前置加粗，组装上下文全文折叠（机械重组的提示词对用户是噪音，
- * 但保持可审计——ADR-013 诚实呈现语义不变，只是视觉降噪）。非模板文本原样走共用件。
+ * 构图会话聊天呈现（按轮组织成真对话）：会话档多档拼接出的行流里，每轮开头是机械重组的
+ * 组装任务行、运行时环境注入行，中间是工具调用与思考过程——全部平铺时每轮都像一段独立
+ * 任务记录（「每次都是一个新会话任务」的观感来源）。这里按轮重组：轮标 + 你的消息气泡 +
+ * 该轮回复为主流；组装上下文原文、环境注入、工具调用折叠进每轮的「内部过程」（原文全保留
+ * 可展开审计，ADR-013 诚实呈现语义不变；无正文思考/用量过程行按 view-session 收敛纪律
+ * 不呈现）。无轮次标记的异常档退回逐行平铺（chatRowNode）。
  */
-function studioChatNode(r: ChatRow): HTMLElement {
-  if (r.kind !== 'user') return chatRowNode(r);
-  const lines = r.text.split('\n').map((l) => l.trim());
-  const you = lines.filter((l) => l.startsWith('用户消息：')).at(-1)?.slice('用户消息：'.length);
-  if (you === undefined || you.length === 0) return chatRowNode(r);
-  const turn = /构图会话第 (\d+) 轮/.exec(r.text)?.[1];
-  return el('div', { class: 'msg user studioTask' }, [
-    el('div', { class: 'studioTaskYou' }, [you]),
-    el('details', {}, [
-      el('summary', {}, [turn !== undefined ? `第 ${turn} 轮组装上下文全文` : '组装上下文全文']),
-      el('pre', { class: 'studioErrors' }, [r.text]),
-    ]),
-  ]);
+const TURN_MARK_RE = /^（构图会话第 (\d+) 轮/;
+const YOU_MARK = '用户消息：';
+
+interface StudioTurn {
+  turn?: number;
+  start: ChatRow & { kind: 'user' };
+  rest: ChatRow[];
+}
+
+/** 行流 → 每轮一块：组装任务行（buildTaskText 首行带「构图会话第 N 轮」标记）起轮。 */
+function splitStudioTurns(rows: ChatRow[]): { head: ChatRow[]; turns: StudioTurn[] } {
+  const head: ChatRow[] = [];
+  const turns: StudioTurn[] = [];
+  let cur: StudioTurn | undefined;
+  for (const r of rows) {
+    if (r.kind === 'user' && TURN_MARK_RE.test(r.text)) {
+      const m = TURN_MARK_RE.exec(r.text);
+      cur = { ...(m !== null ? { turn: Number(m[1]) } : {}), start: r, rest: [] };
+      turns.push(cur);
+    } else if (cur !== undefined) cur.rest.push(r);
+    else head.push(r);
+  }
+  return { head, turns };
+}
+
+/** 组装任务行里的人类消息（buildTaskText 末行「用户消息：…」）。 */
+function userWordsOf(start: ChatRow & { kind: 'user' }): string | undefined {
+  const you = start.text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith(YOU_MARK))
+    .at(-1)?.slice(YOU_MARK.length);
+  return you !== undefined && you.length > 0 ? you : undefined;
+}
+
+/**
+ * 一轮 → 对话节点列（轮标 / 你的消息 / 内部过程折叠 / 回复气泡）。
+ * inFlight = 该轮在跑且尚无回复——内部过程默认展开（过程行实时可见），并给出进行中占位。
+ */
+function studioTurnNodes(t: StudioTurn, inFlight: boolean): { nodes: HTMLElement[]; shown: number; folded: number } {
+  const you = userWordsOf(t.start);
+  const nodes: HTMLElement[] = [];
+  if (t.turn !== undefined) nodes.push(el('div', { class: 'studioTurnNo muted' }, [`第 ${t.turn} 轮`]));
+  nodes.push(el('div', { class: 'msg user studioTask' }, [el('div', { class: 'studioTaskYou' }, [you ?? t.start.text])]));
+  const folds: HTMLElement[] = [];
+  const replies: HTMLElement[] = [];
+  let folded = 0;
+  for (const r of t.rest) {
+    if (r.kind === 'assistant' && r.text !== '') {
+      replies.push(chatRowNode(r));
+      continue;
+    }
+    folded += 1;
+    if (r.kind === 'user') folds.push(el('pre', { class: 'studioErrors' }, [r.text])); // 环境注入等非对话行
+    else if (r.kind === 'tool') folds.push(chatRowNode(r));
+    // 无正文 assistant（纯思考/用量过程行）按收敛纪律不呈现
+  }
+  // 组装上下文原文作为审计首项（你看到的消息已提炼为主行，原文进折叠）
+  if (you !== undefined && t.start.text.length > 0) folds.unshift(el('pre', { class: 'studioErrors' }, [t.start.text]));
+  if (folds.length > 0) {
+    const label = t.turn !== undefined ? `第 ${t.turn} 轮内部过程` : '内部过程';
+    nodes.push(
+      el('details', { class: 'studioFold', ...(inFlight ? { open: true } : {}) }, [
+        el('summary', {}, [`${label}（${folds.length} 条：组装上下文 / 工具调用等）`]),
+        ...folds,
+      ]),
+    );
+  }
+  if (inFlight && replies.length === 0) {
+    replies.push(el('div', { class: 'studioPending muted' }, ['本轮回合进行中…']));
+  }
+  nodes.push(...replies);
+  return { nodes, shown: replies.length + 1, folded };
+}
+
+/** 全部行 → 对话节点列 + 可见/折叠计数（meta 用）。 */
+function buildStudioChat(rows: ChatRow[], busy: boolean): { nodes: HTMLElement[]; shown: number; folded: number } {
+  const { head, turns } = splitStudioTurns(rows);
+  const nodes: HTMLElement[] = [];
+  let shown = 0;
+  let folded = 0;
+  for (const r of head) {
+    nodes.push(chatRowNode(r));
+    shown += 1;
+  }
+  turns.forEach((t, i) => {
+    const v = studioTurnNodes(t, busy && i === turns.length - 1 && t.rest.every((r) => !(r.kind === 'assistant' && r.text !== '')));
+    nodes.push(...v.nodes);
+    shown += v.shown;
+    folded += v.folded;
+  });
+  return { nodes, shown, folded };
 }
 
 function renderStudioSession(main: HTMLElement, id: string): () => void {
@@ -205,10 +288,12 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
         headTitle.classList.remove('mono');
       }
     }
+    const chatView = buildStudioChat(s.rows, s.busy);
     metaBox.replaceChildren(
       el('div', { class: 'kv' }, [
         el('span', { class: `badge ${s.busy ? 'b-amber' : ''}` }, [s.busy ? '本轮进行中' : '空闲']),
-        el('span', { class: 'muted' }, [`${s.turns} 轮 · ${s.rows.length} 条消息`]),
+        el('span', { class: 'muted' }, [`${s.turns} 轮 · ${chatView.shown} 条消息`]),
+        ...(chatView.folded > 0 ? [el('span', { class: 'muted' }, [`内部过程已折叠（${chatView.folded} 条不显示）`])] : []),
         ...(s.active ? [] : [el('span', { class: 'badge' }, ['只读'])]),
       ]),
     );
@@ -239,7 +324,7 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
           ]),
         ]
         : [];
-    chatBox.replaceChildren(...emptyHint, ...s.rows.map(studioChatNode));
+    chatBox.replaceChildren(...emptyHint, ...chatView.nodes);
     // 新轮次落地（含首帧）→ 滚到聊天末端（最新状态）
     if (s.turns !== seenTurns) {
       seenTurns = s.turns;
