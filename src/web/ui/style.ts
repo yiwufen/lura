@@ -513,6 +513,44 @@ pre {
 
 /* ---- 图工坊（M22） ---- */
 .studioList { display: flex; flex-direction: column; gap: 4px; max-width: 720px; }
+/* 首页介绍文案与新建面板同列宽（720，避免文本横贯整屏的散架观感） */
+.studioIntro { margin: 2px 0 4px; max-width: 720px; }
+/* 新建构图会话面板：与发起 run 面板同设计语法（layer-2 面板 + border-l2 + 圆角 16 + 底部动作行），
+   替换早前小号抽屉卡（instCard）造成的「演示框」感；输入框是首要创作面，加高加内衬 */
+.studioCreate {
+  max-width: 720px; display: flex; flex-direction: column; gap: 12px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: 16px;
+  padding: 16px 18px 14px;
+}
+.studioCreate textarea {
+  min-height: 108px; max-height: 300px; resize: vertical;
+  padding: 12px 14px; border-radius: 12px;
+  font-size: 14px; line-height: 22px;
+}
+.studioCreateFoot { display: flex; justify-content: flex-end; }
+/* 占位提示统一次级文字色（浏览器默认占位灰深浅不一，落设计 token） */
+.studioCreate textarea::placeholder,
+.studioChat .composerBar textarea::placeholder { color: var(--dsw-alias-label-tertiary); opacity: 1; }
+/* 图工坊构建按钮（开始构图会话 / 发送 / 定稿入图库）：主操作蓝升档产品化——去掉默认小钮观感，
+   提高字重与圆角；hover/disabled 语义沿用全局 primary */
+.studioCreate button.primary,
+.studioChat .composerBar button.primary,
+.studioCanvasHead button.primary {
+  min-height: 38px; padding: 7px 18px; border-radius: 10px;
+  font-size: 14px; font-weight: 500;
+}
+/* 图工坊字段焦点态：主操作蓝描边 + 柔光晕（亮色主题换深蓝档见文末微调块） */
+.studioCreate textarea:focus,
+.studioChat .composerBar textarea:focus {
+  outline: none; border-color: var(--dsw-static-deepseek-450);
+  box-shadow: 0 0 0 3px rgba(103, 158, 254, 0.18);
+}
+.studioCreate button.primary:focus-visible,
+.studioChat .composerBar button.primary:focus-visible,
+.studioCanvasHead button.primary:focus-visible {
+  outline: none; box-shadow: 0 0 0 3px rgba(103, 158, 254, 0.38);
+}
 .studioErrors {
   font: 11.5px ui-monospace, Consolas, monospace; white-space: pre; word-break: normal;
   background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l1);
@@ -540,7 +578,11 @@ pre {
 .composerBar textarea { flex: 1; min-height: 52px; max-height: 160px; resize: none; }
 .composerBar button { flex: none; }
 .studioChat .composerBar { border-top: 1px solid var(--dsw-alias-border-l1); padding: 10px 12px 12px; }
-.studioChat .composerBar textarea { min-height: 52px; }
+.studioChat .composerBar textarea {
+  min-height: 56px; max-height: 200px;
+  padding: 9px 12px; border-radius: 12px;
+  font-size: 14px; line-height: 21px;
+}
 /* 多轮对话观感（构图会话按轮组织）：轮标显式同一会话的推进；每轮内部过程（组装上下文/
    环境注入/工具调用）折叠为审计路径，正文回复留在主流 */
 .studioTurnNo { margin: 10px 0 2px; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
@@ -626,6 +668,16 @@ pre {
 :root[data-theme='light'] .msg.tool.terr .tstate { color: rgb(207, 34, 46); }
 /* 抽屉投影：白纸底黑影太重，减淡 */
 :root[data-theme='light'] .nodeDrawer { box-shadow: -12px 0 24px rgba(27, 27, 28, 0.12); }
+/* 图工坊字段/按钮焦点光晕：浅底换深一档主操作蓝 */
+:root[data-theme='light'] .studioCreate textarea:focus,
+:root[data-theme='light'] .studioChat .composerBar textarea:focus {
+  border-color: rgb(37, 99, 235); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+:root[data-theme='light'] .studioCreate button.primary:focus-visible,
+:root[data-theme='light'] .studioChat .composerBar button.primary:focus-visible,
+:root[data-theme='light'] .studioCanvasHead button.primary:focus-visible {
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.3);
+}
 
 /* ---- 主题开关按钮 ---- */
 .sbTheme { flex: none; }
