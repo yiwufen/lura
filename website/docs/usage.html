@@ -198,7 +198,7 @@ usage: graphs save --project &lt;slug&gt; --run &lt;id&gt; [--home &lt;dir&gt;] 
 <h3 id="ux-loop100-细读视觉迭代环">ux-loop@1.0.0 细读（视觉迭代环）</h3>
 <pre class="md-pre"><code>dev(ux-dev) → ux(ux-eval)
    ↑ verdict:red 反馈环(max 3) · with 回带 screenshot + ux-report</code></pre>
-<ul><li><b>形态</b> = 终端验证者 + verdict 红回路由（v1 dev-flow@1.0 原始骨架换预言机）；无人工门禁——交付是惰性补丁分支，<code>fetch</code> 时人审页面 diff 与技能 diff；</li><li><b>ux-eval</b>：vision 模型档 + mcp-playwright（浏览器截图看图，模拟用户操作验收）；报告 <code>ux-report.json</code> 出 green/red，截图伴随；服务起不来等 blocked = 非零退出 + stderr 死因（不冒充 red）；</li><li><b>经验沉淀</b>：项目仓库 <code>.dsh/skills/</code> 下的技能文件（dsh 原生项目级技能发现，每个节点会话开工自动广告）——ux-eval 是唯一执笔者，操作中沉淀可复用事实、失效当场删改、<b>没有可写的就零提交（稳态安静合法）</b>；fetch 合入后下个 run 的所有节点自动携带；</li><li>首条技能建议手写 bootstrap（如「如何构建并启动本项目页面」），之后由环维护。</li></ul>
+<ul><li><b>形态</b> = 终端验证者 + verdict 红回路由（v1 dev-flow@1.0 原始骨架换预言机）；无人工门禁——交付是惰性补丁分支，<code>fetch</code> 时人审页面 diff 与技能 diff；</li><li><b>ux-eval</b>：vision 模型档 + mcp-playwright（浏览器截图看图，模拟用户操作验收）；报告 <code>ux-report.json</code> 出 green/red，截图伴随；服务起不来等 blocked = 非零退出 + stderr 死因（不冒充 red）；</li><li><b>经验沉淀</b>：项目仓库 <code>.dsh/skills/</code> 下的技能文件（dsh 原生项目级技能发现，每个节点会话开工自动广告）——ux-eval 是唯一执笔者，沉淀 = <b>归纳维护</b>：把实测中可复用的知识融入现有技能（合并去重、按读者的任务组织，不追加「本轮实测」式轮次日志）、失效当场修正、<b>没有可写的就零提交（稳态安静合法）</b>；fetch 合入后下个 run 的所有节点自动携带；</li><li>首条技能建议手写 bootstrap（如「如何构建并启动本项目页面」），之后由环维护。</li></ul>
 <h2 id="内置-preset-一览">内置 preset 一览</h2>
 <div class="table-wrap"><table>
 <thead><tr><th>preset</th><th>版本</th><th>角色</th><th>消耗 → 产出</th><th>预算（墙钟 / token）</th></tr></thead>
