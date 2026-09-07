@@ -306,13 +306,12 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .badge.b-red { background: rgba(242, 90, 90, 0.16); color: var(--dsw-alias-state-error-primary); }
 .badge.b-amber { background: rgba(245, 158, 11, 0.16); color: var(--dsw-static-amber-400); }
 .badge.b-blue { background: rgba(86, 134, 254, 0.18); color: var(--dsw-static-deepseek-400); }
-.task-quote {
-  border-left: 3px solid var(--dsw-alias-border-l3); padding: 4px 12px; color: var(--dsw-alias-label-secondary);
-  white-space: pre-wrap; word-break: break-word; max-height: 120px; overflow-y: auto;
-}
-/* 任务全文折叠（run 页 meta 内，省一屏纵向空间） */
-.task-fold { margin-top: 2px; }
-.task-fold summary { cursor: pointer; font-size: 12px; }
+/* run 页任务引言块（正文 meta 打头常显：run 的意图是用户关注的第一事实；全文展示，不折叠不截断） */
+.taskBlock { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 6px 14px 8px; margin-bottom: 4px; }
+.taskBlockLabel { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); margin-bottom: 1px; user-select: none; }
+.task-quote { white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
+/* run 头部任务旁注（id 锚点后常显单行，过长省略；全文在正文引言块） */
+.headTask { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--dsw-alias-label-secondary); }
 .error { border: 1px solid rgba(242, 90, 90, 0.4); background: rgba(242, 90, 90, 0.1); color: var(--dsw-alias-state-error-primary); border-radius: 8px; padding: 8px 12px; }
 /* 失败终态死因块（layout 置顶：失败时它是唯一对象） */
 .outcomeFailed {
@@ -373,7 +372,8 @@ pre {
 
 /* 图视图（M19 刀 3 遗产，类名不动、重着色到暗色 token；光晕改底色防边线穿字） */
 #graph-view { overflow-x: auto; }
-.gsvg { max-width: 100%; height: auto; }
+/* 图可视化居中展示：svg 独立成块，比容器窄时左右留白对称（宽过容器回落贴边 + 容器内滚动） */
+.gsvg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
 .gsvg text { paint-order: stroke; stroke: var(--dsw-static-neutral-bluish-950); stroke-width: 3px; stroke-linejoin: round; }
 .glegend { margin: 2px 0 6px; font-size: 12px; }
 .lgspan { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
