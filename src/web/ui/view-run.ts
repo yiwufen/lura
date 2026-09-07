@@ -37,9 +37,11 @@ function alignBreathe(root: HTMLElement): void {
 export function renderRun(main: HTMLElement, slug: string, runId: string): () => void {
   const errBox = el('div', {});
   const headTitle = el('h1', { class: 'mono', title: runId }, [runId]);
+  // 任务旁注（run 页可识别当前在追哪个 run）：单行常显省略，全文在正文引言块；旧日志无任务时隐藏
+  const headTask = el('span', { class: 'headTask', title: '' }, []);
   const headStatus = el('span', { class: 'headStatus' }, []);
   const headActions = el('span', { class: 'headActions' }, []);
-  const headBar = el('div', { class: 'contentHead' }, [headTitle, el('span', { class: 'mono muted' }, [runId]), headStatus, headActions]);
+  const headBar = el('div', { class: 'contentHead' }, [headTitle, headTask, headStatus, headActions]);
   const drawer = el('div', { class: 'nodeDrawer off' });
 
   // 节点契约卡数据源（preset 契约清单，会话级缓存）；到达后选中态补绘一次
@@ -385,7 +387,17 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   });
 
   function renderHead(d: RunDetail): void {
-    // 标题锚点 = run id（D-14：任务文本是变长且将多模态的内容，不作标题；全文在正文折叠块）
+    // 标题锚点 = run id（任务文本变长且将多模态，不作标题）；任务以旁注常显在头行，全文在正文引言块
+    const task = d.run?.task ?? '';
+    if (task.length > 0) {
+      headTask.textContent = task;
+      headTask.title = task;
+      headTask.hidden = false;
+    } else {
+      headTask.textContent = '';
+      headTask.title = '';
+      headTask.hidden = true;
+    }
     headStatus.replaceChildren(
       el('span', { class: `badge ${phaseClass(d.summary.status)}` }, [d.summary.status]),
       ...(d.summary.awaitingGate ? [el('span', { class: 'badge b-blue' }, ['等待门禁确认'])] : []),
@@ -480,16 +492,20 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
             ...(saveGraphNote !== null ? [el('span', { class: 'muted' }, [saveGraphNote])] : []),
           ])
         : null;
-    const taskQuote =
-      d.run?.task !== undefined
-        ? el('details', { class: 'task-fold' }, [el('summary', { class: 'muted' }, ['任务全文']), el('div', { class: 'task-quote' }, [d.run.task])])
+    // 任务引言块（run 的意图常显打头——用户进 run 页第一问是「这个 run 在做什么」；默认展开展示全文）
+    const taskLead =
+      d.run?.task !== undefined && d.run.task.length > 0
+        ? el('div', { class: 'taskBlock' }, [
+            el('div', { class: 'taskBlockLabel' }, ['任务']),
+            el('div', { class: 'task-quote' }, [d.run.task]),
+          ])
         : el('div', { class: 'muted' }, ['（旧日志无任务记录）']);
     metaBox.replaceChildren(
+      taskLead,
       kv,
       ...(terminalLine !== null ? [terminalLine] : []),
       graphLine,
       ...(adoptedLine !== null ? [adoptedLine] : []),
-      taskQuote,
     );
   }
 

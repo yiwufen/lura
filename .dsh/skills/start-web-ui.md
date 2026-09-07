@@ -149,6 +149,24 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
     结果三路：code 0 → 绿色轻声一行；code 1 → 琥珀停摆（摘要 = CLI 输出首行，展开看手工指引，
     合并策略不代决）；其他 → 红「失败（退出码 N）」+ 输出原文。
 
+- **任务全文默认展开常显 + 图可视化居中**（view-run.ts taskBlock/headTask + style.ts `.gsvg`）：
+  - 正文 meta 打头 `div.taskBlock`（label「任务」+ `div.task-quote` 全文），`white-space: pre-wrap`、
+    `max-height: none`、`overflow: visible`——**不折叠不截断**；内容头 h1 后另有一条 `span.headTask`
+    （单行 ellipsis 常显，滚动中仍能认出在追哪个 run，全文在正文引言块）。旧「任务全文」
+    `details.task-fold` 已删：断言 `.task-fold` 不存在、正文 `details` 只剩「交付报告」「细节」两条。
+  - 验「全文」要拿**长任务** run 对照 `task-quote.textContent.length == run.task.length`（短任务看不出截断）；
+    无任务记录的旧日志诚实标「（旧日志无任务记录）」且 headTask 隐藏。
+  - 图隔离层：`.gsvg { display:block; margin:0 auto; max-width:100% }` 落在
+    `.gsvg-wrap { width:fit-content; min-width:100%; padding:8px }` 内——图比容器窄时 wrap=100%、svg 居中，
+    宽过容器回落贴边 + 容器内滚。**量测勿信 computed margin**（`margin: 0 auto` 计算值 462px 与真实
+    bounding-box 出入约 8px 是 padding）：用 `getBoundingClientRect()` 比较 `.gsvg` 与 `.gsvg-wrap`
+    左右边距，两侧差 ≤1px 即居中（单节点图实测 471/471、diff 0）。
+  - 陷阱：a11y snapshot 把 `.gsvg`（`<svg role="img">`）显示成 `img` 节点——那就是同一个 graph，不是
+    `<img>` 图片，别误判。
+  - 只有**图内容已入 run 存档**的 run 才渲染 `.gsvg`；`--graph <本地文件>`（显式路径图）发起的 run 只记
+    图 id、不存档图内容，run 详情显示占位（「这次 run 用的是显式路径图…这里画不出执行图」）不渲染图。
+    验居中要挑图已存档的 delivered run（如 bkit `single@*`），别在显式路径图 run 上验。
+
 ## token 用量读面（共享契约，跨视图一致）
 
 - `fmtTokens`（src/scheduler/nodeevents.ts）产 `N tok（in X / out Y / cacheR Z / cacheW W）`，
