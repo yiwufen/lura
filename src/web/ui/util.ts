@@ -106,12 +106,13 @@ export function taskExcerpt(text: string, max = 40): string {
 }
 
 /**
- * fmtTokens 产物（如 `3225.5k tok（in 89.8k / out 131.4k / cacheR 3004.3k / cacheW 0）`）
+ * fmtTokens 产物（如 `3225.5k tok（in 89.8k / out 131.4k / cacheR 3004.3k / cacheW 0）`
+ * 或大额升档后 `3.2M tok（in 89.8k / out 131.4k / cacheR 3.0M / cacheW 0）`）
  * → 拆回总量 + 非零分项。格式化函数是共享契约（scheduler/nodeevents），此处只做呈现层反解，
- * 零值分项不呈现（全零 → parts 空）。
+ * 总量后缀 k/M 皆可（随数量级升档），零值分项不呈现（全零 → parts 空）。
  */
 export function splitUsage(s: string): { total: string; parts: { label: string; value: string }[] } {
-  const m = /^([\d.]+k?) tok（in (.+?) \/ out (.+?) \/ cacheR (.+?) \/ cacheW (.+?)）$/.exec(s.trim());
+  const m = /^([\d.]+[kM]?) tok（in (.+?) \/ out (.+?) \/ cacheR (.+?) \/ cacheW (.+?)）$/.exec(s.trim());
   if (m === null) return { total: s, parts: [] };
   const raw: [string, string][] = [
     ['输入', m[2]!],
