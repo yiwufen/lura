@@ -112,11 +112,12 @@ run id / 图 id / 会话 id：`curl -s http://127.0.0.1:8788/api/projects`（pro
   **图工坊** `#/studio/<id>`（画布 SVG 下）、**run 详情**（节点注意力卡内、preset 副行与实例卡之间）。
 - 交互：点 SVG 节点（`g.gnode[data-node]`）→ 选中态 `gsel` + 契约卡出现；再点同节点取消；run 页 Esc 取消。
   图库未选节点时有占位提示 `.gNodeHint`（「点图上的节点，看它能做什么、产出什么。」）；换图重置选中。
-- 卡内应见：preset 引用 + 注册表命中版本（如 `coder@2.x · 注册表 coder@2.1.0`）、吃进/产出（逐产出类型信道：
+- 卡内应见：**人话行打头**（preset.yml join，如 `架构师：读规格产出冻结接口与工作包分解 arch.yml；并行分工的唯一依据…`）、
+  preset 引用 + 注册表命中版本（如 `coder@2.x · 注册表 coder@2.1.0`）、吃进/产出（逐产出类型信道：
   `patch = 实例分支上的提交（git 信道…）` / `test-report = 文件 .dsh-outputs/test-report.json（file 信道）`）、
-  证据伴随（`patch ← test-report`）、预算（时限/尝试/token）、图声明 fanout·retry、完成标准首行常显 +
-  「指令原文」details 折叠展开。preset 未命中/版本不符/清单不可得各有诚实标注徽标（不阻断图内声明展示）。
-- 数据源：`GET /api/presets`（全字段：outputs/completion/evidence/budget…），会话级缓存一次拉取。
+  证据伴随（`patch ← test-report`）、预算（时限/尝试/token）、图声明 fanout·retry、「完成标准 / 指令原文」details
+  深折叠（内衬块 ≤240px 滚动，摘要行是中性标签、不是指令首行——2026-09-07 §8.50）。preset 未命中/版本不符/清单不可得各有诚实标注徽标（不阻断图内声明展示）。
+- 数据源：`GET /api/presets`（全字段：name/description/outputs/completion/evidence/budget…），会话级缓存一次拉取。
 - 边/路由/门禁关系**不**进卡（图示已表达——用户明示取舍，别当缺陷报）。
 
 验收后停掉服务（记录 pid 后 kill）。
