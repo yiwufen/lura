@@ -1,5 +1,6 @@
 import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp, type PresetSpecView, type ModelEnv } from './api.ts';
 import { el, errorBar, phaseClass, splitUsage, fmtDuration, failureKindLabel } from './util.ts';
+import { el, errorBar, phaseClass, splitUsage, fmtDuration, failureKindLabel, truncate } from './util.ts';
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG, type NodeModelTags } from './graph.ts';
 import { loadModels, loadSpecs, renderNodeInfo, specOf } from './nodeinfo.ts';
@@ -37,7 +38,7 @@ function alignBreathe(root: HTMLElement): void {
 export function renderRun(main: HTMLElement, slug: string, runId: string): () => void {
   const errBox = el('div', {});
   const headTitle = el('h1', { class: 'mono', title: runId }, [runId]);
-  // 任务旁注（run 页可识别当前在追哪个 run）：单行常显省略，全文在正文引言块；旧日志无任务时隐藏
+  // 任务旁注（run 页可识别当前在追哪个 run）：定长截断同侧栏会话标题机制，全文在正文引言块；旧日志无任务时隐藏
   const headTask = el('span', { class: 'headTask', title: '' }, []);
   const headStatus = el('span', { class: 'headStatus' }, []);
   const headActions = el('span', { class: 'headActions' }, []);
@@ -396,7 +397,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     // 标题锚点 = run id（任务文本变长且将多模态，不作标题）；任务以旁注常显在头行，全文在正文引言块
     const task = d.run?.task ?? '';
     if (task.length > 0) {
-      headTask.textContent = task;
+      headTask.textContent = truncate(task, 26);
       headTask.title = task;
       headTask.hidden = false;
     } else {

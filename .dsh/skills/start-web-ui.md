@@ -152,11 +152,14 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
     合并策略不代决）；其他 → 红「失败（退出码 N）」+ 输出原文。
 
 - **任务全文默认展开常显 + 图可视化居中**（view-run.ts taskBlock/headTask + style.ts `.gsvg`）：
-  - 正文 meta 打头 `div.taskBlock`（label「任务」+ `div.task-quote` 全文），`white-space: pre-wrap`、
-    `max-height: none`、`overflow: visible`——**不折叠不截断**；内容头 h1 后另有一条 `span.headTask`
-    （单行 ellipsis 常显，滚动中仍能认出在追哪个 run，全文在正文引言块）。旧「任务全文」
-    `details.task-fold` 已删：断言 `.task-fold` 不存在、正文 `details` 只剩「交付报告」「细节」两条。
+  - 正文 meta 打头 `div.taskBlock`（label「任务」在框外打头；`div.task-quote` 全文只留左右边线、
+    上下不封口——不是整盒包裹的文本框），`white-space: pre-wrap`、`max-height: none`、
+    `overflow: visible`——**不折叠不截断**；内容头 h1 后另有一条 `span.headTask`（文本定长截断
+    `truncate(task, 26)` 同侧栏会话标题机制，`title` 属性持全文，CSS ellipsis 只是窄口兜底；
+    滚动中仍能认出在追哪个 run，全文在正文引言块）。旧「任务全文」`details.task-fold` 已删：
+    断言 `.task-fold` 不存在、正文 `details` 只剩「交付报告」「细节」两条。
   - 验「全文」要拿**长任务** run 对照 `task-quote.textContent.length == run.task.length`（短任务看不出截断）；
+    headTask 断言 `textContent.length <= 27`（26 字 + …）且 `title == run.task`；
     无任务记录的旧日志诚实标「（旧日志无任务记录）」且 headTask 隐藏。
   - 图隔离层：`.gsvg { display:block; margin:0 auto; max-width:100% }` 落在
     `.gsvg-wrap { width:fit-content; min-width:100%; padding:8px }` 内——图比容器窄时 wrap=100%、svg 居中，

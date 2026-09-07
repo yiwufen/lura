@@ -323,11 +323,12 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .badge.b-red { background: rgba(242, 90, 90, 0.16); color: var(--dsw-alias-state-error-primary); }
 .badge.b-amber { background: rgba(245, 158, 11, 0.16); color: var(--dsw-static-amber-400); }
 .badge.b-blue { background: rgba(86, 134, 254, 0.18); color: var(--dsw-static-deepseek-400); }
-/* run 页任务引言块（正文 meta 打头常显：run 的意图是用户关注的第一事实；全文展示，不折叠不截断） */
-.taskBlock { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 6px 14px 8px; margin-bottom: 4px; }
-.taskBlockLabel { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); margin-bottom: 1px; user-select: none; }
-.task-quote { white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
-/* run 头部任务旁注（id 锚点后常显单行，过长省略；全文在正文引言块） */
+/* run 页任务引言块（正文 meta 打头常显：run 的意图是用户关注的第一事实；全文展示，不折叠不截断。
+   标签在框外打头、正文只留左右边线不封口——不做整盒包裹的「文本框」观感） */
+.taskBlock { margin-bottom: 4px; }
+.taskBlockLabel { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); padding: 0 15px; margin-bottom: 2px; user-select: none; }
+.task-quote { white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; border-left: 1px solid var(--dsw-alias-border-l1); border-right: 1px solid var(--dsw-alias-border-l1); padding: 2px 14px 4px; }
+/* run 头部任务旁注（id 锚点后常显单行；定长截断在 renderHead 做（26 字同侧栏会话标题），ellipsis 只是窄口兜底） */
 .headTask { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--dsw-alias-label-secondary); }
 .error { border: 1px solid rgba(242, 90, 90, 0.4); background: rgba(242, 90, 90, 0.1); color: var(--dsw-alias-state-error-primary); border-radius: 8px; padding: 8px 12px; }
 /* 失败终态死因块（layout 置顶：失败时它是唯一对象） */
