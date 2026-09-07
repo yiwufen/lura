@@ -12,6 +12,20 @@ function isImagePath(p: string): boolean {
   return dot >= 0 && IMAGE_EXT.has(p.slice(dot).toLowerCase());
 }
 
+/** 运行中节点边框呼吸的相位对齐：run 详情每次刷新都整树重建图（innerHTML 重挂），CSS 动画会随旧节点
+ *  移除而归零重放——边框每逢 SSE/5s 轮询就从头闪一遍。这里按固定纪元把新节点 animation-delay 回拨到
+ *  当前全局相位（任意时刻相位 = (now-epoch) % 周期），使重绘前后无缝接续；周期从计算样式读，与 CSS 单一来源。 */
+const breatheEpoch = performance.now();
+function alignBreathe(root: HTMLElement): void {
+  const rects = root.querySelectorAll('g.gnode.gn-run rect');
+  for (const rect of rects) {
+    const durMs = parseFloat(getComputedStyle(rect).animationDuration) * 1000;
+    if (Number.isFinite(durMs) && durMs > 0) {
+      (rect as SVGElement).style.animationDelay = `${-((performance.now() - breatheEpoch) % durMs)}ms`;
+    }
+  }
+}
+
 /**
  * `#/p/:slug/r/:id` run 会话（M20 T20.3 起寄宿于壳层内容区）：fold 全量 JSON 的呈现面 +
  * SSE 通知驱动的防抖 refetch（+5s 保险轮询兜底）；终态即停订阅。
@@ -556,6 +570,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       selectedNode,
     );
     graphBox.replaceChildren(h2, legend, holder);
+    alignBreathe(holder);
   }
 
   /** 抽屉内联查看器开关：同路径再点 = 收起；文本惰性拉取（512KB 截断同正文查看器）。
