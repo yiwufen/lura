@@ -4,7 +4,7 @@ import { parseHash, hrefGraphsId } from '../src/web/ui/router.ts';
 import { relativeTimeLabel, dotClass } from '../src/web/ui/util.ts';
 import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt, splitUsage, fmtDuration, failureKindLabel } from '../src/web/ui/util.ts';
 import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
-import { specOf, outputLine, fmtTokenCap } from '../src/web/ui/nodeinfo.ts';
+import { specOf, outputLine, fmtTokenCap, presetDescLine } from '../src/web/ui/nodeinfo.ts';
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
 import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
@@ -427,4 +427,13 @@ test('web-ui 节点契约读面：outputLine 双信道人话 / fmtTokenCap', () 
   assert.equal(fmtTokenCap(1_200_000), '1.2M');
   assert.equal(fmtTokenCap(600_000), '600k');
   assert.equal(fmtTokenCap(800), '800');
+});
+
+test('web-ui 节点契约读面：presetDescLine 人话行合成与诚实缺席', () => {
+  assert.equal(presetDescLine({ name: '架构师', description: '读规格产出冻结接口与工作包分解' }), '架构师：读规格产出冻结接口与工作包分解');
+  assert.equal(presetDescLine({ name: '架构师', description: undefined }), '架构师', '只有名 = 单段不成对');
+  assert.equal(presetDescLine({ name: undefined, description: '读规格产出冻结接口' }), '读规格产出冻结接口', '只有描述 = 原样');
+  assert.equal(presetDescLine({ name: '', description: '' }), null, '空串字段 = 缺席');
+  assert.equal(presetDescLine({ name: undefined, description: undefined }), null, '元数据全缺 = 缺席不造假');
+  assert.equal(presetDescLine(null), null, 'spec 未命中 = 缺席');
 });

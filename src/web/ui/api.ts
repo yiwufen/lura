@@ -28,10 +28,13 @@ export interface GraphsResp {
   graphs: { id: string; nodes: number; source: string }[];
 }
 
-/** preset 契约（GET /api/presets 全字段 = node-spec 原文事实）：图节点详情「能做什么/产出什么」的数据源 */
+/** preset 契约（GET /api/presets 全字段 = node-spec 原文事实 + preset.yml 人读元数据 join）：图节点详情「能做什么/产出什么」的数据源 */
 export interface PresetSpecView {
   id: string;
   version: string;
+  /** preset.yml 人读元数据（join 供出；sidecar 缺失/不可解析则缺席——契约卡人话行诚实降级） */
+  name?: string;
+  description?: string;
   consumes: string[];
   produces: string[];
   outputs: Record<string, { channel: 'git' | 'file'; path?: string }>;

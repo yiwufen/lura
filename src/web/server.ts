@@ -19,6 +19,7 @@ import { collectRunVerdicts } from '../report/verdicts.ts';
 import { parseGraph } from '../graph/schema.ts';
 import { builtinGraphDir, registeredGraphDir, resolveGraphFile } from '../graph/resolve.ts';
 import { loadRegistry } from '../nodespec/registry.ts';
+import { readPresetMeta } from '../nodespec/meta.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { spawnCli, spawnRecord } from './spawn.ts';
@@ -479,11 +480,13 @@ export function startWebServer(opts: {
       }
     }
     if (req.method === 'GET' && parts.length === 2 && parts[1] === 'presets') {
-      // 全字段契约（node-spec 原文事实）：图节点详情「能做什么/产出什么」的数据源（design §18 契约读面）
-      const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
+      // 全字段契约（node-spec 原文事实 + preset.yml 人读元数据 join）：图节点详情「能做什么/产出什么」的数据源（design §18 契约读面）
+      const presetsDirResolved = presetsDir ?? join(home, 'presets');
+      const registry = loadRegistry(presetsDirResolved);
       const presets = [...registry.specs.values()].map((s) => ({
         id: s.id,
         version: s.version,
+        ...readPresetMeta(presetsDirResolved, s.id),
         consumes: s.consumes,
         produces: s.produces,
         outputs: s.outputs,

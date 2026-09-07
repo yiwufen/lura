@@ -6,7 +6,7 @@
  */
 import type { GraphDoc, GraphNodeDecl } from '../../graph/schema.ts';
 import { api, type PresetSpecView } from './api.ts';
-import { el, fmtDuration, truncate } from './util.ts';
+import { el, fmtDuration } from './util.ts';
 
 /** preset 引用范围命中（镜像 graph/schema rangeMatches 语义：UI 层对 server 模块只做
  *  type-only import——值引用会拖入 node: 内置链，浏览器 bundle 不可打包，同 splitUsage 反解先例） */
@@ -37,6 +37,18 @@ export function outputLine(name: string, conv: { channel: 'git' | 'file'; path?:
   return conv.channel === 'git'
     ? `${name} = 实例分支上的提交（git 信道，代码改动即制品）`
     : `${name} = 文件 ${conv.path ?? '?'}（file 信道）`;
+}
+
+/** preset 人话行（preset.yml name/description join）：「架构师：读规格产出冻结接口与工作包分解 arch.yml…」。
+ * 这是给用户的任务描述——completion 指令原文是写给节点内模型的（格式规约/纪律清单），不冒充人话摘要。
+ * 元数据缺席（sidecar 缺/不可解析/字段空）= null，卡上诚实缺席。 */
+export function presetDescLine(
+  spec: Pick<PresetSpecView, 'name' | 'description'> | null,
+): string | null {
+  if (spec === null) return null;
+  const parts = [spec.name, spec.description].filter((v): v is string => typeof v === 'string' && v.length > 0);
+  if (parts.length === 0) return null;
+  return parts.length === 1 ? parts[0] : `${parts[0]}：${parts[1]}`;
 }
 
 /** token 上限 → 人读（1.2M / 600k / 800）；预算行呈现用 */
@@ -125,17 +137,17 @@ export function renderNodeInfo(doc: GraphDoc, nodeName: string, presets: PresetS
   const retryDecl = doc.retry[nodeName];
   if (retryDecl !== undefined) declNotes.push(`图声明重试：最多 ${retryDecl.max} 次`);
 
-  // 做什么：完成标准首行常显 + 指令原文折叠（原文即 job 文本的核心，长文本不占首屏）
+  // 做什么（人话行，常显）：preset.yml 元数据 join；缺席不造假
+  const desc = presetDescLine(spec);
+  const descRow = desc !== null ? [el('div', { class: 'kv nodeInfoDesc' }, [desc])] : [];
+
+  // 做什么（精确面）：完成标准指令原文深折叠——写给节点内模型的作业指令，中性标签不冒充人话摘要
   const completion = spec?.completion;
   const completionBlock =
     completion !== undefined
       ? [
           el('details', { class: 'nodeInfoCompletion' }, [
-            el(
-              'summary',
-              {},
-              [truncate(completion.split('\n').map((l) => l.trim()).find((l) => l.length > 0) ?? '完成标准', 72)],
-            ),
+            el('summary', {}, ['完成标准 / 指令原文']),
             el('pre', {}, [completion]),
           ]),
         ]
@@ -143,6 +155,7 @@ export function renderNodeInfo(doc: GraphDoc, nodeName: string, presets: PresetS
 
   card.append(
     head,
+    ...descRow,
     consumeRow,
     produceRow,
     ...evidenceRow,

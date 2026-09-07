@@ -457,11 +457,13 @@ pre {
 }
 .nodeInfoCard .kv { margin: 3px 0; }
 .nodeInfoCard .nodeInfoHead { align-items: baseline; gap: 8px; }
+.nodeInfoCard .nodeInfoDesc { margin: 5px 0 3px; }
 .nodeInfoCard .nodeInfoCompletion { margin-top: 6px; }
 .nodeInfoCard .nodeInfoCompletion summary { cursor: pointer; color: var(--dsw-alias-label-secondary); }
 .nodeInfoCard pre {
-  white-space: pre-wrap; word-break: break-word; margin: 6px 0 0; font-size: 11.5px;
-  max-height: 40vh; overflow: auto;
+  white-space: pre-wrap; word-break: break-word; margin: 6px 0 0; font-size: 11.5px; line-height: 1.55;
+  max-height: 240px; overflow: auto; padding: 8px 10px;
+  background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px;
 }
 /* 图库/图工坊预览：未选节点时的占位提示 */
 .gNodeHint { margin-top: 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
