@@ -92,6 +92,8 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - 节点会话档：`GET /api/projects/<slug>/runs/<runId>/insts/<inst>/session` →
   `{available,mode:'live'|'archived',header,rows[]}`（inst 即 URL `/n/<node>` 里的 node 名）。
 - preset 契约：`GET /api/presets`（全字段 name/description/outputs/completion/evidence/budget）。
+- 模型档：`GET /api/models` → `{default, variants:{变体名:型号}}`（读 `<home>/dsh/settings*.yaml` 的
+  `agent-default-model`）；run 图节点 `.gmodel` 行接它标注实际工作模型（default=未声明变体、variants[变体]=声明者）。
 - 交付出口：`GET /api/projects/<slug>/source`（local 源返回 `intoDefault`）、
   `GET /api/projects/<slug>/branches`、`.../runs/<id>/report`、
   `.../runs/<id>/artifacts/<inst>/screenshot.png -o /dev/null -w '%{content_type}'`（应 `image/png`）。
@@ -166,6 +168,18 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   - 只有**图内容已入 run 存档**的 run 才渲染 `.gsvg`；`--graph <本地文件>`（显式路径图）发起的 run 只记
     图 id、不存档图内容，run 详情显示占位（「这次 run 用的是显式路径图…这里画不出执行图」）不渲染图。
     验居中要挑图已存档的 delivered run（如 bkit `single@*`），别在显式路径图 run 上验。
+  - **图节点实际工作模型行**（`.gmodel`，graphSVG `modelTags`）：run 详情图每个节点在 preset 行下
+    多绘一行 `.gmodel` = 该节点**实际工作模型**型号（如 `deepseek-v4-flash` / `deepseek-v4-flash-vision-exp`），
+    **不是** preset 声明的变体名（`vision`）。数据源 = `GET /api/models`（读 `<home>/dsh/settings*.yaml`
+    的 `agent-default-model`）：节点声明 `model` 变体取 `variants[变体名]`（如 ux-eval 的 `vision`），
+    未声明取 `default`。**图库/图工坊不标注**（预览图无固定模型），无标注时节点几何保持 150×50 且无 `.gmodel`。
+    有标注时节点框**随图内最长型号动态放宽**（`nodeW = clamp(最长型号字符数×6+18, 150, 150+72-24)`，宽 186）
+    且增高 50→64（`boxH=64`，文字行 y=19/32/45/57）。`.gmodel` **不截断**（型号=用户要看的完整事实，
+    截断会吞掉区分后缀如 `-vision-exp`）；图例补一行「框内型号行（如 deepseek-v4-flash）= 节点实际工作模型」。
+  - 验模型标注：`.gmodel.textContent` 是真实型号且非变体名；图库预览节点 `g.gnode .gmodel` 应为 0 且框
+    仍为 150×50。验溢出：`getBBox()` 量 `.gmodel` 文本右端 vs 该 `g.gnode > rect` 框右端，
+    `textRight - boxRight ≤ 0` 即不越界（实测 ux `deepseek-v4-flash-vision-exp` 文本右 392.84 < 框右 424，
+    余量 ~31px；未放宽前框右 388 会 +4.8px 越界）。
 
 ## token 用量读面（共享契约，跨视图一致）
 
@@ -238,6 +252,9 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   preset 未命中/版本不符/清单不可得各有诚实标注徽标（不阻断图内声明展示）。
 - 数据源：`GET /api/presets`，会话级缓存一次拉取。
 - 边/路由/门禁关系**不**进卡（图示已表达——既定取舍，别当缺陷报）。
+- 型号**不**进契约卡：卡内只展示 preset 能力/产出（`GET /api/presets`），人话行可能带「vision 模型档」
+  之类是 preset 作者文本、非实际型号标注；节点**实际工作模型**在 run 图节点框 `.gmodel` 行（见 run 详情节），
+  别在契约卡里找型号（既定版「契约卡不动」，找错地方会误判模型没展示）。
 
 ## 侧栏会话列表（项目/进行中）
 
