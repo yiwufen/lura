@@ -51,6 +51,7 @@
 
 - 按 `docs/roadmap.md` 阶段推进，不跳 gate；每阶段收口把实测结论回写 implementation.md。
 - roadmap.md §3 各阶段标题行维护 `当前状态：未开始/进行中/已收口` 标记，作为跨会话进度锚点。
-- 分支：从 `docs/design` 按阶段拉 `feat/vX-mY`；Conventional Commits；不推送、不发 PR，除非用户明示。
+- 分支：每次开启新任务前先 `git fetch origin` 同步远程，基于远程最新 main 新建任务分支（命名延续既有风格并体现意图，如 `feat/vX-mY`、`fix/xxx`、`docs/xxx`）；Conventional Commits。
+- 交付：任务完成即推送任务分支并发 PR 合入；任何情况下不直接推远程 main。
 - 真模型冒烟仅限 roadmap 授权点（T3.1 起），单任务级消耗，冒烟结论回写文档。
 - 阶段内可自主推进的任务按 roadmap 表执行；表外新任务 = 开放决策，先问。
