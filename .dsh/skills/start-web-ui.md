@@ -254,6 +254,23 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   sameNodeReused = true 且 classList 含 `seen`、`animationName` 为 `none`；③ 网络面每 5s 一次
   `GET /api/projects => 200`。
 
+### 侧栏项目行操作（新建任务 / 归档）
+
+侧栏「项目」组每行常驻两个小字按钮 `.wbProjAct`（点击 `stopPropagation`，不触发行折叠切换）：
+
+- `新建任务` = `openLaunch(p.slug)` 打开发起弹层并预选该项目。验收：`.launchMask select` 的 value == 该项目、
+  任务文本框获焦；用 `button[aria-label^="在 <slug> 发起新 run"]` 选择器点（ref 随 5s 轮询过期，勿用旧 snapshot ref）。
+- `归档` = `setProjectArchived(slug, true)`：项目从侧栏项目组、**进行中组**、工作台 run 分组、发起表单项目下拉
+  **一致隐身**（数据保留，run 详情深链不受影响）；组顶出按钮 `.wbArchToggle`「已归档（N）」。
+  `已归档（N）` 视图换列归档项目，行上 `恢复`（`setProjectArchived(slug,false)`）回列，全部恢复后自动回项目列表。
+- 归档偏好 = localStorage `dsh-orchestra:archivedProjects`（JSON slug 数组），**跨页刷新保持**；各消费面
+  （侧栏/工作台/发起表单）订阅 `dsh-orchestra:archived-changed` window 事件即时重绘。
+  验收完把 localStorage 该键清回 `[]`，否则误归档的项目会留在环境里。
+- 全归档边界：侧栏项目组「（无可见项目——已全部归档，上方「已归档」可恢复）」+ `已归档（14）`；工作台正文
+  「（项目已全部归档——左侧「项目 · 已归档（N）」可恢复…）」；发起表单项目下拉空。用 localStorage 全量写 slug 再刷新即可触发。
+- 侧栏宽 260→280px 为常驻行操作让位（`.frame` 的 `grid-template-columns: 280px 1fr`）；`.pname` 超长项目名
+  ellipsis + `title` 兜底。
+
 ---
 
 维护纪律：本文件按**读者的任务**组织，不是轮次日志——新知识归纳进对应章节（合并去重），

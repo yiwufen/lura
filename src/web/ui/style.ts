@@ -144,7 +144,8 @@ a:hover { color: var(--dsw-alias-label-primary); }
 /* ---- AppFrame（ui-layout）：侧栏列 + 内容列，收起 = 网格轨过渡 ---- */
 .frame {
   display: grid;
-  grid-template-columns: 260px 1fr;
+  /* 280：项目行常驻「新建任务/归档」操作（12px 小字按钮）后，260 会挤断超 9 字符的项目名 */
+  grid-template-columns: 280px 1fr;
   height: 100%;
   overflow: hidden;
   background: var(--dsw-alias-bg-base);
@@ -240,7 +241,23 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .wbProjectRow { height: 34px; }
 .wbProjectRow .arrow { flex: none; width: 16px; color: var(--dsw-alias-label-tertiary); transition: transform 150ms var(--ds-ease-in-out); }
 .wbProjectRow[data-open] .arrow { transform: rotate(90deg); }
-.wbProjectRow .count { margin-left: auto; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+.wbProjectRow .pname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wbProjectRow .count { flex: none; margin-left: 0; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+/* 项目行操作（新建任务/归档/恢复）：小字贴行右，悬停上浮；点击不冒泡（行点击仍是折叠切换） */
+.wbProjectRow .wbProjActs { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+.wbProjAct {
+  height: 22px; padding: 0 7px; border: none; border-radius: 6px; background: transparent;
+  color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 22px; white-space: nowrap;
+}
+.wbProjAct:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.wbProjAct:active { color: var(--dsw-alias-label-primary); }
+/* 项目组「已归档（N）」切换行：组标签下整行按钮（展开 = 归档项目视图，行上「恢复」回列） */
+.wbArchToggle {
+  display: flex; align-items: center; width: 100%; height: 30px; margin: 2px 0;
+  padding: 0 10px; border: none; border-radius: 8px; background: transparent;
+  color: var(--dsw-alias-label-tertiary); font-size: 12.5px; text-align: left;
+}
+.wbArchToggle:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
 .wbSessionRow { height: 32px; gap: 0; animation: row-in 150ms var(--ds-ease-in-out); }
 /* 已上屏过的会话行（侧栏 5s 轮询会整树重建并把行节点移挂新容器）：CSS 动画在节点重新挂载时
    会从头重放——若不加抑制，每次轮询整列都会从透明淡入一次（可见闪烁）。seen 行跳过入场动画，
