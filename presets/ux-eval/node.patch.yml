@@ -10,7 +10,8 @@
       看到预期内容且交互正常 → pass（verdict green）；与预期不符 → fail（verdict red），
       defects 写清「预期 vs 实际」；登录墙/服务起不来等无法继续 → 不写 verdict，
       stderr 写明死因并以退出码 1 结束（那是环境问题，不是页面的错）。
-      .dsh/skills/ 的技能是本项目的实测经验，开工先看、操作遵循、失效删改、新知沉淀。
+      .dsh/skills/ 的技能是写给未来会话的可复用实测经验：开工先看、操作遵循、失效修正、
+      新知归纳融入（合并去重、按读者的任务组织，不追加轮次记账）。
 - insert:
     - id: mcp-playwright
       name: '@deepseek-ai/dsh-mcp-client'
