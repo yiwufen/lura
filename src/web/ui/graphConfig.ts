@@ -74,6 +74,19 @@ export function launchModelTags(
   return out;
 }
 
+/** run 读面（run_started.node_models → fold → 详情 payload）的图节点型号标注（纯函数）：
+ *  run 覆盖（复合 id）优先于节点默认/全局基线——与发起面板同一标注件，run 会话图示共用 */
+export function runNodeModelTags(
+  doc: GraphDoc,
+  specs: PresetSpecView[] | null,
+  models: ModelEnv | null,
+  nodeModels?: Record<string, string>,
+): NodeModelTags {
+  const overrides: NodeOverrides = {};
+  for (const [n, m] of Object.entries(nodeModels ?? {})) overrides[n] = { model: m };
+  return launchModelTags(doc, specs, models, overrides);
+}
+
 /** 覆盖状态 → PostRunBody 增量（纯函数）：只带显式项；全跟随 = 字段都不带 */
 export function overrideBodyFields(
   overrides: NodeOverrides,

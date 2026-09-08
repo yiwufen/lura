@@ -5,7 +5,7 @@ import { relativeTimeLabel, dotClass } from '../src/web/ui/util.ts';
 import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt, splitUsage, fmtDuration, failureKindLabel } from '../src/web/ui/util.ts';
 import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
 import { specOf, outputLine, fmtTokenCap, presetDescLine } from '../src/web/ui/nodeinfo.ts';
-import { effectiveModel, effectiveEffort, shortModel, launchModelTags, overrideBodyFields } from '../src/web/ui/graphConfig.ts';
+import { effectiveModel, effectiveEffort, shortModel, launchModelTags, runNodeModelTags, overrideBodyFields } from '../src/web/ui/graphConfig.ts';
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
 import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
@@ -513,6 +513,20 @@ test('web-ui 图配置面板：launchModelTags = 覆盖生效后的图节点型�
   assert.deepEqual(launchModelTags(doc, null, models, {}), {}, '契约清单不可得 = 无标注（面板降级为纯图示）');
   const plain = mkDoc(['a'], []);
   assert.deepEqual(launchModelTags(plain, [] as unknown as import('../src/web/ui/api.ts').PresetSpecView[], models, {}), { a: 'deepseek-v4-flash' }, '未声明节点 = 全局缺省档');
+});
+
+test('web-ui run 读面：runNodeModelTags 消费 run_started.node_models——run 会话图示如实呈现发起覆盖', () => {
+  const doc = mkDoc(['a', 'b'], [{ from: 'a', to: 'b' }]);
+  const specs = [
+    { id: 'p', version: '1.0.0', consumes: [], produces: ['x'], outputs: {}, completion: 'c', evidence: {}, budget: { wall_clock_s: 100 }, model: 'deepseek-v4-flash-vision-exp' },
+  ] as unknown as import('../src/web/ui/api.ts').PresetSpecView[];
+  const models = { default: 'deepseek-v4-flash', groups: [{ provider: 'deepseek-official', models: [{ id: 'deepseek-v4-flash' }] }] };
+  // 无覆盖：节点默认型号；a 覆盖 zai 复合 id 后标注随动（显示剥 provider 后的型号段）
+  assert.deepEqual(runNodeModelTags(doc, specs, models, undefined), { a: 'deepseek-v4-flash-vision-exp', b: 'deepseek-v4-flash-vision-exp' });
+  assert.deepEqual(
+    runNodeModelTags(doc, specs, models, { a: 'zai-coding-cn/glm-5.2' }),
+    { a: 'glm-5.2', b: 'deepseek-v4-flash-vision-exp' },
+  );
 });
 
 test('web-ui 图配置面板：overrideBodyFields 只带显式项，全跟随 = 零字段', () => {

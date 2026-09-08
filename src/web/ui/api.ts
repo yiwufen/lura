@@ -59,7 +59,18 @@ export interface ModelEnv {
 
 export interface RunDetail {
   summary: RunSummary;
-  run: { id: string; status: string; graph: string; base: string; task?: string; fake?: boolean } | null;
+  run: {
+    id: string;
+    status: string;
+    graph: string;
+    base: string;
+    task?: string;
+    fake?: boolean;
+    /** run 发起的节点级覆盖（ADR-016 修订二，run_started 推导）：run 会话图示/注意力卡的覆盖事实源 */
+    nodeModels?: Record<string, string>;
+    nodeEfforts?: Record<string, string>;
+    nodeBudgets?: Record<string, number>;
+  } | null;
   adopted: { graph: string; inst: string; path: string } | null;
   decision: unknown;
   /** 验证结论（D-14 裁决依据面）：逐 verdict 载体实例；null = 图不可回读诚实缺席 */

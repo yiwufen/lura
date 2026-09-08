@@ -412,6 +412,14 @@ test('web 动作面：POST run 节点级覆盖（ADR-016 修订）——非法�
     return detail.terminal?.status === 'delivered';
   }, 60_000);
 
+  // 详情 payload 透出 run 覆盖（run 会话图示/注意力卡的覆盖事实源）
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    run: { nodeModels?: Record<string, string>; nodeEfforts?: Record<string, string>; nodeBudgets?: Record<string, number> };
+  };
+  assert.deepEqual(detail.run.nodeModels, { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-v4-flash' });
+  assert.deepEqual(detail.run.nodeEfforts, { requirement: 'off' });
+  assert.deepEqual(detail.run.nodeBudgets, { requirement: 600000 });
+
   // 覆盖事实只在首条 run_started 落盘一次；confirm 续跑不重发（事件溯源）
   const eventsFile = join(ctx.home, 'projects', 'demo', 'events', `${runId}.jsonl`);
   const lines = readFileSync(eventsFile, 'utf8').split('\n').filter((l) => l.length > 0);
