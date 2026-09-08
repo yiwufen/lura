@@ -288,11 +288,15 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ into }),
     }),
-  mergeInto: (slug: string, runId: string, into: string, branch?: string) =>
+  mergeInto: (slug: string, runId: string, into: string, branch?: string, from?: string) =>
     request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/merge`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ into, ...(branch !== undefined ? { branch } : {}) }),
+      body: JSON.stringify({
+        into,
+        ...(branch !== undefined ? { branch } : {}),
+        ...(from !== undefined && from !== 'main' ? { from } : {}),
+      }),
     }),
   prInto: (slug: string, runId: string, into: string, base?: string) =>
     request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/pr`, {

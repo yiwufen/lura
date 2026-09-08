@@ -746,11 +746,11 @@ test('web-ui 集成状态行分发（ADR-018）：有 origin 只出远程组；�
   assert.deepEqual(localMat.map((c) => c.label), ['已物化本地分支']);
 });
 
-test('web-ui 交付出口文案（ADR-018 分流）：有 origin = 测试集成语义；无 origin/未探测 = 现状文案', () => {
-  // 有 origin：merge 钮改测试集成语义（标签 + 进行中），fetch/pr 不变
+test('web-ui 交付出口文案（ADR-018 分流）：有 origin = 短标签「切换分支」；无 origin/未探测 = 现状文案', () => {
+  // 有 origin：merge 钮短标签（动作详情走悬停与反馈条），fetch/pr 不变
   const testing = exitLabels(true);
-  assert.equal(testing.label.merge, '检出 run 分支并集成 main（测试）');
-  assert.equal(testing.pending.merge, '集成中…');
+  assert.equal(testing.label.merge, '切换分支');
+  assert.equal(testing.pending.merge, '切换中…');
   assert.equal(testing.label.fetch, '同步到本地');
   assert.equal(testing.label.pr, '推送并开 PR');
   assert.equal(testing.pending.pr, '推送开 PR 中…');

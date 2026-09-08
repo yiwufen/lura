@@ -30,8 +30,8 @@ function scopeChips(d: Integration, chips: IntegrationChip[], localChip: Integra
 }
 
 /** 交付出口按钮文案（ADR-018 分流呈现面）：--into 副本有无 origin 决定形态——有 origin =
- *  PR 工作流形态（merge 钮改测试集成语义、进行中「集成中…」）；无 origin/未探测 = 纯本地
- *  形态现状不变。纯函数零 DOM（node:test 可直接单测）。 */
+ *  PR 工作流形态（merge 钮「切换分支」——检出 run 分支并把所选集成分支（缺省 main）合进来，
+ *  动作详情走悬停与反馈条）；无 origin/未探测 = 纯本地形态现状不变。纯函数零 DOM（node:test 可直接单测）。 */
 export type ExitKind = 'fetch' | 'merge' | 'pr';
 export function exitLabels(intoOrigin: boolean | null): {
   label: Record<ExitKind, string>;
@@ -39,8 +39,8 @@ export function exitLabels(intoOrigin: boolean | null): {
 } {
   if (intoOrigin === true) {
     return {
-      label: { fetch: '同步到本地', merge: '检出 run 分支并集成 main（测试）', pr: '推送并开 PR' },
-      pending: { fetch: '同步中…', merge: '集成中…', pr: '推送开 PR 中…' },
+      label: { fetch: '同步到本地', merge: '切换分支', pr: '推送并开 PR' },
+      pending: { fetch: '同步中…', merge: '切换中…', pr: '推送开 PR 中…' },
     };
   }
   return {
