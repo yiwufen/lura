@@ -1264,6 +1264,61 @@ test('web 集成状态读面：gh PR 优先（MERGED 覆盖 ancestry 盲区）+ 
   }
 });
 
+test('web 集成状态读面：远程身份追链——本地路径源的 origin 才是推送/PR 判定面（rmtsc6dy2d4x6 实测回归）', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+  const confirm = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(confirm.status, 202);
+  await until(async () => {
+    const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+      terminal: { status: string } | null;
+    };
+    return detail.terminal?.status === 'delivered';
+  }, 30_000);
+
+  // 真实 dogfooding 形态：镜像 origin = 本地路径源（initProject 缺省），源工作副本的 origin = GitHub。
+  // 首版 slug 停在本地路径 → PR 永不可见；ls-remote 对本地路径 → 物化分支误当推送（已推送·未开 PR 误报）
+  await gitIn(ctx.src, ['config', 'remote.origin.url', 'https://github.com/fake/repo.git']);
+  await gitIn(ctx.repoDir, ['config', `url.${ctx.src}.insteadOf`, 'https://github.com/fake/repo.git']);
+  const ghScript = join(ctx.tmp, 'fake-gh.sh');
+  writeFileSync(
+    ghScript,
+    '#!/bin/sh\ncat <<EOF\n[{"number":12,"state":"${FAKE_PR_STATE}","url":"https://github.com/fake/repo/pull/12"}]\nEOF\n',
+  );
+  await new Promise<void>((resolve, reject) =>
+    execFile('node', ['-e', `require('node:fs').chmodSync(${JSON.stringify(ghScript)}, 0o755)`], {}, (e) => (e ? reject(e) : resolve())));
+  const get = async (): Promise<Integ> =>
+    (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/integration`)).json()) as Integ;
+
+  // into 副本 + 物化：修正在于判定面对终点远程——工作副本里有物化分支不得再翻转推送态
+  const into = join(ctx.tmp, 'into');
+  await gitIn(ctx.tmp, ['clone', ctx.src, into]);
+  await gitIn(into, ['fetch', ctx.repoDir, `refs/heads/run/${runId}/mainline:refs/heads/run/${runId}/mainline`]);
+
+  process.env.DSH_ORCHESTRA_GH = ghScript;
+  try {
+    process.env.FAKE_PR_STATE = 'OPEN';
+    const open = await get();
+    assert.deepEqual(open.origin.pr, { number: 12, state: 'OPEN', url: 'https://github.com/fake/repo/pull/12' },
+      '追链后 slug 从源工作副本的 origin 推导——PR 可见');
+    assert.equal(open.origin.pushed, 'yes', 'PR 存在即已推送');
+    assert.ok(!open.origin.notes.some((n) => n.includes('非 GitHub')), open.origin.notes.join(' | '));
+
+    process.env.DSH_ORCHESTRA_GH = '/nonexistent/gh';
+    const failed = await get();
+    assert.equal(failed.origin.pr, null);
+    assert.ok(failed.origin.notes.some((n) => n.includes('gh PR 查询失败')), failed.origin.notes.join(' | '));
+    assert.equal(failed.origin.pushed, 'no', '物化进工作副本 ≠ 推送到 GitHub——ls-remote 对终点远程判定');
+  } finally {
+    delete process.env.DSH_ORCHESTRA_GH;
+    delete process.env.FAKE_PR_STATE;
+  }
+});
+
 test('web M24：detail 载荷透出验证结论（verdict+summary 上浮）+ report 头部一节（D-14，collectRunVerdicts 纯读）', async (t) => {
   const ctx = await setup(t);
   const runId = await gatedRun(ctx);
