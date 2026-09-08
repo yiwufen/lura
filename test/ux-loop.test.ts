@@ -10,7 +10,9 @@ import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { runGraph, type RunResult } from '../src/scheduler/loop.ts';
 import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
-import { makeSrcRepo, tmpRoot } from './helpers.ts';
+import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
+
+stubDshOnPath();
 
 /**
  * v6 后续（feat/ux-loop）：视觉迭代环——模拟用户体验（视觉验收）⇄ 页面改进。
