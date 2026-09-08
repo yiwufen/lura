@@ -18,7 +18,7 @@ import { registerArtifacts } from '../repo/artifacts/registry.ts';
 import { launchNode, type Launched, type NodeExecutable } from './process.ts';
 import type { SpawnResult } from './process.ts';
 import { NodeEventTail, refineFailureKind } from './nodeevents.ts';
-import { BudgetGuard, tokensTotal } from './budget.ts';
+import { BudgetGuard, budgetTokens } from './budget.ts';
 import {
   conflictBlocked,
   conflictOverride,
@@ -443,7 +443,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     if (f.guard) {
       const lastUsage = [...flushed].reverse().find((ev): ev is Extract<Event, { type: 'node_usage' }> => ev.type === 'node_usage');
       if (lastUsage) {
-        const auditEv = await f.guard.onUsage(tokensTotal(lastUsage.tokens));
+        const auditEv = await f.guard.onUsage(budgetTokens(lastUsage.tokens));
         if (auditEv) flushed.push(auditEv);
       }
     }
@@ -836,7 +836,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       for (const ev of events) {
         log.append(ev);
         if (guard && ev.type === 'node_usage') {
-          const actionEv = await guard.onUsage(tokensTotal(ev.tokens));
+          const actionEv = await guard.onUsage(budgetTokens(ev.tokens));
           if (actionEv) log.append(actionEv);
         }
       }
