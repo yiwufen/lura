@@ -332,6 +332,9 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .badge.b-red { background: rgba(242, 90, 90, 0.16); color: var(--dsw-alias-state-error-primary); }
 .badge.b-amber { background: rgba(245, 158, 11, 0.16); color: var(--dsw-static-amber-400); }
 .badge.b-blue { background: rgba(86, 134, 254, 0.18); color: var(--dsw-static-deepseek-400); }
+/* 集成状态行：PR 徽章即链接——链接下划线/默认色不进徽章观感 */
+.integrationChips a.badge { text-decoration: none; }
+.integrationChips a.badge:hover { filter: brightness(1.15); }
 /* run 页任务引言块（正文 meta 打头常显：run 的意图是用户关注的第一事实；全文展示，不折叠不截断。
    标签在框外打头、正文只留左右边线不封口——不做整盒包裹的「文本框」观感） */
 .taskBlock { margin-bottom: 4px; }

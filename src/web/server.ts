@@ -16,6 +16,7 @@ import { lsArtifacts } from '../repo/artifacts/materialize.ts';
 import { EventLog } from '../events/log.ts';
 import { fold } from '../events/fold.ts';
 import { buildRunReport } from '../report/run.ts';
+import { readIntegration } from '../repo/integration.ts';
 import { collectRunVerdicts } from '../report/verdicts.ts';
 import { parseGraph } from '../graph/schema.ts';
 import { builtinGraphDir, registeredGraphDir, resolveGraphFile } from '../graph/resolve.ts';
@@ -745,6 +746,25 @@ export function startWebServer(opts: {
           });
           const report = await buildRunReport({ repoDir, runId, events: loaded.events, slug, verdicts });
           return jsonResponse(res, 200, { report });
+        }
+
+        // GET /runs/:id/integration —— 集成状态读面：合入/推送/PR 全部查 git/gh 既有事实
+        // （gh PR 优先 + ls-remote/ancestry 兜底），纯读直用不 spawn；into/branch/base 由前端
+        // 显式提供（工作副本路径服务端零记忆，与交付出口动作同一持有方式）；合入基线分支名
+        // 缺省 main——run_started.base 存的是基线 sha，分支名不在事件日志里，与 merge/pr
+        // 出口的「缺省 main」同源对偶
+        if (req.method === 'GET' && parts[5] === 'integration' && parts.length === 6) {
+          const into = url.searchParams.get('into') ?? undefined;
+          const branch = url.searchParams.get('branch') ?? undefined;
+          const base = url.searchParams.get('base') ?? undefined;
+          const integration = await readIntegration({
+            repoDir,
+            runId,
+            base: base !== undefined && base.trim().length > 0 ? base.trim() : 'main',
+            ...(into !== undefined && into.trim().length > 0 ? { into } : {}),
+            ...(branch !== undefined && branch.trim().length > 0 ? { branch } : {}),
+          });
+          return jsonResponse(res, 200, integration);
         }
 
         // GET /runs/:id/events —— SSE：全量重放 + 增量尾推 + 心跳；断连清理

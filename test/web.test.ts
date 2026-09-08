@@ -15,7 +15,24 @@ import { startWebServer } from '../src/web/server.ts';
 import { EventLog } from '../src/events/log.ts';
 import type { Event } from '../src/events/types.ts';
 import { registerArtifacts } from '../src/repo/artifacts/registry.ts';
+import { parsePrList, pickPr, githubSlug } from '../src/repo/integration.ts';
 import { packageRoot } from '../src/pkgroot.ts';
+
+/** 集成状态端点载荷（web.test 断言用形状，契约权威 = src/repo/integration.ts） */
+interface Integ {
+  present: boolean;
+  branch: string;
+  sha: string | null;
+  base: string;
+  origin: {
+    mergedIntoBase: 'yes' | 'no' | 'unknown';
+    mergedVia: 'pr' | 'git' | null;
+    pushed: 'yes' | 'no' | 'diverged' | 'unknown';
+    pr: { number: number; state: string; url: string } | null;
+    notes: string[];
+  };
+  local: { into: string; target: string; materialized: 'yes' | 'no' | 'unknown'; mergedIntoBranch: 'yes' | 'no' | 'unknown'; notes: string[] } | null;
+}
 
 /** 发包 preset 契约与内置图一致（coder 2.1.0 等），比 fixtures 更接近用户真实面 */
 stubDshOnPath();
@@ -1077,6 +1094,173 @@ test('web M25：交付出口三端点——fetch 物化同名分支（当前分�
     assert.ok(prec.output.includes('gh 不可用') && prec.output.includes('手工等价命令'), prec.output);
   } finally {
     delete process.env.DSH_ORCHESTRA_GH;
+  }
+});
+
+test('web 集成状态读面纯函数：gh JSON 解析容错 / 多 PR 取代表 / GitHub slug 推导', () => {
+  assert.deepEqual(parsePrList('[{"number":1,"state":"OPEN","url":"u"}]'), [{ number: 1, state: 'OPEN', url: 'u' }]);
+  assert.deepEqual(parsePrList('not json'), [], '非 JSON = 空表不炸');
+  assert.deepEqual(parsePrList('{"no":"array"}'), [], '非数组 = 空表');
+  assert.deepEqual(parsePrList('[{"number":"x","state":"OPEN","url":"u"}]'), [], '坏项跳过');
+  assert.deepEqual(parsePrList('[{"number":2,"state":"WEIRD","url":"u"}]'), [], '未知 state 跳过');
+  const l = [
+    { number: 1, state: 'OPEN' as const, url: 'a' },
+    { number: 2, state: 'MERGED' as const, url: 'b' },
+    { number: 3, state: 'CLOSED' as const, url: 'c' },
+  ];
+  assert.equal(pickPr(l)?.number, 2, 'MERGED 优先（最能回答进没进 main）');
+  assert.equal(pickPr([l[0]!, l[2]!])?.number, 1, '无 MERGED 取 OPEN');
+  assert.equal(pickPr([l[2]!])?.number, 3, '仅 CLOSED 取之');
+  assert.equal(pickPr([]), null);
+  assert.equal(githubSlug('https://github.com/ow/r.git'), 'ow/r');
+  assert.equal(githubSlug('git@github.com:ow/r.git'), 'ow/r');
+  assert.equal(githubSlug('https://github.com/ow/r'), 'ow/r');
+  assert.equal(githubSlug('https://gitlab.com/ow/r.git'), null, '非 GitHub = null（PR 概念不适用）');
+  assert.equal(githubSlug('/local/path/repo.git'), null);
+});
+
+test('web 集成状态读面：合入/推送 git 事实推导（origin 视角 + 本地视角对账 + 诚实降级）', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+  const confirm = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(confirm.status, 202);
+  await until(async () => {
+    const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+      terminal: { status: string } | null;
+    };
+    return detail.terminal?.status === 'delivered';
+  }, 30_000);
+
+  const integ = async (q = ''): Promise<Integ> =>
+    (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/integration${q}`)).json()) as Integ;
+
+  // 未交付 run：无 mainline ref → present:false，不猜任何状态
+  const gateRun = await gatedRun(ctx);
+  const early = (await (await j(`${ctx.api}/api/projects/demo/runs/${gateRun}/integration`)).json()) as Integ;
+  assert.equal(early.present, false);
+
+  // 初态（无 into）：未合入 / 未推送 / 无 PR；本地路径源非 GitHub → PR 不适用 note
+  const init = await integ();
+  assert.equal(init.present, true);
+  assert.equal(init.branch, `run/${runId}/mainline`);
+  assert.ok(init.sha !== null && /^[0-9a-f]{40}$/.test(init.sha), `mainline sha：${init.sha}`);
+  assert.equal(init.base, 'main');
+  assert.equal(init.origin.mergedIntoBase, 'no');
+  assert.equal(init.origin.mergedVia, null);
+  assert.equal(init.origin.pushed, 'no');
+  assert.equal(init.origin.pr, null);
+  assert.ok(init.origin.notes.some((n) => n.includes('origin 非 GitHub 远程')), init.origin.notes.join(' | '));
+  assert.equal(init.local, null, '无 into 参数 → 本地视角缺席');
+
+  // 合入基线分支名可覆盖（缺省 main 与 merge/pr 出口同源）；不存在的分支诚实 unknown 不猜
+  const altBase = await integ('?base=nope');
+  assert.equal(altBase.base, 'nope');
+  assert.equal(altBase.origin.mergedIntoBase, 'unknown');
+  assert.ok(altBase.origin.notes.some((n) => n.includes('不存在')), altBase.origin.notes.join(' | '));
+
+  // 坏路径 into：本地视角 unknown + note（诚实降级，不猜）
+  const badLocal = await integ(`?into=${encodeURIComponent(join(ctx.tmp, 'nope'))}`);
+  assert.equal(badLocal.local?.materialized, 'unknown');
+  assert.equal(badLocal.local?.mergedIntoBranch, 'unknown');
+  assert.ok(badLocal.local?.notes.some((n) => n.includes('不是 git 工作副本')), badLocal.local?.notes.join(' | '));
+
+  // 本地视角全流程：物化 → 合入 → 推送 → 源合入，四步各自翻转对应事实
+  const into = join(ctx.tmp, 'into');
+  await gitIn(ctx.tmp, ['clone', ctx.src, into]);
+  const fresh = await integ(`?into=${encodeURIComponent(into)}`);
+  assert.equal(fresh.local?.target, 'main', '目标分支缺省与 base 对偶');
+  assert.equal(fresh.local?.materialized, 'no');
+  assert.equal(fresh.local?.mergedIntoBranch, 'no');
+
+  await gitIn(into, ['fetch', ctx.repoDir, `refs/heads/run/${runId}/mainline:refs/heads/run/${runId}/mainline`]);
+  const mat = await integ(`?into=${encodeURIComponent(into)}`);
+  assert.equal(mat.local?.materialized, 'yes', '物化后本地分支在');
+  assert.equal(mat.local?.mergedIntoBranch, 'no');
+  assert.equal(mat.origin.mergedIntoBase, 'no', '本地物化不改变 origin 视角');
+
+  await gitIn(into, [...ID, 'merge', '--no-ff', '-m', 'local merge', `run/${runId}/mainline`]);
+  const mergedLocal = await integ(`?into=${encodeURIComponent(into)}`);
+  assert.equal(mergedLocal.local?.mergedIntoBranch, 'yes', '本地合入翻转');
+  assert.equal(mergedLocal.origin.mergedIntoBase, 'no', '本地合入 ≠ 进源 main——两视角不混判（关键不对称）');
+  assert.equal(mergedLocal.origin.pushed, 'no');
+
+  await gitIn(into, ['push', 'origin', `run/${runId}/mainline`]);
+  const pushed = await integ(`?into=${encodeURIComponent(into)}`);
+  assert.equal(pushed.origin.pushed, 'yes', '推送到源后 ls-remote 兜底翻转');
+  assert.equal(pushed.origin.mergedIntoBase, 'no', '分支在远程 ≠ 已合入 main');
+
+  await gitIn(ctx.src, [...ID, 'merge', '--no-ff', '-m', 'origin merge', `run/${runId}/mainline`]);
+  const mergedOrigin = await integ(`?into=${encodeURIComponent(into)}`);
+  assert.equal(mergedOrigin.origin.mergedIntoBase, 'yes', '源合入后 ancestry 翻转');
+  assert.equal(mergedOrigin.origin.mergedVia, 'git', '判定来源 = git ancestry');
+  assert.equal(mergedOrigin.origin.pushed, 'yes');
+  assert.equal(mergedOrigin.local?.mergedIntoBranch, 'yes');
+
+  // 源同步失败：合入/推送双双 unknown + note——不静默拿旧镜像冒充最新基线
+  await gitIn(ctx.repoDir, ['config', 'remote.origin.url', '/nonexistent/proj.git']);
+  const degraded = await integ();
+  assert.equal(degraded.origin.mergedIntoBase, 'unknown');
+  assert.equal(degraded.origin.pushed, 'unknown');
+  assert.ok(degraded.origin.notes.some((n) => n.includes('源同步失败')), degraded.origin.notes.join(' | '));
+  assert.ok(degraded.origin.notes.some((n) => n.includes('远程分支查询失败')), degraded.origin.notes.join(' | '));
+});
+
+test('web 集成状态读面：gh PR 优先（MERGED 覆盖 ancestry 盲区）+ gh 失败降级 ls-remote（DSH_ORCHESTRA_GH 缝）', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+  const confirm = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(confirm.status, 202);
+  await until(async () => {
+    const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+      terminal: { status: string } | null;
+    };
+    return detail.terminal?.status === 'delivered';
+  }, 30_000);
+
+  // 镜像 origin 改写为 GitHub 形 URL + insteadOf 重写到本地源——gh slug 可推导且 fetch/ls-remote 离线可达
+  await gitIn(ctx.repoDir, ['config', 'remote.origin.url', 'https://github.com/fake/repo.git']);
+  await gitIn(ctx.repoDir, ['config', `url.${ctx.src}.insteadOf`, 'https://github.com/fake/repo.git']);
+  const ghScript = join(ctx.tmp, 'fake-gh.sh');
+  writeFileSync(
+    ghScript,
+    '#!/bin/sh\ncat <<EOF\n[{"number":12,"state":"${FAKE_PR_STATE}","url":"https://github.com/fake/repo/pull/12"}]\nEOF\n',
+  );
+  // 假 gh 可执行位（writeFileSync 的 mode 三参形式在本仓 tsc 环境有既有噪声，走 gitIn 同款四参 execFile）
+  await new Promise<void>((resolve, reject) =>
+    execFile('node', ['-e', `require('node:fs').chmodSync(${JSON.stringify(ghScript)}, 0o755)`], {}, (e) => (e ? reject(e) : resolve())));
+  const get = async (): Promise<Integ> =>
+    (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/integration`)).json()) as Integ;
+
+  process.env.DSH_ORCHESTRA_GH = ghScript;
+  try {
+    process.env.FAKE_PR_STATE = 'OPEN';
+    const open = await get();
+    assert.deepEqual(open.origin.pr, { number: 12, state: 'OPEN', url: 'https://github.com/fake/repo/pull/12' });
+    assert.equal(open.origin.pushed, 'yes', 'PR 存在即蕴含已推送（不走 ls-remote）');
+    assert.equal(open.origin.mergedIntoBase, 'no', 'PR open ≠ 已合入');
+
+    process.env.FAKE_PR_STATE = 'MERGED';
+    const merged = await get();
+    assert.equal(merged.origin.mergedIntoBase, 'yes', 'PR MERGED 权威判定');
+    assert.equal(merged.origin.mergedVia, 'pr', '源 main 未含 mainline——ancestry 盲区被 PR 状态覆盖（squash 场景）');
+
+    process.env.DSH_ORCHESTRA_GH = '/nonexistent/gh';
+    const failed = await get();
+    assert.equal(failed.origin.pr, null);
+    assert.ok(failed.origin.notes.some((n) => n.includes('gh PR 查询失败')), failed.origin.notes.join(' | '));
+    assert.equal(failed.origin.pushed, 'no', 'gh 失败降级 ls-remote：源仓库无该分支');
+    assert.equal(failed.origin.mergedIntoBase, 'no', 'ancestry 兜底判定不受 gh 失败影响');
+  } finally {
+    delete process.env.DSH_ORCHESTRA_GH;
+    delete process.env.FAKE_PR_STATE;
   }
 });
 

@@ -4,6 +4,7 @@
  */
 
 import type { GraphDoc } from '../../graph/schema.ts';
+import type { Integration } from '../../repo/integration.ts';
 import type { ChatRow, SessionHeaderLine } from '../dshsessions.ts';
 
 export interface RunSummary {
@@ -271,6 +272,14 @@ export const api = {
       body: JSON.stringify({ into, ...(base !== undefined ? { base } : {}) }),
     }),
   detail: (slug: string, runId: string) => request<RunDetail>(runBase(slug, runId)),
+  /** 集成状态（合入/推送/PR 读面）：into/branch 为本地工作副本视角参数，缺省只出 origin 视角 */
+  integration: (slug: string, runId: string, into?: string, branch?: string) => {
+    const params: string[] = [];
+    if (into !== undefined && into.length > 0) params.push(`into=${encodeURIComponent(into)}`);
+    if (branch !== undefined && branch.length > 0) params.push(`branch=${encodeURIComponent(branch)}`);
+    const qs = params.length > 0 ? `?${params.join('&')}` : '';
+    return request<Integration>(`${runBase(slug, runId)}/integration${qs}`);
+  },
   graph: (slug: string, runId: string) => request<GraphResp>(`${runBase(slug, runId)}/graph`),
   graphById: (id: string) => request<GraphResp>(`/api/graphs/${encodeURIComponent(id)}`),
   artifacts: (slug: string, runId: string) => request<ArtifactsResp>(`${runBase(slug, runId)}/artifacts`),

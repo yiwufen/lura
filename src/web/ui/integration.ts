@@ -1,0 +1,108 @@
+/**
+ * 集成状态行（读面呈现推导）：Integration JSON → 徽章数组——纯函数零 DOM（node:test 可直接
+ * 单测）。徽章语义 = 绿（已进）/ 蓝（在途或已物化）/ 红（已关闭）/ 琥珀（分歧需注意）/
+ * 默认灰（未发生或未知）；判定来源与失败原因全走 title 悬停，不占版面。
+ */
+import type { Integration } from '../../repo/integration.ts';
+
+export interface IntegrationChip {
+  label: string;
+  /** 徽章色类（b-green/b-blue/b-red/b-amber/''） */
+  cls: string;
+  /** 悬停全文：判定来源 / 失败原因 / 指引 */
+  title: string;
+  /** PR 链接（存在即可点开） */
+  href?: string;
+}
+
+const ORIGIN_VIEW = '（origin 视角 = 项目源仓库）';
+
+export function integrationChips(d: Integration): IntegrationChip[] {
+  if (!d.present) return [];
+  const originNotes = d.origin.notes.join('\n');
+  const chips: IntegrationChip[] = [];
+
+  // 合入 main：绿 = 已进（title 注明判定来源），灰 = 未进/未知
+  if (d.origin.mergedIntoBase === 'yes') {
+    chips.push({
+      label: `已合入 ${d.base}`,
+      cls: 'b-green',
+      title:
+        d.origin.mergedVia === 'pr'
+          ? `判定来源：PR 已合并（平台权威事实，squash/rebase 合并也计入）\n基线：${d.base}${ORIGIN_VIEW}`
+          : `mainline 已在 ${d.base} 历史内（git ancestry）${ORIGIN_VIEW}`,
+    });
+  } else if (d.origin.mergedIntoBase === 'no') {
+    chips.push({
+      label: `未合入 ${d.base}`,
+      cls: '',
+      title: `mainline 尚未出现在 ${d.base} 历史内${ORIGIN_VIEW}${originNotes !== '' ? `\n${originNotes}` : ''}`,
+    });
+  } else {
+    chips.push({ label: '合入未知', cls: '', title: originNotes !== '' ? originNotes : `合入状态暂不可判定${ORIGIN_VIEW}` });
+  }
+
+  // 远程 / PR：PR 存在即权威（蕴含已推送）；无 PR 才看 ls-remote 兜底三态
+  if (d.origin.pr !== null) {
+    const pr = d.origin.pr;
+    const word = pr.state === 'OPEN' ? 'open' : pr.state === 'MERGED' ? '已合并' : '已关闭';
+    const cls = pr.state === 'OPEN' ? 'b-blue' : pr.state === 'MERGED' ? 'b-green' : 'b-red';
+    chips.push({
+      label: `PR #${pr.number} ${word}`,
+      cls,
+      title: `PR 状态来自 gh（远程权威）${pr.state === 'OPEN' ? '——分支已推送远程，等待合并' : ''}`,
+      href: pr.url,
+    });
+  } else if (d.origin.pushed === 'yes') {
+    chips.push({
+      label: '已推送·未开 PR',
+      cls: 'b-blue',
+      title: '分支已在 origin，但 gh 未查到对应 PR——可能建 PR 失败或手动推送，可在 CLI 补开（gh pr create）或直接合并',
+    });
+  } else if (d.origin.pushed === 'no') {
+    chips.push({
+      label: '未推送',
+      cls: '',
+      title: `分支不在 origin${ORIGIN_VIEW}——推送只发生在显式 pr 出口（明示才推）`,
+    });
+  } else if (d.origin.pushed === 'diverged') {
+    chips.push({ label: 'origin 分支不一致', cls: 'b-amber', title: originNotes !== '' ? originNotes : 'origin 分支 tip 与 mainline 不一致' });
+  } else {
+    chips.push({ label: '远程未知', cls: '', title: originNotes !== '' ? originNotes : '推送状态暂不可判定' });
+  }
+
+  // 本地视角：merge 出口的对账（into 缺席时用一枚灰徽章指路，不静默缺席）
+  if (d.local === null) {
+    chips.push({
+      label: '本地未知',
+      cls: '',
+      title: '未提供本地工作副本路径——用交付出口动作一次（路径按项目记住）后，这里会显示物化/合入状态',
+    });
+  } else {
+    const l = d.local;
+    const lnotes = l.notes.join('\n');
+    if (l.mergedIntoBranch === 'yes') {
+      chips.push({
+        label: `本地 ${l.target} 已合入`,
+        cls: 'b-green',
+        title: `mainline 已合入工作副本 ${l.into} 的 ${l.target}`,
+      });
+    } else if (l.materialized === 'yes') {
+      chips.push({
+        label: '已物化本地分支',
+        cls: 'b-blue',
+        title: `run/<id>/mainline 已同步到 ${l.into}，尚未合入 ${l.target}（可用「合并进 ${l.target}」出口）`,
+      });
+    } else if (l.materialized === 'no' && l.mergedIntoBranch === 'no') {
+      chips.push({
+        label: '未同步本地',
+        cls: '',
+        title: `工作副本 ${l.into} 尚无该交付（物化与合入均未发生）${lnotes !== '' ? `\n${lnotes}` : ''}`,
+      });
+    } else {
+      chips.push({ label: '本地未知', cls: '', title: lnotes !== '' ? lnotes : '本地视角暂不可判定' });
+    }
+  }
+
+  return chips;
+}

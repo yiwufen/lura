@@ -5,6 +5,8 @@ import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG, type NodeModelTags } from './graph.ts';
 import { loadModels, loadSpecs, renderNodeInfo, specOf } from './nodeinfo.ts';
 import { hrefGraphsId, hrefSession } from './router.ts';
+import { integrationChips } from './integration.ts';
+import type { Integration } from '../../repo/integration.ts';
 
 /** 图片制品（ADR-014 读面补齐）：server 端点按同一扩展名集分派 image/* Content-Type */
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']);
@@ -95,6 +97,11 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   const exitNoteBox = el('div', {});
   let exitNote: { kind: ExitKind; status: 'ok' | 'halt' | 'error'; summary: string; output: string } | null = null;
   const remoteBox = el('span', {}); // 远程源的展开输入（点交付出口按钮才出现）
+  // 集成状态行（收口后迭代）：delivered 才有 mainline 可查——惰性拉一次（5s 轮询不重拉），
+  // 交付出口动作完成后重拉对账；工作副本路径与动作面同一来源（客户端按项目记住，服务端零记忆）
+  let integrationData: Integration | null = null;
+  let integrationLoaded = false;
+  let integrationError: string | null = null;
   type ExitKind = 'fetch' | 'merge' | 'pr';
   const EXIT_LABEL: Record<ExitKind, string> = { fetch: '同步到本地', merge: '合并进本地', pr: '推送并开 PR' };
   const EXIT_PENDING: Record<ExitKind, string> = { fetch: '同步中…', merge: '合并中…', pr: '推送开 PR 中…' };
@@ -210,6 +217,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
                 : { kind, status: 'error', summary: `失败（退出码 ${rec.code ?? '?'}）`, output: out };
           renderExitNote();
           if (lastD !== null) renderHead(lastD);
+          loadIntegration(); // 动作落地即重拉集成状态行（合入/推送/PR 可能已变）
           return;
         }
       })
@@ -219,6 +227,22 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         exitNote = { kind, status: 'error', summary: e.message, output: '' };
         renderExitNote();
         if (lastD !== null) renderHead(lastD);
+      });
+  }
+
+  /** 集成状态行取数：工作副本路径与合入目标随交付出口动作面（填过就有本地视角） */
+  function loadIntegration(): void {
+    integrationData = null;
+    integrationError = null;
+    void api
+      .integration(slug, runId, syncTarget() ?? undefined, mergeTarget)
+      .then((r) => {
+        integrationData = r;
+        if (lastD !== null) renderMeta(lastD, lastG);
+      })
+      .catch((e: Error) => {
+        integrationError = e.message;
+        if (lastD !== null) renderMeta(lastD, lastG);
       });
   }
 
@@ -499,6 +523,28 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
             ...(saveGraphNote !== null ? [el('span', { class: 'muted' }, [saveGraphNote])] : []),
           ])
         : null;
+    // 集成状态行（收口后迭代）：紧随终态行——交付后用户第一问「进 main 没、推没推、PR 咋样」；
+    // 徽章即状态面（结果态不上按钮），判定来源与失败原因走 title 悬停
+    const integrationRow = (() => {
+      if (d.terminal === null || d.terminal.status !== 'delivered') return null;
+      if (!integrationLoaded) {
+        integrationLoaded = true;
+        loadIntegration();
+      }
+      const chips =
+        integrationData !== null
+          ? integrationChips(integrationData).map((c) =>
+              c.href !== undefined
+                ? el('a', { class: `badge ${c.cls}`, href: c.href, title: c.title, target: '_blank', rel: 'noreferrer' }, [c.label])
+                : el('span', { class: `badge ${c.cls}`, title: c.title }, [c.label]),
+            )
+          : [
+              el('span', { class: 'muted' }, [
+                integrationError !== null ? `集成状态不可得：${integrationError}` : '集成状态查询中…',
+              ]),
+            ];
+      return el('div', { class: 'kv integrationChips' }, [el('span', { class: 'muted' }, ['集成：']), ...chips]);
+    })();
     // 任务引言块（run 的意图常显打头——用户进 run 页第一问是「这个 run 在做什么」；默认展开展示全文）
     const taskLead =
       d.run?.task !== undefined && d.run.task.length > 0
@@ -511,6 +557,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       taskLead,
       kv,
       ...(terminalLine !== null ? [terminalLine] : []),
+      ...(integrationRow !== null ? [integrationRow] : []),
       graphLine,
       ...(adoptedLine !== null ? [adoptedLine] : []),
     );

@@ -11,9 +11,11 @@ import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
 import { parseArchivedList, filterVisible } from '../src/web/ui/projectArchive.ts';
 import { slugOfDir, dupStateOf } from '../src/web/ui/addProject.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
+import { integrationChips } from '../src/web/ui/integration.ts';
 import type { ChatRow } from '../src/web/dshsessions.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
 import type { RunDetail } from '../src/web/ui/api.ts';
+import type { Integration } from '../src/repo/integration.ts';
 
 /** 前端纯函数单测（M19 刀 2/刀 3）：只 import 零 DOM 依赖模块——DOM 交互由浏览器验收覆盖 */
 
@@ -545,4 +547,88 @@ test('web-ui 添加项目：dupStateOf——已注册同名目录判「已添加
   assert.deepEqual(dupStateOf(reg, new Set(['bkit']), '/w/proj/bkit'), { slug: 'bkit', archived: true });
   assert.equal(dupStateOf(reg, new Set(), '/w/proj/other'), null, '未注册 = 非已添加');
   assert.equal(dupStateOf(new Set(), new Set(), '/w/proj/demo'), null, '空注册清单 = 非已添加');
+});
+
+test('web-ui 集成状态行：合入/推送/PR/本地徽章推导（色类语义 + 降级走 title）', () => {
+  const mkInteg = (o: {
+    present?: boolean;
+    mergedIntoBase?: 'yes' | 'no' | 'unknown';
+    mergedVia?: 'pr' | 'git' | null;
+    pushed?: 'yes' | 'no' | 'diverged' | 'unknown';
+    pr?: { number: number; state: 'OPEN' | 'MERGED' | 'CLOSED'; url: string } | null;
+    notes?: string[];
+    local?: { into: string; target: string; materialized: 'yes' | 'no' | 'unknown'; mergedIntoBranch: 'yes' | 'no' | 'unknown'; notes: string[] } | null;
+  }): Integration => ({
+    present: o.present ?? true,
+    branch: 'run/r1/mainline',
+    sha: '0123456789abcdef0123456789abcdef01234567',
+    base: 'main',
+    origin: {
+      mergedIntoBase: o.mergedIntoBase ?? 'no',
+      mergedVia: o.mergedVia ?? null,
+      pushed: o.pushed ?? 'no',
+      pr: o.pr ?? null,
+      notes: o.notes ?? [],
+    },
+    local: o.local ?? null,
+  });
+
+  // 初态：全否 + 本地缺席（灰徽章指路，不静默缺席）
+  const init = integrationChips(mkInteg({}));
+  assert.deepEqual(init.map((c) => c.label), ['未合入 main', '未推送', '本地未知']);
+  assert.ok(init.every((c) => c.cls === ''), '否态/未知 = 默认灰');
+  assert.ok(init[2]!.title.includes('工作副本'), '本地缺席徽章给指引');
+
+  // 全绿：ancestry 合入 + 已推送·未开 PR + 本地已合入
+  const green = integrationChips(mkInteg({
+    mergedIntoBase: 'yes',
+    mergedVia: 'git',
+    pushed: 'yes',
+    local: { into: '/w', target: 'main', materialized: 'yes', mergedIntoBranch: 'yes', notes: [] },
+  }));
+  assert.equal(green[0]!.cls, 'b-green');
+  assert.ok(green[0]!.title.includes('ancestry'), '判定来源进 title');
+  assert.equal(green[1]!.label, '已推送·未开 PR');
+  assert.equal(green[1]!.cls, 'b-blue');
+  assert.equal(green[2]!.label, '本地 main 已合入');
+  assert.equal(green[2]!.cls, 'b-green');
+
+  // PR 三态：open 蓝 / merged 绿（合入判定改走 PR，squash 盲区覆盖）/ closed 红，均带链接
+  const open = integrationChips(mkInteg({ pr: { number: 12, state: 'OPEN', url: 'http://x/pr/12' } }));
+  const prOpen = open.find((c) => c.label === 'PR #12 open');
+  assert.ok(prOpen !== undefined, 'PR open 徽章在列');
+  assert.equal(prOpen!.cls, 'b-blue');
+  assert.equal(prOpen!.href, 'http://x/pr/12');
+  const prm = integrationChips(mkInteg({
+    mergedIntoBase: 'yes',
+    mergedVia: 'pr',
+    pr: { number: 12, state: 'MERGED', url: 'u' },
+  }));
+  assert.ok(prm[0]!.title.includes('PR'), '合入判定来源 = PR 进 title');
+  assert.equal(prm.find((c) => c.label === 'PR #12 已合并')!.cls, 'b-green');
+  const prc = integrationChips(mkInteg({ pr: { number: 5, state: 'CLOSED', url: 'u' } }));
+  assert.equal(prc.find((c) => c.label === 'PR #5 已关闭')!.cls, 'b-red');
+
+  // 异常与未知：diverged 琥珀；unknown 灰但 note 进 title
+  assert.equal(
+    integrationChips(mkInteg({ pushed: 'diverged', notes: ['origin 分支 tip x 与 mainline y 不一致'] })).find((c) => c.label === 'origin 分支不一致')!.cls,
+    'b-amber',
+  );
+  const unk = integrationChips(mkInteg({ mergedIntoBase: 'unknown', pushed: 'unknown', notes: ['源同步失败（合入判定按未知处理）：boom'] }));
+  assert.equal(unk[0]!.label, '合入未知');
+  assert.ok(unk[0]!.title.includes('源同步失败'));
+  assert.equal(unk[1]!.label, '远程未知');
+
+  // 本地三态：仅物化 / 未同步 / 坏副本
+  const matOnly = integrationChips(mkInteg({ local: { into: '/w', target: 'main', materialized: 'yes', mergedIntoBranch: 'no', notes: [] } }));
+  assert.equal(matOnly[2]!.label, '已物化本地分支');
+  assert.equal(matOnly[2]!.cls, 'b-blue');
+  const none = integrationChips(mkInteg({ local: { into: '/w', target: 'main', materialized: 'no', mergedIntoBranch: 'no', notes: [] } }));
+  assert.equal(none[2]!.label, '未同步本地');
+  const bad = integrationChips(mkInteg({ local: { into: '/w', target: 'main', materialized: 'unknown', mergedIntoBranch: 'unknown', notes: ['/w 不是 git 工作副本——本地视角不可得'] } }));
+  assert.equal(bad[2]!.label, '本地未知');
+  assert.ok(bad[2]!.title.includes('不是 git 工作副本'));
+
+  // 未交付：零徽章（整行隐藏由调用方负责）
+  assert.deepEqual(integrationChips(mkInteg({ present: false })), []);
 });
