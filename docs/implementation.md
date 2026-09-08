@@ -923,6 +923,8 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 
 发布操作序：合并流程 → 改 package.json `version` → 合入基线 → `git tag v0.x.y && git push origin v0.x.y`。前置一次性配置（2026-09-03 已完成）：npm 账号登录（lihangcz）+ CI 发布 token 写入仓库 secret（`NPM_TOKEN`，须带绕过 2FA 权限，见实录②）。
 
+**v0.2.0 发布实录（2026-09-08，首发 CI 红一次后 tag 重指向成功）**：① 版本选号——0.1.0/0.1.1 永久作废不可重发，自 0.0.1 起合入 102 commit（31 feat：web 界面全量、ADR-014/015 交付出口、契约卡读面等），走 minor 直跳 **0.2.0**（越过已作废的 0.1.x 线，不留空洞号）。② 首发 CI 红：ux-loop 5 用例全挂 `environment requires 'dsh' not found on PATH`——v0.1.0 实录①（CI 无 dsh）同族盲区再现：该测试载随包发行版 presets（`requires:[dsh]`）而漏加 `stubDshOnPath()` 存在性桩，本地装有真 dsh 掩盖（本地 254 绿、CI 必红）；修复 PR #34（测试文件顶部加桩，与 dist-smoke/gate/parallel/studio 同款；dsh-free PATH 复演 CI 条件 5 绿 + 全量 254 绿）。教训沉淀：**「本地绿 CI 红」在 requires 存在性校验面上的通用形态 = 新增发行版 preset 的测试文件是否带了桩，发布预检应模拟 CI 的干净 PATH 跑一遍测试**（`PATH=/usr/bin:/bin node --test <file>`）。③ tag 处置：CI 红 ≠ 版本作废（publish 步未达，registry 未消耗版本号），tag v0.2.0 重指向修复后 main（e11fde2）`--force` 重推即重触发全流程一次过——tag 是发布意图唯一锚点，重指向比作废换号干净。④ 环境实录：本机到 GitHub 的 ssh 通道（`ssh.github.com:443`）超时不可用（全局 git http 代理在位但 ssh 不经它），推送/打 tag 全程改走 HTTPS + gh credential helper（`gh auth setup-git`）——ssh 通道恢复与否待观察，期间推送一律 HTTPS。发布后 registry 直查：`latest: 0.2.0`、versions `[0.0.1, 0.2.0]`，GitHub Release 含 tgz + SHA256SUMS 清单。
+
 ---
 
 *文档版本：v1 · 分支 `docs/design` · 依据本机 `@deepseek-ai/dsh` 安装逐包核实（路径见 §2）。*
