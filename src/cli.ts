@@ -13,7 +13,7 @@ import { defaultHome, initProject, syncMirror } from './repo/project.ts';
 import { git, gitOk, identityArgs } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
-import { installPresets, modelPatchPath, nodePatchPath } from './nodespec/install.ts';
+import { installPresets, modelPatchPath, nodePatchPath, MODEL_VARIANTS } from './nodespec/install.ts';
 import { enhancedProfileReady, setupOrchestraProfile } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
@@ -109,6 +109,35 @@ function parseInject(spec: string): Record<string, string> {
   return out;
 }
 
+/** --node-model coder=pro,testing=default → { coder: 'pro', ... }（ADR-016：值域 = 封闭安装档集合；
+ *  仅显式 --graph 的 run 可用——现场构图节点未定，覆盖无从谈起） */
+function parseNodeModels(spec: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of spec.split(',')) {
+    const m = /^([a-z0-9-]+)=([a-z0-9-]+)$/.exec(part.trim());
+    if (!m) throw new Error(`bad --node-model spec '${part}' (expect node=tier)`);
+    const tier = m[2]!;
+    if (tier !== 'default' && MODEL_VARIANTS[tier] === undefined) {
+      throw new Error(`--node-model 未知模型档 '${tier}'（已知：default, ${Object.keys(MODEL_VARIANTS).join(', ')}）`);
+    }
+    out[m[1]!] = tier;
+  }
+  return out;
+}
+
+/** --node-budget coder=1200000 → { coder: 1200000 }（ADR-016：只覆盖 max_tokens，墙钟不覆盖） */
+function parseNodeBudgets(spec: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const part of spec.split(',')) {
+    const m = /^([a-z0-9-]+)=([0-9]+)$/.exec(part.trim());
+    if (!m) throw new Error(`bad --node-budget spec '${part}' (expect node=tokens)`);
+    const n = Number(m[2]!);
+    if (!Number.isInteger(n) || n <= 0) throw new Error(`--node-budget 须为正整数 token 数（得到 '${part}'）`);
+    out[m[1]!] = n;
+  }
+  return out;
+}
+
 /** --fake / --inject → fake 选项；注入仅 fake 模式下有意义 */
 function parseFake(args: Args): { behaviors: Record<string, string> } | null {
   const inject = args.flags.get('inject');
@@ -185,7 +214,7 @@ async function cmdRun(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const task = args.flags.get('task');
   if (!slug || !task) {
-    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
+    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<tier>[,...]] [--node-budget <node>=<tokens>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
@@ -226,6 +255,24 @@ async function cmdRun(args: Args): Promise<number> {
   const graph = graphArg !== undefined ? loadGraphArg(graphArg, registry, home) : loadNamedGraph('compose', registry, home);
   const budgetArg = args.flags.get('budget');
   const runBudgetTokens = budgetArg !== undefined ? parseBudget(budgetArg) : undefined;
+  // 节点级覆盖（ADR-016）：键 = 节名，仅显式 --graph 的 run 可用（现场构图节点未定）；
+  // 记入 run_started，resume/confirm 从日志回放（续跑不重传）
+  const nodeModelArg = args.flags.get('node-model');
+  const nodeBudgetArg = args.flags.get('node-budget');
+  if ((nodeModelArg !== undefined || nodeBudgetArg !== undefined) && graphArg === undefined) {
+    throw new Error('--node-model/--node-budget 需要显式 --graph（缺省路径由 composer 现场构图，节点在发起时未定）');
+  }
+  const nodeModels = nodeModelArg !== undefined ? parseNodeModels(nodeModelArg) : undefined;
+  const nodeBudgets = nodeBudgetArg !== undefined ? parseNodeBudgets(nodeBudgetArg) : undefined;
+  if (nodeModels !== undefined || nodeBudgets !== undefined) {
+    const names = new Set(graph.nodes.map((n) => n.name));
+    for (const map of [nodeModels, nodeBudgets] as const) {
+      if (map === undefined) continue;
+      for (const name of Object.keys(map)) {
+        if (!names.has(name)) throw new Error(`节点覆盖引用了图中不存在的节点 '${name}'（graph ${graph.id}）`);
+      }
+    }
+  }
   const fake = parseFake(args);
   const noPlugin = args.flags.has('no-plugin');
   if (!fake) {
@@ -254,6 +301,8 @@ async function cmdRun(args: Args): Promise<number> {
     noPlugin,
     registry,
     ...(runBudgetTokens !== undefined ? { runBudgetTokens } : {}),
+    ...(nodeModels !== undefined && Object.keys(nodeModels).length > 0 ? { nodeModels } : {}),
+    ...(nodeBudgets !== undefined && Object.keys(nodeBudgets).length > 0 ? { nodeBudgets } : {}),
     signal: rig.signal,
   });
   rig.detach();

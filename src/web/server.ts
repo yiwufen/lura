@@ -21,6 +21,7 @@ import { builtinGraphDir, registeredGraphDir, resolveGraphFile } from '../graph/
 import { loadRegistry } from '../nodespec/registry.ts';
 import { readPresetMeta } from '../nodespec/meta.ts';
 import { readModelEnv } from './modelenv.ts';
+import { MODEL_VARIANTS } from '../nodespec/install.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { spawnCli, spawnRecord } from './spawn.ts';
@@ -53,6 +54,39 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   } catch {
     return null;
   }
+}
+
+/** POST runs 的节点级覆盖校验（ADR-016）：模型档 ∈ {default} ∪ MODEL_VARIANTS、预算为正整数；
+ * 键合法性（节点名 ∈ 图）由 CLI 在图解析后判——server 不加载图 */
+function parseNodeOverrides(
+  b: Record<string, unknown>,
+): { ok: true; models: Map<string, string>; budgets: Map<string, number> } | { ok: false; error: string } {
+  const models = new Map<string, string>();
+  const budgets = new Map<string, number>();
+  if (b.nodeModels !== undefined) {
+    if (typeof b.nodeModels !== 'object' || b.nodeModels === null || Array.isArray(b.nodeModels)) {
+      return { ok: false, error: 'nodeModels must be an object of node → tier' };
+    }
+    for (const [node, tier] of Object.entries(b.nodeModels as Record<string, unknown>)) {
+      if (typeof tier !== 'string') return { ok: false, error: `nodeModels.${node} must be a tier string` };
+      if (tier !== 'default' && MODEL_VARIANTS[tier] === undefined) {
+        return { ok: false, error: `nodeModels.${node} 未知模型档 '${tier}'（已知：default, ${Object.keys(MODEL_VARIANTS).join(', ')}）` };
+      }
+      models.set(node, tier);
+    }
+  }
+  if (b.nodeBudgets !== undefined) {
+    if (typeof b.nodeBudgets !== 'object' || b.nodeBudgets === null || Array.isArray(b.nodeBudgets)) {
+      return { ok: false, error: 'nodeBudgets must be an object of node → tokens' };
+    }
+    for (const [node, tokens] of Object.entries(b.nodeBudgets as Record<string, unknown>)) {
+      if (typeof tokens !== 'number' || !Number.isInteger(tokens) || tokens <= 0) {
+        return { ok: false, error: `nodeBudgets.${node} must be a positive integer (tokens)` };
+      }
+      budgets.set(node, tokens);
+    }
+  }
+  return { ok: true, models, budgets };
 }
 
 /** run 摘要（对齐 cmdStatus 列表行语义：状态/完成数/门禁/孤儿/任务截断） */
@@ -569,6 +603,22 @@ export function startWebServer(opts: {
         if (typeof b.inject === 'string' && b.inject.length > 0) args.push('--inject', b.inject);
         if (typeof b.jobs === 'number' && Number.isInteger(b.jobs) && b.jobs > 0) {
           args.push('--jobs', String(b.jobs));
+        }
+        // 节点级覆盖（ADR-016）：服务端封闭集合校验（诚实 400，优于 CLI 子进程秒死）；
+        // 仅显式 graph 的 run 可带（与 CLI 同判）
+        const overrides = parseNodeOverrides(b);
+        if (!overrides.ok) return jsonResponse(res, 400, { error: overrides.error });
+        if (
+          (overrides.models.size > 0 || overrides.budgets.size > 0) &&
+          (typeof b.graph !== 'string' || b.graph.length === 0)
+        ) {
+          return jsonResponse(res, 400, { error: 'nodeModels/nodeBudgets 需要显式 graph（缺省路径由 composer 现场构图）' });
+        }
+        if (overrides.models.size > 0) {
+          args.push('--node-model', [...overrides.models].map(([n, t]) => `${n}=${t}`).join(','));
+        }
+        if (overrides.budgets.size > 0) {
+          args.push('--node-budget', [...overrides.budgets].map(([n, t]) => `${n}=${t}`).join(','));
         }
         if (presetsDir !== undefined) args.push('--presets', presetsDir);
         const pid = spawnCli(args);

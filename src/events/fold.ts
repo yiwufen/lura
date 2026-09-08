@@ -56,6 +56,11 @@ export interface FoldState {
     /** run 以 --fake 启动（run_started 推导，v5 T18.5）：resume/confirm 缺省跟随的依据；
      * undefined = 旧版本日志未记录，按真跑处理 */
     fake?: boolean;
+    /** run 发起的节点级模型档覆盖（ADR-016）：节点名 → 'default' | MODEL_VARIANTS 键；
+     * resume/confirm 回放的依据，undefined = 无覆盖（含旧版本日志） */
+    nodeModels?: Record<string, string>;
+    /** run 发起的节点级 token 上限覆盖（ADR-016）：节点名 → max_tokens */
+    nodeBudgets?: Record<string, number>;
   } | null;
   insts: Map<string, InstState>;
   /** spawned 但无 exited：重放时按未完成 attempt 处理（design §10.6） */
@@ -109,6 +114,8 @@ export function fold(events: Envelope[]): FoldState {
           base: ev.base,
           task: ev.task,
           fake: ev.fake,
+          ...(ev.node_models !== undefined ? { nodeModels: ev.node_models } : {}),
+          ...(ev.node_budgets !== undefined ? { nodeBudgets: ev.node_budgets } : {}),
         };
         break;
       case 'node_ready':

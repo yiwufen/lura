@@ -20,8 +20,11 @@ export function repoPresetsDir(): string {
 /** 冒烟档模型（roadmap D-5）：凭据沿用 ~/.dsh 原位，仅覆盖默认模型选择 */
 export const SMOKE_MODEL = { provider: 'deepseek-official', model: 'deepseek-v4-flash' } as const;
 
-/** 模型档变体表（design §13.1 v6 增补）：node-spec `model` 字段的取值 → provider/model */
+/** 模型档变体表（design §13.1 v6 增补）：node-spec `model` 字段的取值 → provider/model。
+ *  型号目录以 dsh llm-deepseek 官方目录为准（deepseek-v4-flash/pro 两正式型号）+ vision 实验档；
+ *  install 全量物化所有变体档（ADR-016）——run 发起的节点级覆盖（--node-model）不依赖 preset 恰好声明过。 */
 export const MODEL_VARIANTS: Readonly<Record<string, { provider: string; model: string }>> = {
+  pro: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
   vision: { provider: 'deepseek-official', model: 'deepseek-v4-flash-vision-exp' },
 };
 
@@ -85,18 +88,16 @@ export function installPresets(opts: { home?: string; presetsDir?: string } = {}
     `# dsh-orchestra 运行资产：把 settings 文档指向 orchestra 自有副本（凭据仍在 ~/.dsh 原位）\n` +
       `- id: settings\n  config:\n    path: ${modelSettingsPath(home)}\n`,
   );
-  // 模型变体（design §13.1 v6 增补）：已装 preset 声明的变体各写一份 settings+patch；未知变体 fail-fast
-  const variants = new Set<string>();
+  // 模型变体档全量物化（ADR-016）：不再只写 preset 声明的变体——run 发起可对任意节点覆盖到任意档；
+  // preset 声明未知变体（不在 MODEL_VARIANTS）仍 fail-fast
   for (const spec of loadRegistry(presetsDir).specs.values()) {
-    if (spec.model !== undefined) variants.add(spec.model);
-  }
-  for (const variant of variants) {
-    const v = MODEL_VARIANTS[variant];
-    if (v === undefined) {
+    if (spec.model !== undefined && MODEL_VARIANTS[spec.model] === undefined) {
       throw new Error(
-        `presets install: node-spec 声明了未知模型变体 '${variant}'（已知：${Object.keys(MODEL_VARIANTS).join(', ')}）`,
+        `presets install: node-spec 声明了未知模型变体 '${spec.model}'（已知：${Object.keys(MODEL_VARIANTS).join(', ')}）`,
       );
     }
+  }
+  for (const [variant, v] of Object.entries(MODEL_VARIANTS)) {
     writeFileSync(
       modelVariantSettingsPath(home, variant),
       `agent-default-model:\n  provider: ${v.provider}\n  model: ${v.model}\n`,
