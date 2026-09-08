@@ -443,7 +443,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 > 设计依据 design ADR-016（用户发起，2026-09-08）：web 发起表单重做为 dsh 新建会话 hero 蓝本（前置条件 chip 化 + 输入卡主角 + 底部控件行，ADR-012 视觉纪律延伸）；选图后内嵌图可视化（复用 M19 布局纯函数与 data-node 点击锚点），节点可点开配置卡——**run 级节点覆盖**：模型档（值域 = `default` + MODEL_VARIANTS 封闭集合，install 全量物化变体档）+ token 上限（只覆盖 max_tokens，BudgetGuard 执法不变）；覆盖键 = 节点名、仅显式 `--graph`（现场构图节点未定即拒绝）；记入 run_started 事件（`node_models`/`node_budgets`），resume/confirm 从日志回放；web POST runs body 对称扩展 + 服务端封闭集合校验。护栏：只发送显式覆盖、未触碰节点走 preset 契约缺省；图选「agent 现场构图」时配置面隐藏；旧 home 未重装 → 覆盖档存在性 fail-fast 提示（不静默降级）。
 
-### 当前状态：进行中
+### 当前状态：已收口（2026-09-08：T26.0 docs（fe365d6）→ T26.1 机制（cf77b3d）→ T26.2 web（e759581）→ T26.3 收口，全量 263 绿零回归（+9）。实测结论见 implementation §8.53：型号目录以 dsh llm-deepseek 官方目录为事实源（v4-flash/v4-pro）+ vision 实验档；install 全量物化变体档与 preset 声明解耦；launchModelTags 首版 specs 缺席仍展示缺省型号被测试撞出误标风险（声明 vision 的节点会标 flash）→ 收紧与 run 读面同口径；dev-flow 门禁用例改断言门禁态 + confirm 放行顺带覆盖事件回放；浏览器级验收仍受环境限制（M23 遗留同款），钩子 `.dsh/skills/start-web-ui.md` 随下轮 ux-loop 执行）
 
 | 任务 | 依赖 |
 |---|---|
