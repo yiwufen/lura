@@ -623,7 +623,7 @@ pre {
   background: rgba(0, 0, 0, 0.5);
 }
 .launchCard {
-  width: 680px; max-width: calc(100vw - 48px); max-height: calc(100vh - 96px); overflow-y: auto;
+  width: 720px; max-width: calc(100vw - 48px); max-height: calc(100vh - 96px); overflow-y: auto;
   background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 16px; padding: 20px 24px;
 }
@@ -632,24 +632,28 @@ pre {
 .launchCard label { display: block; font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
 .launchCard textarea { min-height: 96px; resize: vertical; }
 .launchCard .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
-/* 前置条件 chip 行（项目/图/起点分支）：dsh WorkspaceChip 风格 pill 选择器，标题下小体积 */
-.launchChips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+/* 前置条件 chip 行（项目/图/起点分支）：一行三列排定不换行——项目/起点定宽、图占余宽；
+ * flex-wrap 的自然换行会把第三个 chip 挤到第二行（浏览器验收实锤），grid 列模板消歧 */
+.launchChips { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; margin-top: 4px; }
 .lchip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .lchip .lchipTag { font-size: 11.5px; color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
 .lchip select {
-  width: auto; max-width: 300px; height: 28px; padding: 0 24px 0 10px;
+  width: auto; max-width: 100%; height: 28px; padding: 0 24px 0 10px;
   border-radius: 14px; font-size: 12.5px; cursor: pointer;
   background: var(--dsw-alias-bg-layer-3);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .lchip select:hover { background: var(--dsw-alias-button-floating-hover); }
+.launchChips .lchip:nth-child(1) select { max-width: 150px; }
+.launchChips .lchip:nth-child(2) { display: flex; min-width: 0; }
+.launchChips .lchip:nth-child(2) select { flex: 1 1 0; min-width: 0; }
+.launchChips .lchip:nth-child(3) select { max-width: 200px; }
 /* 图配置面板（M26）：可视化 + 节点覆盖编辑 */
 .launchGraphPanel {
   margin-top: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px;
   background: var(--dsw-alias-bg-base); padding: 12px;
 }
 .launchGraphTitle { font-size: 12px; margin-bottom: 8px; }
-.launchGraphScroll { overflow-x: auto; }
 .launchGraphFallback { padding: 8px 4px; font-size: 12.5px; }
 .launchNodeCfg { margin-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 10px; }
 .launchNodeCfgHead { display: flex; gap: 10px; align-items: baseline; font-size: 13px; margin-bottom: 8px; }

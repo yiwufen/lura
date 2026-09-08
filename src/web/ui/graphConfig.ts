@@ -126,13 +126,18 @@ export function buildGraphConfig(): GraphConfigHandle {
       svgHolder.replaceChildren(el('div', { class: 'muted launchGraphFallback' }, ['图内容不可读（', resp?.reason ?? '未知原因', '）']));
       return;
     }
-    // token 覆盖进 overlay 行（`≤N`）；型号标注走 .gmodel 行（含 preset 缺省——发起面板即「这张图会用什么模型」的读面）
+    // token 覆盖进 overlay 行（`≤N`）；型号标注走 .gmodel 行（含 preset 缺省——发起面板即「这张图会用什么模型」的读面）。
+    // graphSVG 产出 SVG 字符串，与 run 视图同路 innerHTML 注入（字符串进 el() 会沦为转义文本——浏览器验收实锤）
     const overlay = new Map<string, { tracks: number; attempt: number; token?: string }>();
     for (const [name, ov] of Object.entries(overrides)) {
       if (ov.budget !== undefined) overlay.set(name, { tracks: 0, attempt: 0, token: `≤${fmtTokenCap(ov.budget)}` });
     }
-    svgHolder.replaceChildren(
-      el('div', { class: 'launchGraphScroll' }, [graphSVG(d, overlay, { gates: [], routes: [] }, selected, launchModelTags(d, specs, models, overrides))]),
+    svgHolder.innerHTML = graphSVG(
+      d,
+      overlay,
+      { gates: [], routes: [] },
+      selected,
+      launchModelTags(d, specs, models, overrides),
     );
     renderChips();
   }
