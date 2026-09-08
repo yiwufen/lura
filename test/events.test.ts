@@ -111,6 +111,7 @@ test('orphan attempts: spawned without exited', (t) => {
   }
   const state = fold(log.readAll());
   deepStrictEqual(state.orphans, ['code-1']);
+  strictEqual(state.insts.get('code-1')?.spawnPid, 9, 'spawned pid 带入推导态（读路径孤儿甄别用）');
 });
 
 test('run_started 节点级覆盖字段（ADR-016 修订）：fold 透出；旧日志缺席 = undefined', (t) => {

@@ -17,6 +17,7 @@ import type { FakePluginPlan } from '../src/fake/plan.ts';
  * M6 预算软着陆（design §13.1 budget.max_tokens，判断在 supervisor、插件零决策）：
  * 软线 inject（obey 桩收尾交付）、硬限 cancel（budget-exhausted 归因）、
  * 注入被无视（defy）→ 墙钟 kill 兜底、黑盒节点不受预算执行影响。
+ * 计量口径（ADR-017）：未命中输入+输出+缓存写+缓存读×0.1——cacheRead 专测两例锁定折算而非剔除。
  */
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'agent-presets');
@@ -71,12 +72,11 @@ async function runBudget(
   });
 }
 
-const usageOf = (total: number): Record<string, number> => ({
-  uncachedInputTokens: Math.round(total * 0.2),
-  outputTokens: Math.round(total * 0.3),
-  cacheReadTokens: Math.round(total * 0.5),
-  cacheWriteTokens: 0,
-});
+/** 预算口径读数：in/out 四六开、无缓存桶 → 折算值 = total（ADR-017 口径下的名义对齐） */
+const usageOf = (total: number): Record<string, number> => {
+  const i = Math.round(total * 0.4);
+  return { uncachedInputTokens: i, outputTokens: total - i, cacheReadTokens: 0, cacheWriteTokens: 0 };
+};
 
 test('软着陆成功：软线 usage → inject → obey 桩收尾交付，node_injected(level=soft) 落日志', async (t: TestContext) => {
   const max = 10_000;
@@ -145,7 +145,7 @@ test('黑盒节点（无协议行为）：max_tokens 无读数输入不动作，
 
 test('run 级预算覆盖（ADR-016 --node-budget）：spec 无 max_tokens 也可经覆盖获得执法', async (t: TestContext) => {
   // 原始夹具（req-analyst node-spec 只有墙钟无 token 上限）：不覆盖 = 无 guard；
-  // 覆盖 10k + 插件读数第三轮过软线 → 软线注入即「覆盖参数进了 BudgetGuard」的直接证据
+  // 覆盖 10k + 插件读数第三轮过软线（8500 ∈ [8000, 10000)）→ 软线注入即「覆盖参数进了 BudgetGuard」的直接证据
   const root = tmpRoot(t);
   const src = join(root, 'src');
   await makeSrcRepo(src, { 'README.md': '# toy\n' });
@@ -183,4 +183,38 @@ test('run 级预算覆盖（ADR-016 --node-budget）：spec 无 max_tokens 也�
   strictEqual((injections[0] as Extract<Envelope, { type: 'node_injected' }>).level, 'soft');
   const started = events[0] as Extract<Envelope, { type: 'run_started' }>;
   deepStrictEqual(started.node_budgets, { a: max }, '覆盖事实入 run_started');
+});
+
+test('cacheRead 折算（ADR-017）：纯缓存读 85k × 0.1 = 8.5k 落软线区间 → soft inject（1:1 会硬限、剔除会无动作）', async (t: TestContext) => {
+  const max = 10_000;
+  const p = await setup(t, max, 60);
+  const result = await runBudget(p, {
+    reasons: ['completed'],
+    usage: [{ uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 85_000, cacheWriteTokens: 0 }],
+    sock: 'obey',
+    usageIntervalMs: 250,
+    waitMs: 10_000,
+  });
+  strictEqual(result.status, 'delivered', result.why);
+  const events = eventsOf(p, result);
+  const injections = events.filter((e) => e.type === 'node_injected');
+  strictEqual(injections.length, 1);
+  const inj = injections[0] as Extract<Envelope, { type: 'node_injected' }>;
+  strictEqual(inj.level, 'soft');
+  ok(inj.used >= max * SOFT_LIMIT_RATIO && inj.used < max, `used=${inj.used} 应为折算值 8500`);
+});
+
+test('纯缓存读失控仍被硬限接住（ADR-017 不剔除）：cacheRead 150k × 0.1 = 15k ≥ max → budget-exhausted', async (t: TestContext) => {
+  const p = await setup(t, 10_000, 60);
+  const result = await runBudget(p, {
+    reasons: ['completed'],
+    usage: [{ uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 150_000, cacheWriteTokens: 0 }],
+    sock: 'obey',
+    usageIntervalMs: 250,
+    waitMs: 10_000,
+  });
+  strictEqual(result.status, 'failed');
+  const events = eventsOf(p, result);
+  const fail = events.find((e) => e.type === 'attempt_failed')!;
+  strictEqual(fail.kind, 'budget-exhausted', '折算后仍超硬限：护栏不因口径修订失效');
 });

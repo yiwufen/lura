@@ -7,6 +7,7 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultHome, syncMirror } from '../repo/project.ts';
 import { artifactsRef } from '../repo/refs.ts';
@@ -25,6 +26,7 @@ import { REASONING_EFFORTS } from '../nodespec/install.ts';
 import { catalogIds, readModelCatalog, splitComposite, userDshSettingsFile } from '../nodespec/dshmodels.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
+import { trueOrphans } from './orphans.ts';
 import { spawnCli, spawnRecord } from './spawn.ts';
 import { EventTail } from './tail.ts';
 import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSION } from './dshsessions.ts';
@@ -106,6 +108,7 @@ function parseNodeOverrides(
 }
 
 /** run 摘要（对齐 cmdStatus 列表行语义：状态/完成数/门禁/孤儿/任务截断） */
+/** run 摘要（列表行语义对齐 cmdStatus，例外：orphans 是进程组探测后的真孤儿数，fold 原始口径含在跑实例） */
 interface RunSummary {
   run: string;
   graph: string;
@@ -132,7 +135,7 @@ function summarize(runId: string, state: ReturnType<typeof fold>, lastT?: string
     done,
     total: state.insts.size,
     awaitingGate,
-    orphans: state.orphans.length,
+    orphans: trueOrphans(state).length,
     task: state.run?.task ?? null,
     // 侧栏相对时间（M20 壳）：最近事件时刻；旧日志无事件时缺省
     ...(lastT !== undefined ? { updatedAt: new Date(lastT).getTime() } : {}),
@@ -145,6 +148,31 @@ function projectRoot(home: string, slug: string): string {
 
 function eventsDirOf(home: string, slug: string): string {
   return join(projectRoot(home, slug), 'events');
+}
+
+/** 目录浏览一层（添加项目选目录）：只列子目录，标隐藏（点开头）与 git 仓库根；上限防超大目录拖垮响应 */
+function listDirLevel(root: string): {
+  path: string;
+  entries: { name: string; path: string; hidden: boolean; repo: boolean }[];
+  truncated: boolean;
+} {
+  let names: string[] = [];
+  try {
+    names = readdirSync(root, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name);
+  } catch {
+    throw new Error(`无法读取目录：${root}`);
+  }
+  names.sort((a, b) => (a.startsWith('.') ? 1 : 0) - (b.startsWith('.') ? 1 : 0) || a.localeCompare(b));
+  const MAX = 2000;
+  const truncated = names.length > MAX;
+  if (truncated) names = names.slice(0, MAX);
+  const entries = names.map((name) => {
+    const p = join(root, name);
+    return { name, path: p, hidden: name.startsWith('.'), repo: existsSync(join(p, '.git')) };
+  });
+  return { path: root, entries, truncated };
 }
 
 function listRuns(home: string, slug: string, limit: number): RunSummary[] {
@@ -339,7 +367,22 @@ export function startWebServer(opts: {
 
     if (parts[0] !== 'api') return serveStatic(url.pathname, res);
 
-    // /api/projects
+    // /api/projects —— GET = 项目清单；POST = 添加项目（选择目录 → spawn CLI init，动作面纪律）
+    if (req.method === 'POST' && parts.length === 2 && parts[1] === 'projects') {
+      const body = await readBody(req);
+      if (body === null || typeof body !== 'object') {
+        return jsonResponse(res, 400, { error: 'body must be JSON' });
+      }
+      const b = body as Record<string, unknown>;
+      const path = typeof b.path === 'string' ? b.path.trim() : '';
+      if (path.length === 0) return jsonResponse(res, 400, { error: 'path required（要接入的本地 git 仓库目录）' });
+      if (!path.startsWith('/')) return jsonResponse(res, 400, { error: '本地路径必须是绝对路径' });
+      if (!existsSync(path) || !statSync(path).isDirectory()) {
+        return jsonResponse(res, 400, { error: `目录不存在：${path}` });
+      }
+      const pid = spawnCli(['init', path, '--home', home]);
+      return jsonResponse(res, 202, { ok: true, pid });
+    }
     if (req.method === 'GET' && parts.length === 2 && parts[1] === 'projects') {
       const projectsDir = join(home, 'projects');
       const projects: { slug: string; runs: RunSummary[] }[] = [];
@@ -351,6 +394,20 @@ export function startWebServer(opts: {
         }
       }
       return jsonResponse(res, 200, { home, projects });
+    }
+
+    // /api/fs/list —— 目录浏览（添加项目弹层选目录；缺省用户主目录；界面层只读面）
+    if (req.method === 'GET' && parts.length === 3 && parts[1] === 'fs' && parts[2] === 'list') {
+      const start = (url.searchParams.get('path') ?? '').trim();
+      if (start !== '' && !start.startsWith('/')) {
+        return jsonResponse(res, 400, { error: '目录路径必须是绝对路径' });
+      }
+      const root = start === '' ? homedir() : start;
+      try {
+        return jsonResponse(res, 200, { home: homedir(), ...listDirLevel(root) });
+      } catch (e) {
+        return jsonResponse(res, 500, { error: (e as Error).message });
+      }
     }
 
     // /api/graphs 与 /api/presets（图库/图工坊预览与节点契约读面的数据源）；图清单 = 注册处 + 内置并列（M21）
@@ -692,7 +749,7 @@ export function startWebServer(opts: {
             verdicts,
             gates: state.gates,
             routes: state.routes,
-            orphans: state.orphans,
+            orphans: trueOrphans(state),
             terminal: state.terminal,
             durationS: t1 - t0 > 0 ? Math.round((t1 - t0) / 1000) : 0,
             tokens: { total: fmtTokens(sum), covered: usageInsts.length, of: state.insts.size },

@@ -230,7 +230,7 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
     }
     const mt = doc.budget.max_tokens;
     if (mt !== undefined && (typeof mt !== 'number' || !Number.isInteger(mt) || mt <= 0)) {
-      errors.push('budget.max_tokens: must be a positive integer (token 四桶总和口径)');
+      errors.push('budget.max_tokens: must be a positive integer (token 预算口径: 未命中输入+输出+缓存写+缓存读×0.1)');
     }
     budget = {
       wall_clock_s: typeof wcs === 'number' ? wcs : 0,

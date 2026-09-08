@@ -551,7 +551,7 @@ while run 未终态:
 | 模型与工具配置 | 模型路由、工具集、技能 | 已定（复用 dsh preset 机制）；**v6 增补（2026-09-06）**：node-spec 可选 `model: <变体名>` 声明本节点模型档——`presets install` 按变体写 settings 文档 + patch，spawn 按声明组装第三层 patch。**v6 二次增补（2026-09-08，ADR-016）**：run 发起可按 run 覆盖节点模型档，记入 run_started，resume 回放。**v6 三修（2026-09-08 同日，ADR-016 修订：撤销档位制）**：`model:` 语义改为**节点默认型号**（具体 id，如 ux-eval 的 `deepseek-v4-flash-vision-exp`），无档位变体层；run 覆盖 = 具体型号（`--node-model`，值域 = MODEL_CATALOG 封闭清单）+ 思考深度（`--node-effort`，off/high/max），spawn 期按全局缺省档拷贝改写生成实例 settings 文档 + patch，安装期零变体物化 | 已定（v6 三修） |
 | `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性；v4 增 daemon 存活探测（如 `docker info` 退出码，ADR-009 决策 8） | 已定（v4 增补） |
 | 权限边界 | 节点允许触碰的边界（网络、目录、部署目标） | 已定（机制 ⏳） |
-| 成本档位 | `budget: {wall_clock_s > 0 必填, max_attempts?, max_tokens?}`；v1 中图 retry 声明是重试权威，max_attempts 仅解析不决策。`max_tokens`（v1.5 起，可选正整数，四桶用量总和口径）：仅增强模式执行——软线（默认 80%）经节点代理协议 `inject` 收尾指令（轮次边界生效，幂等一次），硬限 `cancel` 优雅中止 + 宽限后 kill 兜底；黑盒模式无实时读数，墙钟兜底（协议缺席即降级，公理 3）。**v4 定稿（ADR-009 决策 7）**：墙钟档位 = 现值正式化（req/arch 900s、tester 1200s、coder 1800s、conflict-resolver 1800s）；max_tokens 档位落值 req/arch 600k、coder 1.2M（单轨）、tester 800k、conflict-resolver 1M（v3 实测单实例 300–500k 加余量）；run 级预算只汇总展示不执法（node_usage fold → status/report）；同 kind 连续失败重试退避（30s 起指数封顶 5min，contract 不退避）；**v6 增补（2026-09-08，ADR-016）**：run 发起可用 `--node-budget <节点>=<tokens>` 按 run 覆盖节点 max_tokens（仅显式 --graph，记入 run_started，resume 回放；墙钟/max_attempts 不覆盖） | 已定（v4 定稿） |
+| 成本档位 | `budget: {wall_clock_s > 0 必填, max_attempts?, max_tokens?}`；v1 中图 retry 声明是重试权威，max_attempts 仅解析不决策。`max_tokens`（v1.5 起，可选正整数；**计量口径（ADR-017，2026-09-08 修订）**：未命中输入 + 输出 + 缓存写 + 缓存读 × 0.1——缓存读全额计入曾使长上下文会话的有效预算远小于标称值）：仅增强模式执行——软线（默认 80%）经节点代理协议 `inject` 收尾指令（轮次边界生效，幂等一次），硬限 `cancel` 优雅中止 + 宽限后 kill 兜底；黑盒模式无实时读数，墙钟兜底（协议缺席即降级，公理 3）。**v4 定稿（ADR-009 决策 7）**：墙钟档位 = 现值正式化（req/arch 900s、tester 1200s、coder 1800s、conflict-resolver 1800s）；max_tokens 档位落值 req/arch 600k、coder 1.2M（单轨）、tester 800k、conflict-resolver 1M（v3 实测单实例 300–500k 加余量）；composer 1M（ADR-017，原 800k 系旧口径校准）；ux 系 60M 为旧口径下止损值（§8.45-7），口径修订后待实测重校准；run 级预算只汇总展示不执法（node_usage fold → status/report）；同 kind 连续失败重试退避（30s 起指数封顶 5min，contract 不退避）；**v6 增补（2026-09-08，ADR-016）**：run 发起可用 `--node-budget <节点>=<tokens>` 按 run 覆盖节点 max_tokens（覆盖值同样按 ADR-017 折算口径执法；仅显式 --graph，记入 run_started，resume 回放；墙钟/max_attempts 不覆盖） | 已定（v4 定稿；口径 ADR-017 修订） |
 | 可靠性认证 | 验证类节点自身的可靠性背书 | 概念已定（形式 ⏳） |
 
 ### 13.2 Artifact Contract（交付四元组）
@@ -859,6 +859,21 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 **理由**：统一心智模型 = 主干开发：run 基于 main 起跑 → 产出分支 → 集成 = 该分支合入 main（本地 merge 或平台 PR，同语义不同传输）。旧形态三个手动手势（预开任务分支对冲 / fetch 前站对分支 / 分叉后手工 merge）全部退役；产品与用户 Git 纪律（PR 真合并、可整体 revert）同构。
 
 **代价（已接受）**：`--base` 缺省值变更是行为变更（源仓 checked-out 非 main 的项目 run 起点随之改变——显式 `--base` 保留完整逃生门）；物化分支在用户命名空间累积（用户的 ref，删除权在用户，产品不自动回收）；pr 出口引入 gh 依赖（缺失诚实降级为手工命令，不假成功）；本地源「最新远程 main」的新鲜度依赖用户 pull 纪律（pr 出口刷新 + 落后警示兜底，不完美但零新增网络依赖）。
+
+### ADR-017 · 预算计量口径修订：缓存读折算与 composer 档位（2026-09-08）
+
+**背景**：预算执法（M6）对 `node_usage` 读数取四桶 1:1 总和与 `max_tokens` 比较。两起同因实测：① 2026-09-06 ux-loop（run `rmtpebui0t3jw`）dev 节点真实工作约 8 分钟后 budget-exhausted——长编辑会话缓存读增长快，当时拍板 ux 系 preset 提到 60M 止损、口径修订记为另案（implementation §8.45-7）；② 2026-09-08 默认构图路径（run `rmtsabvf7mkds`）composer 在名义 845k 处被硬限取消，其中缓存读 754k（占 89%）——真实增量（未命中输入 58k + 输出 33k）仅约 91k：composer 单 turn 内 18+ 次模型往返，上下文涨到 ~80k 后每次调用把全部上下文按 cacheRead 重计一遍，800k 名义预算对长上下文工具循环会话的实际余量比标称小一个量级。run 级预算（web 发起表单 / `--budget`）按 ADR-009 决策 7 只作 composer 输入事实不执法，调大无效——用户「设了超大预算却没被使用」的误解由此而来。
+
+**决策**（2026-09-08，用户拍板）：
+
+1. **计量口径 = 未命中输入 + 输出 + 缓存写 + 缓存读 × 0.1**：缓存读的边际成本显著低于未命中输入（各供应商缓存命中均为折价档），0.1 折算使预算回到「真实成本档位」语义；不取 0（完全剔除）——纯缓存读的失控循环仍要被预算护栏接住（墙钟之外的第二道）。系数为实现常量，不随供应商定价动态化（新机制，超复杂性预算），修订随实测。
+2. **显示同口径**：fmtTokens 总量（status/report/web 共用）取同一折算值；四桶分项仍展示原始读数，缓存读分项标注 ×0.1——用户对照「用量 vs 预算」看到的数字与执法一致。
+3. **composer 档位 800k → 1M**：默认构图是所有无显式图任务的第一跳，容错身价高于普通节点；旧值系旧口径下的校准。
+4. **协议与插件零改动**：插件仍上报四桶原始读数（N2 零决策纪律），折算发生在 supervisor（判断在 supervisor）。
+
+**理由**：预算的意图是成本档位（「token 是真实成本单位」，node-plugin.md P1），四桶 1:1 把最便宜的缓存读按全价计入，惩罚的恰是长上下文会话的正常工作形态；ux 止损案（60M）揭示的档位失真由此获得机制级解法，各 preset 档位回归「按实测重校准」的常规轨道。
+
+**代价（已接受）**：既有档位（req/arch 600k、ux 60M 等）均按旧口径校准，新口径下普遍偏松——重校准留实测驱动，不在本修订内一次性调完；折算总量与四桶直觉和不相等（分项 ×0.1 标注缓解）；0.1 为全局常数，不区分供应商/模型档的定价差异。
 
 
 ### ADR-016 · run 发起时的节点级覆盖：模型档与 token 上限（v6 增补）

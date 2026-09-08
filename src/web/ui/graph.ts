@@ -1,6 +1,6 @@
 import type { GraphDoc } from '../../graph/schema.ts';
 import type { RunDetail } from './api.ts';
-import { escapeHtml, truncate } from './util.ts';
+import { escapeHtml, splitUsage, truncate } from './util.ts';
 
 /**
  * 冻结图可视化（T19.4 刀 3）：最长路径分层布局 + 执行叠加，SVG 字符串机械生成。
@@ -61,11 +61,13 @@ export interface NodeOverlay {
   tracks: number;
   attempt: number;
   token?: string;
+  /** token 行悬停全文：各轨 fmtTokens 原串（含四桶分项）join——框内只放总量，分项细节走 <title> */
+  tokenDetail?: string;
   /** 验证结论聚合（D-14）：任一 red → red，否则有 green → green；非 verdict 载体节点缺省 */
   verdict?: 'green' | 'red';
 }
 
-/** 实例 → 节点级叠加聚合；usage 是 fmtTokens 字符串（非数值不可加总），多轨 join 截断 */
+/** 实例 → 节点级叠加聚合；usage 是 fmtTokens 字符串（非数值不可加总），多轨总量 join、全文进 tokenDetail */
 export function aggregateInsts(
   insts: RunDetail['insts'],
   verdicts?: RunDetail['verdicts'],
@@ -101,10 +103,17 @@ export function aggregateInsts(
       attempt: a.attempt,
       ...(phase !== undefined ? { phase } : {}),
       ...(verdict !== undefined ? { verdict } : {}),
-      ...(a.tokens.length > 0 ? { token: truncate(a.tokens.join('/'), 14) } : {}),
+      ...(a.tokens.length > 0 ? { token: compactTokens(a.tokens), tokenDetail: a.tokens.join(' | ') } : {}),
     });
   }
   return out;
+}
+
+/** usage 串（fmtTokens 产物）→ 节点内紧凑总量：`9.1M tok（in …）` → `9.1M tok`。四桶分项全文远宽于
+ *  节点框内宽，框内只留总量；分项细节在 tokenDetail（叠加行 <title> 悬停）与节点卡过程区。
+ *  非 fmtTokens 格式（如已反解的短串）经 splitUsage 原样透传。 */
+function compactTokens(usages: string[]): string {
+  return `${usages.map((s) => splitUsage(s).total).join('/')} tok`;
 }
 
 /** 触发事实（fold 推导，匹配键与 routed/gate_passed 事件字段对齐） */
@@ -148,12 +157,17 @@ export function graphSVG(
   const yPreset = hasModelTag ? 32 : 34;
   const yModel = 45;
   const yOverlay = hasModelTag ? 57 : 46;
-  // .gmodel 型号行不截断（型号 = 用户要看的完整事实，截断会吞掉区分后缀如 -vision-exp）→ 有标注的图
-  // 节点框按最长型号动态放宽：10px 比例字形按 6px/字符估算（.gpreset 22 字符 ≈ 内宽 132 同口径，
-  // 实测 28 字符 ≈ 146px）+ 左右 9px 内衬；上限防放宽框侵入下一层（层距 = NODE_W + COL_GAP）。
-  // 无标注调用（图库/图工坊）nodeW 恒 = NODE_W，输出零变化。
+  // .gmodel 型号行不截断（型号 = 用户要看的完整事实，截断会吞掉区分后缀如 -vision-exp）→ 框宽按内容驱动：
+  // 节点名（.gname 12.5px 等宽 ≈7.5px/字符）与型号行（10px ≈6px/字符，实测 28 字符 ≈ 146px）取最长者放宽，
+  // 左右各 9px 内衬；上限防放宽框侵入下一层（层距 = NODE_W + COL_GAP，超限靠 halo + <title> 兜底）。
+  // 短内容（图库/图工坊常规图）恒落在 NODE_W，输出零变化。
+  const estNameLen = Object.keys(doc.nodes).reduce((m, s) => Math.max(m, s.length), 0);
   const estModelLen = hasModelTag ? Math.max(...Object.values(tags).map((s) => s.length)) : 0;
-  const nodeW = hasModelTag ? Math.min(Math.max(NODE_W, estModelLen * 6 + 18), NODE_W + COL_GAP - 24) : NODE_W;
+  const nodeW = Math.min(Math.max(NODE_W, estNameLen * 7.5 + 18, estModelLen * 6 + 18), NODE_W + COL_GAP - 24);
+  // 截断上限按框内宽算（常态内容装得下，截断只是长尾兜底，省略号信息由各行 <title> 悬停还原）：
+  // preset/model/overlay ≈6px/字符，name ≈7.5px/字符；150px 框 = 22/22/17 字符。
+  const textLim = Math.floor((nodeW - 18) / 6);
+  const nameLim = Math.floor((nodeW - 18) / 7.5);
   const pos = layoutGraph(doc);
   const layers = Object.values(pos).map((p) => p.layer);
   const rows = Object.values(pos).map((p) => p.row);
@@ -222,13 +236,18 @@ export function graphSVG(
   for (const [name, decl] of Object.entries(doc.nodes)) {
     const o = overlay.get(name);
     const cls = o === undefined ? '' : overlayClass(o.phase);
-    const presetLine = truncate(decl.preset.raw + (decl.fanout !== undefined ? ' · fanout' : ''), 22);
+    const presetFull = decl.preset.raw + (decl.fanout !== undefined ? ' · fanout' : '');
+    const presetLine = truncate(presetFull, textLim);
     const modelTag = tags[name] ?? '';
     const parts: string[] = [];
     if (o !== undefined && o.tracks > 1) parts.push(`×${o.tracks}`);
     if (o !== undefined && o.attempt > 1) parts.push(`att${o.attempt}`);
     if (o?.token !== undefined) parts.push(o.token);
-    const overlayLine = parts.length > 0 ? truncate(parts.join(' · '), 20) : '';
+    const overlayFull = parts.join(' · ');
+    const overlayLine = overlayFull.length > 0 ? truncate(overlayFull, textLim) : '';
+    const nameLine = truncate(name, nameLim);
+    // 叠加行悬停标题优先给 tokenDetail（四桶分项原文，框内只有总量）——悬停还原被紧凑化省掉的细节
+    const overlayTitle = o?.tokenDetail ?? overlayFull;
     // 验证结论角标（D-14）：右上角实心圆——red 是路由事实不改相位色（gn-fail 仍属 attempt 失败）
     const vbadge =
       o?.verdict !== undefined
@@ -237,13 +256,13 @@ export function graphSVG(
     svg.push(
       `<g class="gnode${cls.length > 0 ? ` ${cls}` : ''}${selected === name ? ' gsel' : ''}" data-node="${escapeHtml(name)}">`,
       `<rect x="${r(x(name))}" y="${r(y(name))}" width="${nodeW}" height="${boxH}" rx="7" />`,
-      `<text class="gname" x="${r(x(name) + 9)}" y="${r(y(name) + yName)}">${escapeHtml(name)}</text>`,
-      `<text class="gpreset" x="${r(x(name) + 9)}" y="${r(y(name) + yPreset)}">${escapeHtml(presetLine)}</text>`,
+      `<text class="gname" x="${r(x(name) + 9)}" y="${r(y(name) + yName)}"><title>${escapeHtml(name)}</title>${escapeHtml(nameLine)}</text>`,
+      `<text class="gpreset" x="${r(x(name) + 9)}" y="${r(y(name) + yPreset)}"><title>${escapeHtml(presetFull)}</title>${escapeHtml(presetLine)}</text>`,
       modelTag.length > 0
-        ? `<text class="gmodel" x="${r(x(name) + 9)}" y="${r(y(name) + yModel)}">${escapeHtml(modelTag)}</text>`
+        ? `<text class="gmodel" x="${r(x(name) + 9)}" y="${r(y(name) + yModel)}"><title>${escapeHtml(modelTag)}</title>${escapeHtml(modelTag)}</text>`
         : '',
       overlayLine.length > 0
-        ? `<text class="goverlay" x="${r(x(name) + 9)}" y="${r(y(name) + yOverlay)}">${escapeHtml(overlayLine)}</text>`
+        ? `<text class="goverlay" x="${r(x(name) + 9)}" y="${r(y(name) + yOverlay)}"><title>${escapeHtml(overlayTitle)}</title>${escapeHtml(overlayLine)}</text>`
         : '',
       vbadge,
       `</g>`,

@@ -11,6 +11,7 @@ import { api, type ProjectsResp, type RunSummary } from './api.ts';
 import { el, dotClass, relativeTimeLabel, truncate } from './util.ts';
 import { hrefGraphs, hrefRun, hrefStudio, type Route } from './router.ts';
 import { openLaunch } from './launch.ts';
+import { openAddProject } from './addProject.ts';
 import { filterVisible, onArchivedChanged, readArchivedSlugs, setProjectArchived } from './projectArchive.ts';
 
 export interface SidebarHandle {
@@ -177,6 +178,18 @@ export function renderSidebar(): SidebarHandle {
       return section;
     };
 
+    /** 项目组头（label + 添加项目 ＋）：组标签行右端常驻入口（点开目录浏览器，选择即自动 init） */
+    const projectGroupHead = (): HTMLElement => {
+      const addBtn = el('button', {
+        class: 'wbAddProj',
+        type: 'button',
+        title: '添加项目：选择本地 git 仓库目录，自动执行初始化（等价 CLI dsh-orchestra init）',
+        'aria-label': '添加项目',
+      }, ['＋']);
+      addBtn.addEventListener('click', () => openAddProject({ onAdded: () => void refresh() }));
+      return el('div', { class: 'wbGroupHead' }, [el('span', { class: 'wbGroupLabel' }, ['项目']), addBtn]);
+    };
+
     if (!searching) {
       // 进行中组（跨项目）：活跃 run 置顶，门禁优先于运行——打开侧栏即看到「谁在跑/谁等我」
       const active: { slug: string; r: RunSummary }[] = [];
@@ -204,7 +217,15 @@ export function renderSidebar(): SidebarHandle {
       }
     }
     if (data.projects.length === 0) {
-      list.append(el('div', { class: 'wbEmpty' }, [searching ? '无匹配 run' : '暂无项目——CLI `dsh-orchestra init` 创建']));
+      const group = el('div', { class: 'wbSection' }, [projectGroupHead()]);
+      if (searching) {
+        group.append(el('div', { class: 'wbEmpty' }, ['无匹配 run']));
+      } else {
+        group.append(el('div', { class: 'wbEmpty' }, [
+          '暂无项目——点上方「＋ 添加项目」：选一个本地 git 仓库目录，web 自动执行初始化并注册。',
+        ]));
+      }
+      list.append(group);
       for (const key of rowCache.keys()) if (!used.has(key)) rowCache.delete(key);
       return;
     }
@@ -224,8 +245,8 @@ export function renderSidebar(): SidebarHandle {
       for (const key of rowCache.keys()) if (!used.has(key)) rowCache.delete(key);
       return;
     }
-    // 项目组：组标签 + （有归档时）「已归档（N）/ ‹ 项目列表」切换 + 项目行
-    const group = el('div', { class: 'wbSection' }, [el('div', { class: 'wbGroupLabel' }, ['项目'])]);
+    // 项目组：组头（标签 + 添加 ＋） + （有归档时）「已归档（N）/ ‹ 项目列表」切换 + 项目行
+    const group = el('div', { class: 'wbSection' }, [projectGroupHead()]);
     if (!searching && archivedList.length > 0) {
       const toggle = el(
         'button',

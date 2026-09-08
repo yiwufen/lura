@@ -102,11 +102,16 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 
 ## 全局外观：暗/亮主题
 
-- 缺省暗色；亮色由 `<html data-theme>` 驱动 style.ts 别名层 + 少量浅底微调块。
+- **启动缺省亮色**；暗色仅随显式存储偏好命中（readTheme/首帧预置均为「仅存 dark 回落暗色，无存储/异常一律
+  亮色」）。`<html data-theme>` 驱动 style.ts 别名层 + 少量浅底微调块；`style.ts` 的暗色 :root 基座保留为
+  无 data-theme 时的兜底（运行期首帧预置即落 data-theme，恒被覆盖）。
 - 切换入口：侧栏 logo 行 `button.sbTheme`；按钮 textContent / aria-label / title 随态变化
-  （`☀\uFE0E`=当前暗色→点按切亮；`☾\uFE0E`=当前亮色→点按切暗；`FE0E` 强制文字形态防 emoji 彩色渲染）。
+  （`☾\uFE0E`=当前亮色→点按切暗；`☀\uFE0E`=当前暗色→点按切亮；`FE0E` 强制文字形态防 emoji 彩色渲染）。
 - 状态读取：`document.documentElement.getAttribute('data-theme')`；持久化于 `localStorage.getItem('dsh-theme')`
-  （缺省/异常回落暗色）。刷新后不闪暗（index.html 首帧内联脚本先落 data-theme，键与 ui/theme.ts THEME_KEY 一致）。
+  （缺省/异常回落亮色）。刷新后不闪暗（index.html 首帧内联脚本先落 data-theme，键与 ui/theme.ts THEME_KEY 一致）。
+- 验「启动缺省 = 亮色」：**先 `localStorage.removeItem('dsh-theme')` 再整页刷新**（模拟全新档案无偏好），
+  断言 `data-theme==='light'`、`body` 背景白（`rgb(255,255,255)`）、`color-scheme:light`、切换钮 `☾\uFE0E`；
+  另三态对照：点按切暗→`dark` 且持久，带 dark 偏好刷新仍 dark（持久化），切回亮色正常。
 - 收起态（rail）时 `.frame[data-collapsed] .sbTheme{display:none}` —— 56px 单钮宽度让位隐藏，
   展开态随时可切（设计决定，非缺陷）。
 - 亮色可读性关注点：body/input/button/badge/.gsvg 各级；主操作蓝在浅底换深档（`rgb(37,99,235)`）+ 白字；
@@ -287,6 +292,50 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   「（项目已全部归档——左侧「项目 · 已归档（N）」可恢复…）」；发起表单项目下拉空。用 localStorage 全量写 slug 再刷新即可触发。
 - 侧栏宽 260→280px 为常驻行操作让位（`.frame` 的 `grid-template-columns: 280px 1fr`）；`.pname` 超长项目名
   ellipsis + `title` 兜底。
+
+### 添加项目（目录浏览器 / spawn CLI init 自动注册）
+
+入口 = 侧栏「项目」组头行右端常驻 `.wbAddProj` 按钮（文本「＋」，`aria-label="添加项目"`）——**有项目/空列表
+都存在**；点开 `openAddProject`（addProject.ts）的目录浏览弹层。无项目空态文案指该入口。**验收用
+`button.wbAddProj` 选择器点**（随 5s `/api/projects` 轮询重绘，ref 过期）。
+
+弹层结构（`.apMask` 遮罩 + `.apCard` dialog `aria-label="添加项目"`；对齐 dsh web 添加工作区 = WorkspacePicker +
+DirectoryBrowser）：`h2`「添加项目」+ `.apSub` 说明 → `.apCrumb` 路径面包屑 → `.apPanes`（左 `.apPane` = 当前层
+行，右 `.apPane` = 选中行子目录预览）→ `.apStatus`（错误任务条/在途提示）→ `.apFoot`（`.apOpt` 隐藏切换 |
+`.apCancel` | `button.primary`「添加」）。
+
+- 数据面：`GET /api/fs/list[?path=绝对路径]` → `{home, path, entries[{name,path,hidden,repo}], truncated}`；
+  `path` 缺省 = 用户主目录（`homedir()`）；相对路径 400、目录不存在 500、超大目录（>2000 子目录）诚实截断
+  `truncated:true`（界面标注「（目录过大，仅显示开头部分）」）；点开头目录 `hidden:true`（缺省隐藏）。
+- 交互：点左列行 = 选中并在右列预览其子目录；点右列行 = 下钻（该行成新左列并选中）；双击左列行 =
+  直接 `load(entry.path)` 进入；点面包屑 = 回跳；`.apOpt` 切换「显示隐藏文件夹」（`aria-pressed`，勾选后文案
+  变「✓ 显示隐藏文件夹」）。repo 标 = 目录含 `.git`（`existsSync(join(p,'.git'))`，**git worktree 的 `.git`
+  是文件也命中**）→ `span.apRepo`「git」。
+- 确认 = `selected.path ?? level.path`。在途 `busy`：按钮变「添加中…」、`取消`/遮罩/行全禁用（防止「看似取消
+  实则继续」），成功路径才关窗。`POST /api/projects {path}` → `202 {pid}` → 每 400ms 轮询 `/api/spawns/<pid>`：
+  退出 0 = 关窗 + `onAdded` 回调刷新侧栏项目组；非零 = `.apStatus .error` 红条回传 **CLI 输出首个非空行**
+  （如 `error: source is not a git repository: <path>`），弹层保持开启、按钮复位；90s 超时诚实提示「CLI 仍在
+  后台继续」。动作面走 `spawnCli(['init', path, '--home', home])`（detached），项目名 = 目录名。
+- **已注册识别（dup 判定，addProject.ts `dupStateOf`/`dupTargetOf`）**：选中目录的**末段目录名 == 已注册 slug** 即判为
+  「已添加」（`slugOfDir` 取末段，与 CLI init 本地源同名规则一致）。判据面 = `GET /api/projects` 全量 `registered` 集
+  （**含已归档**——归档只是 web localStorage `dsh-orchestra:archivedProjects` 呈现偏好，项目数据仍注册，所以已归档项目
+  也能被识别为 dup）。打开弹层即拉 `registered`，就绪后重绘，选中即出判据。
+  - 未归档已添加：`.apStatus .apNote`（**绿边说明条**，非 `.error` 红条）「\<slug\> 已在项目列表——无需重复添加。」；
+    `button.primary` **置灰**且文案「已添加」（`addBtn.disabled=true`，防御性 `confirmAdd` 直接返回）。
+  - 已归档已添加：`.apNote`「\<slug\> 之前已添加、目前处于已归档——点「恢复」直接放回项目列表，无需重新初始化。」；
+    `button.primary` **未禁用**且文案「**恢复**」；点击 = `setProjectArchived(slug,false)`（只去归档偏好，不重跑 init），
+    关窗 + `onAdded` 回列表。
+  - 未注册目录不受影响：无 `.apNote`、`button.primary` 仍「添加」可用（回归对照点）。
+  - 验收选择器：目录行 `button.apRow:has-text("\<name\>")`（同层名可能重名，如 mem0 目录与子项，先用 `browser_find` 定位 dialog 内的行）；
+    foot 主按钮 `.apFoot button.primary`（**不是**嵌套的 `button.apFoot button.primary`）。
+- **验收法**：造一个干净 git 仓库（`git init`+commit）与一个非 git 目录，从主目录浏览到仓库目录 → 选它 →
+  点「添加」→ 等轮询 → 项目 slug 出现在侧栏项目组；`curl /api/projects` 验证新 slug；非 git 目录点添加 →
+  观察错误条 + 弹层仍在。选中非 git 目录时右列显示「（空文件夹）」。
+- 坑：`.apCrumb` **同名**用于面包屑条容器 div 与每个面包屑 button——`document.querySelectorAll('.apCrumb')`
+  会把容器也算进去（曾误读成「双份面包屑」），精确数面包屑要 `filter(b => b.tagName==='BUTTON')` 或只在
+  容器内查。
+- 收尾：添加成功会**真实注册项目**（`~/.dsh-orchestra/projects/<slug>`，bare 镜像）。验完删除测试源目录 +
+  `rm -rf ~/.dsh-orchestra/projects/<slug>` 清环境，避免把测试项目留在运行时。
 
 ---
 

@@ -15,6 +15,8 @@ export interface InstState {
   regSeq?: number;
   /** 进程退出码：undefined 且 phase=running ⇒ 孤儿 attempt */
   exitedCode?: number;
+  /** spawned 的 pid：读路径孤儿甄别用（进程组存活探测），fold 自身不消费 */
+  spawnPid?: number;
   worktree?: { path: string; branch: string };
   /** 节点代理协议（v1.5）：实现 id（node_hello 推导）与最后已知累计用量（node_usage 推导） */
   enhancedBy?: string;
@@ -136,7 +138,10 @@ export function fold(events: Envelope[]): FoldState {
         if (inst) inst.worktree = { path: ev.path, branch: ev.branch };
         break;
       case 'spawned':
-        if (inst) inst.phase = 'running';
+        if (inst) {
+          inst.phase = 'running';
+          inst.spawnPid = ev.pid;
+        }
         break;
       case 'exited':
         if (inst) {

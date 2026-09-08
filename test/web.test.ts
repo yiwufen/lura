@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import type { TestContext } from 'node:test';
 import { tmpRoot, makeSrcRepo, stubDshOnPath } from './helpers.ts';
 import { initProject } from '../src/repo/project.ts';
@@ -12,6 +12,8 @@ import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
 import { startWebServer } from '../src/web/server.ts';
+import { EventLog } from '../src/events/log.ts';
+import type { Event } from '../src/events/types.ts';
 import { registerArtifacts } from '../src/repo/artifacts/registry.ts';
 import { packageRoot } from '../src/pkgroot.ts';
 
@@ -117,6 +119,56 @@ test('web 读侧：projects/runs 列表与单 run 详情（fold 同源）', asyn
   assert.ok(detail.insts.some((i) => i.inst === 'deploy-1' && i.phase === 'ready'), '门禁下游停在 ready');
   assert.ok(detail.insts.filter((i) => i.node !== 'deploy').every((i) => i.phase === 'succeeded'));
   assert.equal(detail.terminal, null);
+});
+
+test('web 读侧孤儿甄别：在跑实例不误报孤儿，进程组死透才亮真孤儿（resume 指引此时才安全）', async (t) => {
+  const ctx = await setup(t);
+  const child = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+  child.unref();
+  t.after(() => {
+    try {
+      process.kill(-child.pid!, 'SIGKILL');
+    } catch {
+      // 已死
+    }
+  });
+
+  // 手写事件构造「运行中」现场：spawned 无 exited、pid 指向真实存活进程组
+  const runId = 'rorphanlive01';
+  mkdirSync(join(ctx.root, 'events'), { recursive: true });
+  const log = new EventLog(join(ctx.root, 'events', `${runId}.jsonl`));
+  for (const ev of [
+    { type: 'run_started', run: runId, graph: 'g@1', base: ctx.base },
+    { type: 'node_ready', node: 'dev', inst: 'dev-1', attempt: 1 },
+    { type: 'spawned', inst: 'dev-1', pid: child.pid!, job_sha: 'x' },
+  ] as Event[]) {
+    log.append(ev);
+  }
+
+  const detailOf = async () =>
+    (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+      summary: { status: string; orphans: number };
+      orphans: string[];
+    };
+
+  const live = await detailOf();
+  assert.equal(live.summary.status, 'running');
+  assert.deepEqual(live.orphans, [], '在跑（进程组存活）不报孤儿——回归锚点：活跃 run 曾恒亮孤儿徽标');
+  assert.equal(live.summary.orphans, 0);
+
+  // 进程组死透（真中断现场）：真孤儿现身，此时「resume 重放处理」指引才成立
+  process.kill(-child.pid!, 'SIGTERM');
+  await until(() => {
+    try {
+      process.kill(-child.pid!, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  const dead = await detailOf();
+  assert.deepEqual(dead.orphans, ['dev-1'], '进程组死透后按真孤儿呈现');
+  assert.equal(dead.summary.orphans, 1);
 });
 
 test('web 图端点三形态：内置图 / 采纳图 / 显式路径图诚实降级', async (t) => {
@@ -1154,4 +1206,70 @@ test('web M24：detail 载荷透出验证结论（verdict+summary 上浮）+ rep
   const rep = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/report`)).json()) as { report: string };
   assert.ok(rep.report.includes('── 验证结论 ──'), '报告头部 verdict 一节');
   assert.ok(rep.report.includes('testing testing-1 green——fake testing#1'), rep.report.slice(0, 300));
+});
+
+test('web 添加项目：目录浏览（/api/fs/list）+ POST /api/projects spawn init（选择目录 → 自动注册）', async (t) => {
+  const ctx = await setup(t);
+  const jl = async (path?: string): Promise<{ home: string; path: string; entries: { name: string; repo: boolean; hidden: boolean }[]; truncated: boolean }> => {
+    const q = path === undefined ? '' : `?path=${encodeURIComponent(path)}`;
+    const res = await j(`${ctx.api}/api/fs/list${q}`);
+    assert.equal(res.status, 200);
+    return (await res.json()) as never;
+  };
+
+  // 缺省 = 用户主目录；tmp 之下能看到 fixture src（git 仓库根，repo:true）
+  const root = await jl();
+  assert.ok(root.path.length > 0 && root.path.startsWith('/'), '缺省列出用户主目录');
+  const tmpList = await jl(ctx.tmp);
+  const srcEntry = tmpList.entries.find((e) => e.name === 'src' && e.repo === true);
+  assert.ok(srcEntry !== undefined, `tmp 下列出 src 且标 git：${JSON.stringify(tmpList.entries.slice(0, 8))}`);
+  const srcSlug = ctx.src.split('/').filter(Boolean).pop()!;
+
+  // 非法输入诚实 400/500：相对路径 400、不存在目录 500
+  assert.equal((await j(`${ctx.api}/api/fs/list?path=relative`)).status, 400);
+  assert.equal((await j(`${ctx.api}/api/fs/list?path=${encodeURIComponent(join(ctx.tmp, 'nope'))}`)).status, 500);
+
+  const waitSpawn = async (pid: number): Promise<{ code: number | null; output: string }> => {
+    await until(async () => {
+      const rec = (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { exited: boolean };
+      return rec.exited;
+    });
+    return (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { code: number | null; output: string };
+  };
+
+  // 添加成功：选择 src（git 仓库）→ spawn init → 退出 0 → 项目列表出现（slug = 目录名）
+  const okRes = await j(`${ctx.api}/api/projects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: ctx.src }),
+  });
+  assert.equal(okRes.status, 202);
+  const okRec = await waitSpawn(((await okRes.json()) as { pid: number }).pid);
+  assert.equal(okRec.code, 0, `init 子进程零退出：${okRec.output}`);
+  const after = (await (await j(`${ctx.api}/api/projects`)).json()) as { projects: { slug: string }[] };
+  assert.ok(after.projects.some((p) => p.slug === srcSlug), `新项目 ${srcSlug} 已注册：${JSON.stringify(after.projects)}`);
+
+  // 添加失败路径诚实回传：非 git 目录 → init 停摆 code 1 且死因可读
+  const plain = join(ctx.tmp, 'plain-dir');
+  mkdirSync(plain, { recursive: true });
+  writeFileSync(join(plain, 'README.md'), 'not a repo\n');
+  const badRes = await j(`${ctx.api}/api/projects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: plain }),
+  });
+  assert.equal(badRes.status, 202, '非 git 目录照常 spawn（失败由 CLI 诚实回传，不改写路径语义）');
+  const badRec = await waitSpawn(((await badRes.json()) as { pid: number }).pid);
+  assert.equal(badRec.code, 1, `非 git 源应停摆 code 1：${badRec.output}`);
+  assert.ok(badRec.output.includes('not a git repository'), badRec.output);
+
+  // 输入校验 400：空 path / 不存在目录 / 相对路径
+  for (const body of [{}, { path: '' }, { path: join(ctx.tmp, 'missing') }, { path: 'rel' }]) {
+    const r = await j(`${ctx.api}/api/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    assert.equal(r.status, 400, JSON.stringify(body));
+  }
 });
