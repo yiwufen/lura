@@ -3,7 +3,8 @@
  * 设计 token 与壳层结构移植自 deepseek-harness（MIT，Copyright (c) 2026 DeepSeek）：
  * ui-theme/styles/design-platform.css（静态色板 + 暗色别名层）、ui-layout/AppFrame.module.css、
  * ui-sidebar/SidebarRoot.module.css、ui-workspace/{WorkspaceBrowser,rows/Rows}.module.css。
- * 「一致」= 结构与交互级（暗色为缺省；亮色 = :root[data-theme='light'] 覆盖别名层，
+ * 「一致」= 结构与交互级（主题走 html[data-theme] 别名层：启动缺省亮色、暗色仅随存储偏好；
+ * 无 data-theme 时下方 :root 基座为暗色别名 = 纯兜底，运行期首帧预置即落 data-theme；
  * 主题态由 ui/theme.ts + index.html 首帧预置脚本驱动，见文末亮色微调块）。
  */
 
@@ -37,7 +38,7 @@ export const CSS = `
   --dsw-static-neutral-bluish-1000: rgb(15, 17, 21);
 }
 
-/* ---- dsw 暗色别名层（body[data-ds-dark-theme] 取值内联；本刀暗色为缺省 :root） ---- */
+/* ---- dsw 暗色别名层（body[data-ds-dark-theme] 取值内联；:root 基座 = 无 data-theme 时的兜底，运行期恒被下方 data-theme 层覆盖） ---- */
 :root {
   color-scheme: dark;
   --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-950);
@@ -70,7 +71,7 @@ export const CSS = `
   --ds-transition-duration-slow: 300ms;
 }
 
-/* ---- dsw 亮色别名层（浅底深字，深浅阶梯相对暗色倒置；缺省即暗色，无 data-theme 不受影响） ---- */
+/* ---- dsw 亮色别名层（浅底深字，深浅阶梯相对暗色倒置；启动缺省亮色：首帧预置脚本无暗色偏好即落 data-theme='light' 激活此层） ---- */
 :root[data-theme='light'] {
   color-scheme: light;
   --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-00);

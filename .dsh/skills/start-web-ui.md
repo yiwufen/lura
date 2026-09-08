@@ -102,11 +102,16 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 
 ## 全局外观：暗/亮主题
 
-- 缺省暗色；亮色由 `<html data-theme>` 驱动 style.ts 别名层 + 少量浅底微调块。
+- **启动缺省亮色**；暗色仅随显式存储偏好命中（readTheme/首帧预置均为「仅存 dark 回落暗色，无存储/异常一律
+  亮色」）。`<html data-theme>` 驱动 style.ts 别名层 + 少量浅底微调块；`style.ts` 的暗色 :root 基座保留为
+  无 data-theme 时的兜底（运行期首帧预置即落 data-theme，恒被覆盖）。
 - 切换入口：侧栏 logo 行 `button.sbTheme`；按钮 textContent / aria-label / title 随态变化
-  （`☀\uFE0E`=当前暗色→点按切亮；`☾\uFE0E`=当前亮色→点按切暗；`FE0E` 强制文字形态防 emoji 彩色渲染）。
+  （`☾\uFE0E`=当前亮色→点按切暗；`☀\uFE0E`=当前暗色→点按切亮；`FE0E` 强制文字形态防 emoji 彩色渲染）。
 - 状态读取：`document.documentElement.getAttribute('data-theme')`；持久化于 `localStorage.getItem('dsh-theme')`
-  （缺省/异常回落暗色）。刷新后不闪暗（index.html 首帧内联脚本先落 data-theme，键与 ui/theme.ts THEME_KEY 一致）。
+  （缺省/异常回落亮色）。刷新后不闪暗（index.html 首帧内联脚本先落 data-theme，键与 ui/theme.ts THEME_KEY 一致）。
+- 验「启动缺省 = 亮色」：**先 `localStorage.removeItem('dsh-theme')` 再整页刷新**（模拟全新档案无偏好），
+  断言 `data-theme==='light'`、`body` 背景白（`rgb(255,255,255)`）、`color-scheme:light`、切换钮 `☾\uFE0E`；
+  另三态对照：点按切暗→`dark` 且持久，带 dark 偏好刷新仍 dark（持久化），切回亮色正常。
 - 收起态（rail）时 `.frame[data-collapsed] .sbTheme{display:none}` —— 56px 单钮宽度让位隐藏，
   展开态随时可切（设计决定，非缺陷）。
 - 亮色可读性关注点：body/input/button/badge/.gsvg 各级；主操作蓝在浅底换深档（`rgb(37,99,235)`）+ 白字；
