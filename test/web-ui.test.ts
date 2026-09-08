@@ -90,9 +90,30 @@ test('web-ui graph 聚合：相位优先级（failed 最先）/ 轨数 / attempt
   assert.equal(m.get('coding')?.phase, 'failed', '任一失败即红');
   assert.equal(m.get('coding')?.tracks, 3, '实例数 = fanout 轨数');
   assert.equal(m.get('coding')?.attempt, 3);
-  assert.equal(m.get('coding')?.token, '12k/8k', 'usage 字符串 join（非数值不加总）');
+  assert.equal(m.get('coding')?.token, '12k/8k tok', 'usage 总量 join + 单个 tok 后缀（非数值不加总）');
   assert.equal(m.get('deploy')?.phase, 'running');
   assert.equal(m.get('req')?.phase, 'ready');
+});
+
+test('web-ui graph 聚合：fmtTokens 全格式 → token 只留总量（框内不再常态省略号）+ tokenDetail 悬停全文', () => {
+  const mk = (inst: string, usage: string): RunDetail['insts'][number] => ({
+    inst,
+    node: 'ux',
+    attempt: 1,
+    phase: 'succeeded',
+    usage,
+  });
+  const full = '9.1M tok（in 12.3k / out 4.5k / cacheR 8.9M / cacheW 0）';
+  const one = aggregateInsts([mk('ux-1', full)]);
+  assert.equal(one.get('ux')?.token, '9.1M tok', '单轨 = 总量 + tok（四桶分项不进框）');
+  assert.equal(one.get('ux')?.tokenDetail, full, '悬停全文 = fmtTokens 原串（分项可还原）');
+  const two = aggregateInsts([mk('ux-1', full), mk('ux-2', '8.2M tok（in 10k / out 4k / cacheR 8.0M / cacheW 0）')]);
+  assert.equal(two.get('ux')?.token, '9.1M/8.2M tok', '多轨总量 join + 单个 tok 后缀');
+  assert.equal(
+    two.get('ux')?.tokenDetail,
+    `${full} | 8.2M tok（in 10k / out 4k / cacheR 8.0M / cacheW 0）`,
+    '多轨全文 join（title 悬停逐轨可读）',
+  );
 });
 
 /** dev-flow@1.3.0 全特性样张（与 graphs/dev-flow@1.3.0.yml 同形）：刀 3 浏览器验收同款 */
@@ -184,6 +205,7 @@ test('web-ui graph SVG：节点实际模型标注（.gmodel）——有标注几
   assert.ok(tagged.includes('class="gmodel"'), '模型标注行 .gmodel 存在');
   assert.ok(tagged.includes('>deepseek-v4-flash</text>'), '未声明变体的节点 = 缺省档实际型号');
   assert.ok(tagged.includes('>deepseek-v4-flash-vision-exp</text>'), '声明变体的节点 = 变体档实际型号（真实型号非变体名 vision）');
+  assert.ok(tagged.includes('<title>deepseek-v4-flash-vision-exp</title>'), '型号行悬停 title（触顶越框时悬停可读）');
   assert.ok(tagged.includes('height="64"'), '有标注的图节点框增高到 64 容纳第四行');
   assert.ok(tagged.includes('width="186"'), '最长型号 28 字符 → 节点框放宽到 186（型号行不截断不越框）');
   assert.ok(!tagged.includes('vision 模型档'), '标注是实际型号名，不是模型档/变体名');
@@ -196,6 +218,31 @@ test('web-ui graph SVG：节点实际模型标注（.gmodel）——有标注几
   assert.ok(plain.includes('height="50"'), '无标注调用保持原节点框几何');
   assert.ok(plain.includes('width="150"'), '无标注调用保持原节点框宽');
   assert.ok(plain.includes('class="goverlay"') && plain.includes('>1k</text>'), '无标注调用叠加行原样');
+});
+
+test('web-ui graph SVG：文本与框宽兼容——常态无省略号，长名放宽/截断由 title 悬停兜底', () => {
+  const usage = '9.1M tok（in 12.3k / out 4.5k / cacheR 8.9M / cacheW 0）';
+  const doc = mkDoc(['ux'], []);
+  const insts = (n: number): RunDetail['insts'] =>
+    Array.from({ length: n }, (_, i) => ({ inst: `ux-${i}`, node: 'ux', attempt: 1, phase: 'succeeded', usage }));
+  // 单轨紧凑总量（8 字符）远小于框内宽 → 叠加行不再出现常态省略号（旧行为 truncate 14 恒带 …）
+  const calm = graphSVG(doc, aggregateInsts(insts(1)), { gates: [], routes: [] });
+  assert.ok(calm.includes('>9.1M tok</text>'), '叠加行 = 紧凑总量');
+  assert.ok(!calm.includes('…</text>'), '常态内容零省略号');
+
+  // 长节点名：框按名放宽、触顶 198 上限；超内宽的名字截断显示，title/data-node 保全名
+  const longName = 'deploy-canary-watcher-eu-west';
+  const wide = graphSVG(mkDoc([longName, 'ok'], [{ from: longName, to: 'ok' }]), new Map(), { gates: [], routes: [] });
+  assert.ok(wide.includes('width="198"'), '29 字符名 → 29×7.5+18 超上限 → 框放宽到 198');
+  assert.ok(wide.includes('>deploy-canary-watcher-eu…</text>'), '名行截断到内宽容量（180/7.5 = 24 字符）');
+  assert.ok(wide.includes(`<title>${longName}</title>`), '名行悬停还原全名');
+  assert.ok(wide.includes(`data-node="${longName}"`), '交互锚点 data-node 不受显示截断影响');
+  assert.ok(wide.includes('<title>p@1.x</title>'), 'preset 行悬停 = 未截断声明原文');
+
+  // 多轨长 token：截断只是长尾兜底，悬停带回 tokenDetail（四桶分项逐轨全文）
+  const busy = graphSVG(doc, aggregateInsts(insts(5)), { gates: [], routes: [] });
+  assert.ok(busy.includes('…</text>'), '5 轨 join 超内宽 → 截断兜底');
+  assert.ok(busy.includes(`<title>${usage} | 9.1M`), '叠加行悬停 = tokenDetail 分项全文');
 });
 
 test('web-ui markdown：先转义后替换——注入字符全部实体化（XSS 基础）', () => {
