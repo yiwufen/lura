@@ -324,7 +324,13 @@ usage: fetch --project <slug> --into <本地仓库路径> [--run <id>] [--home <
 usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch main] [--home <dir>]
 ```
 
-**本地集成出口**：物化 + 合入**目标分支（缺省 main，`--branch` 可选）**——缺省与 run 的 base 缺省同源对偶（run 从 main 起跑 → 交付合回 main），不借道你当前所在的分支。目标非当前检出分支时先 `git checkout <目标>`（本地未提交变更挡路 = 诚实停摆给指引，退出码 1；检出成功后驻留目标分支），再 `git merge --no-ff`——合并提交即集成线（可整体 `git revert -m 1`），与 run 内 fan-in 集成线同构。目标分支不存在时诚实报错；幂等（mainline 已在历史内 = 已是最新，退出 0）；冲突 = `merge --abort` 回滚 + 手工指引诚实停摆（不代决）。**web 端「合并进 main」按钮即此命令**——按钮旁 `▾` 展开分支清单可改目标（点选后按钮标签随之变化，再按主体执行）。
+**本地集成出口**：物化 + 按你工作副本**有无 `origin` 分流**（ADR-018）：
+
+- **无 `origin`（纯本地仓库）**：合入**目标分支（缺省 main，`--branch` 可选）**——缺省与 run 的 base 缺省同源对偶（run 从 main 起跑 → 交付合回 main），不借道你当前所在的分支；目标非当前检出分支时先 `git checkout <目标>`（检出成功后驻留目标分支），再 `git merge --no-ff`——合并提交即集成线（可整体 `git revert -m 1`）。目标分支不存在时诚实报错。纯本地只有一个 main，合入 main 本身就是集成的完成。
+- **有 `origin`（维护远程、走 PR 工作流）**：方向反转——检出 `run/<id>/mainline`，把**本地 main 合进 run 分支**（合并提交 `orchestra: merge main into run <id>`，零网络），测试集成在 run 分支上进行；**本地 main 不再被此命令写入**——它从此只由「远程 PR 合入 + `git pull --ff-only`」更新（本地与远程两个 main 都可写 = 同一份内容合并两次、SHA 必不相同，分叉是结构性必然）。收尾提示：测试通过后走 `pr` 出口推送开 PR；本地 main 落后 `origin/main` 时提示先 `git pull --ff-only` 再集成。`main` 分支不存在时跳过合入步不挡路（run 分支即最新状态）。
+- **逃逸口**：有 `origin` 时显式 `--branch` 尊重你的指令走上一条旧形态，但输出警示——此路径会产生不同 SHA 的双合并、本地 main 与 origin/main 分叉，对齐命令 = `git fetch origin && git reset --hard origin/main`（注意先处理未提交改动）。
+
+两形态共同口径：检出被本地未提交变更挡路 = 诚实停摆给指引（退出码 1）；幂等（已在历史内 = 已是最新，退出 0）；冲突 = `merge --abort` 回滚 + 手工指引诚实停摆（不代决）。**web 端按钮随分流**：无 origin 形态为「合并进 main」钮（旁 `▾` 展开分支清单可改目标）；有 origin 形态为「检出 run 分支并集成 main（测试）」钮（无分支清单——合入方向恒为 main → run 分支）。
 
 ### pr
 
@@ -333,6 +339,8 @@ usage: pr --project <slug> --into <本地仓库路径> [--run <id>] [--base main
 ```
 
 **托管集成出口**：物化 + `git push origin run/<id>/mainline` + `gh pr create --base <main> --head run/<id>/mainline`——推远程只发生在此显式命令内（「明示才推」）。护栏：`gh` 前置检查**先于推送**（缺 gh 不推、不开 PR，避免悬置分支）；副本无 origin / 推送失败 / 建 PR 失败（如同 head 的 PR 已存在、凭据/网络）= 诚实报错并给出等价手工命令，退出码 1。推送前刷新 origin，run 基线落后 `origin/<base>` 时给警示不阻断（冲突在 PR 层消化）。`--base` 缺省 main；`--gh` 覆盖 gh 可执行路径（或环境变量 `DSH_ORCHESTRA_GH`）。**web 端「推送并开 PR」按钮即此命令**（gh 可执行继承运行 `web` 的环境）。
+
+与 merge 出口的分流（ADR-018）配套：有 origin 仓库的推荐闭环 = `merge`（测试集成在 run 分支）→ `pr`（推送并开 PR）→ GitHub 合入后 `git pull --ff-only` 更新本地 main——全程无分叉。
 
 ### gc
 
