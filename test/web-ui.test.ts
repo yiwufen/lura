@@ -104,15 +104,15 @@ test('web-ui graph 聚合：fmtTokens 全格式 → token 只留总量（框内�
     phase: 'succeeded',
     usage,
   });
-  const full = '9.1M tok（in 12.3k / out 4.5k / cacheR 8.9M / cacheW 0）';
+  const full = '9.1M tok（in 12.3k / out 4.5k / cacheR 8.9M×0.1 / cacheW 0）';
   const one = aggregateInsts([mk('ux-1', full)]);
   assert.equal(one.get('ux')?.token, '9.1M tok', '单轨 = 总量 + tok（四桶分项不进框）');
   assert.equal(one.get('ux')?.tokenDetail, full, '悬停全文 = fmtTokens 原串（分项可还原）');
-  const two = aggregateInsts([mk('ux-1', full), mk('ux-2', '8.2M tok（in 10k / out 4k / cacheR 8.0M / cacheW 0）')]);
+  const two = aggregateInsts([mk('ux-1', full), mk('ux-2', '8.2M tok（in 10k / out 4k / cacheR 8.0M×0.1 / cacheW 0）')]);
   assert.equal(two.get('ux')?.token, '9.1M/8.2M tok', '多轨总量 join + 单个 tok 后缀');
   assert.equal(
     two.get('ux')?.tokenDetail,
-    `${full} | 8.2M tok（in 10k / out 4k / cacheR 8.0M / cacheW 0）`,
+    `${full} | 8.2M tok（in 10k / out 4k / cacheR 8.0M×0.1 / cacheW 0）`,
     '多轨全文 join（title 悬停逐轨可读）',
   );
 });
@@ -222,7 +222,7 @@ test('web-ui graph SVG：节点实际模型标注（.gmodel）——有标注几
 });
 
 test('web-ui graph SVG：文本与框宽兼容——常态无省略号，长名放宽/截断由 title 悬停兜底', () => {
-  const usage = '9.1M tok（in 12.3k / out 4.5k / cacheR 8.9M / cacheW 0）';
+  const usage = '9.1M tok（in 12.3k / out 4.5k / cacheR 8.9M×0.1 / cacheW 0）';
   const doc = mkDoc(['ux'], []);
   const insts = (n: number): RunDetail['insts'] =>
     Array.from({ length: n }, (_, i) => ({ inst: `ux-${i}`, node: 'ux', attempt: 1, phase: 'succeeded', usage }));
@@ -342,6 +342,13 @@ test('web-ui splitUsage/fmtDuration/failureKindLabel：呈现层纯函数（UX �
   assert.equal(zero.total, '0');
   assert.equal(zero.parts.length, 0, '全零 → 无分项');
   assert.equal(splitUsage('乱入字符串').parts.length, 0, '不识别格式原样退回 total，不抛');
+  const weighted = splitUsage('2.9k tok（in 1.2k / out 340 / cacheR 5.6k×0.1 / cacheW 780）');
+  assert.equal(weighted.total, '2.9k', 'ADR-017 口径串：折算总量照常反解');
+  assert.deepEqual(
+    weighted.parts.map((p) => `${p.label} ${p.value}`),
+    ['输入 1.2k', '输出 340', '缓存读 5.6k×0.1', '缓存写 780'],
+    '缓存读分项带 ×0.1 标注原样呈现',
+  );
 
   assert.equal(fmtDuration(45), '45s');
   assert.equal(fmtDuration(911), '15m11s');

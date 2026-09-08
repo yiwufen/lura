@@ -6,6 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import type { Event } from '../events/types.ts';
+import { CACHE_READ_WEIGHT, budgetTokens } from './budget.ts';
 
 export interface NodeProtocolLine {
   t?: string;
@@ -147,7 +148,8 @@ export function refineFailureKind(
   return 'crash';
 }
 
-/** C 端用量可读化（status/report/web 共用）：总 token + 四桶分项，未知字段不计入。
+/** C 端用量可读化（status/report/web 共用）：总量取预算口径（ADR-017，与执法同源），
+ * 四桶分项为原始读数、缓存读标注 ×0.1（折算进了总量，直觉和不相等是有意的）。
  * 数量级升档：千级 k、百万级 M（进位即升档，显示层不出现 1000.0k）。 */
 export function fmtTokens(tokens: Record<string, number>): string {
   const unit = (n: number): string => {
@@ -159,5 +161,6 @@ export function fmtTokens(tokens: Record<string, number>): string {
   const o = tokens.outputTokens ?? 0;
   const cr = tokens.cacheReadTokens ?? 0;
   const cw = tokens.cacheWriteTokens ?? 0;
-  return `${unit(i + o + cr + cw)} tok（in ${unit(i)} / out ${unit(o)} / cacheR ${unit(cr)} / cacheW ${unit(cw)}）`;
+  const crText = cr > 0 ? `${unit(cr)}×${CACHE_READ_WEIGHT}` : '0';
+  return `${unit(Math.round(budgetTokens(tokens)))} tok（in ${unit(i)} / out ${unit(o)} / cacheR ${crText} / cacheW ${unit(cw)}）`;
 }

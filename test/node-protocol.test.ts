@@ -97,14 +97,14 @@ test('NodeEventTail：增量消费、半行不取、facts 终读含尾部补全'
   writeFileSync(file, `{"type":"hello","proto":1}\n{"type":"turn","n":1,"reason":"completed"}\n{"type":"usage","turn":1,"tokens":{}}\n`);
   strictEqual(tail.poll().length, 1, '补全后只取新增');
   strictEqual(tail.facts().lastTurn?.reason, 'completed');
-  deepStrictEqual(fmtTokens(USAGE), '7.9k tok（in 1.2k / out 340 / cacheR 5.6k / cacheW 780）');
+  deepStrictEqual(fmtTokens(USAGE), '2.9k tok（in 1.2k / out 340 / cacheR 5.6k×0.1 / cacheW 780）');
 });
 
 test('fmtTokens 数量级升档：千级 k、百万级 M、进位即升档（不出现 1000.0k）', () => {
   deepStrictEqual(
-    fmtTokens({ uncachedInputTokens: 89_800, outputTokens: 131_400, cacheReadTokens: 3_004_300, cacheWriteTokens: 0 }),
-    '3.2M tok（in 89.8k / out 131.4k / cacheR 3.0M / cacheW 0）',
-    '单个分项跨入百万级 → 该项升 M，总量随之升档',
+    fmtTokens({ uncachedInputTokens: 89_800, outputTokens: 131_400, cacheReadTokens: 30_043_000, cacheWriteTokens: 0 }),
+    '3.2M tok（in 89.8k / out 131.4k / cacheR 30.0M×0.1 / cacheW 0）',
+    '分项按原始读数升 M（×0.1 标注折算），总量取预算口径（ADR-017）随之升档',
   );
   deepStrictEqual(
     fmtTokens({ uncachedInputTokens: 999_950, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }),

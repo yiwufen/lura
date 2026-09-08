@@ -220,7 +220,8 @@ test('e2e v2: 预算软着陆在修复轮生效——多轮任务的 guard 逐 i
   );
   const reg = loadRegistry(presets);
 
-  const usage = { uncachedInputTokens: 2000, outputTokens: 2500, cacheReadTokens: 4000, cacheWriteTokens: 0 };
+  // ADR-017 口径：3000+3500+20000×0.1 = 8500 落软线区间 [8000, 10000)
+  const usage = { uncachedInputTokens: 3000, outputTokens: 3500, cacheReadTokens: 20_000, cacheWriteTokens: 0 };
   const result = await runGraph({
     root: proj.root,
     repoDir: proj.repoDir,

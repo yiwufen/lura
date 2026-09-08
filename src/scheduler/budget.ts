@@ -3,6 +3,8 @@
  * 软线（80%）→ 协议 inject 收尾指令（轮次边界生效，幂等一次）；
  * 硬限 → 协议 cancel 优雅中止（即时生效）；两者之后进程若仍不退，墙钟 kill 兜底
  * （launchNode 既有序列，node-plugin.md P5：软着陆失败自动落回 kill 语义）。
+ * 计量口径（ADR-017）：未命中输入 + 输出 + 缓存写 + 缓存读 × 0.1——缓存读按全价计入曾使
+ * 长上下文会话的有效预算远小于标称（implementation §8.45-8）；不取 0，纯缓存读的失控循环仍被护栏接住。
  * 黑盒模式无实时读数：本模块不动作（协议公理 3——缺席无损，墙钟兜底）。
  */
 import { connect, type Socket } from 'node:net';
@@ -10,10 +12,17 @@ import type { Event } from '../events/types.ts';
 
 export const SOFT_LIMIT_RATIO = 0.8;
 
-export function tokensTotal(tokens: Record<string, number>): number {
-  let sum = 0;
-  for (const v of Object.values(tokens)) sum += v;
-  return sum;
+/** 缓存读折算系数（ADR-017）：缓存命中是供应商折价档，实现常量不随定价动态化，修订随实测 */
+export const CACHE_READ_WEIGHT = 0.1;
+
+/** 预算口径用量（ADR-017）：插件上报的原始四桶读数 → 折算后的预算用量，未知字段不计入 */
+export function budgetTokens(tokens: Record<string, number>): number {
+  return (
+    (tokens.uncachedInputTokens ?? 0) +
+    (tokens.outputTokens ?? 0) +
+    (tokens.cacheWriteTokens ?? 0) +
+    (tokens.cacheReadTokens ?? 0) * CACHE_READ_WEIGHT
+  );
 }
 
 /** 向协议下行 socket 发一条命令（fire-and-forget：有回复即 true，超时/失败 false） */

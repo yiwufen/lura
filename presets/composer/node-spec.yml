@@ -34,4 +34,4 @@ evidence:
   graph: { requires: routing-decision }
 environment:
   requires: [dsh]
-budget: { wall_clock_s: 1800, max_tokens: 800000 }
+budget: { wall_clock_s: 1800, max_tokens: 1000000 }  # 1M（ADR-017：默认路径第一跳，旧 800k 系旧口径校准）
