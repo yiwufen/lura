@@ -6,6 +6,8 @@ export interface GitOptions {
   /** bare 仓库路径，前置为 --git-dir= 全局参数 */
   gitDir?: string;
   env?: Record<string, string | undefined>;
+  /** 进程超时 ms（超时即杀）——网络类只读查询（ls-remote 等）防挂死；缺省不限 */
+  timeoutMs?: number;
   /** 内部使用：stdout 解码方式 */
   encoding?: 'utf8' | 'buffer';
 }
@@ -66,6 +68,7 @@ export function gitRaw(
     env: opts.env ? { ...process.env, ...opts.env } : undefined,
     maxBuffer: 16 * 1024 * 1024,
     encoding: opts.encoding ?? 'utf8',
+    ...(opts.timeoutMs !== undefined ? { timeout: opts.timeoutMs, killedSignal: 'SIGTERM' as const } : {}),
   };
   return new Promise((resolve, reject) => {
     execFile('git', full, execOpts, (err, stdout, stderr) => {
