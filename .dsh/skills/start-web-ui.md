@@ -288,6 +288,38 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - 侧栏宽 260→280px 为常驻行操作让位（`.frame` 的 `grid-template-columns: 280px 1fr`）；`.pname` 超长项目名
   ellipsis + `title` 兜底。
 
+### 添加项目（目录浏览器 / spawn CLI init 自动注册）
+
+入口 = 侧栏「项目」组头行右端常驻 `.wbAddProj` 按钮（文本「＋」，`aria-label="添加项目"`）——**有项目/空列表
+都存在**；点开 `openAddProject`（addProject.ts）的目录浏览弹层。无项目空态文案指该入口。**验收用
+`button.wbAddProj` 选择器点**（随 5s `/api/projects` 轮询重绘，ref 过期）。
+
+弹层结构（`.apMask` 遮罩 + `.apCard` dialog `aria-label="添加项目"`；对齐 dsh web 添加工作区 = WorkspacePicker +
+DirectoryBrowser）：`h2`「添加项目」+ `.apSub` 说明 → `.apCrumb` 路径面包屑 → `.apPanes`（左 `.apPane` = 当前层
+行，右 `.apPane` = 选中行子目录预览）→ `.apStatus`（错误任务条/在途提示）→ `.apFoot`（`.apOpt` 隐藏切换 |
+`.apCancel` | `button.primary`「添加」）。
+
+- 数据面：`GET /api/fs/list[?path=绝对路径]` → `{home, path, entries[{name,path,hidden,repo}], truncated}`；
+  `path` 缺省 = 用户主目录（`homedir()`）；相对路径 400、目录不存在 500、超大目录（>2000 子目录）诚实截断
+  `truncated:true`（界面标注「（目录过大，仅显示开头部分）」）；点开头目录 `hidden:true`（缺省隐藏）。
+- 交互：点左列行 = 选中并在右列预览其子目录；点右列行 = 下钻（该行成新左列并选中）；双击左列行 =
+  直接 `load(entry.path)` 进入；点面包屑 = 回跳；`.apOpt` 切换「显示隐藏文件夹」（`aria-pressed`，勾选后文案
+  变「✓ 显示隐藏文件夹」）。repo 标 = 目录含 `.git`（`existsSync(join(p,'.git'))`，**git worktree 的 `.git`
+  是文件也命中**）→ `span.apRepo`「git」。
+- 确认 = `selected.path ?? level.path`。在途 `busy`：按钮变「添加中…」、`取消`/遮罩/行全禁用（防止「看似取消
+  实则继续」），成功路径才关窗。`POST /api/projects {path}` → `202 {pid}` → 每 400ms 轮询 `/api/spawns/<pid>`：
+  退出 0 = 关窗 + `onAdded` 回调刷新侧栏项目组；非零 = `.apStatus .error` 红条回传 **CLI 输出首个非空行**
+  （如 `error: source is not a git repository: <path>`），弹层保持开启、按钮复位；90s 超时诚实提示「CLI 仍在
+  后台继续」。动作面走 `spawnCli(['init', path, '--home', home])`（detached），项目名 = 目录名。
+- **验收法**：造一个干净 git 仓库（`git init`+commit）与一个非 git 目录，从主目录浏览到仓库目录 → 选它 →
+  点「添加」→ 等轮询 → 项目 slug 出现在侧栏项目组；`curl /api/projects` 验证新 slug；非 git 目录点添加 →
+  观察错误条 + 弹层仍在。选中非 git 目录时右列显示「（空文件夹）」。
+- 坑：`.apCrumb` **同名**用于面包屑条容器 div 与每个面包屑 button——`document.querySelectorAll('.apCrumb')`
+  会把容器也算进去（曾误读成「双份面包屑」），精确数面包屑要 `filter(b => b.tagName==='BUTTON')` 或只在
+  容器内查。
+- 收尾：添加成功会**真实注册项目**（`~/.dsh-orchestra/projects/<slug>`，bare 镜像）。验完删除测试源目录 +
+  `rm -rf ~/.dsh-orchestra/projects/<slug>` 清环境，避免把测试项目留在运行时。
+
 ---
 
 维护纪律：本文件按**读者的任务**组织，不是轮次日志——新知识归纳进对应章节（合并去重），
