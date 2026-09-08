@@ -663,6 +663,20 @@ export function startWebServer(opts: {
         return jsonResponse(res, 200, { branches });
       }
 
+      // GET /api/projects/:slug/exit-mode?into=<path> —— merge 出口形态探测（ADR-018）：
+      // --into 副本有无 origin 决定交付出口呈现形态（有 origin = 测试集成形态）。只读零网络；
+      // 探测失败（路径不存在/非 git 仓）诚实降级 false（按无 origin 形态呈现），CLI 侧自检兜底。
+      // 服务器零新增状态（ADR-014 同族护栏：客户端给路径、不记忆）
+      if (req.method === 'GET' && parts[3] === 'exit-mode' && parts.length === 4) {
+        const into = (url.searchParams.get('into') ?? '').trim();
+        const intoOrigin =
+          into.length > 0 &&
+          (await git(['remote'], { cwd: into })
+            .then((out) => out.split('\n').map((s) => s.trim()).includes('origin'))
+            .catch(() => false));
+        return jsonResponse(res, 200, { intoOrigin });
+      }
+
       // POST /api/projects/:slug/runs —— spawn CLI run（run id 由列表刷新发现）
       if (req.method === 'POST' && parts[3] === 'runs' && parts.length === 4) {
         const body = await readBody(req);

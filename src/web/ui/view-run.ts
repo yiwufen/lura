@@ -103,10 +103,23 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let integrationLoaded = false;
   let integrationError: string | null = null;
   type ExitKind = 'fetch' | 'merge' | 'pr';
-  const EXIT_LABEL: Record<ExitKind, string> = { fetch: '同步到本地', merge: '合并进本地', pr: '推送并开 PR' };
-  const EXIT_PENDING: Record<ExitKind, string> = { fetch: '同步中…', merge: '合并中…', pr: '推送开 PR 中…' };
+  // 交付出口随 --into 副本有无 origin 分流（ADR-018）：有 origin = PR 工作流形态（merge 钮改测试
+  // 集成语义、无 ▾ 分支清单——合入方向恒 main → run 分支）；无 origin/未探测 = 纯本地形态现状不变。
+  // 探测失败（路径不存在/非 git 仓）诚实降级无 origin 形态呈现，CLI 侧自检兜底
+  let intoOrigin: boolean | null = null;
+  let probedInto: string | null | undefined = undefined; // undefined = 未探测过；同路径不重探
+  let exitProbeSeq = 0; // 路径连续变更时的探测竞态防抖：旧响应不覆盖新探测
+  const EXIT_LABEL = (): Record<ExitKind, string> =>
+    intoOrigin === true
+      ? { fetch: '同步到本地', merge: '检出 run 分支并集成 main（测试）', pr: '推送并开 PR' }
+      : { fetch: '同步到本地', merge: '合并进本地', pr: '推送并开 PR' };
+  const EXIT_PENDING = (): Record<ExitKind, string> =>
+    intoOrigin === true
+      ? { fetch: '同步中…', merge: '集成中…', pr: '推送开 PR 中…' }
+      : { fetch: '同步中…', merge: '合并中…', pr: '推送开 PR 中…' };
   let pendingExit: ExitKind = 'fetch'; // 远程源展开输入时记住是哪个出口要的目标
-  // 合并目标分支（ADR-015 二轮修订）：缺省 main 与 base 对偶；▾ 展开分支清单改目标（渐进披露）
+  // 合并目标分支（ADR-015 二轮修订）：缺省 main 与 base 对偶；▾ 展开分支清单改目标（渐进披露）——
+  // 仅无 origin 纯本地形态存在（ADR-018：有 origin 形态目标恒定，清单隐藏）
   let mergeTarget = 'main';
   let mergeListOpen = false;
   let mergeBranches: string[] | null = null; // 惰性加载（GET branches）
@@ -115,6 +128,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     .source(slug)
     .then((s) => {
       sourceInto = s.intoDefault ?? null;
+      probeExitMode(); // intoDefault 出现可能改变同步目标 → 重探出口形态
       // 按钮可用性取决于 target 是否可推导——source 到达后刷新一次头部动作区
       if (!syncBusy && lastD !== null && lastD.terminal?.status === 'delivered') renderHead(lastD);
     })
@@ -124,6 +138,31 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const saved = localStorage.getItem(`dsh-orchestra:fetchInto:${slug}`);
     if (saved !== null && saved.length > 0) return saved;
     return sourceInto;
+  }
+
+  /** merge 出口形态探测（ADR-018）：对同步目标只读探测一次（有无 origin），路径变更后重探；
+   *  服务器零状态（GET exit-mode）。到达后重绘一次头部动作区（按钮文案随形态）。 */
+  function probeExitMode(): void {
+    const into = syncTarget();
+    if (probedInto === into) return;
+    probedInto = into;
+    const seq = ++exitProbeSeq;
+    if (into === null) {
+      intoOrigin = null;
+      return;
+    }
+    void api
+      .exitMode(slug, into)
+      .then((r) => {
+        if (seq !== exitProbeSeq) return;
+        intoOrigin = r.intoOrigin;
+        if (!syncBusy && lastD !== null && lastD.terminal?.status === 'delivered') renderHead(lastD);
+      })
+      .catch(() => {
+        if (seq !== exitProbeSeq) return;
+        intoOrigin = false;
+        if (!syncBusy && lastD !== null && lastD.terminal?.status === 'delivered') renderHead(lastD);
+      });
   }
 
   /** 远程源的一次性输入（无常驻输入框）：确认即记住，下次回到纯按钮 */
@@ -155,7 +194,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const cls = exitNote.status === 'ok' ? '' : exitNote.status === 'halt' ? ' e-halt' : ' e-error';
     const box = el('div', { class: `exitNote${cls}` }, [
       el('span', { class: 'exitNoteDot' }),
-      el('span', { class: 'exitNoteSummary' }, [`${EXIT_LABEL[exitNote.kind]}：${exitNote.summary}`]),
+      el('span', { class: 'exitNoteSummary' }, [`${EXIT_LABEL()[exitNote.kind]}：${exitNote.summary}`]),
       el('details', {}, [
         el('summary', {}, ['CLI 输出']),
         el('pre', {}, [exitNote.output]),
@@ -209,9 +248,14 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           syncBusy = false;
           runningExit = null;
           const out = rec.output.trim();
+          // ADR-018：测试集成形态的 merge 成功收尾带一句引导（PR 工作流的下一步与 main 快进纪律）
+          const mergeNext =
+            kind === 'merge' && intoOrigin === true && rec.code === 0
+              ? ' 测试通过后推送并开 PR；PR 合入后本地 main 用 git pull --ff-only 更新'
+              : '';
           exitNote =
             rec.code === 0
-              ? { kind, status: 'ok', summary: out.split('\n')[0] ?? '完成', output: out }
+              ? { kind, status: 'ok', summary: `${out.split('\n')[0] ?? '完成'}${mergeNext}`, output: out }
               : rec.code === 1
                 ? { kind, status: 'halt', summary: out.split('\n')[0] ?? '停摆——展开 CLI 输出看手工指引', output: out }
                 : { kind, status: 'error', summary: `失败（退出码 ${rec.code ?? '?'}）`, output: out };
@@ -307,15 +351,18 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   /** 交付出口三钮（ADR-015）：同步到本地（物化）/ 合并进本地（--no-ff 进检出分支）/ 推送并开 PR。
    *  三钮同权重统一样式（merge/pr 自带物化，fetch 是「仅取分支」的独立出口，无主次之分）；
    *  在途动作在自己的按钮上显示进行中文案（其余置灰保持原标签），结果一律进正文反馈条——按钮不是状态显示器。
-  /** 合并拆分钮（ADR-015 二轮修订）：主体 = 合并进当前目标（缺省 main，标签随目标变）；
-   *  ▾ = 展开分支清单（惰性 GET branches），点选改目标并收起，再按主体执行——选择是显式例外，缺省零点击。 */
+  /** 合并拆分钮（ADR-015 二轮修订 + ADR-018 分流）：无 origin 纯本地形态 = 主体合入当前目标
+   *  （缺省 main，标签随目标变）+ ▾ 展开分支清单改目标（渐进披露）；有 origin 测试集成形态 =
+   *  「检出 run 分支并集成 main（测试）」，无 ▾（合入方向恒 main → run 分支，目标不可选），
+   *  点击不传 branch——分流在 CLI 与呈现层，路由参数形态不变。 */
   function renderMergeSplit(): void {
     const ready = syncTarget() !== null;
     const running = runningExit === 'merge';
+    const testing = intoOrigin === true;
     const body = el(
       'button',
       { ...(syncBusy && !running ? { title: '有交付动作在途' } : ready ? {} : { title: '选择本地工作副本（填一次，按项目记住）' }) },
-      [running ? EXIT_PENDING.merge : `合并进 ${mergeTarget}`],
+      [running ? EXIT_PENDING().merge : testing ? EXIT_LABEL().merge : `合并进 ${mergeTarget}`],
     );
     if (syncBusy) body.disabled = true;
     body.addEventListener('click', () => {
@@ -326,8 +373,16 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         showRemoteInput();
         return;
       }
+      if (testing) {
+        doExit('merge', into); // 测试集成形态不传 branch（CLI 侧按有无 origin 分流）
+        return;
+      }
       void doExit('merge', into, mergeTarget);
     });
+    if (testing) {
+      mergeSplit.replaceChildren(body);
+      return;
+    }
     const caret = el('button', { class: 'exitCaret', title: '选择目标分支' }, ['▾']);
     if (syncBusy) caret.disabled = true;
     caret.addEventListener('click', () => {
@@ -375,7 +430,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       {
         ...(syncBusy && !running ? { title: '有交付动作在途' } : ready ? {} : { title: '选择本地工作副本（填一次，按项目记住）' }),
       },
-      [running ? EXIT_PENDING[kind] : ready ? EXIT_LABEL[kind] : `${EXIT_LABEL[kind]}…`],
+      [running ? EXIT_PENDING()[kind] : ready ? EXIT_LABEL()[kind] : `${EXIT_LABEL()[kind]}…`],
     );
     if (syncBusy) btn.disabled = true;
     btn.addEventListener('click', () => {
@@ -442,6 +497,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   function renderHeadActions(d: RunDetail): void {
     if (d.terminal !== null) {
       if (d.terminal.status === 'delivered') {
+        probeExitMode(); // 出口钮渲染时对同步目标探测一次（路径变更后重探；ADR-018）
         renderMergeSplit();
         headActions.replaceChildren(exitBtn('fetch'), mergeSplit, exitBtn('pr'), remoteBox);
         return;
