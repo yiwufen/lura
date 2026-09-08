@@ -507,7 +507,13 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       if (d.terminal.status === 'delivered') {
         probeExitMode(); // 出口钮渲染时对同步目标探测一次（路径变更后重探；ADR-018）
         renderMergeSplit();
-        headActions.replaceChildren(exitBtn('fetch'), mergeSplit, exitBtn('pr'), remoteBox);
+        // pr 出口需要远程：无 origin 纯本地形态不出现死按钮（探测未知时仍呈现，探测到达即归位）
+        headActions.replaceChildren(
+          exitBtn('fetch'),
+          mergeSplit,
+          ...(intoOrigin === false ? [] : [exitBtn('pr')]),
+          remoteBox,
+        );
         return;
       }
       headActions.replaceChildren();
