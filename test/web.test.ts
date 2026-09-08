@@ -1208,7 +1208,7 @@ test('web M27：merge 出口形态探测端点——有 origin true / 无 origin
   // 有 origin 副本 = 测试集成形态
   const origin = join(ctx.tmp, 'probe-origin.git');
   await new Promise<void>((resolve, reject) =>
-    execFile('git', ['init', '--bare', origin], (e) => (e ? reject(e) : resolve())));
+    execFile('git', ['init', '--bare', origin], {}, (e) => (e ? reject(e) : resolve())));
   await gitIn(ctx.src, ['remote', 'add', 'origin', origin]);
   assert.equal((await mode(ctx.src)).intoOrigin, true, '有 origin → intoOrigin true');
   // 探测失败诚实降级 false（按无 origin 形态呈现，CLI 侧自检兜底）

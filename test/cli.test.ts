@@ -747,7 +747,7 @@ async function makeOriginSrcRepo(root: string, files: Record<string, string>): P
   await makeSrcRepo(src, files);
   const origin = join(root, 'origin.git');
   await new Promise<void>((resolve, reject) =>
-    execFile('git', ['clone', '--bare', src, origin], (e) => (e ? reject(e) : resolve())));
+    execFile('git', ['clone', '--bare', src, origin], {}, (e) => (e ? reject(e) : resolve())));
   await q(src, ['remote', 'add', 'origin', origin]);
   await q(src, ['push', 'origin', 'main']);
   return { src, origin, home: join(root, 'home') };
