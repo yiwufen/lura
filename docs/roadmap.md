@@ -439,6 +439,23 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.14 M26 · 发起 run 体验重做与节点级覆盖（离线 + FAKE）——任务级扩排（2026-09-08）
+
+> 设计依据 design ADR-016（用户发起，2026-09-08）：web 发起表单重做为 dsh 新建会话 hero 蓝本（前置条件 chip 化 + 输入卡主角 + 底部控件行，ADR-012 视觉纪律延伸）；选图后内嵌图可视化（复用 M19 布局纯函数与 data-node 点击锚点），节点可点开配置卡——**run 级节点覆盖**：模型档（值域 = `default` + MODEL_VARIANTS 封闭集合，install 全量物化变体档）+ token 上限（只覆盖 max_tokens，BudgetGuard 执法不变）；覆盖键 = 节点名、仅显式 `--graph`（现场构图节点未定即拒绝）；记入 run_started 事件（`node_models`/`node_budgets`），resume/confirm 从日志回放；web POST runs body 对称扩展 + 服务端封闭集合校验。护栏：只发送显式覆盖、未触碰节点走 preset 契约缺省；图选「agent 现场构图」时配置面隐藏；旧 home 未重装 → 覆盖档存在性 fail-fast 提示（不静默降级）。
+
+### 当前状态：进行中
+
+| 任务 | 依赖 |
+|---|---|
+| T26.0 文档前置：design ADR-016 + §13.1 两行增补 + 本节扩排 + D-16，先行 docs commit | — |
+| T26.1 机制刀：install.ts MODEL_VARIANTS 增 `pro` 档 + 全量物化变体档；events（RunStartedEvent 增 `node_models`/`node_budgets` + fold 透出）；loop.ts（RunGraphOptions 增覆盖、启动期校验[节点名∈图/变体档存在]、run_started 记录、resume 回放事件优先、exec modelVariant 覆盖[default→剥变体 patch]、BudgetGuard cap 覆盖）；cli.ts（`--node-model`/`--node-budget` 解析，要求 --graph、值域校验诚实拒绝）+ 机制测试 | T26.0 |
+| T26.2 web 刀：server POST runs body 增 `nodeModels`/`nodeBudgets`（校验 + 旗标翻译）；前端 launchForm hero 重构（chip 行/输入卡/底部控件行，表单语义单源保留）+ 新 graphConfig 面板（图可视化 + 节点配置卡 + 覆盖 chip 清单，纯函数可直测）+ api/style/dashboard/launch 适配 + web 测试 | T26.1 |
+| T26.3 收口：usage.md（run 命令参考新旗标 + Web 章节「发起 run」重写）+ README 同步 + implementation §8.51 实录 + roadmap 收口标记 + 全量测试零回归 + dist 构建 | T26.2 |
+
+**验收**：显式选图发起 run 可按节点覆盖模型档与 token 上限且全程 FAKE 零 token 验证（事件记录/fold 回放/exec 参数组装断言/guard cap 生效）；未覆盖节点行为与现状逐字节一致（全量回归）；发起表单 hero 形态 + 选图即见图、点节点即配置；缺省路径（现场构图/未传覆盖/非法值/旧 home 缺档）全部诚实拒绝或隐藏入口，无静默降级。gate：浏览器级验收受环境限制则 API 级 + dist 形态验证，钩子沿用 `.dsh/skills/start-web-ui.md`。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
@@ -499,7 +516,8 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | D-13 | 交付出口 web 化与 run 基线显式化（2026-09-06） | **fetch 界面化放行（修订 ADR-011 决策 3 不做清单，受限形态见 ADR-014）**：spawn CLI + ff-only 不代决 + `--into` 界面显式提供（客户端记忆，服务器零状态）+ 仅 delivered + 仅 127.0.0.1；**run 基线显式化**：`--base <ref>` + run 启动前镜像源同步（取代用户手动 push 进 bare 仓的隐性协议）；**读面补齐**：交付报告 / 图片制品 / 分支清单。依据 = ux-loop 真实使用实测：决策信息与决策动作分属 web 与终端则交付闭环断裂，大部分用户不用 CLI |
 | D-14 | 裁决依据面：验证结论上浮与图为中心的注意力呈现（2026-09-06） | **验证结论（verdict + summary）上浮到决策发生处**：web 图节点结论角标 + 节点注意力卡（结论/制品/过程/会话四区）+ CLI 报告头部 verdict 节；载体定位 = 图数据反查（verdictOutputOf 查表，spec 数据驱动），summary = 登记树 `git show` 纯读（制品内容不走事件流）。**设计决策围绕图**（节点是注意力落点，内容进节点卡），否决按终态特化第一屏（以偏盖全）；**不做 diff 视图**（信任支点 = 独立验证，用户不重做代码审查）；**不加完成自述制品**；**任务不作页面标题**（变长且将多模态，锚点 = run id）。依据 = ux-loop 实测：测试结论在契约制品里但报告只有过程记账（attempt/token/时长），用户须手翻制品树才知道「凭什么信」 |
 | D-15 | 交付闭环主干化：产出分支物化与两种集成出口（2026-09-06） | **fetch 修订 = 物化 `run/<id>/mainline` 同名分支进用户副本**（不触碰既有 ref 与工作区、分叉结构上不可能、同名分支被移动诚实拒绝不覆盖；修订 ADR-014 决策 1 的 ff-only 借道形态）；**base 缺省 = main 且显式展示**（启动行 `base: <ref>@<sha10>`，缺省不是隐形协议；无 main 诚实拒绝；显式 `--base` 保留任意 ref 含叠加链；run 启动零新增网络——本地源远程新鲜度由用户 pull 纪律 + pr 出口刷新警示兜底）；**集成出口两形态同语义**（merge commit 集成线、可整体 revert、人审 diff 为闸门）：`merge`（本地：物化 + `--no-ff` 进当前检出分支，冲突 abort 停摆不代决）/ `pr`（托管：物化 + push origin + `gh pr create`，缺 gh/无 origin/失败诚实给手工命令；推远程仅显式命令内发生，「明示才推」不动）；web 对称按钮。依据 = 第一性拆解：产品自动化「事实物化」、不代决「语义合并」——旧 fetch 把两者耦合（借道当前分支），逼出预开任务分支/站对分支/手工 merge 三个手势；用户补全：本地离线用户以 merge 进本地 main 等价完成同一流程（传输形态差异非流程差异） |
+| D-16 | 发起 run 体验重做与节点级覆盖（2026-09-08） | **run 级节点覆盖**：模型档（`--node-model <节点>=<档>`，值域 = `default` + MODEL_VARIANTS 封闭集合——增 `pro` 档，install 全量物化变体档；复用既有第三层 --patch 通道，机制零新增）+ token 上限（`--node-budget <节点>=<tokens>`，只覆盖 max_tokens，BudgetGuard 执法不变）；覆盖键 = 节点名、仅显式 --graph（现场构图节点未定即拒绝）；`run_started` 增 `node_models`/`node_budgets`，resume/confirm 从日志回放（事件优先）。**web 发起面重做 = dsh 新建会话 hero 蓝本**（chip 行前置条件 + 输入卡主角 + 底部控件行；选图即见图可视化、点节点即配置模型/预算，只发送显式覆盖）。不做：自由输入型号（封闭集合才可 fail-fast）、墙钟/max_attempts 覆盖（preset 完成标准契约）、覆盖记忆（事件外无状态）。见 ADR-016 |
 
 ---
 
-*文档版本：v1.17（M25 交付闭环主干化扩排，D-15；v1.16 为 M24 验证结论上浮扩排；v1.15 为 M23 交付出口 web 化扩排；v1.14 为 v6 重排 M20 插入；v1.13 为 v6 扩排 M19–M21）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§3.11/§3.12/§3.13/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.18（M26 发起体验与节点级覆盖扩排，D-16；v1.17 为 M25 交付闭环主干化扩排）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§3.11/§3.12/§3.13/§3.14/§4 顺序推进，阶段 gate 按 §7 执行。*
