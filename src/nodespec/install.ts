@@ -1,5 +1,6 @@
-import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { packageRoot } from '../pkgroot.ts';
 import { defaultHome } from '../repo/project.ts';
 import { loadRegistry } from './registry.ts';
@@ -20,13 +21,50 @@ export function repoPresetsDir(): string {
 /** 冒烟档模型（roadmap D-5）：凭据沿用 ~/.dsh 原位，仅覆盖默认模型选择 */
 export const SMOKE_MODEL = { provider: 'deepseek-official', model: 'deepseek-v4-flash' } as const;
 
-/** 模型档变体表（design §13.1 v6 增补）：node-spec `model` 字段的取值 → provider/model。
- *  型号目录以 dsh llm-deepseek 官方目录为准（deepseek-v4-flash/pro 两正式型号）+ vision 实验档；
- *  install 全量物化所有变体档（ADR-016）——run 发起的节点级覆盖（--node-model）不依赖 preset 恰好声明过。 */
-export const MODEL_VARIANTS: Readonly<Record<string, { provider: string; model: string }>> = {
-  pro: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
-  vision: { provider: 'deepseek-official', model: 'deepseek-v4-flash-vision-exp' },
-};
+/** 模型清单（ADR-016 修订：撤销档位制，直选具体型号）——dsh llm-deepseek 官方目录
+ *  （packages/llm/llm-deepseek DEFAULT_MODELS：v4-flash/v4-pro）+ vision 实验档。
+ *  node-spec `model:`（节点默认型号）与 run 覆盖（--node-model）的封闭值域。 */
+export const MODEL_CATALOG: readonly string[] = [
+  'deepseek-v4-flash',
+  'deepseek-v4-pro',
+  'deepseek-v4-flash-vision-exp',
+];
+
+/** 思考深度（dsh llm-deepseek reasoningEffort 词汇；缺省 high 由 dsh 侧解析） */
+export const REASONING_EFFORTS: readonly string[] = ['off', 'high', 'max'];
+
+/** agent-default-model 文档渲染（install 与 spawn 期模型覆盖生成共用一份模板） */
+export function renderAgentDefaultModel(cfg: {
+  provider: string;
+  model: string;
+  reasoningEffort?: string;
+}): string {
+  return (
+    `agent-default-model:\n  provider: ${cfg.provider}\n  model: ${cfg.model}\n` +
+    (cfg.reasoningEffort !== undefined ? `  reasoningEffort: ${cfg.reasoningEffort}\n` : '')
+  );
+}
+
+/** agent-default-model 文档解析（坏 YAML/缺字段一律 null，交给上层诚实降级） */
+export function parseAgentDefaultModel(text: string): { provider: string; model: string; reasoningEffort?: string } | null {
+  try {
+    const doc = parseYaml(text) as unknown;
+    if (typeof doc !== 'object' || doc === null) return null;
+    const adm = (doc as Record<string, unknown>)['agent-default-model'];
+    if (typeof adm !== 'object' || adm === null) return null;
+    const { provider, model, reasoningEffort } = adm as Record<string, unknown>;
+    if (typeof provider !== 'string' || provider.length === 0 || typeof model !== 'string' || model.length === 0) {
+      return null;
+    }
+    return {
+      provider,
+      model,
+      ...(typeof reasoningEffort === 'string' && reasoningEffort.length > 0 ? { reasoningEffort } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
 
 /** <home>/dsh/：orchestra 拥有的 dsh 运行资产（settings + 模型 patch） */
 export function dshAssetsDir(home: string): string {
@@ -41,13 +79,33 @@ export function modelPatchPath(home: string): string {
   return join(dshAssetsDir(home), 'model.patch.yml');
 }
 
-/** 变体档：settings-<variant>.yaml + model.patch.<variant>.yml（exec 组装第三层 patch） */
-export function modelVariantSettingsPath(home: string, variant: string): string {
-  return join(dshAssetsDir(home), `settings-${variant}.yaml`);
-}
-
-export function modelVariantPatchPath(home: string, variant: string): string {
-  return join(dshAssetsDir(home), `model.patch.${variant}.yml`);
+/** spawn 期模型覆盖文件生成（ADR-016 修订）：把全局缺省档（<home>/dsh/settings.yaml）拷贝改写为
+ *  实例 settings 文档 + patch，写入 dir（实例 .node-agent/，随 worktree GC 自清），返回 patch 路径。
+ *  ov.model/ov.effort 缺席 = 保留全局基线值；全局档不可读回退冒烟缺省（诚实降级，dsh 侧仍可换文档）。 */
+export function writeNodeModelOverride(
+  dir: string,
+  home: string,
+  ov: { model?: string; effort?: string },
+): string {
+  let base: { provider: string; model: string; reasoningEffort?: string };
+  try {
+    base = parseAgentDefaultModel(readFileSync(modelSettingsPath(home), 'utf8'))
+      ?? { provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model };
+  } catch {
+    base = { provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model };
+  }
+  const settingsFile = join(dir, 'model-settings.yaml');
+  writeFileSync(
+    settingsFile,
+    renderAgentDefaultModel({
+      provider: base.provider,
+      model: ov.model ?? base.model,
+      reasoningEffort: ov.effort ?? base.reasoningEffort,
+    }),
+  );
+  const patchFile = join(dir, 'model.patch.yaml');
+  writeFileSync(patchFile, `- id: settings\n  config:\n    path: ${settingsFile}\n`);
+  return patchFile;
 }
 
 /** 节点组装叠加文件：与 node-spec.yml 同目录（模板目录即安装单元） */
@@ -64,8 +122,15 @@ export interface InstallResult {
 export function installPresets(opts: { home?: string; presetsDir?: string } = {}): InstallResult {
   const home = opts.home ?? defaultHome();
   const src = opts.presetsDir ?? repoPresetsDir();
-  // 模板先自检：仓库模板必须自身可加载，防止装出坏注册表
-  loadRegistry(src);
+  // 模板先自检：仓库模板必须自身可加载，防止装出坏注册表；声明的默认型号须在清单内
+  const srcRegistry = loadRegistry(src);
+  for (const spec of srcRegistry.specs.values()) {
+    if (spec.model !== undefined && !MODEL_CATALOG.includes(spec.model)) {
+      throw new Error(
+        `presets install: node-spec 声明的默认型号 '${spec.model}' 不在模型清单（已知：${MODEL_CATALOG.join(', ')}）`,
+      );
+    }
+  }
 
   const presetsDir = join(home, 'presets');
   mkdirSync(presetsDir, { recursive: true });
@@ -81,32 +146,13 @@ export function installPresets(opts: { home?: string; presetsDir?: string } = {}
   mkdirSync(dshAssetsDir(home), { recursive: true });
   writeFileSync(
     modelSettingsPath(home),
-    `agent-default-model:\n  provider: ${SMOKE_MODEL.provider}\n  model: ${SMOKE_MODEL.model}\n`,
+    renderAgentDefaultModel({ provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model }),
   );
   writeFileSync(
     modelPatchPath(home),
     `# dsh-orchestra 运行资产：把 settings 文档指向 orchestra 自有副本（凭据仍在 ~/.dsh 原位）\n` +
       `- id: settings\n  config:\n    path: ${modelSettingsPath(home)}\n`,
   );
-  // 模型变体档全量物化（ADR-016）：不再只写 preset 声明的变体——run 发起可对任意节点覆盖到任意档；
-  // preset 声明未知变体（不在 MODEL_VARIANTS）仍 fail-fast
-  for (const spec of loadRegistry(presetsDir).specs.values()) {
-    if (spec.model !== undefined && MODEL_VARIANTS[spec.model] === undefined) {
-      throw new Error(
-        `presets install: node-spec 声明了未知模型变体 '${spec.model}'（已知：${Object.keys(MODEL_VARIANTS).join(', ')}）`,
-      );
-    }
-  }
-  for (const [variant, v] of Object.entries(MODEL_VARIANTS)) {
-    writeFileSync(
-      modelVariantSettingsPath(home, variant),
-      `agent-default-model:\n  provider: ${v.provider}\n  model: ${v.model}\n`,
-    );
-    writeFileSync(
-      modelVariantPatchPath(home, variant),
-      `# 模型变体档（${variant}）：settings 换文档（组装基座行会被用户 settings 层遮蔽，只能换文档）\n` +
-        `- id: settings\n  config:\n    path: ${modelVariantSettingsPath(home, variant)}\n`,
-    );
-  }
+  // 模型档位/变体层已废弃（ADR-016 修订）：运行期覆盖在 spawn 时生成实例 settings 文档 + patch
   return { home, presetsDir, installed };
 }

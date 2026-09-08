@@ -657,7 +657,7 @@ pre {
 .launchGraphFallback { padding: 8px 4px; font-size: 12.5px; }
 .launchNodeCfg { margin-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 10px; }
 .launchNodeCfgHead { display: flex; gap: 10px; align-items: baseline; font-size: 13px; margin-bottom: 8px; }
-.launchNodeCfgRow { display: grid; grid-template-columns: 1fr 220px; gap: 12px; }
+.launchNodeCfgRow { display: grid; grid-template-columns: minmax(0, 1fr) 120px 160px; gap: 10px; }
 .launchOvChips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .launchOvChips:empty { display: none; }
 .launchOvChipsLabel { font-size: 12px; }

@@ -113,7 +113,7 @@ test('orphan attempts: spawned without exited', (t) => {
   deepStrictEqual(state.orphans, ['code-1']);
 });
 
-test('run_started 节点级覆盖字段（ADR-016）：fold 透出；旧日志缺席 = undefined', (t) => {
+test('run_started 节点级覆盖字段（ADR-016 修订）：fold 透出；旧日志缺席 = undefined', (t) => {
   const { file } = logFile(t);
   const log = new EventLog(file);
   log.append({
@@ -121,16 +121,19 @@ test('run_started 节点级覆盖字段（ADR-016）：fold 透出；旧日志�
     run: 'r1',
     graph: 'g',
     base: 'b',
-    node_models: { coder: 'pro', tester: 'default' },
+    node_models: { coder: 'deepseek-v4-pro', tester: 'deepseek-v4-flash' },
+    node_efforts: { coder: 'max' },
     node_budgets: { coder: 1200000 },
   });
   const state = fold(log.readAll());
-  deepStrictEqual(state.run?.nodeModels, { coder: 'pro', tester: 'default' });
+  deepStrictEqual(state.run?.nodeModels, { coder: 'deepseek-v4-pro', tester: 'deepseek-v4-flash' });
+  deepStrictEqual(state.run?.nodeEfforts, { coder: 'max' });
   deepStrictEqual(state.run?.nodeBudgets, { coder: 1200000 });
 
   // 旧版本日志（无字段）与未覆盖 run 同语义：undefined，不造空对象
   const legacy = fold([{ type: 'run_started', run: 'r2', graph: 'g', base: 'b', seq: 0, t: 'x' }]);
   strictEqual(legacy.run?.nodeModels, undefined);
+  strictEqual(legacy.run?.nodeEfforts, undefined);
   strictEqual(legacy.run?.nodeBudgets, undefined);
 });
 

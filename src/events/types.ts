@@ -16,9 +16,11 @@ export interface RunStartedEvent {
   /** run 以 --fake 启动（v5 T18.5，§8.24-5 实测欠账）：resume/confirm 缺省跟随的依据；
    * 缺省（旧版本日志）= 身份未记录，CLI 按真跑处理并提示 */
   fake?: boolean;
-  /** run 发起的节点级模型档覆盖（v6 ADR-016）：节点名 → 'default' | MODEL_VARIANTS 键；
+  /** run 发起的节点级模型覆盖（v6 ADR-016 修订）：节点名 → 具体型号 id（MODEL_CATALOG）；
    * 仅显式 --graph 的 run 可有值；resume/confirm 从此回放（CLI 不重传） */
   node_models?: Record<string, string>;
+  /** run 发起的节点级思考深度覆盖（v6 ADR-016 修订）：节点名 → off|high|max（dsh reasoningEffort） */
+  node_efforts?: Record<string, string>;
   /** run 发起的节点级 token 上限覆盖（v6 ADR-016）：节点名 → max_tokens（正整数） */
   node_budgets?: Record<string, number>;
 }

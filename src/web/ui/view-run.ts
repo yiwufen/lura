@@ -601,16 +601,15 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     alignBreathe(holder);
   }
 
-  /** 图节点 → 实际工作模型标注（run 页读面）：节点 preset 注册表 join 本 home 模型档——
-   *  声明 model 变体的节点取变体档型号（ux-eval 的 vision → settings-vision.yaml 的 deepseek-v4-flash-vision-exp），
-   *  未声明的取缺省档型号（settings.yaml 的 deepseek-v4-flash）；契约/模型档不可得或 preset 未命中 = 缺席不造假。
-   *  图库/图工坊不传标注（图本身无固定模型——型号是 run 环境事实，不是图声明）。 */
+  /** 图节点 → 实际工作模型标注（run 页读面）：节点 preset 注册表 join 本 home 模型基线——
+   *  声明节点默认型号的取声明值（ux-eval 的 deepseek-v4-flash-vision-exp），未声明取全局缺省档；
+   *  契约/模型基线不可得或 preset 未命中 = 缺席不造假。图库/图工坊不传标注（型号是 run 环境事实）。 */
   function nodeModelTags(g: GraphResp): NodeModelTags {
     const out: Record<string, string> = {};
     if (specs === null || models === null || !g.available || g.graph === undefined) return out;
     for (const [name, decl] of Object.entries(g.graph.nodes)) {
       const spec = specOf(decl, specs).spec;
-      const m = spec !== null ? (spec.model !== undefined ? models.variants[spec.model] : models.default) : undefined;
+      const m = spec !== null ? (spec.model !== undefined ? spec.model : models.default) : undefined;
       if (m !== undefined && m.length > 0) out[name] = m;
     }
     return out;

@@ -126,8 +126,8 @@ function overlayClass(phase: string | undefined): string {
 
 /**
  * 图节点实际模型标注（run 读面）：node name → 该节点实际工作模型的型号名（如 'deepseek-v4-flash'）。
- * 数据源 = preset 注册表 spec.model（变体名，如 'vision'）join /api/models 的变体档型号；
- * 未声明变体的节点走缺省档型号。非空时节点框增高一档并在 preset 行下多绘一行 .gmodel——
+ * 数据源 = preset 注册表 spec.model（节点默认型号 id）或全局缺省档（/api/models default）。
+ * 非空时节点框增高一档并在 preset 行下多绘一行 .gmodel——
  * 几何按图统一（同图节点等高），不传标注的调用方（图库/图工坊预览：图无固定模型）输出与缺省完全一致。
  */
 export type NodeModelTags = Readonly<Record<string, string>>;

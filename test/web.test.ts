@@ -222,28 +222,24 @@ test('web preset 契约清单：/api/presets 全字段（图节点详情「能�
   assert.ok(coder.budget.wall_clock_s > 0, '预算事实');
 });
 
-test('web 实际模型档：/api/models 读 <home>/dsh/settings*.yaml（缺省档 + 变体档真实型号）', async (t) => {
+test('web 实际模型基线：/api/models 读全局缺省档（型号 + 思考深度）+ 型号清单（ADR-016 修订）', async (t) => {
   const ctx = await setup(t);
-  // setup 的 home 无 dsh 资产 → 诚实空档
-  const empty = (await (await j(`${ctx.api}/api/models`)).json()) as { default?: string; variants: Record<string, string> };
+  // setup 的 home 无 dsh 资产 → 诚实空基线；型号清单恒在（封闭目录）
+  const empty = (await (await j(`${ctx.api}/api/models`)).json()) as { default?: string; reasoningEffort?: string; models: string[] };
   assert.equal(empty.default, undefined, '缺 settings.yaml = default 缺席不造假');
-  assert.deepEqual(empty.variants, {}, '无变体档 = variants 空');
+  assert.equal(empty.reasoningEffort, undefined);
+  assert.ok(empty.models.includes('deepseek-v4-flash-vision-exp'), '型号清单随响应');
 
-  // 种一份 install 同型的 settings 档（agent-default-model）
+  // 种一份 install 同型的全局缺省档（agent-default-model）
   mkdirSync(join(ctx.home, 'dsh'), { recursive: true });
   writeFileSync(
     join(ctx.home, 'dsh', 'settings.yaml'),
-    'agent-default-model:\n  provider: deepseek-official\n  model: deepseek-v4-flash\n',
+    'agent-default-model:\n  provider: deepseek-official\n  model: deepseek-v4-pro\n  reasoningEffort: off\n',
   );
-  writeFileSync(
-    join(ctx.home, 'dsh', 'settings-vision.yaml'),
-    'agent-default-model:\n  provider: deepseek-official\n  model: deepseek-v4-flash-vision-exp\n',
-  );
-  writeFileSync(join(ctx.home, 'dsh', 'settings-corrupt.yaml'), 'agent-default-model: [broken');
-  const full = (await (await j(`${ctx.api}/api/models`)).json()) as { default?: string; variants: Record<string, string> };
-  assert.equal(full.default, 'deepseek-v4-flash', '缺省档实际型号（settings.yaml）');
-  assert.equal(full.variants['vision'], 'deepseek-v4-flash-vision-exp', '变体档真实型号（非变体名 vision）');
-  assert.equal(Object.keys(full.variants).length, 1, '坏 YAML 变体档跳过（诚实缺席）');
+  const full = (await (await j(`${ctx.api}/api/models`)).json()) as { default?: string; reasoningEffort?: string; models: string[] };
+  assert.equal(full.default, 'deepseek-v4-pro', '全局缺省型号');
+  assert.equal(full.reasoningEffort, 'off', '思考深度基线');
+  assert.equal(full.models.length, 3, '清单封闭');
 });
 
 test('nodespec preset.yml 人读元数据：解析与诚实降级（缺目录/坏 YAML/字段非字符串）', (t) => {
@@ -340,22 +336,29 @@ test('web 动作面：POST run = spawn CLI 全链路（fake 默认 compose 两�
   assert.ok(badRec.output.includes('error:'), `死因已捕获：${badRec.output.slice(0, 200)}`);
 });
 
-test('web 动作面：POST run 节点级覆盖（ADR-016）——非法值 400；合法覆盖翻译旗标全链 delivered 并记入 run_started', async (t) => {
+test('web 动作面：POST run 节点级覆盖（ADR-016 修订）——非法值 400；合法覆盖翻译旗标经门禁 confirm 回放记入 run_started', async (t) => {
   const ctx = await setup(t);
 
   // 服务端封闭集合校验：诚实 400（优于 CLI 子进程秒死）
-  const badTier = await j(`${ctx.api}/api/projects/demo/runs`, {
+  const badModel = await j(`${ctx.api}/api/projects/demo/runs`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ task: 'x', graph: 'dev-flow@1.3.0', nodeModels: { requirement: 'turbo' } }),
   });
-  assert.equal(badTier.status, 400);
-  assert.ok(((await badTier.json()) as { error: string }).error.includes('turbo'));
+  assert.equal(badModel.status, 400);
+  assert.ok(((await badModel.json()) as { error: string }).error.includes('turbo'));
+
+  const badEffort = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'x', graph: 'dev-flow@1.3.0', nodeEfforts: { requirement: 'mega' } }),
+  });
+  assert.equal(badEffort.status, 400, '未知思考深度 = 400');
 
   const noGraph = await j(`${ctx.api}/api/projects/demo/runs`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ task: 'x', nodeModels: { requirement: 'pro' } }),
+    body: JSON.stringify({ task: 'x', nodeModels: { requirement: 'deepseek-v4-pro' } }),
   });
   assert.equal(noGraph.status, 400, '无 graph 带覆盖 = 400（现场构图节点未定）');
 
@@ -375,7 +378,8 @@ test('web 动作面：POST run 节点级覆盖（ADR-016）——非法值 400�
       task: '覆盖全链冒烟',
       graph: 'dev-flow@1.3.0',
       fake: true,
-      nodeModels: { requirement: 'pro', testing: 'default' },
+      nodeModels: { requirement: 'deepseek-v4-pro', testing: 'deepseek-v4-flash' },
+      nodeEfforts: { requirement: 'off' },
       nodeBudgets: { requirement: 600000 },
     }),
   });
@@ -407,9 +411,11 @@ test('web 动作面：POST run 节点级覆盖（ADR-016）——非法值 400�
   assert.equal(startedLines.length, 1, 'run_started 只落盘一次');
   const started = JSON.parse(startedLines[0]!) as {
     node_models?: Record<string, string>;
+    node_efforts?: Record<string, string>;
     node_budgets?: Record<string, number>;
   };
-  assert.deepEqual(started.node_models, { requirement: 'pro', testing: 'default' });
+  assert.deepEqual(started.node_models, { requirement: 'deepseek-v4-pro', testing: 'deepseek-v4-flash' });
+  assert.deepEqual(started.node_efforts, { requirement: 'off' });
   assert.deepEqual(started.node_budgets, { requirement: 600000 });
 });
 

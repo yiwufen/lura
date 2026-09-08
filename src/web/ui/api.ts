@@ -42,17 +42,19 @@ export interface PresetSpecView {
   evidence: Record<string, { requires: string }>;
   budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number };
   environment?: { requires: string[]; daemons?: string[] };
-  /** node-spec `model` 字段 = 模型档变体名（如 'vision'），不是实际型号；实际型号查 GET /api/models */
+  /** node-spec `model` 字段 = 节点默认型号（具体 id，ADR-016 修订）；缺席 = 走全局缺省档 */
   model?: string;
 }
 
-/** 本 orchestration home 的实际工作模型档（GET /api/models，读 <home>/dsh/settings*.yaml agent-default-model）：
- *  preset 未声明 model 变体的节点走 default；声明变体（如 ux-eval 的 vision）走 variants[变体名]。 */
+/** 全局模型基线 + 可选型号清单（GET /api/models）：未覆盖节点的型号基线 = 全局缺省档；
+ *  思考深度基线 = reasoningEffort（缺席 = dsh 侧解析缺省 high）。 */
 export interface ModelEnv {
-  /** 缺省档实际型号（settings.yaml agent-default-model.model） */
+  /** 全局缺省型号（settings.yaml agent-default-model.model） */
   default?: string;
-  /** 变体名 → 实际型号（settings-<变体>.yaml） */
-  variants: Record<string, string>;
+  /** 全局思考深度基线（agent-default-model.reasoningEffort） */
+  reasoningEffort?: string;
+  /** 可选型号清单（MODEL_CATALOG，server 随响应附带） */
+  models: string[];
 }
 
 export interface RunDetail {
@@ -112,8 +114,10 @@ export interface PostRunBody {
   budget?: number;
   inject?: string;
   jobs?: number;
-  /** run 级节点级模型档覆盖（ADR-016）：节点名 → 'default' | 变体名；仅显式 graph 可带 */
+  /** run 级节点级模型覆盖（ADR-016 修订）：节点名 → 具体型号 id；仅显式 graph 可带 */
   nodeModels?: Record<string, string>;
+  /** run 级节点级思考深度覆盖（ADR-016 修订）：节点名 → off|high|max */
+  nodeEfforts?: Record<string, string>;
   /** run 级节点级 token 上限覆盖（ADR-016）：节点名 → max_tokens */
   nodeBudgets?: Record<string, number>;
 }
