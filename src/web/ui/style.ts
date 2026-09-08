@@ -617,37 +617,68 @@ pre {
 .studioPending { font-size: 12px; }
 .studioTask .studioTaskYou { font-weight: 600; white-space: pre-wrap; }
 
-/* ---- 发起 run 弹层 ---- */
+/* ---- 发起 run（M26 hero 形态，dsh 新建会话蓝本：前置条件 chip 化 + 输入卡主角） ---- */
 .launchMask {
   position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
   background: rgba(0, 0, 0, 0.5);
 }
 .launchCard {
-  width: 560px; max-width: calc(100vw - 48px); max-height: calc(100vh - 96px); overflow-y: auto;
+  width: 680px; max-width: calc(100vw - 48px); max-height: calc(100vh - 96px); overflow-y: auto;
   background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 16px; padding: 20px 24px;
 }
 .launchCard h2 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
 .launchCard .row { margin-top: 12px; }
 .launchCard label { display: block; font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
-.launchCard textarea { min-height: 84px; resize: vertical; }
+.launchCard textarea { min-height: 96px; resize: vertical; }
 .launchCard .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
-/* 图 × 起点分支两列（弹层形态） */
-.launchCard .rowPair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
-/* 紧凑形态（工作台内嵌）：项目/图/起点分支三列 + 单行底部（高级 + 发起） */
-.launchCard.dashCompact .rowPair { display: grid; grid-template-columns: 220px 1fr 200px; gap: 12px; margin-top: 0; }
-.launchCard.dashCompact .cell { display: block; }
-.launchCard.dashCompact .cell label { display: block; font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
+/* 前置条件 chip 行（项目/图/起点分支）：dsh WorkspaceChip 风格 pill 选择器，标题下小体积 */
+.launchChips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.lchip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.lchip .lchipTag { font-size: 11.5px; color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
+.lchip select {
+  width: auto; max-width: 300px; height: 28px; padding: 0 24px 0 10px;
+  border-radius: 14px; font-size: 12.5px; cursor: pointer;
+  background: var(--dsw-alias-bg-layer-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lchip select:hover { background: var(--dsw-alias-button-floating-hover); }
+/* 图配置面板（M26）：可视化 + 节点覆盖编辑 */
+.launchGraphPanel {
+  margin-top: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px;
+  background: var(--dsw-alias-bg-base); padding: 12px;
+}
+.launchGraphTitle { font-size: 12px; margin-bottom: 8px; }
+.launchGraphScroll { overflow-x: auto; }
+.launchGraphFallback { padding: 8px 4px; font-size: 12.5px; }
+.launchNodeCfg { margin-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 10px; }
+.launchNodeCfgHead { display: flex; gap: 10px; align-items: baseline; font-size: 13px; margin-bottom: 8px; }
+.launchNodeCfgRow { display: grid; grid-template-columns: 1fr 220px; gap: 12px; }
+.launchOvChips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.launchOvChips:empty { display: none; }
+.launchOvChipsLabel { font-size: 12px; }
+.launchOvChip {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 12px;
+  padding: 2px 4px 2px 10px; border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px; background: var(--dsw-alias-bg-layer-3);
+}
+.launchOvChip .launchOvX {
+  border: none; background: none; color: var(--dsw-alias-label-tertiary);
+  font-size: 13px; padding: 0 5px; cursor: pointer; line-height: 1;
+}
+.launchOvChip .launchOvX:hover { color: var(--dsw-alias-state-error-primary); }
+.launchGraphFold { margin-top: 10px; }
+.launchGraphFold summary { cursor: pointer; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+.launchGraphFold[open] summary { margin-bottom: 4px; }
+/* 紧凑形态（工作台内嵌）：chip 行 + 任务 + 图配置折叠 + 单行底部（高级 + 发起） */
 .launchCard.dashCompact .row { margin-top: 10px; }
 .launchCard.dashCompact textarea { min-height: 56px; resize: vertical; }
+.launchCard.dashCompact .launchChips { margin-top: 0; }
+.launchCard.dashCompact .launchGraphPanel { margin-top: 8px; }
 .launchCard.dashCompact .dashFoot { display: flex; align-items: center; gap: 14px; justify-content: flex-start; margin-top: 12px; }
 .launchCard.dashCompact .dashFoot details { margin: 0; }
-.launchCard.dashCompact .dashFoot .check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dsw-alias-label-secondary); white-space: nowrap; cursor: pointer; }
-.launchCard.dashCompact .dashFoot .check input { width: auto; }
 .launchCard.dashCompact .dashFoot .grow { flex: 1; }
 .launchCard.dashCompact .launchStatus { margin-top: 8px; }
-.launchCard .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
-.launchCard .check input { width: auto; }
 .launchCard details { margin-top: 10px; }
 .launchCard details summary { color: var(--dsw-alias-label-tertiary); font-size: 12px; cursor: pointer; }
 .launchStatus { margin-top: 10px; font-size: 12.5px; color: var(--dsw-alias-label-tertiary); }

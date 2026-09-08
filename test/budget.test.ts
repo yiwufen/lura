@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { ok, strictEqual } from 'node:assert';
+import { ok, strictEqual, deepStrictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadGraph } from '../src/graph/loader.ts';
@@ -141,4 +141,46 @@ test('黑盒节点（无协议行为）：max_tokens 无读数输入不动作，
   strictEqual(result.status, 'delivered', result.why);
   const events = eventsOf(p, result);
   strictEqual(events.filter((e) => e.type === 'node_injected' || e.type === 'node_usage' || e.type === 'node_hello').length, 0);
+});
+
+test('run 级预算覆盖（ADR-016 --node-budget）：spec 无 max_tokens 也可经覆盖获得执法', async (t: TestContext) => {
+  // 原始夹具（req-analyst node-spec 只有墙钟无 token 上限）：不覆盖 = 无 guard；
+  // 覆盖 10k + 插件读数第三轮过软线 → 软线注入即「覆盖参数进了 BudgetGuard」的直接证据
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# toy\n' });
+  const proj = await initProject({ home: join(root, 'home'), source: { kind: 'local', path: src } });
+  const registry = loadRegistry(FIXTURES);
+  const graph = loadGraph(
+    ['graph: budget-ov@1.0.0', 'nodes:', '  a: { preset: req-analyst@1.x, produces: [spec] }'].join('\n'),
+    registry,
+  );
+  const max = 10_000;
+  const result = await runGraph({
+    root: proj.root,
+    repoDir: proj.repoDir,
+    base: proj.base!,
+    graph,
+    task: 't',
+    fake: {
+      behaviors: {},
+      plugins: {
+        a: {
+          reasons: ['completed', 'completed', 'completed'],
+          usage: [usageOf(2000), usageOf(5000), usageOf(8500)],
+          sock: 'obey',
+          usageIntervalMs: 250,
+          waitMs: 10_000,
+        },
+      },
+    },
+    nodeBudgets: { a: max },
+  });
+  strictEqual(result.status, 'delivered', result.why);
+  const events = new EventLog(join(proj.root, 'events', `${result.runId}.jsonl`)).readAll();
+  const injections = events.filter((e) => e.type === 'node_injected');
+  strictEqual(injections.length, 1, '覆盖上限产生 guard：软线注入一次');
+  strictEqual((injections[0] as Extract<Envelope, { type: 'node_injected' }>).level, 'soft');
+  const started = events[0] as Extract<Envelope, { type: 'run_started' }>;
+  deepStrictEqual(started.node_budgets, { a: max }, '覆盖事实入 run_started');
 });

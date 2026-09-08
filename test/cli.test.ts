@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { test } from 'node:test';
-import { ok, strictEqual } from 'node:assert';
+import { ok, strictEqual, deepStrictEqual } from 'node:assert';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { makeSrcRepo, stubDshOnPath, tmpRoot, IDENTITY } from './helpers.ts';
 import type { TestContext } from 'node:test';
@@ -109,6 +109,49 @@ test('cli: run --graph <路径> 单节点图 --fake 端到端；presets install 
   ]);
   ok(statusRes.stdout.includes('spec-only@1.0.0'), statusRes.stdout);
   ok(statusRes.stdout.includes('requirement-1: succeeded'), statusRes.stdout);
+});
+
+test('cli: --node-model/--node-budget 节点级覆盖（ADR-016）——错误面诚实拒绝；FAKE 端到端记入 run_started', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# node override smoke\n' });
+  const home = join(root, 'home');
+
+  // 错误面：四类拒绝都不发 run（无 events 落盘）
+  const rejects: readonly [string[], string][] = [
+    [['--node-model', 'requirement=pro'], '需要显式 --graph'], // 缺省路径节点未定
+    [['--graph', V2_GRAPH, '--node-model', 'requirement=turbo'], '未知模型档'],
+    [['--graph', V2_GRAPH, '--node-budget', 'requirement=abc'], 'node=tokens'],
+    [['--graph', V2_GRAPH, '--node-model', 'ghost=pro'], '图中不存在'], // 节点名不在图内
+  ];
+  for (const [flags, msg] of rejects) {
+    const res = await sh(process.execPath, [
+      CLI, 'run', '--project', 'ov', '--task', 'x', '--source', src, '--fake', ...flags, '--home', home, '--presets', FIXTURES,
+    ]);
+    strictEqual(res.code, 1, `${flags.join(' ')} 应拒绝：${res.stdout}${res.stderr}`);
+    ok(res.stdout.includes(msg) || res.stderr.includes(msg), `${flags.join(' ')} 报因含「${msg}」：${res.stdout}${res.stderr}`);
+  }
+
+  // 成功面：显式图 + 覆盖（模型档含 default 剥变体语义、预算上限）→ delivered，事实入 run_started
+  const okRes = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'ov',
+    '--task', '覆盖冒烟',
+    '--source', src,
+    '--graph', V2_GRAPH,
+    '--node-model', 'requirement=pro,testing=default',
+    '--node-budget', 'requirement=500000',
+    '--home', home,
+    '--presets', FIXTURES,
+    '--fake',
+  ]);
+  strictEqual(okRes.code, 0, okRes.stderr + okRes.stdout);
+  const runId = /run: (r\S+)/.exec(okRes.stdout)?.[1];
+  ok(runId, okRes.stdout);
+  const first = readFileSync(join(home, 'projects', 'ov', 'events', `${runId}.jsonl`), 'utf8').split('\n')[0]!;
+  const started = JSON.parse(first) as { node_models?: Record<string, string>; node_budgets?: Record<string, number> };
+  deepStrictEqual(started.node_models, { requirement: 'pro', testing: 'default' });
+  deepStrictEqual(started.node_budgets, { requirement: 500000 });
 });
 
 test('cli: init 显式注册项目 + 脏文件警告；status 无 --run 列全部 run 摘要', async (t: TestContext) => {

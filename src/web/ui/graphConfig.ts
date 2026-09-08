@@ -1,0 +1,279 @@
+/**
+ * 发起表单的图配置面板（M26，ADR-016）：选图后可视化冻结图 + 节点点击配置卡——
+ * run 级节点覆盖（模型档/token 上限）的唯一编辑面。图示复用 graphSVG（M19 布局纯函数，
+ * data-node 点击锚点），契约 join 复用 nodeinfo（preset 契约 + /api/models 型号事实）；
+ * 覆盖只记显式项，未触碰节点走 preset 契约缺省；图清空（现场构图）时整体隐藏并清空状态。
+ * 档位解析/型号标注/body 组装为纯函数，node:test 直测（零 DOM）。
+ */
+import type { GraphDoc, GraphNodeDecl } from '../../graph/schema.ts';
+import type { ModelEnv, PostRunBody, PresetSpecView } from './api.ts';
+import { api, type GraphResp } from './api.ts';
+import { graphSVG, type NodeModelTags } from './graph.ts';
+import { el } from './util.ts';
+import { fmtTokenCap, loadModels, loadSpecs, specOf } from './nodeinfo.ts';
+
+/** 节点覆盖状态：只存显式设置项（tier 缺席 = 跟随 preset；budget 缺席 = preset 契约上限） */
+export interface NodeOverride {
+  /** 'default' = 显式用缺省档；变体名 = 换档 */
+  tier?: string;
+  /** token 上限（正整数） */
+  budget?: number;
+}
+export type NodeOverrides = Record<string, NodeOverride>;
+
+/** 节点有效模型档（纯函数）：覆盖 > preset spec.model；null = 缺省档（settings.yaml） */
+export function effectiveTier(
+  decl: GraphNodeDecl,
+  spec: PresetSpecView | null,
+  ov: NodeOverride | undefined,
+): string | null {
+  if (ov?.tier !== undefined) return ov.tier === 'default' ? null : ov.tier;
+  return spec?.model ?? null;
+}
+
+/** 档位 → 实际型号（纯函数）：join /api/models；型号事实不可得 = ''（诚实缺席不造假） */
+export function tierModelName(tier: string | null, models: ModelEnv | null): string {
+  if (models === null) return '';
+  if (tier === null) return models.default ?? '';
+  return models.variants[tier] ?? '';
+}
+
+/** 发起面板的图节点型号标注（纯函数）：每节点有效型号（覆盖生效后的），graphSVG .gmodel 行数据源。
+ *  契约清单或模型环境任一不可得 = 全图无标注（与 run 读面同口径：spec.model 缺席时无法区分
+ *  声明档节点，展示缺省型号会误标——诚实缺席不造假） */
+export function launchModelTags(
+  doc: GraphDoc,
+  specs: PresetSpecView[] | null,
+  models: ModelEnv | null,
+  overrides: NodeOverrides,
+): NodeModelTags {
+  const out: Record<string, string> = {};
+  if (specs === null || models === null) return out;
+  for (const [name, decl] of Object.entries(doc.nodes)) {
+    const spec = specOf(decl, specs).spec;
+    const tag = tierModelName(effectiveTier(decl, spec, overrides[name]), models);
+    if (tag.length > 0) out[name] = tag;
+  }
+  return out;
+}
+
+/** 覆盖状态 → PostRunBody 增量（纯函数）：只带显式项；全跟随 = 两字段都不带 */
+export function overrideBodyFields(overrides: NodeOverrides): Pick<PostRunBody, 'nodeModels' | 'nodeBudgets'> {
+  const nodeModels: Record<string, string> = {};
+  const nodeBudgets: Record<string, number> = {};
+  for (const [node, ov] of Object.entries(overrides)) {
+    if (ov.tier !== undefined) nodeModels[node] = ov.tier;
+    if (ov.budget !== undefined) nodeBudgets[node] = ov.budget;
+  }
+  return {
+    ...(Object.keys(nodeModels).length > 0 ? { nodeModels } : {}),
+    ...(Object.keys(nodeBudgets).length > 0 ? { nodeBudgets } : {}),
+  };
+}
+
+export interface GraphConfigHandle {
+  node: HTMLElement;
+  /** 图选择变化：null/'' = 现场构图（面板隐藏、覆盖清空）；换图 = 覆盖清空重选 */
+  setGraph(graphId: string | null): void;
+  /** 提交时读取覆盖快照 */
+  overrides(): NodeOverrides;
+  dispose(): void;
+}
+
+export function buildGraphConfig(): GraphConfigHandle {
+  const root = el('div', { class: 'launchGraphPanel', 'aria-label': '图与节点配置' });
+  const svgHolder = el('div', { class: 'gsvg-wrap launchGraphSvg' });
+  const cfgBox = el('div', { class: 'launchNodeCfg' });
+  const chipsBox = el('div', { class: 'launchOvChips' });
+  const title = el('div', { class: 'launchGraphTitle muted' }, ['点击节点配置模型档与 token 上限（不改动 = 跟随 preset 契约）']);
+  root.append(title, svgHolder, cfgBox, chipsBox);
+  root.style.display = 'none';
+
+  let graphId: string | null = null;
+  let resp: GraphResp | null = null;
+  let specs: PresetSpecView[] | null = null;
+  let models: ModelEnv | null = null;
+  let selected: string | null = null;
+  let overrides: NodeOverrides = {};
+
+  void loadSpecs().then((s) => {
+    specs = s;
+    renderGraph();
+    renderCfg();
+  });
+  void loadModels().then((m) => {
+    models = m;
+    renderGraph();
+    renderCfg();
+  });
+
+  // SVG 点击（事件委托，与 run 视图同一 data-node 锚点）：选中节点 → 配置卡
+  svgHolder.addEventListener('click', (ev) => {
+    const hit = (ev.target as Element).closest('g.gnode');
+    const name = hit?.getAttribute('data-node') ?? null;
+    if (name !== null && name !== selected) {
+      selected = name;
+      renderGraph();
+      renderCfg();
+    }
+  });
+
+  const doc = (): GraphDoc | null => (resp?.available === true && resp.graph !== undefined ? resp.graph : null);
+
+  function renderGraph(): void {
+    const d = doc();
+    if (d === null) {
+      svgHolder.replaceChildren(el('div', { class: 'muted launchGraphFallback' }, ['图内容不可读（', resp?.reason ?? '未知原因', '）']));
+      return;
+    }
+    // token 覆盖进 overlay 行（`≤N`）；型号标注走 .gmodel 行（含 preset 缺省——发起面板即「这张图会用什么模型」的读面）
+    const overlay = new Map<string, { tracks: number; attempt: number; token?: string }>();
+    for (const [name, ov] of Object.entries(overrides)) {
+      if (ov.budget !== undefined) overlay.set(name, { tracks: 0, attempt: 0, token: `≤${fmtTokenCap(ov.budget)}` });
+    }
+    svgHolder.replaceChildren(
+      el('div', { class: 'launchGraphScroll' }, [graphSVG(d, overlay, { gates: [], routes: [] }, selected, launchModelTags(d, specs, models, overrides))]),
+    );
+    renderChips();
+  }
+
+  function renderChips(): void {
+    const entries = Object.entries(overrides);
+    if (entries.length === 0) {
+      chipsBox.replaceChildren();
+      chipsBox.style.display = 'none';
+      return;
+    }
+    chipsBox.style.display = '';
+    const chip = (name: string): HTMLElement => {
+      const ov = overrides[name]!;
+      const bits: string[] = [];
+      if (ov.tier !== undefined) bits.push(ov.tier === 'default' ? '缺省档' : `${ov.tier} 档`);
+      if (ov.budget !== undefined) bits.push(`≤${fmtTokenCap(ov.budget)}`);
+      const x = el('button', { class: 'launchOvX', title: '清除该节点覆盖' }, ['×']);
+      x.addEventListener('click', () => {
+        delete overrides[name];
+        renderGraph();
+        renderCfg();
+      });
+      return el('span', { class: 'launchOvChip' }, [el('span', { class: 'mono' }, [name]), ` ${bits.join(' · ')}`, x]);
+    };
+    chipsBox.replaceChildren(el('span', { class: 'muted launchOvChipsLabel' }, ['已覆盖：']), ...entries.map(([n]) => chip(n)));
+  }
+
+  function renderCfg(): void {
+    const d = doc();
+    if (d === null || selected === null || d.nodes[selected] === undefined) {
+      cfgBox.replaceChildren();
+      cfgBox.style.display = 'none';
+      return;
+    }
+    cfgBox.style.display = '';
+    const name = selected;
+    const decl = d.nodes[name]!;
+    const spec = specs !== null ? specOf(decl, specs).spec : null;
+    const ov = overrides[name];
+
+    // 模型档下拉：跟随 preset（显当前有效型号）/ 缺省档 / 各变体档——选项集 = /api/models 安装事实
+    const tierSel = el('select') as HTMLSelectElement;
+    const followTag = tierModelName(effectiveTier(decl, spec, undefined), models);
+    const follow = el('option', {}, [`跟随 preset${followTag.length > 0 ? `（${followTag}）` : ''}`]);
+    follow.value = '';
+    tierSel.append(follow);
+    if (models !== null) {
+      const defOpt = el('option', {}, [`缺省档（${models.default ?? '?'}）`]);
+      defOpt.value = 'default';
+      tierSel.append(defOpt);
+      for (const [k, v] of Object.entries(models.variants)) {
+        const o = el('option', {}, [`${k} 档（${v}）`]);
+        o.value = k;
+        tierSel.append(o);
+      }
+    }
+    tierSel.value = ov?.tier ?? '';
+    // 选档只重绘图与 chips（配置卡自身不重建——select 焦点不受影响）
+    tierSel.addEventListener('change', () => {
+      const cur = overrides[name] ?? {};
+      if (tierSel.value === '') {
+        delete cur.tier;
+      } else {
+        cur.tier = tierSel.value;
+      }
+      if (Object.keys(cur).length === 0) delete overrides[name];
+      else overrides[name] = cur;
+      renderGraph();
+      renderCfg();
+    });
+
+    // token 上限输入：placeholder = preset 契约上限；空 = 跟随；只重绘图（输入焦点不动）
+    const budget = el('input', { type: 'number', min: '1' }) as HTMLInputElement;
+    const cap = spec?.budget.max_tokens;
+    budget.placeholder = cap !== undefined ? `${fmtTokenCap(cap)}（preset 契约）` : 'preset 未设上限（清空 = 不设）';
+    budget.value = ov?.budget !== undefined ? String(ov.budget) : '';
+    budget.addEventListener('input', () => {
+      const cur = overrides[name] ?? {};
+      const v = budget.value.trim();
+      const n = v.length > 0 ? Number(v) : NaN;
+      if (Number.isInteger(n) && n > 0) cur.budget = n;
+      else delete cur.budget;
+      if (Object.keys(cur).length === 0) delete overrides[name];
+      else overrides[name] = cur;
+      budget.setCustomValidity(Number.isInteger(n) || v.length === 0 ? '' : '须为正整数');
+      renderGraph();
+    });
+
+    const capNote = el('div', { class: 'kv muted' }, [
+      spec !== null && spec.budget.max_tokens !== undefined
+        ? `preset 契约上限：token ≤${fmtTokenCap(spec.budget.max_tokens)}`
+        : 'preset 契约未设 token 上限',
+    ]);
+    cfgBox.replaceChildren(
+      el('div', { class: 'launchNodeCfgHead' }, [
+        el('span', { class: 'mono' }, [name]),
+        el('span', { class: 'muted mono' }, [decl.preset.raw]),
+      ]),
+      el('div', { class: 'launchNodeCfgRow' }, [
+        el('div', { class: 'cell' }, [el('label', {}, ['模型档']), tierSel]),
+        el('div', { class: 'cell' }, [el('label', {}, ['token 上限']), budget]),
+      ]),
+      capNote,
+    );
+  }
+
+  return {
+    node: root,
+    setGraph(id: string | null): void {
+      const next = id !== null && id.length > 0 ? id : null;
+      if (next === graphId) return;
+      graphId = next;
+      resp = null;
+      selected = null;
+      overrides = {};
+      if (next === null) {
+        root.style.display = 'none';
+        renderGraph();
+        renderCfg();
+        return;
+      }
+      root.style.display = '';
+      svgHolder.replaceChildren(el('div', { class: 'muted' }, ['图读取中…']));
+      void api
+        .graphById(next)
+        .then((r) => {
+          if (graphId !== next) return; // 过期响应（用户已换图）丢弃
+          resp = r;
+          renderGraph();
+          renderCfg();
+        })
+        .catch((e: Error) => {
+          if (graphId !== next) return;
+          resp = { available: false, graphId: next, reason: e.message };
+          renderGraph();
+        });
+    },
+    overrides: (): NodeOverrides => overrides,
+    dispose(): void {
+      // 模块级契约缓存（loadSpecs/loadModels）随会话存续，无 per-instance 订阅需退订
+    },
+  };
+}

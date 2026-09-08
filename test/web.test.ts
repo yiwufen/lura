@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import type { TestContext } from 'node:test';
 import { tmpRoot, makeSrcRepo, stubDshOnPath } from './helpers.ts';
@@ -338,6 +338,79 @@ test('web 动作面：POST run = spawn CLI 全链路（fake 默认 compose 两�
   const badRec = (await (await j(`${ctx.api}/api/spawns/${badPid}`)).json()) as { code: number | null; output: string };
   assert.notEqual(badRec.code, 0, '未知图参数子进程非零退出');
   assert.ok(badRec.output.includes('error:'), `死因已捕获：${badRec.output.slice(0, 200)}`);
+});
+
+test('web 动作面：POST run 节点级覆盖（ADR-016）——非法值 400；合法覆盖翻译旗标全链 delivered 并记入 run_started', async (t) => {
+  const ctx = await setup(t);
+
+  // 服务端封闭集合校验：诚实 400（优于 CLI 子进程秒死）
+  const badTier = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'x', graph: 'dev-flow@1.3.0', nodeModels: { requirement: 'turbo' } }),
+  });
+  assert.equal(badTier.status, 400);
+  assert.ok(((await badTier.json()) as { error: string }).error.includes('turbo'));
+
+  const noGraph = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'x', nodeModels: { requirement: 'pro' } }),
+  });
+  assert.equal(noGraph.status, 400, '无 graph 带覆盖 = 400（现场构图节点未定）');
+
+  const badBudget = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'x', graph: 'dev-flow@1.3.0', nodeBudgets: { requirement: -5 } }),
+  });
+  assert.equal(badBudget.status, 400);
+
+  // 合法覆盖全链：spawn CLI（旗标翻译）→ FAKE 停在人工门禁（dev-flow testing→deploy）→
+  // confirm 放行（resume 等价——覆盖经 run_started 回放）→ delivered
+  const res = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      task: '覆盖全链冒烟',
+      graph: 'dev-flow@1.3.0',
+      fake: true,
+      nodeModels: { requirement: 'pro', testing: 'default' },
+      nodeBudgets: { requirement: 600000 },
+    }),
+  });
+  assert.equal(res.status, 202);
+  await until(async () => {
+    const list = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: { awaitingGate: boolean }[] };
+    return list.runs.length === 1 && list.runs[0]!.awaitingGate === true;
+  }, 60_000);
+  const gateList = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: { run: string }[] };
+  const runId = gateList.runs[0]!.run;
+
+  const confirm = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(confirm.status, 202);
+  await until(async () => {
+    const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+      terminal: { status: string } | null;
+    };
+    return detail.terminal?.status === 'delivered';
+  }, 60_000);
+
+  // 覆盖事实只在首条 run_started 落盘一次；confirm 续跑不重发（事件溯源）
+  const eventsFile = join(ctx.home, 'projects', 'demo', 'events', `${runId}.jsonl`);
+  const lines = readFileSync(eventsFile, 'utf8').split('\n').filter((l) => l.length > 0);
+  const startedLines = lines.filter((l) => l.includes('"run_started"'));
+  assert.equal(startedLines.length, 1, 'run_started 只落盘一次');
+  const started = JSON.parse(startedLines[0]!) as {
+    node_models?: Record<string, string>;
+    node_budgets?: Record<string, number>;
+  };
+  assert.deepEqual(started.node_models, { requirement: 'pro', testing: 'default' });
+  assert.deepEqual(started.node_budgets, { requirement: 600000 });
 });
 
 test('web 动作面：POST confirm 门禁放行续跑 delivered', async (t) => {

@@ -48,11 +48,15 @@ test('presets: install 复制模板 + 写 dsh 资产，注册表与内置图可�
   ok(patch.includes('- id: settings'));
   ok(patch.includes(modelSettingsPath(home)));
 
-  // 模型变体（v6 增补）：ux-eval 声明 vision ⇒ settings-vision + patch 各一份
+  // 模型变体（v6 增补）：ux-eval 声明 vision ⇒ settings-vision + patch 各一份；
+  // ADR-016 全量物化——pro 档无任何 preset 声明也照样落盘（run 覆盖不依赖 preset 声明）
   ok(existsSync(modelVariantSettingsPath(home, 'vision')), 'settings-vision.yaml');
   const vpatch = readFileSync(modelVariantPatchPath(home, 'vision'), 'utf8');
   ok(vpatch.includes('- id: settings') && vpatch.includes(modelVariantSettingsPath(home, 'vision')));
   strictEqual(loadRegistry(r.presetsDir).specs.get('ux-eval')?.model, 'vision', 'spec 解析 model 字段');
+  ok(existsSync(modelVariantSettingsPath(home, 'pro')), 'settings-pro.yaml（全量物化）');
+  ok(readFileSync(modelVariantSettingsPath(home, 'pro'), 'utf8').includes('deepseek-v4-pro'), 'pro 档型号');
+  ok(existsSync(modelVariantPatchPath(home, 'pro')), 'model.patch.pro.yml（全量物化）');
 });
 
 test('presets: 重装幂等（覆盖后仍可加载）', (t: TestContext) => {

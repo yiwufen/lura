@@ -112,6 +112,10 @@ export interface PostRunBody {
   budget?: number;
   inject?: string;
   jobs?: number;
+  /** run 级节点级模型档覆盖（ADR-016）：节点名 → 'default' | 变体名；仅显式 graph 可带 */
+  nodeModels?: Record<string, string>;
+  /** run 级节点级 token 上限覆盖（ADR-016）：节点名 → max_tokens */
+  nodeBudgets?: Record<string, number>;
 }
 
 /** 节点会话（server 折叠好的聊天行；降级形态只带原因，T20.2 契约） */
