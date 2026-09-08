@@ -42,19 +42,19 @@ export interface PresetSpecView {
   evidence: Record<string, { requires: string }>;
   budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number };
   environment?: { requires: string[]; daemons?: string[] };
-  /** node-spec `model` 字段 = 节点默认型号（具体 id，ADR-016 修订）；缺席 = 走全局缺省档 */
+  /** node-spec `model` 字段 = 节点默认型号（具体型号 id；可不在目录内——目录具建议性）；缺席 = 走全局缺省档 */
   model?: string;
 }
 
-/** 全局模型基线 + 可选型号清单（GET /api/models）：未覆盖节点的型号基线 = 全局缺省档；
+/** 全局模型基线 + dsh 环境聚合模型目录（GET /api/models）：未覆盖节点的型号基线 = 全局缺省档；
  *  思考深度基线 = reasoningEffort（缺席 = dsh 侧解析缺省 high）。 */
 export interface ModelEnv {
   /** 全局缺省型号（settings.yaml agent-default-model.model） */
   default?: string;
   /** 全局思考深度基线（agent-default-model.reasoningEffort） */
   reasoningEffort?: string;
-  /** 可选型号清单（MODEL_CATALOG，server 随响应附带） */
-  models: string[];
+  /** dsh 环境聚合目录（provider 分组，与 dsh web 模型列表同源） */
+  groups: { provider: string; models: { id: string; name?: string }[] }[];
 }
 
 export interface RunDetail {
@@ -114,7 +114,7 @@ export interface PostRunBody {
   budget?: number;
   inject?: string;
   jobs?: number;
-  /** run 级节点级模型覆盖（ADR-016 修订）：节点名 → 具体型号 id；仅显式 graph 可带 */
+  /** run 级节点级模型覆盖（ADR-016 修订二）：节点名 → <provider>/<型号> 复合 id；仅显式 graph 可带 */
   nodeModels?: Record<string, string>;
   /** run 级节点级思考深度覆盖（ADR-016 修订）：节点名 → off|high|max */
   nodeEfforts?: Record<string, string>;

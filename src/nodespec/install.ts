@@ -2,6 +2,7 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } f
 import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { packageRoot } from '../pkgroot.ts';
+import { renderOverrideSettingsDoc, splitComposite, userDshSettingsFile } from './dshmodels.ts';
 import { defaultHome } from '../repo/project.ts';
 import { loadRegistry } from './registry.ts';
 
@@ -20,15 +21,6 @@ export function repoPresetsDir(): string {
 
 /** 冒烟档模型（roadmap D-5）：凭据沿用 ~/.dsh 原位，仅覆盖默认模型选择 */
 export const SMOKE_MODEL = { provider: 'deepseek-official', model: 'deepseek-v4-flash' } as const;
-
-/** 模型清单（ADR-016 修订：撤销档位制，直选具体型号）——dsh llm-deepseek 官方目录
- *  （packages/llm/llm-deepseek DEFAULT_MODELS：v4-flash/v4-pro）+ vision 实验档。
- *  node-spec `model:`（节点默认型号）与 run 覆盖（--node-model）的封闭值域。 */
-export const MODEL_CATALOG: readonly string[] = [
-  'deepseek-v4-flash',
-  'deepseek-v4-pro',
-  'deepseek-v4-flash-vision-exp',
-];
 
 /** 思考深度（dsh llm-deepseek reasoningEffort 词汇；缺省 high 由 dsh 侧解析） */
 export const REASONING_EFFORTS: readonly string[] = ['off', 'high', 'max'];
@@ -79,9 +71,10 @@ export function modelPatchPath(home: string): string {
   return join(dshAssetsDir(home), 'model.patch.yml');
 }
 
-/** spawn 期模型覆盖文件生成（ADR-016 修订）：把全局缺省档（<home>/dsh/settings.yaml）拷贝改写为
- *  实例 settings 文档 + patch，写入 dir（实例 .node-agent/，随 worktree GC 自清），返回 patch 路径。
- *  ov.model/ov.effort 缺席 = 保留全局基线值；全局档不可读回退冒烟缺省（诚实降级，dsh 侧仍可换文档）。 */
+/** spawn 期模型覆盖文件生成（ADR-016 修订二）：实例 settings 文档 = 用户 dsh settings 全量透传
+ *  （llm-pi-ai 等插件段必须随文档——settings 换档是整文档替换，缺段 = provider 未注册）+
+ *  agent-default-model 按 <provider>/<型号> 复合覆盖改写；写入 dir（实例 .node-agent/，随
+ *  worktree GC 自清），返回 patch 路径。ov.model 缺席 = 保留全局基线型号/provider。 */
 export function writeNodeModelOverride(
   dir: string,
   home: string,
@@ -94,15 +87,17 @@ export function writeNodeModelOverride(
   } catch {
     base = { provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model };
   }
-  const settingsFile = join(dir, 'model-settings.yaml');
-  writeFileSync(
-    settingsFile,
-    renderAgentDefaultModel({
-      provider: base.provider,
-      model: ov.model ?? base.model,
+  const split = ov.model !== undefined ? splitComposite(ov.model) : null;
+  const doc = renderOverrideSettingsDoc(
+    {
+      provider: split !== null ? split[0] : base.provider,
+      model: split !== null ? split[1] : base.model,
       reasoningEffort: ov.effort ?? base.reasoningEffort,
-    }),
+    },
+    userDshSettingsFile(),
   );
+  const settingsFile = join(dir, 'model-settings.yaml');
+  writeFileSync(settingsFile, doc);
   const patchFile = join(dir, 'model.patch.yaml');
   writeFileSync(patchFile, `- id: settings\n  config:\n    path: ${settingsFile}\n`);
   return patchFile;
@@ -122,15 +117,9 @@ export interface InstallResult {
 export function installPresets(opts: { home?: string; presetsDir?: string } = {}): InstallResult {
   const home = opts.home ?? defaultHome();
   const src = opts.presetsDir ?? repoPresetsDir();
-  // 模板先自检：仓库模板必须自身可加载，防止装出坏注册表；声明的默认型号须在清单内
-  const srcRegistry = loadRegistry(src);
-  for (const spec of srcRegistry.specs.values()) {
-    if (spec.model !== undefined && !MODEL_CATALOG.includes(spec.model)) {
-      throw new Error(
-        `presets install: node-spec 声明的默认型号 '${spec.model}' 不在模型清单（已知：${MODEL_CATALOG.join(', ')}）`,
-      );
-    }
-  }
+  // 模板先自检：仓库模板必须自身可加载，防止装出坏注册表（节点默认型号不校验目录——
+  // 目录是 dsh 环境聚合事实且具建议性，vision-exp 等可调用型号可不在目录内）
+  loadRegistry(src);
 
   const presetsDir = join(home, 'presets');
   mkdirSync(presetsDir, { recursive: true });

@@ -31,7 +31,8 @@ import {
   verdictRouteOf,
 } from './routing.ts';
 import { realNodeExecutable } from './exec.ts';
-import { MODEL_CATALOG, REASONING_EFFORTS, writeNodeModelOverride } from '../nodespec/install.ts';
+import { REASONING_EFFORTS, writeNodeModelOverride } from '../nodespec/install.ts';
+import { catalogIds, readModelCatalog, splitComposite } from '../nodespec/dshmodels.ts';
 import { enhancedProfileReady } from '../nodespec/profile.ts';
 import { validateContract } from '../contract/validate.ts';
 import { composeJob, type JobInput } from '../job/compose.ts';
@@ -73,7 +74,7 @@ export interface RunGraphOptions {
   /** run 级预算 tokens（v5，ADR-010 决策 3）：仅作为 composer 的输入事实注入（不执法）；
    * 未声明 = 无预算约束 */
   runBudgetTokens?: number;
-  /** run 发起的节点级模型覆盖（ADR-016 修订）：节点名 → 具体型号 id（MODEL_CATALOG）；
+  /** run 发起的节点级模型覆盖（ADR-016 修订二）：节点名 → <provider>/<型号> 复合 id；
    * spawn 期按全局缺省档拷贝改写生成实例 settings 文档 + patch；记入 run_started，
    * resume 时日志事件优先（opts 仅新 run 生效） */
   nodeModels?: Record<string, string>;
@@ -432,24 +433,18 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
           if (!names.has(name)) throw new Error(`runGraph: 节点覆盖引用了图中不存在的节点 '${name}'（graph ${g.id}）`);
         }
       }
+      const known = catalogIds(readModelCatalog());
       for (const m of new Set(Object.values(nodeModels ?? {}))) {
-        if (!MODEL_CATALOG.includes(m)) {
-          throw new Error(`runGraph: 未知模型 '${m}'（已知：${MODEL_CATALOG.join(', ')}）`);
+        if (splitComposite(m) === null) {
+          throw new Error(`runGraph: 模型覆盖 '${m}' 须为 <provider>/<型号> 复合形态（已知：${known.join(', ')}）`);
+        }
+        if (!known.includes(m)) {
+          throw new Error(`runGraph: 未知模型 '${m}'（已知：${known.join(', ')}）`);
         }
       }
       for (const e of new Set(Object.values(nodeEfforts ?? {}))) {
         if (!REASONING_EFFORTS.includes(e)) {
           throw new Error(`runGraph: 未知思考深度 '${e}'（已知：${REASONING_EFFORTS.join(', ')}）`);
-        }
-      }
-    }
-    // 节点声明的默认型号须在清单内（仅真跑——FAKE 不消费模型档；旧 home 未重装的过期 spec 诚实指路）
-    if (!opts.fake) {
-      for (const n of g.nodes) {
-        if (n.spec.model !== undefined && !MODEL_CATALOG.includes(n.spec.model)) {
-          throw new Error(
-            `runGraph: 节点 '${n.name}' 声明的默认型号 '${n.spec.model}' 不在模型清单（已知：${MODEL_CATALOG.join(', ')}）——重跑 presets install`,
-          );
         }
       }
     }

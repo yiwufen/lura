@@ -484,17 +484,18 @@ test('web-ui 项目归档偏好：filterVisible 过滤已归档项目（空集�
   assert.deepEqual(filterVisible([], new Set(['x'])), []);
 });
 
-test('web-ui 图配置面板（ADR-016 修订）：effectiveModel 覆盖 > 节点默认型号；shortModel 缩写', () => {
+test('web-ui 图配置面板（ADR-016 修订二）：effectiveModel 覆盖（复合）> 节点默认型号；shortModel 缩写', () => {
   const decl = { preset: { id: 'ux-eval', range: '1.x', raw: 'ux-eval@1.x' }, consumes: [], produces: ['shot'] };
   const spec = { id: 'ux-eval', version: '1.0.0', consumes: [], produces: ['shot'], outputs: {}, completion: 'c', evidence: {}, budget: { wall_clock_s: 100 }, model: 'deepseek-v4-flash-vision-exp' } as unknown as import('../src/web/ui/api.ts').PresetSpecView;
-  assert.equal(effectiveModel(decl, spec, undefined), 'deepseek-v4-flash-vision-exp', '无覆盖 = 节点默认型号');
-  assert.equal(effectiveModel(decl, spec, { model: 'deepseek-v4-pro' }), 'deepseek-v4-pro', '覆盖替换声明值');
+  assert.equal(effectiveModel(decl, spec, undefined), 'deepseek-v4-flash-vision-exp', '无覆盖 = 节点默认型号（基线 id）');
+  assert.equal(effectiveModel(decl, spec, { model: 'zai-coding-cn/glm-4.7' }), 'zai-coding-cn/glm-4.7', '覆盖（复合）替换声明值');
   assert.equal(effectiveModel(decl, null, undefined), null, 'spec 未命中 = 全局缺省档');
-  assert.equal(effectiveEffort({ effort: 'off' }, { models: [], reasoningEffort: 'high' }), 'off', '深度覆盖优先');
-  assert.equal(effectiveEffort(undefined, { models: [], reasoningEffort: 'high' }), 'high', '无覆盖 = 全局基线');
-  assert.equal(effectiveEffort(undefined, { models: [] }), null, '无基线 = dsh 缺省（high）');
-  assert.equal(shortModel('deepseek-v4-flash-vision-exp'), 'flash-vision-exp', 'chip 缩写剥前缀');
-  assert.equal(shortModel('deepseek-v4-pro'), 'pro');
+  assert.equal(effectiveEffort({ effort: 'off' }, { groups: [], reasoningEffort: 'high' }), 'off', '深度覆盖优先');
+  assert.equal(effectiveEffort(undefined, { groups: [], reasoningEffort: 'high' }), 'high', '无覆盖 = 全局基线');
+  assert.equal(effectiveEffort(undefined, { groups: [] }), null, '无基线 = dsh 缺省（high）');
+  assert.equal(shortModel('zai-coding-cn/glm-4.7'), 'glm-4.7', 'chip 缩写剥 provider');
+  assert.equal(shortModel('deepseek-official/deepseek-v4-pro'), 'pro', 'chip 缩写再剥 deepseek-v4-');
+  assert.equal(shortModel('glm-4.7'), 'glm-4.7', '裸 id 原样');
 });
 
 test('web-ui 图配置面板：launchModelTags = 覆盖生效后的图节点型号标注', () => {
@@ -502,12 +503,12 @@ test('web-ui 图配置面板：launchModelTags = 覆盖生效后的图节点型�
   const specs = [
     { id: 'p', version: '1.0.0', consumes: [], produces: ['x'], outputs: {}, completion: 'c', evidence: {}, budget: { wall_clock_s: 100 }, model: 'deepseek-v4-flash-vision-exp' },
   ] as unknown as import('../src/web/ui/api.ts').PresetSpecView[];
-  const models = { default: 'deepseek-v4-flash', models: ['deepseek-v4-flash', 'deepseek-v4-pro'] };
-  // 无覆盖：a/b 均 vision-exp（节点默认型号）；a 覆盖 pro 后标注随动
+  const models = { default: 'deepseek-v4-flash', groups: [{ provider: 'deepseek-official', models: [{ id: 'deepseek-v4-flash' }] }] };
+  // 无覆盖：a/b 均 vision-exp（节点默认型号，显示取型号段）；a 覆盖复合 id 后标注随动（剥 provider）
   assert.deepEqual(launchModelTags(doc, specs, models, {}), { a: 'deepseek-v4-flash-vision-exp', b: 'deepseek-v4-flash-vision-exp' });
   assert.deepEqual(
-    launchModelTags(doc, specs, models, { a: { model: 'deepseek-v4-pro' } }),
-    { a: 'deepseek-v4-pro', b: 'deepseek-v4-flash-vision-exp' },
+    launchModelTags(doc, specs, models, { a: { model: 'zai-coding-cn/glm-4.7' } }),
+    { a: 'glm-4.7', b: 'deepseek-v4-flash-vision-exp' },
   );
   assert.deepEqual(launchModelTags(doc, null, models, {}), {}, '契约清单不可得 = 无标注（面板降级为纯图示）');
   const plain = mkDoc(['a'], []);
@@ -518,9 +519,9 @@ test('web-ui 图配置面板：overrideBodyFields 只带显式项，全跟随 = 
   assert.deepEqual(overrideBodyFields({}), {});
   assert.deepEqual(overrideBodyFields({ a: {} }), {}, '空覆盖项不产生字段');
   assert.deepEqual(
-    overrideBodyFields({ a: { model: 'deepseek-v4-pro' }, b: { effort: 'off' }, c: { budget: 600000 }, d: { model: 'deepseek-v4-flash', effort: 'max', budget: 1 } }),
+    overrideBodyFields({ a: { model: 'zai-coding-cn/glm-4.7' }, b: { effort: 'off' }, c: { budget: 600000 }, d: { model: 'deepseek-official/deepseek-v4-flash', effort: 'max', budget: 1 } }),
     {
-      nodeModels: { a: 'deepseek-v4-pro', d: 'deepseek-v4-flash' },
+      nodeModels: { a: 'zai-coding-cn/glm-4.7', d: 'deepseek-official/deepseek-v4-flash' },
       nodeEfforts: { b: 'off', d: 'max' },
       nodeBudgets: { c: 600000, d: 1 },
     },

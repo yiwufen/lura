@@ -13,7 +13,8 @@ import { defaultHome, initProject, syncMirror } from './repo/project.ts';
 import { git, gitOk, identityArgs } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
-import { installPresets, modelPatchPath, nodePatchPath, MODEL_CATALOG, REASONING_EFFORTS } from './nodespec/install.ts';
+import { installPresets, modelPatchPath, nodePatchPath, REASONING_EFFORTS } from './nodespec/install.ts';
+import { catalogIds, readModelCatalog, splitComposite } from './nodespec/dshmodels.ts';
 import { enhancedProfileReady, setupOrchestraProfile } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
@@ -109,16 +110,19 @@ function parseInject(spec: string): Record<string, string> {
   return out;
 }
 
-/** --node-model coder=deepseek-v4-pro → { coder: 'deepseek-v4-pro', ... }（ADR-016 修订：直选具体型号，
- *  值域 = MODEL_CATALOG；仅显式 --graph 的 run 可用——现场构图节点未定，覆盖无从谈起） */
+/** --node-model coder=zai-coding-cn/glm-4.7 → { coder: 'zai-coding-cn/glm-4.7', ... }
+ *  （ADR-016 修订二：值 = <provider>/<型号> 复合，值域 = dsh 环境聚合目录；仅显式 --graph 可用） */
 function parseNodeModels(spec: string): Record<string, string> {
   const out: Record<string, string> = {};
+  const known = catalogIds(readModelCatalog());
   for (const part of spec.split(',')) {
-    const m = /^([a-z0-9-]+)=([a-z0-9-]+)$/.exec(part.trim());
-    if (!m) throw new Error(`bad --node-model spec '${part}' (expect node=model)`);
+    const m = /^([a-z0-9-]+)=(.+)$/.exec(part.trim());
+    if (!m) throw new Error(`bad --node-model spec '${part}' (expect node=provider/model)`);
     const model = m[2]!;
-    if (!MODEL_CATALOG.includes(model)) {
-      throw new Error(`--node-model 未知模型 '${model}'（已知：${MODEL_CATALOG.join(', ')}）`);
+    if (!known.includes(model)) {
+      throw new Error(
+        `--node-model 未知模型 '${model}'（值域 = <provider>/<型号>，已知：${known.join(', ')}）`,
+      );
     }
     out[m[1]!] = model;
   }

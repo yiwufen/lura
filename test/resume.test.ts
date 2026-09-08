@@ -168,7 +168,7 @@ test('resume: 节点级覆盖（ADR-016）不重传——事件优先，run_star
   const first = await runGraph({
     root: p.root, repoDir: p.repoDir, base: p.base, graph, task: '覆盖回放',
     fake: { behaviors: { coding: 'timeout' } },
-    nodeModels: { coding: 'deepseek-v4-pro' },
+    nodeModels: { coding: 'deepseek-official/deepseek-v4-pro' },
     nodeEfforts: { coding: 'off' },
     nodeBudgets: { coding: 123456 },
     signal: ac.signal,
@@ -186,7 +186,7 @@ test('resume: 节点级覆盖（ADR-016）不重传——事件优先，run_star
   const events = new EventLog(join(p.root, 'events', `${result.runId}.jsonl`)).readAll();
   strictEqual(events.filter((e) => e.type === 'run_started').length, 1, 'run_started 幂等不重发');
   const state = fold(events);
-  deepStrictEqual(state.run?.nodeModels, { coding: 'deepseek-v4-pro' }, '覆盖事实经 resume 存续');
+  deepStrictEqual(state.run?.nodeModels, { coding: 'deepseek-official/deepseek-v4-pro' }, '覆盖事实经 resume 存续');
   deepStrictEqual(state.run?.nodeEfforts, { coding: 'off' });
   deepStrictEqual(state.run?.nodeBudgets, { coding: 123456 });
 });

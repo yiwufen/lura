@@ -21,7 +21,8 @@ import { builtinGraphDir, registeredGraphDir, resolveGraphFile } from '../graph/
 import { loadRegistry } from '../nodespec/registry.ts';
 import { readPresetMeta } from '../nodespec/meta.ts';
 import { readModelEnv } from './modelenv.ts';
-import { MODEL_CATALOG, REASONING_EFFORTS } from '../nodespec/install.ts';
+import { REASONING_EFFORTS } from '../nodespec/install.ts';
+import { catalogIds, readModelCatalog, splitComposite, userDshSettingsFile } from '../nodespec/dshmodels.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { spawnCli, spawnRecord } from './spawn.ts';
@@ -56,10 +57,11 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-/** POST runs 的节点级覆盖校验（ADR-016 修订）：型号 ∈ MODEL_CATALOG、深度 ∈ REASONING_EFFORTS、
- * 预算为正整数；键合法性（节点名 ∈ 图）由 CLI 在图解析后判——server 不加载图 */
+/** POST runs 的节点级覆盖校验（ADR-016 修订二）：模型 = <provider>/<型号> ∈ dsh 环境聚合目录、
+ * 深度 ∈ REASONING_EFFORTS、预算为正整数；键合法性（节点名 ∈ 图）由 CLI 在图解析后判 */
 function parseNodeOverrides(
   b: Record<string, unknown>,
+  settingsFile: string,
 ): { ok: true; models: Map<string, string>; efforts: Map<string, string>; budgets: Map<string, number> } | { ok: false; error: string } {
   const models = new Map<string, string>();
   const efforts = new Map<string, string>();
@@ -68,10 +70,11 @@ function parseNodeOverrides(
     if (typeof b.nodeModels !== 'object' || b.nodeModels === null || Array.isArray(b.nodeModels)) {
       return { ok: false, error: 'nodeModels must be an object of node → model' };
     }
+    const known = catalogIds(readModelCatalog({ settingsFile }));
     for (const [node, model] of Object.entries(b.nodeModels as Record<string, unknown>)) {
-      if (typeof model !== 'string') return { ok: false, error: `nodeModels.${node} must be a model string` };
-      if (!MODEL_CATALOG.includes(model)) {
-        return { ok: false, error: `nodeModels.${node} 未知模型 '${model}'（已知：${MODEL_CATALOG.join(', ')}）` };
+      if (typeof model !== 'string') return { ok: false, error: `nodeModels.${node} must be a provider/model string` };
+      if (splitComposite(model) === null || !known.includes(model)) {
+        return { ok: false, error: `nodeModels.${node} 未知模型 '${model}'（值域 = <provider>/<型号>，已知：${known.join(', ')}）` };
       }
       models.set(node, model);
     }
@@ -548,10 +551,15 @@ export function startWebServer(opts: {
     }
 
     // GET /api/models —— 全局缺省档（settings.yaml agent-default-model：缺省型号 + 思考深度基线）
-    // 与可选型号清单（MODEL_CATALOG）：发起面板节点配置卡的下拉数据源 + run 图节点标注基线
+    // 与 dsh 环境聚合模型目录（provider 分组）：发起面板节点配置卡的下拉数据源
     if (req.method === 'GET' && parts.length === 2 && parts[1] === 'models') {
       const env = readModelEnv(home);
-      return jsonResponse(res, 200, { ...env, models: MODEL_CATALOG });
+      return jsonResponse(res, 200, {
+        ...env,
+        groups: readModelCatalog({
+          settingsFile: opts.dshHome !== undefined ? join(opts.dshHome, 'settings.yaml') : userDshSettingsFile(),
+        }).groups,
+      });
     }
 
     // /api/projects/:slug/...
@@ -619,7 +627,7 @@ export function startWebServer(opts: {
         }
         // 节点级覆盖（ADR-016 修订）：服务端封闭集合校验（诚实 400，优于 CLI 子进程秒死）；
         // 仅显式 graph 的 run 可带（与 CLI 同判）
-        const overrides = parseNodeOverrides(b);
+        const overrides = parseNodeOverrides(b, opts.dshHome !== undefined ? join(opts.dshHome, 'settings.yaml') : userDshSettingsFile());
         if (!overrides.ok) return jsonResponse(res, 400, { error: overrides.error });
         if (
           (overrides.models.size > 0 || overrides.efforts.size > 0 || overrides.budgets.size > 0) &&

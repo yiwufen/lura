@@ -117,18 +117,24 @@ test('cli: --node-model/--node-effort/--node-budget 节点级覆盖（ADR-016 �
   await makeSrcRepo(src, { 'README.md': '# node override smoke\n' });
   const home = join(root, 'home');
 
-  // 错误面：五类拒绝都不发 run（无 events 落盘）
+  // DSH_HOME 隔离（目录聚合读用户 dsh settings；空夹具 = deepseek 缺省目录，测试不依赖真机环境）
+  const dshHome = join(root, 'dshhome');
+  mkdirSync(dshHome, { recursive: true });
+  const dshEnv = { DSH_HOME: dshHome };
+
+  // 错误面：六类拒绝都不发 run（无 events 落盘）
   const rejects: readonly [string[], string][] = [
-    [['--node-model', 'requirement=deepseek-v4-pro'], '需要显式 --graph'], // 缺省路径节点未定
+    [['--node-model', 'requirement=deepseek-official/deepseek-v4-pro'], '需要显式 --graph'], // 缺省路径节点未定
     [['--graph', V2_GRAPH, '--node-model', 'requirement=turbo'], '未知模型'],
+    [['--graph', V2_GRAPH, '--node-model', 'requirement=nope/glm-9'], '未知模型'],
     [['--graph', V2_GRAPH, '--node-effort', 'requirement=mega'], '未知思考深度'],
     [['--graph', V2_GRAPH, '--node-budget', 'requirement=abc'], 'node=tokens'],
-    [['--graph', V2_GRAPH, '--node-model', 'ghost=deepseek-v4-pro'], '图中不存在'], // 节点名不在图内
+    [['--graph', V2_GRAPH, '--node-model', 'ghost=deepseek-official/deepseek-v4-pro'], '图中不存在'], // 节点名不在图内
   ];
   for (const [flags, msg] of rejects) {
     const res = await sh(process.execPath, [
       CLI, 'run', '--project', 'ov', '--task', 'x', '--source', src, '--fake', ...flags, '--home', home, '--presets', FIXTURES,
-    ]);
+    ], { env: dshEnv });
     strictEqual(res.code, 1, `${flags.join(' ')} 应拒绝：${res.stdout}${res.stderr}`);
     ok(res.stdout.includes(msg) || res.stderr.includes(msg), `${flags.join(' ')} 报因含「${msg}」：${res.stdout}${res.stderr}`);
   }
@@ -140,13 +146,13 @@ test('cli: --node-model/--node-effort/--node-budget 节点级覆盖（ADR-016 �
     '--task', '覆盖冒烟',
     '--source', src,
     '--graph', V2_GRAPH,
-    '--node-model', 'requirement=deepseek-v4-pro,testing=deepseek-v4-flash',
+    '--node-model', 'requirement=deepseek-official/deepseek-v4-pro,testing=deepseek-official/deepseek-v4-flash',
     '--node-effort', 'requirement=max',
     '--node-budget', 'requirement=500000',
     '--home', home,
     '--presets', FIXTURES,
     '--fake',
-  ]);
+  ], { env: dshEnv });
   strictEqual(okRes.code, 0, okRes.stderr + okRes.stdout);
   const runId = /run: (r\S+)/.exec(okRes.stdout)?.[1];
   ok(runId, okRes.stdout);
@@ -156,7 +162,7 @@ test('cli: --node-model/--node-effort/--node-budget 节点级覆盖（ADR-016 �
     node_efforts?: Record<string, string>;
     node_budgets?: Record<string, number>;
   };
-  deepStrictEqual(started.node_models, { requirement: 'deepseek-v4-pro', testing: 'deepseek-v4-flash' });
+  deepStrictEqual(started.node_models, { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-v4-flash' });
   deepStrictEqual(started.node_efforts, { requirement: 'max' });
   deepStrictEqual(started.node_budgets, { requirement: 500000 });
 });

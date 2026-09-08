@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test';
-import { strictEqual, ok, deepStrictEqual, throws } from 'node:assert';
-import { existsSync, readFileSync } from 'node:fs';
+import { strictEqual, ok, deepStrictEqual } from 'node:assert';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpRoot } from './helpers.ts';
 import {
@@ -13,12 +13,10 @@ import {
   parseAgentDefaultModel,
   writeNodeModelOverride,
   SMOKE_MODEL,
-  MODEL_CATALOG,
 } from '../src/nodespec/install.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { realNodeExecutable } from '../src/scheduler/exec.ts';
-import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 
 test('presets: 仓库模板三件齐且可加载', () => {
   const registry = loadRegistry(repoPresetsDir());
@@ -57,15 +55,6 @@ test('presets: install 复制模板 + 写 dsh 资产，注册表与内置图可�
   ok(!existsSync(join(home, 'dsh', 'settings-vision.yaml')), '变体 settings 已废弃');
 });
 
-test('presets: 声明的默认型号不在清单内即拒装（fail-fast）', (t: TestContext) => {
-  const root = tmpRoot(t);
-  const src = join(root, 'bad-presets');
-  cpSync(repoPresetsDir(), src, { recursive: true });
-  const spec = join(src, 'ux-eval', 'node-spec.yml');
-  writeFileSync(spec, readFileSync(spec, 'utf8').replace('model: deepseek-v4-flash-vision-exp', 'model: no-such-model'));
-  throws(() => installPresets({ home: join(root, 'home'), presetsDir: src }), /不在模型清单/);
-});
-
 test('presets: 重装幂等（覆盖后仍可加载）', (t: TestContext) => {
   const home = tmpRoot(t);
   installPresets({ home });
@@ -80,7 +69,6 @@ test('presets: agent-default-model 渲染/解析往返；缺字段诚实 null', 
   deepStrictEqual(parseAgentDefaultModel(minimal), { provider: 'p', model: 'm' }, '无思考深度行可解析');
   strictEqual(parseAgentDefaultModel('not: yaml: ['), null, '坏 YAML = null');
   strictEqual(parseAgentDefaultModel('agent-default-model:\n  provider: p\n'), null, '缺 model = null');
-  ok(MODEL_CATALOG.includes('deepseek-v4-flash-vision-exp'), 'vision 实验档在清单');
 });
 
 test('exec: 真节点 argv——双 --patch + job 文本单元素', () => {
@@ -118,33 +106,29 @@ test('exec: 真节点 argv——双 --patch + job 文本单元素', () => {
   ok(i < vexe.args.indexOf('/tmp/orch-home/presets/ux-eval/node.patch.yml'), '覆盖 patch 在节点叠加之前');
 });
 
-test('presets: spawn 期模型覆盖文件生成——拷贝全局基线改写 + patch 指针（ADR-016 修订）', (t: TestContext) => {
+test('presets: spawn 期模型覆盖文件生成——复合 id + 用户 settings 透传 + patch 指针（ADR-016 修订二）', (t: TestContext) => {
   const home = tmpRoot(t);
   installPresets({ home });
   const dir = join(home, 'wt', '.node-agent');
   mkdirSync(dir, { recursive: true });
 
-  // 只改深度：型号保留全局基线（flash），effort 覆盖生效
+  // 只改深度：型号/provider 保留全局基线，effort 覆盖生效
   const patch1 = writeNodeModelOverride(dir, home, { effort: 'off' });
   const s1 = parseAgentDefaultModel(readFileSync(join(dir, 'model-settings.yaml'), 'utf8'));
   deepStrictEqual(s1, { provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model, reasoningEffort: 'off' });
   ok(readFileSync(patch1, 'utf8').includes(join(dir, 'model-settings.yaml')), 'patch 指向实例 settings 文档');
 
-  // 只改型号：深度保留全局基线（install 缺省无 effort 行 → 不落 effort）
-  const patch2 = writeNodeModelOverride(dir, home, { model: 'deepseek-v4-pro' });
+  // 复合 id：provider 与型号都按 <provider>/<型号> 改写（跨 provider 覆盖的机制前提）
+  const patch2 = writeNodeModelOverride(dir, home, { model: 'zai-coding-cn/glm-4.7' });
   const s2 = parseAgentDefaultModel(readFileSync(join(dir, 'model-settings.yaml'), 'utf8'));
-  deepStrictEqual(s2, { provider: SMOKE_MODEL.provider, model: 'deepseek-v4-pro' });
+  deepStrictEqual(s2, { provider: 'zai-coding-cn', model: 'glm-4.7' });
   strictEqual(patch2, join(dir, 'model.patch.yaml'));
 
   // 全局档不可读：回退冒烟缺省（诚实降级不崩）
   const home2 = tmpRoot(t);
   mkdirSync(join(home2, 'a'), { recursive: true });
-  const patch3 = writeNodeModelOverride(join(home2, 'a'), home2, { model: 'deepseek-v4-flash-vision-exp' });
+  const patch3 = writeNodeModelOverride(join(home2, 'a'), home2, { model: 'deepseek-official/deepseek-v4-pro' });
   const s3 = parseAgentDefaultModel(readFileSync(join(home2, 'a', 'model-settings.yaml'), 'utf8'));
-  deepStrictEqual(s3, { provider: 'deepseek-official', model: 'deepseek-v4-flash-vision-exp' });
+  deepStrictEqual(s3, { provider: 'deepseek-official', model: 'deepseek-v4-pro' });
   ok(patch3.endsWith('model.patch.yaml'));
-});
-
-test('presets: 模型清单封闭且含三个已知型号', () => {
-  deepStrictEqual([...MODEL_CATALOG], ['deepseek-v4-flash', 'deepseek-v4-pro', 'deepseek-v4-flash-vision-exp']);
 });

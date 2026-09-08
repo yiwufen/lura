@@ -15,7 +15,7 @@ import { fmtTokenCap, loadModels, loadSpecs, specOf } from './nodeinfo.ts';
 
 /** 节点覆盖状态：只存显式设置项（model/effort/budget 缺席 = 跟随节点默认或全局基线） */
 export interface NodeOverride {
-  /** 具体型号 id（MODEL_CATALOG） */
+  /** <provider>/<型号> 复合 id（值域 = dsh 环境聚合目录） */
   model?: string;
   /** 思考深度：off | high | max（dsh reasoningEffort） */
   effort?: string;
@@ -40,9 +40,18 @@ export function effectiveEffort(ov: NodeOverride | undefined, models: ModelEnv |
   return models?.reasoningEffort ?? null;
 }
 
-/** 型号 → chip 短标签（纯函数）：剥 deepseek-v4- 前缀（下拉/标注仍用全 id，窄 chip 只做缩写） */
-export function shortModel(id: string): string {
+/** 复合 id → chip 短标签（纯函数）：剥 provider 前缀与 deepseek-v4- 前缀
+ *  （下拉/标注用全 id，窄 chip 只做缩写） */
+export function shortModel(composite: string): string {
+  const i = composite.indexOf('/');
+  const id = i >= 0 ? composite.slice(i + 1) : composite;
   return id.replace(/^deepseek-v4-/, '');
+}
+
+/** 型号 id → 标注显示（纯函数）：复合 id 取型号段（SVG .gmodel 行不显示 provider） */
+export function modelDisplayId(composite: string): string {
+  const i = composite.indexOf('/');
+  return i >= 0 ? composite.slice(i + 1) : composite;
 }
 
 /** 发起面板的图节点型号标注（纯函数）：每节点有效型号（覆盖生效后的），graphSVG .gmodel 行数据源。
@@ -59,8 +68,8 @@ export function launchModelTags(
   for (const [name, decl] of Object.entries(doc.nodes)) {
     const spec = specOf(decl, specs).spec;
     const m = effectiveModel(decl, spec, overrides[name]);
-    const tag = m ?? models.default ?? '';
-    if (tag.length > 0) out[name] = tag;
+    const full = m ?? models.default ?? '';
+    if (full.length > 0) out[name] = modelDisplayId(full);
   }
   return out;
 }
@@ -195,16 +204,20 @@ export function buildGraphConfig(): GraphConfigHandle {
     const spec = specs !== null ? specOf(decl, specs).spec : null;
     const ov = overrides[name];
 
-    // 模型下拉：跟随（节点默认型号 ?? 全局缺省）/ 型号清单（/api/models）
+    // 模型下拉：default（有效缺省）/ dsh 环境聚合目录按 provider 分组（值 = <provider>/<型号> 复合）
     const modelSel = el('select') as HTMLSelectElement;
     const followModel = spec?.model ?? models?.default;
-    const modelFollow = el('option', {}, [`跟随缺省${followModel !== undefined ? `（${followModel}）` : ''}`]);
+    const modelFollow = el('option', {}, [followModel !== undefined ? `default (${followModel})` : 'default']);
     modelFollow.value = '';
     modelSel.append(modelFollow);
-    for (const m of models?.models ?? []) {
-      const o = el('option', {}, [m]);
-      o.value = m;
-      modelSel.append(o);
+    for (const g of models?.groups ?? []) {
+      const og = el('optgroup', { label: g.provider });
+      for (const m of g.models) {
+        const o = el('option', {}, [m.id]);
+        o.value = `${g.provider}/${m.id}`;
+        og.append(o);
+      }
+      modelSel.append(og);
     }
     modelSel.value = ov?.model ?? '';
     modelSel.addEventListener('change', () => {
@@ -217,9 +230,9 @@ export function buildGraphConfig(): GraphConfigHandle {
       renderChips();
     });
 
-    // 思考深度下拉：跟随全局基线 / off / high / max
+    // 思考深度下拉：default（全局基线）/ off / high / max
     const effortSel = el('select') as HTMLSelectElement;
-    const effortFollow = el('option', {}, [`跟随${models?.reasoningEffort !== undefined ? `（${models.reasoningEffort}）` : '缺省（high）'}`]);
+    const effortFollow = el('option', {}, [`default (${models?.reasoningEffort ?? 'high'})`]);
     effortFollow.value = '';
     effortSel.append(effortFollow);
     for (const e of ['off', 'high', 'max']) {

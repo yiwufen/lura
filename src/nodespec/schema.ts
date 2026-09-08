@@ -35,7 +35,7 @@ export interface NodeSpec {
   /** v1 中图 retry 声明是重试权威（design §10.5 诚实地板），max_attempts 仅解析不决策 */
   budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number };
   /** 可选节点默认型号（ADR-016 修订：具体型号 id，如视觉节点的 `deepseek-v4-flash-vision-exp`；
-   *  值域 = MODEL_CATALOG——run 发起可按节点覆盖，无档位/能力约束语义） */
+   *  无档位/能力约束语义；模型目录（dsh 环境聚合）具建议性——可调用型号可不在目录内） */
   model?: string;
 }
 

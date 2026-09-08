@@ -880,6 +880,8 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 
 **修订（2026-09-08 同日，用户拍板：撤销档位制）**：模型覆盖不设「档位」间接层（default/pro/vision 变体别名废弃），配置维度收敛为**模型（具体型号直选）+ 思考深度**两个，均 run 发起时按节点配置——`--node-model <节点>=<型号>`（值域 = MODEL_CATALOG 封闭清单：deepseek-v4-flash / deepseek-v4-pro / deepseek-v4-flash-vision-exp，来源同前）+ 新增 `--node-effort <节点>=<off|high|max>`（dsh llm-deepseek reasoningEffort 词汇）。机制从「安装期物化变体档」改为「**spawn 期生成**」：节点存在型号/深度覆盖（或 node-spec 声明了默认型号）时，运行时把全局缺省档（settings.yaml 的 provider/model/reasoningEffort）拷贝改写为实例 settings 文档 + patch，写进实例 `.node-agent/`、插在全局模型档与节点叠加之间——安装期不再物化任何变体档，MODEL_VARIANTS 删除。node-spec `model:` 字段语义从「变体名」改为**节点默认型号**（具体 id；ux-eval 直接声明 `deepseek-v4-flash-vision-exp`），run 覆盖替换之，无能力约束语义。**能力降级保护不做**（用户拍板：型号选择完全自由、风险自担——上一轮讨论的能力约束提案不采纳）；事件字段 `node_models` 值语义改为型号 id、新增 `node_efforts`。
 
+**修订二（2026-09-08 同日三修，用户实测反馈：模型清单须与 dsh web 一致）**：可选模型清单不硬编——dsh web 的列表 = 全部 LLM 插件的 provider 目录并集（deepseek-official + 用户 settings 配置的 llm-pi-ai providers 等），orchestra 硬编 deepseek 目录即漏掉 zai-coding-cn（实测教训）。修法：**运行时从 dsh 环境聚合同一事实源**——settings（`llm-deepseek.models` 覆盖 / `llm-pi-ai.providers` 配置）+ pi-ai 内置数据（沿 PATH 定位 dsh 包根读取），dsh 未装诚实降级为 deepseek 缺省目录。覆盖值相应改为 **`<provider>/<型号>` 复合 id**（agent-default-model 需要 provider+model 两元；跨 provider 覆盖的前提）。连带机制修正：settings 换档是**整文档替换**（§8.45 实录），生成实例 settings 文档必须**全量透传用户 settings 其余段**（llm-pi-ai 凭据引用段等），否则覆盖到 zai 模型后 provider 未注册——透传由生成器自动完成。目录具建议性（dsh web 同语义）：node-spec 默认型号可不在目录内（vision-exp），覆盖值域 = 目录复合 id 全集。web 下拉按 provider 分组（optgroup），缺省项文案 = `default (<有效缺省>)`（用户拍板措辞）。
+
 ---
 
 *文档版本：v4（四轮讨论整理）· 分支 `docs/design` · 后续讨论直接在本文档上迭代，开放决策点解决后逐项转为正式章节。*
