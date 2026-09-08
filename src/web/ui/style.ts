@@ -709,6 +709,12 @@ button.apCrumb:disabled { opacity: 1; }
 .apWait { padding: 16px 10px; color: var(--dsw-alias-label-tertiary); font-size: 12.5px; }
 .apStatus { padding: 0 24px 8px; }
 .apStatus .error { margin-top: 6px; }
+/* 「已添加/需恢复」说明条（重复添加不是错误——绿边提示，归档态指向「恢复」动作，不复用红 error） */
+.apStatus .apNote {
+  margin-top: 6px; padding: 6px 10px; border-left: 2px solid var(--dsw-static-green-500);
+  background: rgba(34, 197, 94, 0.08); border-radius: 0 8px 8px 0;
+  color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 18px;
+}
 .apBusy { margin-top: 8px; font-size: 12.5px; color: var(--dsw-alias-label-tertiary); }
 .apFoot { display: flex; align-items: center; gap: 8px; padding: 4px 24px 16px; }
 .apFoot .grow { flex: 1; }
