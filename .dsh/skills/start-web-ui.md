@@ -316,6 +316,18 @@ DirectoryBrowser）：`h2`「添加项目」+ `.apSub` 说明 → `.apCrumb` 路
   退出 0 = 关窗 + `onAdded` 回调刷新侧栏项目组；非零 = `.apStatus .error` 红条回传 **CLI 输出首个非空行**
   （如 `error: source is not a git repository: <path>`），弹层保持开启、按钮复位；90s 超时诚实提示「CLI 仍在
   后台继续」。动作面走 `spawnCli(['init', path, '--home', home])`（detached），项目名 = 目录名。
+- **已注册识别（dup 判定，addProject.ts `dupStateOf`/`dupTargetOf`）**：选中目录的**末段目录名 == 已注册 slug** 即判为
+  「已添加」（`slugOfDir` 取末段，与 CLI init 本地源同名规则一致）。判据面 = `GET /api/projects` 全量 `registered` 集
+  （**含已归档**——归档只是 web localStorage `dsh-orchestra:archivedProjects` 呈现偏好，项目数据仍注册，所以已归档项目
+  也能被识别为 dup）。打开弹层即拉 `registered`，就绪后重绘，选中即出判据。
+  - 未归档已添加：`.apStatus .apNote`（**绿边说明条**，非 `.error` 红条）「\<slug\> 已在项目列表——无需重复添加。」；
+    `button.primary` **置灰**且文案「已添加」（`addBtn.disabled=true`，防御性 `confirmAdd` 直接返回）。
+  - 已归档已添加：`.apNote`「\<slug\> 之前已添加、目前处于已归档——点「恢复」直接放回项目列表，无需重新初始化。」；
+    `button.primary` **未禁用**且文案「**恢复**」；点击 = `setProjectArchived(slug,false)`（只去归档偏好，不重跑 init），
+    关窗 + `onAdded` 回列表。
+  - 未注册目录不受影响：无 `.apNote`、`button.primary` 仍「添加」可用（回归对照点）。
+  - 验收选择器：目录行 `button.apRow:has-text("\<name\>")`（同层名可能重名，如 mem0 目录与子项，先用 `browser_find` 定位 dialog 内的行）；
+    foot 主按钮 `.apFoot button.primary`（**不是**嵌套的 `button.apFoot button.primary`）。
 - **验收法**：造一个干净 git 仓库（`git init`+commit）与一个非 git 目录，从主目录浏览到仓库目录 → 选它 →
   点「添加」→ 等轮询 → 项目 slug 出现在侧栏项目组；`curl /api/projects` 验证新 slug；非 git 目录点添加 →
   观察错误条 + 弹层仍在。选中非 git 目录时右列显示「（空文件夹）」。

@@ -9,6 +9,7 @@ import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
 import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
 import { parseArchivedList, filterVisible } from '../src/web/ui/projectArchive.ts';
+import { slugOfDir, dupStateOf } from '../src/web/ui/addProject.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
 import type { ChatRow } from '../src/web/dshsessions.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
@@ -528,4 +529,20 @@ test('web-ui 项目归档偏好：filterVisible 过滤已归档项目（空集�
   assert.deepEqual(filterVisible(items, new Set(['b'])).map((p) => p.slug), ['a', 'c']);
   assert.equal(filterVisible(items, new Set()).length, 3, '无归档 = 原样');
   assert.deepEqual(filterVisible([], new Set(['x'])), []);
+});
+
+test('web-ui 添加项目：slugOfDir 与 CLI init 同规则取末段目录名', () => {
+  assert.equal(slugOfDir('/home/u/proj-a'), 'proj-a');
+  assert.equal(slugOfDir('/proj-a'), 'proj-a');
+  assert.equal(slugOfDir('/a/b/'), 'b', '尾斜杠容错');
+  assert.equal(slugOfDir('/'), '');
+  assert.equal(slugOfDir(''), '');
+});
+
+test('web-ui 添加项目：dupStateOf——已注册同名目录判「已添加」，归档集合命中才带 archived', () => {
+  const reg = new Set(['demo', 'bkit']);
+  assert.deepEqual(dupStateOf(reg, new Set(), '/w/proj/demo'), { slug: 'demo', archived: false });
+  assert.deepEqual(dupStateOf(reg, new Set(['bkit']), '/w/proj/bkit'), { slug: 'bkit', archived: true });
+  assert.equal(dupStateOf(reg, new Set(), '/w/proj/other'), null, '未注册 = 非已添加');
+  assert.equal(dupStateOf(new Set(), new Set(), '/w/proj/demo'), null, '空注册清单 = 非已添加');
 });

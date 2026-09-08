@@ -9,6 +9,7 @@
  */
 import { api, type FsEntry, type FsListingResp } from './api.ts';
 import { el, errorBar } from './util.ts';
+import { readArchivedSlugs, setProjectArchived } from './projectArchive.ts';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** 小文件夹图标（单路径近似，currentColor 染色；装饰性，标题语义由文本承担） */
@@ -47,6 +48,30 @@ export interface AddProjectOptions {
   onAdded?: () => void;
 }
 
+/** 「已添加/待恢复」判定产物（纯函数 dupStateOf 供 node:test 直测）：
+ *  注册清单已含该目录同名 slug = 已添加（CLI init 本地源以目录名作 slug） */
+export interface DupTarget {
+  slug: string;
+  /** 该 slug 处于归档偏好（web 视图态，localStorage）——确认动作应为「恢复」而非重复 init */
+  archived: boolean;
+}
+
+/** 本地目录路径 → 项目 slug（与 CLI init 本地源同规则：取末段目录名，见 src/repo/project.ts slugFromSource） */
+export function slugOfDir(path: string): string {
+  return path.split('/').filter(Boolean).pop() ?? '';
+}
+
+/** 目录是否已是注册项目 + 是否归档（纯函数：注册清单与归档集合由调用方传入） */
+export function dupStateOf(
+  registered: ReadonlySet<string>,
+  archived: ReadonlySet<string>,
+  path: string,
+): DupTarget | null {
+  const slug = slugOfDir(path);
+  if (registered.has(slug)) return { slug, archived: archived.has(slug) };
+  return null;
+}
+
 export function openAddProject(opts: AddProjectOptions = {}): void {
   document.querySelector('.apMask')?.remove();
 
@@ -61,6 +86,10 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
   /** 最新一次加载请求的序号：迟到的旧响应不得覆盖新视图 */
   let navSeq = 0;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
+  /** 已注册项目 slug 集（GET /api/projects 打开即拉；null = 未就绪——确认时先等到它再放行 spawn，
+   *  避免对已添加目录重复 init 后落到 CLI 报错面） */
+  let registered: Set<string> | null = null;
+  let registeredLoading: Promise<void> | null = null;
 
   const crumbBar = el('div', { class: 'apCrumb', role: 'navigation', 'aria-label': '目录路径' }, []);
   const panes = el('div', { class: 'apPanes' });
@@ -208,19 +237,57 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
     }
   }
 
-  function drawStatus(): void {
+  /** 拉一次已注册项目 slug 清单（判定「已添加」的权威面；失败置空集——走原 spawn 由 CLI 诚实拒绝兜底） */
+  function loadRegistered(): Promise<void> {
+    if (registered !== null) return Promise.resolve();
+    if (registeredLoading === null) {
+      registeredLoading = (async () => {
+        try {
+          const p = await api.projects();
+          registered = new Set(p.projects.map((x) => x.slug));
+        } catch {
+          registered = new Set();
+        }
+      })();
+    }
+    return registeredLoading;
+  }
+
+  /** 目标目录是否已是注册项目：是则给出 slug 与归档态（注册清单未就绪恒 null，确认前先 loadRegistered） */
+  function dupTargetOf(path: string): DupTarget | null {
+    if (registered === null) return null;
+    return dupStateOf(registered, readArchivedSlugs(), path);
+  }
+
+  /** 「已添加」说明文案（非错误：绿边说明条；归档态指向「恢复」动作） */
+  function dupNote(d: DupTarget): string {
+    return d.archived
+      ? `项目「${d.slug}」之前已添加、目前处于已归档——点「恢复」直接放回项目列表，无需重新初始化。`
+      : `项目「${d.slug}」已在项目列表——无需重复添加。`;
+  }
+
+  function drawStatus(dup: DupTarget | null): void {
     status.replaceChildren();
     if (error !== null) status.append(errorBar(error));
+    else if (!busy && dup !== null) status.append(el('div', { class: 'apNote' }, [dupNote(dup)]));
     if (busy) status.append(el('div', { class: 'apBusy' }, ['正在初始化…（dsh-orchestra init 运行中，完成后自动刷新列表）']));
   }
 
   function draw(): void {
+    const target = selected !== null ? selected.path : level?.path;
+    const dup = !busy && !loading && target !== undefined ? dupTargetOf(target) : null;
     drawCrumb();
     drawPanes();
-    drawStatus();
-    addBtn.disabled = busy || loading || level === null;
-    if (busy) addBtn.textContent = '添加中…';
-    else addBtn.textContent = '添加';
+    drawStatus(dup);
+    if (dup !== null && !busy) {
+      // 已添加：不再给「添加」（未归档 = 告知即可，按钮禁用）；已归档 = 改「恢复」
+      addBtn.disabled = !dup.archived;
+      addBtn.textContent = dup.archived ? '恢复' : '已添加';
+    } else {
+      addBtn.disabled = busy || loading || level === null;
+      if (busy) addBtn.textContent = '添加中…';
+      else addBtn.textContent = '添加';
+    }
     cancelBtn.disabled = busy;
     hiddenBtn.disabled = busy;
     hiddenBtn.setAttribute('aria-pressed', showHidden ? 'true' : 'false');
@@ -279,6 +346,20 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
   async function confirmAdd(): Promise<void> {
     const target = selected !== null ? selected.path : level?.path;
     if (busy || !alive || loading || target === undefined) return;
+    if (registered === null) await loadRegistered(); // 「已添加」按当前注册清单判定，判定完再放行 spawn
+    if (!alive) return;
+    const dup = dupTargetOf(target);
+    if (dup !== null) {
+      if (dup.archived) {
+        // 已添加 + 已归档：确认 = 恢复（去掉归档偏好即回列表；不重跑 init——项目数据原样保留）
+        setProjectArchived(dup.slug, false);
+        const onDone = opts.onAdded;
+        close(true);
+        onDone?.();
+      }
+      // 未归档的已添加：确认按钮已禁用并标「已添加」，正常不可达——防御性直接返回即可
+      return;
+    }
     busy = true;
     error = null;
     draw();
@@ -319,4 +400,7 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
   window.addEventListener('keydown', onKey);
   document.body.append(mask);
   void load();
+  void loadRegistered().then(() => {
+    if (alive) draw(); // 注册清单就绪后重绘一次：选中目录若已注册立即呈现「已添加/恢复」，不必等下次交互
+  });
 }
