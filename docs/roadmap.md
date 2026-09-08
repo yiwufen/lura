@@ -458,7 +458,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ## 3.15 M27 · merge 出口按有无 origin 分流（离线 + FAKE）——任务级扩排（2026-09-08）
 
-### 当前状态：进行中（2026-09-08 开工：D-18 已拍板，docs 先行）
+### 当前状态：已收口（2026-09-08：T27.0 docs（ab9e973）→ T27.1 CLI（ad60c1a）→ T27.2 web（93aef05）→ T27.3 测试（a18b666）→ T27.4 收口，全量 292 绿零回归（+6）。实测结论见 implementation §8.55：clone 夹具自带 origin remote——旧形态回归锚须显式移除（ADR-018 后「into 仓有无 origin」是可观察行为分叉）；物化护栏与方向反转互斥（测试合并提交使本地 run 分支领先交付 ref 被快进护栏误拒、断掉 merge → pr 闭环）→ 改「含交付 sha 即不重物化」，真分叉仍拒绝；闭环第二程 e2e 锚定（merge 后 pr 推送含测试合并提交的分支）。gate 三项：既有无 origin 用例保持绿（回归锚）/ 有 origin 闭环 merge 后 main 未被写入且 pr 可推送 / 逃逸口显式 --branch 走旧形态且警示可见）
 
 > 设计依据 design ADR-018（用户拍板，2026-09-08）：本机实录——同一批 run 经 merge 出口合入本地 main、又经 pr 出口走 GitHub PR 合入远程 main，两处合并提交 SHA 必不同（时间戳/committer 参与决定），本地 main 与 origin/main 结构性分叉（`git pull` 报 divergent）。merge 出口按 `--into` 仓库有无 `origin` 分流（`git remote` 只读探测，零网络）：无 origin 纯本地形态现状不变（合入 main 即集成完成）；有 origin 方向反转——检出 `run/<id>/mainline`、main 合进 run 分支（测试集成在 run 分支），main 只由远程 PR 合入 + `git pull --ff-only` 写入；显式 `--branch` = 逃逸口（尊重 + 分叉警示）。web 交付出口按钮随分流（新无状态 GET exit-mode 探测端点，服务器零状态）。分叉检测护栏/自愈（B）与纯文档纪律（C）明确不做——A 在结构上消除分叉，护栏与文档只治标。
 

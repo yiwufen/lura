@@ -801,6 +801,21 @@ test('cli M27: merge 有 origin 分流正形——方向反转检出 run 分支�
   strictEqual(again.code, 0, again.stderr + again.stdout);
   ok(again.stdout.includes('已是最新'), again.stdout);
   strictEqual(await q(src, ['rev-parse', 'refs/heads/main']), mainBefore, '幂等二轮 main 仍零写入');
+
+  // 闭环第二程：merge 之后 pr 可推送（物化护栏「含交付即放行」不再误拒），origin 收到含测试合并提交的分支
+  const fakeGh = join(root, 'gh');
+  writeFileSync(fakeGh, '#!/bin/sh\necho https://example.test/pr/9\n');
+  await new Promise<void>((resolve, reject) =>
+    execFile('node', ['-e', `require('node:fs').chmodSync(${JSON.stringify(fakeGh)}, 0o755)`], {}, (e) => (e ? reject(e) : resolve())));
+  const prRes = await sh(process.execPath, [
+    CLI, 'pr', '--project', 'm27-split', '--into', src, '--home', home, '--gh', fakeGh,
+  ]);
+  strictEqual(prRes.code, 0, `merge → pr 闭环第二程：${prRes.stderr + prRes.stdout}`);
+  strictEqual(
+    await q(src, ['rev-parse', `refs/remotes/origin/run/${runId}/mainline`]),
+    await q(src, ['rev-parse', 'HEAD']),
+    'origin 收到的 run 分支 = 本地测试集成 tip（含 main 合并提交）',
+  );
 });
 
 test('cli M27: merge 有 origin 冲突停摆——abort 回滚不代决，检出分支驻留 run 分支（ADR-018）', async (t: TestContext) => {
