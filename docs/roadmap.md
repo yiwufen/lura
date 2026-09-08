@@ -456,6 +456,24 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.15 M27 · merge 出口按有无 origin 分流（离线 + FAKE）——任务级扩排（2026-09-08）
+
+### 当前状态：已收口（2026-09-08：T27.0 docs（ab9e973）→ T27.1 CLI（ad60c1a）→ T27.2 web（93aef05）→ T27.3 测试（a18b666）→ T27.4 收口，全量 292 绿零回归（+6）。实测结论见 implementation §8.55：clone 夹具自带 origin remote——旧形态回归锚须显式移除（ADR-018 后「into 仓有无 origin」是可观察行为分叉）；物化护栏与方向反转互斥（测试合并提交使本地 run 分支领先交付 ref 被快进护栏误拒、断掉 merge → pr 闭环）→ 改「含交付 sha 即不重物化」，真分叉仍拒绝；闭环第二程 e2e 锚定（merge 后 pr 推送含测试合并提交的分支）。gate 三项：既有无 origin 用例保持绿（回归锚）/ 有 origin 闭环 merge 后 main 未被写入且 pr 可推送 / 逃逸口显式 --branch 走旧形态且警示可见。**收口后一轮（同日，用户实测反馈）**：集成状态行按同一分流分发徽章分组——有 origin 只出远程组（合入/推送/PR）、无 origin 只出本地组、未探测全组（implementation §8.55-6）；**二轮（同日，用户 UX 反馈，两迭代定稿）**：有 origin merge 钮长文案「检出 run 分支并集成 main（测试）」→ 单钮「检出测试分支」（动作恒定：检出 run 分支并合入 main，无可选项——中间形态「切换分支 + ▾ 选集成分支」被否决：非 main 来源会把外来提交带进后续 PR；「集成 main」式主宾不清措辞同废；implementation §8.55-7；293 绿）；**三轮（同日）**：无 origin 纯本地形态下 pr 钮不出现（pr 需远程，死按钮收起；implementation §8.55-8）
+
+> 设计依据 design ADR-018（用户拍板，2026-09-08）：本机实录——同一批 run 经 merge 出口合入本地 main、又经 pr 出口走 GitHub PR 合入远程 main，两处合并提交 SHA 必不同（时间戳/committer 参与决定），本地 main 与 origin/main 结构性分叉（`git pull` 报 divergent）。merge 出口按 `--into` 仓库有无 `origin` 分流（`git remote` 只读探测，零网络）：无 origin 纯本地形态现状不变（合入 main 即集成完成）；有 origin 方向反转——检出 `run/<id>/mainline`、main 合进 run 分支（测试集成在 run 分支），main 只由远程 PR 合入 + `git pull --ff-only` 写入；显式 `--branch` = 逃逸口（尊重 + 分叉警示）。web 交付出口按钮随分流（新无状态 GET exit-mode 探测端点，服务器零状态）。分叉检测护栏/自愈（B）与纯文档纪律（C）明确不做——A 在结构上消除分叉，护栏与文档只治标。
+
+| 任务 | 依赖 |
+|---|---|
+| T27.0 文档前置：design ADR-018 + §7.5 分流表述 + ADR-015 修订注、usage.md merge/pr 两形态改写、roadmap §8 D-18 + 本节扩排，先行 docs commit | — |
+| T27.1 CLI 刀：cmdMerge 分流（`git remote` 探测；有 origin 缺省 = 检出 run 分支 + main 合进 run 分支 + 收尾引导 + 落后 origin/main 零网络提示；显式 `--branch` 逃逸口走旧形态 + 警示；无 origin 现状逐项不动） | T27.0 |
+| T27.2 web 刀：GET `/api/projects/:slug/exit-mode?into=` 探测端点（只读、失败降级 false）+ api.ts `exitMode` + view-run.ts merge 钮随分流（文案/隐藏 ▾/不传 branch/反馈条收尾提示） | T27.1 |
+| T27.3 测试刀：cli.test.ts「有 origin」形态组（分流正形/幂等/冲突停摆/逃逸口警示/main 缺失跳过）+ 既有无 origin 用例零改动回归锚 + web 端点探测用例 | T27.2 |
+| T27.4 收口：npm test 全绿 + implementation.md 回写实测 + roadmap 收口标记 | T27.3 |
+
+**验收**：有 origin 仓库 merge 后 HEAD 驻留 `run/<id>/mainline`、`refs/heads/main` rev-parse 前后不变、main 是 run 分支祖先、合并提交 message = `orchestra: merge main into run <id>` 且双亲；幂等/冲突停摆/逃逸口警示/main 缺失跳过各有用例；纯本地仓库既有用例零改动保持绿（回归锚）。gate：全量测试零回归；有 origin 闭环 = run delivered → merge（main 未被写入）→ pr 推送链路不回归。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
@@ -518,7 +536,8 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | D-15 | 交付闭环主干化：产出分支物化与两种集成出口（2026-09-06） | **fetch 修订 = 物化 `run/<id>/mainline` 同名分支进用户副本**（不触碰既有 ref 与工作区、分叉结构上不可能、同名分支被移动诚实拒绝不覆盖；修订 ADR-014 决策 1 的 ff-only 借道形态）；**base 缺省 = main 且显式展示**（启动行 `base: <ref>@<sha10>`，缺省不是隐形协议；无 main 诚实拒绝；显式 `--base` 保留任意 ref 含叠加链；run 启动零新增网络——本地源远程新鲜度由用户 pull 纪律 + pr 出口刷新警示兜底）；**集成出口两形态同语义**（merge commit 集成线、可整体 revert、人审 diff 为闸门）：`merge`（本地：物化 + `--no-ff` 进当前检出分支，冲突 abort 停摆不代决）/ `pr`（托管：物化 + push origin + `gh pr create`，缺 gh/无 origin/失败诚实给手工命令；推远程仅显式命令内发生，「明示才推」不动）；web 对称按钮。依据 = 第一性拆解：产品自动化「事实物化」、不代决「语义合并」——旧 fetch 把两者耦合（借道当前分支），逼出预开任务分支/站对分支/手工 merge 三个手势；用户补全：本地离线用户以 merge 进本地 main 等价完成同一流程（传输形态差异非流程差异） |
 | D-16 | 发起 run 体验重做与节点级覆盖（2026-09-08；**同日修订：撤销档位制 + 目录聚合**） | **run 级节点覆盖**：模型（`--node-model <节点>=<provider>/<型号>`，值域 = dsh 环境聚合模型目录——与 dsh web 模型列表同源，deepseek-official + settings 配置的 llm-pi-ai providers 等）+ **思考深度**（`--node-effort <节点>=<off\|high\|max>`，dsh reasoningEffort 词汇）+ token 上限（`--node-budget`，只覆盖 max_tokens，BudgetGuard 执法不变且同 ADR-017 折算口径）；覆盖键 = 节点名、仅显式 --graph（现场构图节点未定即拒绝）；`run_started` 记 `node_models`/`node_efforts`/`node_budgets`，resume/confirm 从日志回放（事件优先）。机制 = spawn 期生成实例 settings 文档 + patch（安装期零变体物化，MODEL_VARIANTS 废弃；文档全量透传用户 dsh settings 插件段）；node-spec `model:` = 节点默认型号（具体 id），覆盖替换之；**档位/能力约束不做**（用户拍板：型号选择完全自由、风险自担）。**web 发起面重做 = dsh 新建会话 hero 蓝本**（chip 行前置条件 + 输入卡主角 + 底部控件行；选图即见图可视化、点节点即配置模型/思考深度/token 上限，只发送显式覆盖）。见 ADR-016 及其修订 |
 | D-17 | 预算计量口径修订：缓存读折算 + composer 档位（2026-09-08，ADR-017） | **计量口径 = 未命中输入 + 输出 + 缓存写 + 缓存读 × 0.1**：四桶 1:1 把最便宜的缓存读按全价计，长上下文会话有效预算远小于标称（两起实测：ux-loop `rmtpebui0t3jw` 800k 撞线→当时 60M 止损记另案 §8.45-7；默认构图 `rmtsabvf7mkds` 名义 845k 中 754k 为缓存读、真实增量仅 ~91k）；**不取 0**——纯缓存读失控循环仍由预算护栏接住；**显示同口径**（fmtTokens 总量折算、分项 ×0.1 标注，用量 vs 预算对照不失真）；**composer 档位 800k→1M**（默认路径第一跳容错身价）；**协议/插件零改动**（N2 仍报原始四桶，折算在 supervisor）；既有档位按旧口径校准普遍偏松，重校准留实测驱动。run 级预算不执法的边界不变（ADR-009 决策 7） |
+| D-18 | merge 出口按有无 origin 分流：方向反转进产品（2026-09-08，ADR-018） | **merge 出口按 `--into` 仓库有无 `origin` 分流**（`git remote` 只读探测，零网络）：无 origin 纯本地形态现状不变（合入 main 即集成完成）；**有 origin 方向反转**——检出 `run/<id>/mainline`、本地 main 合进 run 分支（测试集成在 run 分支上），main 只由远程 PR 合入 + `git pull --ff-only` 写入（本地 merge 与远程 PR 合入是同一合并的两次执行、SHA 必不同——merge commit SHA 由时间戳/committer 等元数据参与决定，双 main 双写结构性必分叉，非使用纪律问题）；**显式 `--branch` = 逃逸口**（尊重显式指令走旧形态 + 分叉警示与对齐命令）；**web 交付出口按钮随分流**（无状态 GET exit-mode 探测端点，有 origin 钮文案改「检出 run 分支并集成 main（测试）」、隐藏 ▾ 分支清单、不传 branch）。**只做 A**：分叉检测护栏/自愈（B）与纯文档纪律（C）明确不做——A 在结构上消除分叉，护栏与文档只治标。依据实录 = 本机仓库 ahead 2/behind 9 分叉，本地仅有的提交全是 `orchestra: merge run` 双合并（同批 run 经 PR #39/#40 远程合入产生不同 SHA） |
 
 ---
 
-*文档版本：v1.19（合并：v1.18 双线——M26 发起体验与节点级覆盖扩排 D-16 [§3.14] + D-17 预算计量口径修订；v1.17 为 M25 交付闭环主干化扩排；v1.16 为 M24 验证结论上浮扩排；v1.15 为 M23 交付出口 web 化扩排；v1.14 为 v6 重排 M20 插入；v1.13 为 v6 扩排 M19–M21）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§3.11/§3.12/§3.13/§3.14/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.20（v1.19 双线为 M26 发起体验 D-16 与 D-17 预算口径；v1.20 增 M27 merge 出口按有无 origin 分流扩排 [§3.15] + D-18）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§3.11/§3.12/§3.13/§3.14/§3.15/§4 顺序推进，阶段 gate 按 §7 执行。*
