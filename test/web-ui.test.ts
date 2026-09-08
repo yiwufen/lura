@@ -699,6 +699,53 @@ test('web-ui 集成状态行：合入/推送/PR/本地徽章推导（色类语�
   assert.deepEqual(integrationChips(mkInteg({ present: false })), []);
 });
 
+test('web-ui 集成状态行分发（ADR-018）：有 origin 只出远程组；无 origin 只出本地组；未探测全组', () => {
+  const mk = (o: {
+    mergedIntoBase?: 'yes' | 'no' | 'unknown';
+    mergedVia?: 'pr' | 'git' | null;
+    pushed?: 'yes' | 'no' | 'diverged' | 'unknown';
+    pr?: { number: number; state: 'OPEN' | 'MERGED' | 'CLOSED'; url: string } | null;
+    local?: { into: string; target: string; materialized: 'yes' | 'no' | 'unknown'; mergedIntoBranch: 'yes' | 'no' | 'unknown'; notes: string[] } | null;
+  }): Integration => ({
+    present: true,
+    branch: 'run/r1/mainline',
+    sha: '0123456789abcdef0123456789abcdef01234567',
+    base: 'main',
+    origin: {
+      mergedIntoBase: o.mergedIntoBase ?? 'no',
+      mergedVia: o.mergedVia ?? null,
+      pushed: o.pushed ?? 'no',
+      pr: o.pr ?? null,
+      notes: [],
+    },
+    local: o.local ?? null,
+  });
+
+  // 用户实例形态：origin 已合入 + PR 已合并 + 本地未知——有 origin 形态下本地徽章不再混入
+  const prForm = integrationChips(
+    mk({ mergedIntoBase: 'yes', mergedVia: 'pr', pr: { number: 40, state: 'MERGED', url: 'u' }, local: null }),
+    true,
+  );
+  assert.deepEqual(prForm.map((c) => c.label), ['已合入 main', 'PR #40 已合并'], '远程只显示远程的');
+  // 未探测（into 路径未知）：全组照旧——远程组恒可得，本地未知是指路徽章
+  const unknown = integrationChips(
+    mk({ mergedIntoBase: 'yes', mergedVia: 'pr', pr: { number: 40, state: 'MERGED', url: 'u' }, local: null }),
+    null,
+  );
+  assert.deepEqual(unknown.map((c) => c.label), ['已合入 main', 'PR #40 已合并', '本地未知']);
+  // 无 origin 纯本地形态：只出本地组（origin/PR 概念不适用）
+  const localForm = integrationChips(
+    mk({ pushed: 'no', local: { into: '/w', target: 'main', materialized: 'yes', mergedIntoBranch: 'yes', notes: [] } }),
+    false,
+  );
+  assert.deepEqual(localForm.map((c) => c.label), ['本地 main 已合入'], '本地只显示本地的');
+  const localMat = integrationChips(
+    mk({ pushed: 'no', local: { into: '/w', target: 'main', materialized: 'yes', mergedIntoBranch: 'no', notes: [] } }),
+    false,
+  );
+  assert.deepEqual(localMat.map((c) => c.label), ['已物化本地分支']);
+});
+
 test('web-ui 交付出口文案（ADR-018 分流）：有 origin = 测试集成语义；无 origin/未探测 = 现状文案', () => {
   // 有 origin：merge 钮改测试集成语义（标签 + 进行中），fetch/pr 不变
   const testing = exitLabels(true);

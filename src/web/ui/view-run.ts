@@ -132,7 +132,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   }
 
   /** merge 出口形态探测（ADR-018）：对同步目标只读探测一次（有无 origin），路径变更后重探；
-   *  服务器零状态（GET exit-mode）。到达后重绘一次头部动作区（按钮文案随形态）。 */
+   *  服务器零状态（GET exit-mode）。到达后重绘头部动作区与集成状态行（按钮文案与徽章分组随形态）。 */
   function probeExitMode(): void {
     const into = syncTarget();
     if (probedInto === into) return;
@@ -147,12 +147,18 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       .then((r) => {
         if (seq !== exitProbeSeq) return;
         intoOrigin = r.intoOrigin;
-        if (!syncBusy && lastD !== null && lastD.terminal?.status === 'delivered') renderHead(lastD);
+        if (!syncBusy && lastD !== null && lastD.terminal?.status === 'delivered') {
+          renderHead(lastD);
+          renderMeta(lastD, lastG);
+        }
       })
       .catch(() => {
         if (seq !== exitProbeSeq) return;
         intoOrigin = false;
-        if (!syncBusy && lastD !== null && lastD.terminal?.status === 'delivered') renderHead(lastD);
+        if (!syncBusy && lastD !== null && lastD.terminal?.status === 'delivered') {
+          renderHead(lastD);
+          renderMeta(lastD, lastG);
+        }
       });
   }
 
@@ -582,7 +588,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       }
       const chips =
         integrationData !== null
-          ? integrationChips(integrationData).map((c) =>
+          ? integrationChips(integrationData, intoOrigin).map((c) =>
               c.href !== undefined
                 ? el('a', { class: `badge ${c.cls}`, href: c.href, title: c.title, target: '_blank', rel: 'noreferrer' }, [c.label])
                 : el('span', { class: `badge ${c.cls}`, title: c.title }, [c.label]),

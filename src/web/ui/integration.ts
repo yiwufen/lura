@@ -17,6 +17,18 @@ export interface IntegrationChip {
 
 const ORIGIN_VIEW = '（origin 视角 = 项目源仓库）';
 
+/**
+ * 徽章按出口形态分发（ADR-018 同一探测驱动呈现）：有 origin = PR 工作流形态，只出远程组
+ * （合入/推送/PR——本地 main 只是快进镜像，物化/合入对账对它无意义）；无 origin = 纯本地
+ * 形态，只出本地组（origin/PR 概念对无 origin 副本不适用）；未探测（into 路径未知/探测在途）
+ * = 全组照旧——远程组不依赖 into 恒可得，本地组唯一成员「本地未知」是指路徽章。
+ */
+function scopeChips(d: Integration, chips: IntegrationChip[], localChip: IntegrationChip, intoOrigin?: boolean | null): IntegrationChip[] {
+  if (intoOrigin === true) return chips;
+  if (intoOrigin === false) return [localChip];
+  return [...chips, localChip];
+}
+
 /** 交付出口按钮文案（ADR-018 分流呈现面）：--into 副本有无 origin 决定形态——有 origin =
  *  PR 工作流形态（merge 钮改测试集成语义、进行中「集成中…」）；无 origin/未探测 = 纯本地
  *  形态现状不变。纯函数零 DOM（node:test 可直接单测）。 */
@@ -37,7 +49,7 @@ export function exitLabels(intoOrigin: boolean | null): {
   };
 }
 
-export function integrationChips(d: Integration): IntegrationChip[] {
+export function integrationChips(d: Integration, intoOrigin?: boolean | null): IntegrationChip[] {
   if (!d.present) return [];
   const originNotes = d.origin.notes.join('\n');
   const chips: IntegrationChip[] = [];
@@ -92,37 +104,36 @@ export function integrationChips(d: Integration): IntegrationChip[] {
   }
 
   // 本地视角：merge 出口的对账（into 缺席时用一枚灰徽章指路，不静默缺席）
-  if (d.local === null) {
-    chips.push({
+  const loc = d.local;
+  const lnotes = loc !== null ? loc.notes.join('\n') : '';
+  let localChip: IntegrationChip;
+  if (loc === null) {
+    localChip = {
       label: '本地未知',
       cls: '',
       title: '未提供本地工作副本路径——用交付出口动作一次（路径按项目记住）后，这里会显示物化/合入状态',
-    });
+    };
+  } else if (loc.mergedIntoBranch === 'yes') {
+    localChip = {
+      label: `本地 ${loc.target} 已合入`,
+      cls: 'b-green',
+      title: `mainline 已合入工作副本 ${loc.into} 的 ${loc.target}`,
+    };
+  } else if (loc.materialized === 'yes') {
+    localChip = {
+      label: '已物化本地分支',
+      cls: 'b-blue',
+      title: `run/<id>/mainline 已同步到 ${loc.into}，尚未合入 ${loc.target}（可用「合并进 ${loc.target}」出口）`,
+    };
+  } else if (loc.materialized === 'no' && loc.mergedIntoBranch === 'no') {
+    localChip = {
+      label: '未同步本地',
+      cls: '',
+      title: `工作副本 ${loc.into} 尚无该交付（物化与合入均未发生）${lnotes !== '' ? `\n${lnotes}` : ''}`,
+    };
   } else {
-    const l = d.local;
-    const lnotes = l.notes.join('\n');
-    if (l.mergedIntoBranch === 'yes') {
-      chips.push({
-        label: `本地 ${l.target} 已合入`,
-        cls: 'b-green',
-        title: `mainline 已合入工作副本 ${l.into} 的 ${l.target}`,
-      });
-    } else if (l.materialized === 'yes') {
-      chips.push({
-        label: '已物化本地分支',
-        cls: 'b-blue',
-        title: `run/<id>/mainline 已同步到 ${l.into}，尚未合入 ${l.target}（可用「合并进 ${l.target}」出口）`,
-      });
-    } else if (l.materialized === 'no' && l.mergedIntoBranch === 'no') {
-      chips.push({
-        label: '未同步本地',
-        cls: '',
-        title: `工作副本 ${l.into} 尚无该交付（物化与合入均未发生）${lnotes !== '' ? `\n${lnotes}` : ''}`,
-      });
-    } else {
-      chips.push({ label: '本地未知', cls: '', title: lnotes !== '' ? lnotes : '本地视角暂不可判定' });
-    }
+    localChip = { label: '本地未知', cls: '', title: lnotes !== '' ? lnotes : '本地视角暂不可判定' };
   }
 
-  return chips;
+  return scopeChips(d, chips, localChip, intoOrigin);
 }
