@@ -731,10 +731,9 @@ async function cmdFetch(args: Args): Promise<number> {
  * merge（ADR-015 本地集成出口；ADR-018 方向反转分流）：对 --into 仓库 git remote 只读探测（零网络）分流——
  * 无 origin（纯本地）：检出目标分支（--branch 缺省 main，与 base 缺省同源对偶）+ --no-ff 合入 run 分支——
  * 只有一个 main，合入 main 即集成完成。
- * 有 origin（PR 工作流）：方向反转——检出 run/<id>/mainline，把集成分支（--from，缺省 main）合进
- * run 分支（测试集成在 run 分支上）；集成分支不再被写入（双 main 双写 = 同一合并执行两次、SHA 必不同，
- * 结构性分叉），本地 main 从此只由远程 PR 合入 + 快进 pull 更新；显式 --branch = 逃逸口（尊重显式
- * 意图，走旧形态 + 分叉警示）。
+ * 有 origin（PR 工作流）：方向反转——检出 run/<id>/mainline，把本地 main 合进 run 分支（测试集成在
+ * run 分支上）；本地 main 不再被写入（双 main 双写 = 同一合并执行两次、SHA 必不同，结构性分叉），
+ * 从此只由远程 PR 合入 + 快进 pull 更新；显式 --branch = 逃逸口（尊重显式意图，走旧形态 + 分叉警示）。
  * 共同口径：目标非当前检出分支时先 checkout（脏树挡路 = 诚实停摆给指引）；合并提交即集成线（可整体
  * revert）；"Already up to date" 幂等识别；冲突挡路 = abort + 手工指引诚实停摆（不代决）。
  */
@@ -742,9 +741,7 @@ async function cmdMerge(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const into = args.flags.get('into');
   if (!slug || !into) {
-    process.stdout?.write?.(
-      'usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch main] [--from main] [--home <dir>]\n',
-    );
+    process.stdout?.write?.('usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch main] [--home <dir>]\n');
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
@@ -755,10 +752,6 @@ async function cmdMerge(args: Args): Promise<number> {
   const target = args.flags.get('branch') ?? 'main';
   if (target.length === 0 || target.startsWith('-')) {
     throw new Error(`--branch ${JSON.stringify(target)} 无效（不能为空、不能以 - 开头）`);
-  }
-  const from = args.flags.get('from') ?? 'main';
-  if (from.length === 0 || from.startsWith('-')) {
-    throw new Error(`--from ${JSON.stringify(from)} 无效（不能为空、不能以 - 开头）`);
   }
   const { repoDir, runId } = await resolveDeliveredRun(home, slug, args.flags.get('run') ?? null);
   await materializeMainline(repoDir, runId, into);
@@ -773,7 +766,7 @@ async function cmdMerge(args: Args): Promise<number> {
     }
     return mergeIntoTarget(into, runId, target);
   }
-  return mergeFromIntoRunBranch(into, slug, runId, from);
+  return mergeMainIntoRunBranch(into, slug, runId);
 }
 
 /** ADR-015 旧形态（无 origin 纯本地 / 有 origin 显式 --branch 逃逸口）：检出 target → --no-ff 合入 run 分支 */
@@ -820,9 +813,9 @@ async function mergeIntoTarget(into: string, runId: string, target: string): Pro
   }
 }
 
-/** ADR-018 有 origin 形态（方向反转）：检出 run 分支、把集成分支（--from，缺省 main）合进 run 分支——
- *  测试集成在 run 分支上，集成分支零写入 */
-async function mergeFromIntoRunBranch(into: string, slug: string, runId: string, from: string): Promise<number> {
+/** ADR-018 有 origin 形态（方向反转）：检出 run 分支、main 合进 run 分支——测试集成在 run 分支上，main 零写入。
+ *  集成来源恒为 main：非 main 来源会把外来提交带进后续 PR（污染交付），不提供选择。 */
+async function mergeMainIntoRunBranch(into: string, slug: string, runId: string): Promise<number> {
   const runBranch = `run/${runId}/mainline`;
   const current = await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: into });
   if (current !== runBranch) {
@@ -832,44 +825,44 @@ async function mergeFromIntoRunBranch(into: string, slug: string, runId: string,
     } catch {
       process.stdout?.write?.(
         `无法切换到 ${runBranch}（本地未提交变更挡路）——运行时不代决。\n` +
-          `手工处理：在 ${into} 里提交或 stash 后 git checkout ${runBranch} && git merge ${from}。\n`,
+          `手工处理：在 ${into} 里提交或 stash 后 git checkout ${runBranch} && git merge main。\n`,
       );
       return 1;
     }
   }
-  if (!(await gitOk(['rev-parse', '--verify', `refs/heads/${from}`], { cwd: into }))) {
+  if (!(await gitOk(['rev-parse', '--verify', 'refs/heads/main'], { cwd: into }))) {
     process.stdout?.write?.(
-      `${from} 分支不存在——跳过合入步，${runBranch} 即最新状态。\n` +
+      `main 分支不存在——跳过合入步，${runBranch} 即最新状态。\n` +
         `测试通过后推送：pr --project ${slug} --run ${runId} --into ${into}（推送并开 PR）\n`,
     );
     return 0;
   }
   try {
     const out = await git(
-      [...identityArgs(), 'merge', '--no-ff', '-m', `orchestra: merge ${from} into run ${runId}`, from],
+      [...identityArgs(), 'merge', '--no-ff', '-m', `orchestra: merge main into run ${runId}`, 'main'],
       { cwd: into },
     );
     if (out.includes('Already up to date')) {
-      process.stdout?.write?.(`已是最新：${from} 已在 ${runBranch} 历史内（幂等无害）\n`);
+      process.stdout?.write?.(`已是最新：main 已在 ${runBranch} 历史内（幂等无害）\n`);
     } else {
       const head = await git(['rev-parse', 'HEAD'], { cwd: into });
       process.stdout?.write?.(
-        `已合并：${from} → ${runBranch}（merge commit ${head.slice(0, 10)}）——测试集成在 run 分支上，${from} 未被写入\n`,
+        `已合并：main → ${runBranch}（merge commit ${head.slice(0, 10)}）——测试集成在 run 分支上，main 未被写入\n`,
       );
     }
   } catch {
     await git(['merge', '--abort'], { cwd: into }).catch(() => undefined);
     process.stdout?.write?.(
-      `合并没有完成（${from} 与 ${runBranch} 冲突）——运行时不代决。\n` +
-        `手工处理：在 ${into} 里 git checkout ${runBranch} && git merge ${from}，就地解冲突提交。\n`,
+      `合并没有完成（main 与 ${runBranch} 冲突）——运行时不代决。\n` +
+        `手工处理：在 ${into} 里 git checkout ${runBranch} && git merge main，就地解冲突提交。\n`,
     );
     return 1;
   }
   // 零网络读面（refs/remotes 是上次 fetch/pull 的既有事实，不发起网络）：基线落后提示先快进再集成
-  if (await gitOk(['rev-parse', '--verify', `refs/remotes/origin/${from}`], { cwd: into })) {
-    const behind = await git(['rev-list', '--count', `${from}..refs/remotes/origin/${from}`], { cwd: into }).catch(() => '0');
+  if (await gitOk(['rev-parse', '--verify', 'refs/remotes/origin/main'], { cwd: into })) {
+    const behind = await git(['rev-list', '--count', 'main..refs/remotes/origin/main'], { cwd: into }).catch(() => '0');
     if (/^[1-9]/.test(behind)) {
-      process.stdout?.write?.(`本地 ${from} 落后 origin/${from} ${behind} 个提交——先 git pull --ff-only 再集成（PR 基于最新 ${from}）。\n`);
+      process.stdout?.write?.(`本地 main 落后 origin/main ${behind} 个提交——先 git pull --ff-only 再集成（PR 基于最新 main）。\n`);
     }
   }
   process.stdout?.write?.(

@@ -816,25 +816,6 @@ test('cli M27: merge 有 origin 分流正形——方向反转检出 run 分支�
     await q(src, ['rev-parse', 'HEAD']),
     'origin 收到的 run 分支 = 本地测试集成 tip（含 main 合并提交）',
   );
-
-  // --from 选集成分支（缺省 main 之外）：featx 合进 run 分支，main 仍零写入
-  await q(src, ['branch', 'featx', 'main']);
-  writeFileSync(join(src, 'NOTES.md'), '# featx move\n');
-  await q(src, ['checkout', 'featx']);
-  await q(src, [...IDENTITY, 'add', '-A']);
-  await q(src, [...IDENTITY, 'commit', '-m', 'featx work']);
-  await q(src, ['checkout', `run/${runId}/mainline`]);
-  const fromRes = await sh(process.execPath, [
-    CLI, 'merge', '--project', 'm27-split', '--into', src, '--from', 'featx', '--home', home,
-  ]);
-  strictEqual(fromRes.code, 0, fromRes.stderr + fromRes.stdout);
-  ok(fromRes.stdout.includes('已合并：featx →'), fromRes.stdout);
-  strictEqual(
-    await q(src, ['log', '-1', '--format=%s', 'HEAD']),
-    `orchestra: merge featx into run ${runId}`,
-    '--from 集成分支进合并提交 message',
-  );
-  strictEqual(await q(src, ['rev-parse', 'refs/heads/main']), mainBefore, '--from 形态 main 仍零写入');
 });
 
 test('cli M27: merge 有 origin 冲突停摆——abort 回滚不代决，检出分支驻留 run 分支（ADR-018）', async (t: TestContext) => {

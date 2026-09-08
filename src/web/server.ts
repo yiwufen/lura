@@ -1064,8 +1064,7 @@ export function startWebServer(opts: {
 
         // POST /runs/:id/merge —— 本地集成出口（ADR-015/018）：spawn CLI merge（物化 + 合入；
         // 分流在 CLI 侧——有 origin 缺省方向反转）。branch 透传 = 显式 --branch（旧形态逃逸口）；
-        // from 透传 = 集成分支（新形态 --from，缺省 main，web ▾ 选非 main 时才发）；冲突 abort +
-        // 手工指引的停摆不代决语义随 CLI 子进程输出呈现。仅 delivered 可触发
+        // 冲突 abort + 手工指引的停摆不代决语义随 CLI 子进程输出呈现。仅 delivered 可触发
         if (req.method === 'POST' && parts.length === 6 && parts[5] === 'merge') {
           if (state.terminal?.status !== 'delivered') {
             return jsonResponse(res, 400, {
@@ -1080,14 +1079,9 @@ export function startWebServer(opts: {
           }
           const rawBranch =
             body !== null && typeof body === 'object' ? (body as Record<string, unknown>).branch : undefined;
-          const rawFrom =
-            body !== null && typeof body === 'object' ? (body as Record<string, unknown>).from : undefined;
           const args = ['merge', '--project', slug, '--run', runId, '--into', rawInto.trim(), '--home', home];
           if (typeof rawBranch === 'string' && rawBranch.trim().length > 0) {
             args.push('--branch', rawBranch.trim());
-          }
-          if (typeof rawFrom === 'string' && rawFrom.trim().length > 0) {
-            args.push('--from', rawFrom.trim());
           }
           const pid = spawnCli(args);
           return jsonResponse(res, 202, { ok: true, pid });

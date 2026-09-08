@@ -321,16 +321,16 @@ usage: fetch --project <slug> --into <本地仓库路径> [--run <id>] [--home <
 ### merge
 
 ```
-usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch main] [--from main] [--home <dir>]
+usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch main] [--home <dir>]
 ```
 
 **本地集成出口**：物化 + 按你工作副本**有无 `origin` 分流**（ADR-018）：
 
 - **无 `origin`（纯本地仓库）**：合入**目标分支（缺省 main，`--branch` 可选）**——缺省与 run 的 base 缺省同源对偶（run 从 main 起跑 → 交付合回 main），不借道你当前所在的分支；目标非当前检出分支时先 `git checkout <目标>`（检出成功后驻留目标分支），再 `git merge --no-ff`——合并提交即集成线（可整体 `git revert -m 1`）。目标分支不存在时诚实报错。纯本地只有一个 main，合入 main 本身就是集成的完成。
-- **有 `origin`（维护远程、走 PR 工作流）**：方向反转——检出 `run/<id>/mainline`，把**集成分支（`--from`，缺省 main）合进 run 分支**（合并提交 `orchestra: merge <分支> into run <id>`，零网络），测试集成在 run 分支上进行；**集成分支不再被此命令写入**——本地 main 从此只由「远程 PR 合入 + `git pull --ff-only`」更新（本地与远程两个 main 都可写 = 同一份内容合并两次、SHA 必不相同，分叉是结构性必然）。收尾提示：测试通过后走 `pr` 出口推送开 PR；集成分支落后 `origin/<分支>` 时提示先 `git pull --ff-only` 再集成。集成分支不存在时跳过合入步不挡路（run 分支即最新状态）。
+- **有 `origin`（维护远程、走 PR 工作流）**：方向反转——检出 `run/<id>/mainline`，把**本地 main 合进 run 分支**（合并提交 `orchestra: merge main into run <id>`，零网络），测试集成在 run 分支上进行；**本地 main 不再被此命令写入**——它从此只由「远程 PR 合入 + `git pull --ff-only`」更新（本地与远程两个 main 都可写 = 同一份内容合并两次、SHA 必不相同，分叉是结构性必然）。收尾提示：测试通过后走 `pr` 出口推送开 PR；本地 main 落后 `origin/main` 时提示先 `git pull --ff-only` 再集成。`main` 分支不存在时跳过合入步不挡路（run 分支即最新状态）。
 - **逃逸口**：有 `origin` 时显式 `--branch` 尊重你的指令走上一条旧形态，但输出警示——此路径会产生不同 SHA 的双合并、本地 main 与 origin/main 分叉，对齐命令 = `git fetch origin && git reset --hard origin/main`（注意先处理未提交改动）。
 
-两形态共同口径：检出被本地未提交变更挡路 = 诚实停摆给指引（退出码 1）；幂等（已在历史内 = 已是最新，退出 0）；冲突 = `merge --abort` 回滚 + 手工指引诚实停摆（不代决）。**web 端按钮随分流**（同一「主体 + ▾」模式）：无 origin 形态为「合并进 main」钮（`▾` 改合入目标）；有 origin 形态为「切换分支」钮（`▾` 改**要集成的分支**，缺省 main——动作详情在悬停与反馈条里，测试通过后推送并开 PR）。
+两形态共同口径：检出被本地未提交变更挡路 = 诚实停摆给指引（退出码 1）；幂等（已在历史内 = 已是最新，退出 0）；冲突 = `merge --abort` 回滚 + 手工指引诚实停摆（不代决）。**web 端按钮随分流**：无 origin 形态为「合并进 main」钮（旁 `▾` 展开分支清单可改目标）；有 origin 形态为「检出测试分支」单钮（动作恒定：检出 run 分支并把 main 合进来，main 不会被写入——无可选项，动作详情在悬停与反馈条里，测试通过后推送并开 PR）。
 
 ### pr
 

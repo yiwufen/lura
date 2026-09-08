@@ -109,10 +109,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let probedInto: string | null | undefined = undefined; // undefined = 未探测过；同路径不重探
   let exitProbeSeq = 0; // 路径连续变更时的探测竞态防抖：旧响应不覆盖新探测
   let pendingExit: ExitKind = 'fetch'; // 远程源展开输入时记住是哪个出口要的目标
-  // 合并拆分钮的选择状态：无 origin 形态选合入目标分支（mergeTarget，缺省 main，ADR-015 二轮）；
-  // 有 origin 测试集成形态选集成分支（mergeFrom，缺省 main，ADR-018 收口后二轮 UX 修订）
+  // 合并拆分钮的选择状态（仅无 origin 纯本地形态存在）：▾ 选合入目标分支（缺省 main，ADR-015 二轮）——
+  // 有 origin 测试集成形态动作恒定（检出 run 分支并合入 main，无可选项，▾ 隐藏）
   let mergeTarget = 'main';
-  let mergeFrom = 'main';
   let mergeListOpen = false;
   let mergeBranches: string[] | null = null; // 惰性加载（GET branches）
   const mergeSplit = el('span', { class: 'exitSplit' });
@@ -208,9 +207,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   }
 
   /** 交付出口动作（ADR-015）：spawn CLI（fetch 物化 / merge 合入目标分支 / pr 推送开 PR），
-   *  轮询子进程退出即结果；结果进正文反馈条（成功轻声、停摆/失败带指引），不在动作行内。
-   *  from = 集成分支（ADR-018 新形态 --from，仅 'main' 缺省省略不发送）。 */
-  function doExit(kind: ExitKind, into: string, branch?: string, from?: string): void {
+   *  轮询子进程退出即结果；结果进正文反馈条（成功轻声、停摆/失败带指引），不在动作行内。 */
+  function doExit(kind: ExitKind, into: string, branch?: string): void {
     syncBusy = true;
     runningExit = kind;
     if (lastD !== null) renderHead(lastD);
@@ -218,7 +216,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       kind === 'fetch'
         ? api.fetchInto(slug, runId, into)
         : kind === 'merge'
-          ? api.mergeInto(slug, runId, into, branch, from)
+          ? api.mergeInto(slug, runId, into, branch)
           : api.prInto(slug, runId, into);
     void call
       .then(async ({ pid }) => {
@@ -350,11 +348,11 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   /** 交付出口三钮（ADR-015）：同步到本地（物化）/ 合并进本地（--no-ff 进检出分支）/ 推送并开 PR。
    *  三钮同权重统一样式（merge/pr 自带物化，fetch 是「仅取分支」的独立出口，无主次之分）；
    *  在途动作在自己的按钮上显示进行中文案（其余置灰保持原标签），结果一律进正文反馈条——按钮不是状态显示器。
-  /** 合并拆分钮（ADR-015 二轮修订 + ADR-018 分流）：同一「主体 + ▾」渐进披露模式，语义随形态——
-   *  无 origin 纯本地形态：主体「合并进 <目标>」，▾ 改合入目标（缺省 main）。
-   *  有 origin 测试集成形态：主体「切换分支」（检出 run 分支并集成所选分支，悬停说清动作），
-   *  ▾ 改集成分支（缺省 main，选非 main 时标签带分支名），点击不传 branch——合入方向恒
-   *  main → run 分支，分流在 CLI 与呈现层，路由参数形态不变。 */
+  /** 合并拆分钮（ADR-015 二轮修订 + ADR-018 分流）：语义随形态——
+   *  无 origin 纯本地形态：主体「合并进 <目标>」+ ▾ 改合入目标（缺省 main，渐进披露）。
+   *  有 origin 测试集成形态：单钮「检出测试分支」，动作恒定（检出 run 分支并把 main 合进来，
+   *  main 零写入）无可选项——非 main 集成来源会把外来提交带进后续 PR（污染交付），不提供；
+   *  点击不传 branch，分流在 CLI 与呈现层，路由参数形态不变。 */
   function renderMergeSplit(): void {
     const ready = syncTarget() !== null;
     const running = runningExit === 'merge';
@@ -367,19 +365,11 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           ? { title: '有交付动作在途' }
           : ready
             ? testing
-              ? { title: `检出 run 分支并把 ${mergeFrom} 合进 run 分支（${mergeFrom} 不会被写入）；测试通过后推送并开 PR` }
+              ? { title: '检出 run 分支并把 main 合进来（main 不会被写入）；测试通过后推送并开 PR' }
               : {}
             : { title: '选择本地工作副本（填一次，按项目记住）' }),
       },
-      [
-        running
-          ? labels.pending.merge
-          : testing
-            ? mergeFrom === 'main'
-              ? labels.label.merge
-              : `${labels.label.merge}（集成 ${mergeFrom}）`
-            : `合并进 ${mergeTarget}`,
-      ],
+      [running ? labels.pending.merge : testing ? labels.label.merge : `合并进 ${mergeTarget}`],
     );
     if (syncBusy) body.disabled = true;
     body.addEventListener('click', () => {
@@ -391,12 +381,16 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         return;
       }
       if (testing) {
-        doExit('merge', into, undefined, mergeFrom); // 测试集成形态不传 branch（CLI 侧按有无 origin 分流）
+        doExit('merge', into); // 测试集成形态不传 branch（CLI 侧按有无 origin 分流）
         return;
       }
       void doExit('merge', into, mergeTarget);
     });
-    const caret = el('button', { class: 'exitCaret', title: testing ? '选择要集成的分支（缺省 main）' : '选择目标分支' }, ['▾']);
+    if (testing) {
+      mergeSplit.replaceChildren(body);
+      return;
+    }
+    const caret = el('button', { class: 'exitCaret', title: '选择目标分支' }, ['▾']);
     if (syncBusy) caret.disabled = true;
     caret.addEventListener('click', () => {
       mergeListOpen = !mergeListOpen;
@@ -419,11 +413,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       const list = el('span', { class: 'exitList' });
       const items = mergeBranches ?? [];
       for (const b of items) {
-        const selected = testing ? b === mergeFrom : b === mergeTarget;
-        const item = el('button', { class: `exitBranch${selected ? ' cur' : ''}` }, [b]);
+        const item = el('button', { class: `exitBranch${b === mergeTarget ? ' cur' : ''}` }, [b]);
         item.addEventListener('click', () => {
-          if (testing) mergeFrom = b;
-          else mergeTarget = b;
+          mergeTarget = b;
           mergeListOpen = false;
           renderMergeSplit();
         });
