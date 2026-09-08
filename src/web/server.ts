@@ -24,6 +24,7 @@ import { readPresetMeta } from '../nodespec/meta.ts';
 import { readModelEnv } from './modelenv.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
+import { trueOrphans } from './orphans.ts';
 import { spawnCli, spawnRecord } from './spawn.ts';
 import { EventTail } from './tail.ts';
 import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSION } from './dshsessions.ts';
@@ -56,7 +57,7 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-/** run 摘要（对齐 cmdStatus 列表行语义：状态/完成数/门禁/孤儿/任务截断） */
+/** run 摘要（列表行语义对齐 cmdStatus，例外：orphans 是进程组探测后的真孤儿数，fold 原始口径含在跑实例） */
 interface RunSummary {
   run: string;
   graph: string;
@@ -83,7 +84,7 @@ function summarize(runId: string, state: ReturnType<typeof fold>, lastT?: string
     done,
     total: state.insts.size,
     awaitingGate,
-    orphans: state.orphans.length,
+    orphans: trueOrphans(state).length,
     task: state.run?.task ?? null,
     // 侧栏相对时间（M20 壳）：最近事件时刻；旧日志无事件时缺省
     ...(lastT !== undefined ? { updatedAt: new Date(lastT).getTime() } : {}),
@@ -671,7 +672,7 @@ export function startWebServer(opts: {
             verdicts,
             gates: state.gates,
             routes: state.routes,
-            orphans: state.orphans,
+            orphans: trueOrphans(state),
             terminal: state.terminal,
             durationS: t1 - t0 > 0 ? Math.round((t1 - t0) / 1000) : 0,
             tokens: { total: fmtTokens(sum), covered: usageInsts.length, of: state.insts.size },

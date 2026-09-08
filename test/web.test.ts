@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import type { TestContext } from 'node:test';
 import { tmpRoot, makeSrcRepo, stubDshOnPath } from './helpers.ts';
 import { initProject } from '../src/repo/project.ts';
@@ -12,6 +12,8 @@ import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
 import { startWebServer } from '../src/web/server.ts';
+import { EventLog } from '../src/events/log.ts';
+import type { Event } from '../src/events/types.ts';
 import { registerArtifacts } from '../src/repo/artifacts/registry.ts';
 import { packageRoot } from '../src/pkgroot.ts';
 
@@ -117,6 +119,56 @@ test('web 读侧：projects/runs 列表与单 run 详情（fold 同源）', asyn
   assert.ok(detail.insts.some((i) => i.inst === 'deploy-1' && i.phase === 'ready'), '门禁下游停在 ready');
   assert.ok(detail.insts.filter((i) => i.node !== 'deploy').every((i) => i.phase === 'succeeded'));
   assert.equal(detail.terminal, null);
+});
+
+test('web 读侧孤儿甄别：在跑实例不误报孤儿，进程组死透才亮真孤儿（resume 指引此时才安全）', async (t) => {
+  const ctx = await setup(t);
+  const child = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+  child.unref();
+  t.after(() => {
+    try {
+      process.kill(-child.pid!, 'SIGKILL');
+    } catch {
+      // 已死
+    }
+  });
+
+  // 手写事件构造「运行中」现场：spawned 无 exited、pid 指向真实存活进程组
+  const runId = 'rorphanlive01';
+  mkdirSync(join(ctx.root, 'events'), { recursive: true });
+  const log = new EventLog(join(ctx.root, 'events', `${runId}.jsonl`));
+  for (const ev of [
+    { type: 'run_started', run: runId, graph: 'g@1', base: ctx.base },
+    { type: 'node_ready', node: 'dev', inst: 'dev-1', attempt: 1 },
+    { type: 'spawned', inst: 'dev-1', pid: child.pid!, job_sha: 'x' },
+  ] as Event[]) {
+    log.append(ev);
+  }
+
+  const detailOf = async () =>
+    (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+      summary: { status: string; orphans: number };
+      orphans: string[];
+    };
+
+  const live = await detailOf();
+  assert.equal(live.summary.status, 'running');
+  assert.deepEqual(live.orphans, [], '在跑（进程组存活）不报孤儿——回归锚点：活跃 run 曾恒亮孤儿徽标');
+  assert.equal(live.summary.orphans, 0);
+
+  // 进程组死透（真中断现场）：真孤儿现身，此时「resume 重放处理」指引才成立
+  process.kill(-child.pid!, 'SIGTERM');
+  await until(() => {
+    try {
+      process.kill(-child.pid!, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  const dead = await detailOf();
+  assert.deepEqual(dead.orphans, ['dev-1'], '进程组死透后按真孤儿呈现');
+  assert.equal(dead.summary.orphans, 1);
 });
 
 test('web 图端点三形态：内置图 / 采纳图 / 显式路径图诚实降级', async (t) => {
