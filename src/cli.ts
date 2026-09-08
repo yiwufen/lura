@@ -840,7 +840,7 @@ async function mergeFromIntoRunBranch(into: string, slug: string, runId: string,
   if (!(await gitOk(['rev-parse', '--verify', `refs/heads/${from}`], { cwd: into }))) {
     process.stdout?.write?.(
       `${from} 分支不存在——跳过合入步，${runBranch} 即最新状态。\n` +
-        `测试通过后集成：pr --project ${slug} --run ${runId} --into ${into}（推送并开 PR）\n`,
+        `测试通过后推送：pr --project ${slug} --run ${runId} --into ${into}（推送并开 PR）\n`,
     );
     return 0;
   }
@@ -873,8 +873,8 @@ async function mergeFromIntoRunBranch(into: string, slug: string, runId: string,
     }
   }
   process.stdout?.write?.(
-    `本地 main 从此只由「远程 PR 合入 + git pull --ff-only」写入。\n` +
-      `测试通过后集成：pr --project ${slug} --run ${runId} --into ${into}（推送并开 PR；PR 合入后本地 main 用 git pull --ff-only 更新）\n`,
+    `本地 main 从此只由「远程 PR 合入 + git pull --ff-only」写入（全程只有 PR 合入这一次合并写 main）。\n` +
+      `测试通过后推送：pr --project ${slug} --run ${runId} --into ${into}（推送并开 PR；合入后本地 main 用 git pull --ff-only 快进更新）\n`,
   );
   return 0;
 }

@@ -247,10 +247,10 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           syncBusy = false;
           runningExit = null;
           const out = rec.output.trim();
-          // ADR-018：测试集成形态的 merge 成功收尾带一句引导（PR 工作流的下一步与 main 快进纪律）
+          // ADR-018：测试集成形态的 merge 成功收尾带一句引导（main 只由 PR 合入写一次，本地只快进——不产生第二次合并）
           const mergeNext =
             kind === 'merge' && intoOrigin === true && rec.code === 0
-              ? ' 测试通过后推送并开 PR；PR 合入后本地 main 用 git pull --ff-only 更新'
+              ? ' 测试通过后推送并开 PR——main 只由 PR 合入写入这一次，本地 main 用 git pull --ff-only 快进更新'
               : '';
           exitNote =
             rec.code === 0
@@ -367,7 +367,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           ? { title: '有交付动作在途' }
           : ready
             ? testing
-              ? { title: `检出 run 分支并集成 ${mergeFrom}（测试通过后推送并开 PR）` }
+              ? { title: `检出 run 分支并把 ${mergeFrom} 合进 run 分支（${mergeFrom} 不会被写入）；测试通过后推送并开 PR` }
               : {}
             : { title: '选择本地工作副本（填一次，按项目记住）' }),
       },
