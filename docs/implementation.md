@@ -105,7 +105,7 @@ dsh-orchestra run "任务" --graph dev-flow
 
 - **spawn 细节（T3.4 实测形态，M4 修订 env）**：`dsh --profile headless --patch <home>/dsh/model.patch.yml --patch <home>/presets/<id>/node.patch.yml <job>`，spawn `{ cwd: worktree, detached: true }`；env 继承父进程，仅 git 信道节点注入 `DSH_PERMISSION_MODE=danger-full-access`——sandbox-policy 的 workspace-write 每会话只有一个可写根（session cwd），而 git 多 worktree 元数据在 repo.git（cwd 外），不放开则 commit 必败（§8.5-1；R5：编排变量不走 `.env` 走进程 env）；job 仍是单个 argv 元素（无 shell，免注入；Linux ARG_MAX ≈2MB，指针纪律远小于此）。
 - **预算与终止**：每节点 attempt 墙钟上限（图里声明，默认按 preset 成本档位）；超时 `process.kill(-pid, SIGTERM)`，宽限期后 SIGKILL——进程组 kill 才能带走 dsh 的 bash 子进程。
-- **supervisor 崩溃恢复**：事件日志是唯一权威；`resume <run>` 重放 fold 重建调度态；在事件日志里是 `spawned` 但无 `exited` 的 attempt，检查进程组是否存活（dsh 会话自身持久，进程死了会话日志完整）——孤儿 attempt 按崩溃处理，可重试。
+- **supervisor 崩溃恢复**：事件日志是唯一权威；`resume <run>` 重放 fold 重建调度态；在事件日志里是 `spawned` 但无 `exited` 的 attempt，检查进程组是否存活（dsh 会话自身持久，进程死了会话日志完整）——孤儿 attempt 按崩溃处理，可重试。web 读侧同一探测收窄呈现口径（`web/orphans.ts`）：fold 的 orphans 含健康在跑实例（spawned 无 exited 恒真），呈现层只把进程组确死的标为真孤儿——在跑 run 不误亮「孤儿」徽标，resume 指引只在真中断现场出现（§8.53）。
 - **优雅关闭**：SIGINT/SIGTERM → 逐个 SIGTERM 子进程组、flush 事件日志、退出；run 不终态，可 resume。
 - **并发槽**：默认 `min(2, cpus-1)`；R3 已实测（§8.4-6）：单实例进程树峰值 RSS ≈ 217MB、并发 2 合计 ≈ 438MB——默认 2 维持，显式 `--jobs N` 覆盖。
 
@@ -970,3 +970,9 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 2. **实现（机制零运行时改动）**：① Dockerfile 改多阶段——builder（node:24-alpine）从 docs/usage.md 现场渲染 usage.html，nginx 层 `COPY --from` 交付；构建上下文从 `./website` 改为仓库根（builder 要读 docs/usage.md），新增根 `.dockerignore` 白名单（只放行 `website/` 与 `docs/usage.md`，`website/docs/` 显式排除）；② workflow 删新鲜度校验步与 setup-node 步（渲染在镜像内完成，runner 无需 node），context 改 `.`；③ `website/docs/usage.html` 退仓（git rm + `.gitignore` 增 `website/docs/`）；④ render-docs.mjs 页脚改「镜像构建期自动渲染（产物不入 git）」；website/README 结构/文档同步/Docker 部署三段随改（改文档零手工步，本地预览渲染才手工跑）。
 3. **验证**：本地真 Docker 构建端到端——node:24-alpine 本地缺档，经国内镜像源 docker.1ms.run 补齐打标签（daemon 未配代理直连 docker.io 被重置；docker.1ms.run 属国内源不走代理，一次 EOF 复跑即成）：构建成功 + 容器 `/docs/usage.html` 200 且含最新 usage.md 措辞（「归纳维护」）与新页脚 + 首页 200——**产物不在 git 仍新鲜**即构建期渲染实证。全量 250 绿零回归（期间一次 parallel.test.ts 登记顺序偶发红 = §8.50 已登记既有竞态，复跑全绿；本刀零运行时代码，改动面 = website 基建 + workflow + 文档）。PR #25（补渲染产物）被本刀取代关闭。
 4. **遗留呈报**：全仓 PR 阶段无任何检查的既有面不变（website-image main-only / npm-release tag 触发）——新鲜度门禁删除后 website 面对此已无感，但测试套件是否补 PR 门禁属另案开放决策，未动。
+
+### 8.53 web 孤儿误报修正：读侧进程组探测收窄真孤儿（2026-09-08，用户实测反馈）
+
+1. **触发与诊断**：用户报活跃 run 详情页恒亮「孤儿 N」徽标 + 「检测到 N 个孤儿实例——右上角 resume 重放处理」（真跑 run：status running、实例 running、token 1.3M 在涨）。根因 = fold 的 orphans 口径就是「spawned 无 exited」（§4、§6 gc 收窄项同款不可区分问题），健康在跑实例恒在其中——web 详情/列表原样透传，UI 只要非终态有 orphan 就报警；且该指引诱导对活 run 点 resume，而 resume 孤儿收敛第一步就是 `ensureGroupDead` 强杀存活进程组（§8 resume 实测项），**误报直接诱导误杀**。CLI 侧措辞本就诚实（status「⚠N 在跑未收敛」、report「attempt 在跑未收敛」），问题仅在 web 呈现层。
+2. **实现（fold 零语义变更，读侧收窄）**：① `InstState` 增派生字段 `spawnPid`（spawned 事件带入，fold 仍纯函数重放确定；不新增持久状态）；② 新模块 `src/web/orphans.ts`——`isGroupAlive`（`kill(-pid,0)`：ESRCH=死、EPERM 等=按存活、非法 pid=按存活，保守方向宁可漏报不可误报）+ `trueOrphans`（fold 孤儿中进程组确死的子集）；③ server 详情 `orphans` 与 `summarize().orphans` 改用 `trueOrphans`（与 implementation §4「检查进程组是否存活」既定对账法同源同 pid，resume 用它杀、web 用它看）。UI 零改动——徽标/警告文案不变，服务端收窄后只在真中断现场出现，文案即变准确；部署仅重启 web（无前端 bundle 变更）。**pid 复用可能掩盖真孤儿**（与 resume 的 pid 复用误杀同族残余风险，窗口小，v1 接受）。已知的呈现空档：supervisor 被杀 -9 而节点进程组尚在跑的窗口内不亮孤儿（进程组确活，此时 resume 也会先杀之）——组退出后真孤儿即现身，与「孤儿 = 无人管且已死」的呈现语义一致。
+3. **测试与验收**：`test/orphans.test.ts` 新增（真进程组桩：存活 true/死透 false/非法 pid 保守 true；双实例 fold vs 呈现口径对照）；web.test.ts 增回归用例（手写事件 spawned.pid 指向真 `sleep` 进程组：活组 `orphans=[]`——即用户误报场景锚点，SIGTERM 死透后 `orphans=['dev-1']`）；events.test.ts 孤儿用例补 spawnPid 派生断言。全量回归零红。
