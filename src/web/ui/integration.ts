@@ -17,6 +17,26 @@ export interface IntegrationChip {
 
 const ORIGIN_VIEW = '（origin 视角 = 项目源仓库）';
 
+/** 交付出口按钮文案（ADR-018 分流呈现面）：--into 副本有无 origin 决定形态——有 origin =
+ *  PR 工作流形态（merge 钮改测试集成语义、进行中「集成中…」）；无 origin/未探测 = 纯本地
+ *  形态现状不变。纯函数零 DOM（node:test 可直接单测）。 */
+export type ExitKind = 'fetch' | 'merge' | 'pr';
+export function exitLabels(intoOrigin: boolean | null): {
+  label: Record<ExitKind, string>;
+  pending: Record<ExitKind, string>;
+} {
+  if (intoOrigin === true) {
+    return {
+      label: { fetch: '同步到本地', merge: '检出 run 分支并集成 main（测试）', pr: '推送并开 PR' },
+      pending: { fetch: '同步中…', merge: '集成中…', pr: '推送开 PR 中…' },
+    };
+  }
+  return {
+    label: { fetch: '同步到本地', merge: '合并进本地', pr: '推送并开 PR' },
+    pending: { fetch: '同步中…', merge: '合并中…', pr: '推送开 PR 中…' },
+  };
+}
+
 export function integrationChips(d: Integration): IntegrationChip[] {
   if (!d.present) return [];
   const originNotes = d.origin.notes.join('\n');

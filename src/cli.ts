@@ -677,11 +677,19 @@ async function resolveDeliveredRun(
  * 物化（ADR-015 事实层）：把 mainline 写成用户副本的同名分支 run/<id>/mainline——
  * 只写运行时命名空间，用户既有 ref 与工作区零触碰；分支起点即 run 基线，分叉结构上不可能。
  * 不强制：同名分支已被用户移动（tip 分歧）时 git 拒绝非快进，诚实呈报不覆盖。
+ * ADR-018 例外：本地分支已包含交付 sha（方向反转的测试合并提交使分支领先交付 ref）时
+ * 跳过重物化——merge → pr 闭环的第二程不再被快进护栏挡住；真分叉（不含 sha）仍拒绝。
  */
 async function materializeMainline(repoDir: string, runId: string, into: string): Promise<string> {
   const ref = `refs/heads/run/${runId}/mainline`;
   const sha = await revParse(repoDir, ref);
   if (sha === null) throw new Error(`run '${runId}' 无 mainline ref（检查 status --run ${runId}）`);
+  if (
+    (await gitOk(['rev-parse', '--verify', ref], { cwd: into })) &&
+    (await gitOk(['merge-base', '--is-ancestor', sha, ref], { cwd: into }))
+  ) {
+    return sha;
+  }
   try {
     await git(['fetch', repoDir, `${ref}:${ref}`], { cwd: into });
   } catch {

@@ -12,7 +12,7 @@ import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
 import { parseArchivedList, filterVisible } from '../src/web/ui/projectArchive.ts';
 import { slugOfDir, dupStateOf } from '../src/web/ui/addProject.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
-import { integrationChips } from '../src/web/ui/integration.ts';
+import { integrationChips, exitLabels } from '../src/web/ui/integration.ts';
 import type { ChatRow } from '../src/web/dshsessions.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
 import type { RunDetail } from '../src/web/ui/api.ts';
@@ -697,4 +697,20 @@ test('web-ui 集成状态行：合入/推送/PR/本地徽章推导（色类语�
 
   // 未交付：零徽章（整行隐藏由调用方负责）
   assert.deepEqual(integrationChips(mkInteg({ present: false })), []);
+});
+
+test('web-ui 交付出口文案（ADR-018 分流）：有 origin = 测试集成语义；无 origin/未探测 = 现状文案', () => {
+  // 有 origin：merge 钮改测试集成语义（标签 + 进行中），fetch/pr 不变
+  const testing = exitLabels(true);
+  assert.equal(testing.label.merge, '检出 run 分支并集成 main（测试）');
+  assert.equal(testing.pending.merge, '集成中…');
+  assert.equal(testing.label.fetch, '同步到本地');
+  assert.equal(testing.label.pr, '推送并开 PR');
+  assert.equal(testing.pending.pr, '推送开 PR 中…');
+  // 无 origin：现状文案逐项不变
+  const local = exitLabels(false);
+  assert.deepEqual(local.label, { fetch: '同步到本地', merge: '合并进本地', pr: '推送并开 PR' });
+  assert.deepEqual(local.pending, { fetch: '同步中…', merge: '合并中…', pr: '推送开 PR 中…' });
+  // 未探测（null）：按无 origin 形态呈现（探测失败同此降级）
+  assert.deepEqual(exitLabels(null), local, '未探测/探测失败 = 纯本地形态');
 });
