@@ -169,6 +169,32 @@ export interface SourceResp {
   intoDefault?: string;
 }
 
+/** 添加项目目录浏览器（GET /api/fs/list）——一层子目录条目 */
+export interface FsEntry {
+  name: string;
+  /** 绝对路径（弹层导航/确认直接用） */
+  path: string;
+  /** 点开头目录（缺省隐藏，可切换显示） */
+  hidden: boolean;
+  /** 目录内含 .git（仓库根）——可被 init 直接接入 */
+  repo: boolean;
+}
+
+export interface FsListingResp {
+  /** 本次列出的目录 */
+  path: string;
+  /** 浏览起点（用户主目录，弹层渲染为首个面包屑） */
+  home: string;
+  entries: FsEntry[];
+  /** 超大目录被截断（界面层诚实标注） */
+  truncated?: boolean;
+}
+
+export interface AddProjectResp {
+  ok: boolean;
+  pid: number;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   const text = await res.text();
@@ -213,6 +239,16 @@ export const api = {
     request<{ branches: string[] }>(`/api/projects/${encodeURIComponent(slug)}/branches`),
   source: (slug: string) =>
     request<SourceResp>(`/api/projects/${encodeURIComponent(slug)}/source`),
+  /** 添加项目：目录浏览一层（path 缺省 = 用户主目录） */
+  fsList: (path?: string) =>
+    request<FsListingResp>(`/api/fs/list${path !== undefined ? `?path=${encodeURIComponent(path)}` : ''}`),
+  /** 添加项目：spawn CLI init（选择目录 → 自动初始化；退出码 0 = 注册完成） */
+  addProject: (path: string) =>
+    request<AddProjectResp>('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    }),
   report: (slug: string, runId: string) =>
     request<{ report: string }>(`${runBase(slug, runId)}/report`),
   /** 交付出口三件（ADR-015，均 spawn CLI）：fetch 物化同名分支 / merge 合入 --into 检出分支 / pr 推送并开 PR */
