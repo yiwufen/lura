@@ -282,6 +282,14 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .wbHint { padding: 2px 10px 6px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 /* 侧栏组标签（构图 / 进行中 / 项目）：低饱和小节标，给主流程让位 */
 .wbGroupLabel { padding: 10px 8px 2px; font-size: 11.5px; letter-spacing: 0.5px; color: var(--dsw-alias-label-tertiary); user-select: none; }
+/* 项目组头行：组标签左占满 + 右端「＋ 添加项目」小圆钮（贴组顶、不冒泡） */
+.wbGroupHead { display: flex; align-items: flex-end; padding: 8px 4px 0; }
+.wbGroupHead .wbGroupLabel { flex: 1; min-width: 0; padding: 0 8px 3px; line-height: 16px; }
+.wbGroupHead .wbAddProj {
+  flex: none; width: 24px; height: 24px; margin: 0 2px 0 0; border: none; border-radius: 7px;
+  background: transparent; color: var(--dsw-alias-label-tertiary); font-size: 15px; line-height: 24px;
+}
+.wbGroupHead .wbAddProj:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 
 /* ---- 工作台（#/ 落地页）---- */
 .dashLaunch { max-width: 820px; }
@@ -651,6 +659,68 @@ pre {
 .launchCard details { margin-top: 10px; }
 .launchCard details summary { color: var(--dsw-alias-label-tertiary); font-size: 12px; cursor: pointer; }
 .launchStatus { margin-top: 10px; font-size: 12.5px; color: var(--dsw-alias-label-tertiary); }
+
+/* ---- 添加项目弹层（目录浏览器；结构与 dsh web 添加工作区 DirectoryBrowser 同构） ---- */
+.apMask {
+  position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.5);
+}
+.apCard {
+  width: 680px; max-width: calc(100vw - 48px); max-height: calc(100vh - 80px);
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); border-radius: 16px;
+}
+.apCard h2 { font-size: 15px; font-weight: 600; margin: 18px 24px 2px; }
+.apSub { margin: 0 24px 12px; font-size: 12.5px; line-height: 19px; color: var(--dsw-alias-label-tertiary); }
+/* 路径面包屑：当前目录链（点击回跳；末位禁点只是定位） */
+.apCrumb {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 2px;
+  padding: 8px 16px; border-top: 1px solid var(--dsw-alias-border-l1); border-bottom: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-specific-sidebar-fill); font-size: 12.5px;
+}
+button.apCrumb {
+  height: 24px; padding: 0 7px; border: none; border-radius: 6px; background: transparent;
+  color: var(--dsw-alias-label-secondary); font-size: 12.5px;
+}
+button.apCrumb:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+button.apCrumb.cur { color: var(--dsw-alias-label-tertiary); }
+button.apCrumb:disabled { opacity: 1; }
+.apCrumbSep { color: var(--dsw-alias-label-tertiary); padding: 0 2px; }
+/* Miller 双栏：选中目录右列出子目录；hairline 分隔 */
+.apPanes { flex: 1; min-height: 240px; max-height: 330px; display: flex; align-items: stretch; }
+.apPane { flex: 1; min-width: 0; overflow-y: auto; padding: 8px; }
+.apDivider { flex: none; width: 1px; margin: 8px 0; background: var(--dsw-alias-border-l1); }
+.apRow {
+  display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 8px;
+  border: none; border-radius: 7px; background: transparent; text-align: left;
+  color: var(--dsw-alias-label-primary); font-size: 13px; cursor: pointer;
+}
+.apRow:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.apRow.selected { background: var(--dsw-specific-sidebar-nav-item-active); }
+.apRow:disabled { opacity: 0.55; cursor: default; }
+.apRow svg { flex: none; color: var(--dsw-alias-label-tertiary); }
+.apRow.selected svg { color: var(--dsw-static-deepseek-450); }
+.apRowName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apRepo {
+  flex: none; padding: 0 5px; border-radius: 5px; font-size: 10.5px; line-height: 16px;
+  background: rgba(34, 197, 94, 0.16); color: var(--dsw-static-green-500);
+}
+.apRowChev { flex: none; color: var(--dsw-alias-label-tertiary); font-size: 12px; }
+.apWait { padding: 16px 10px; color: var(--dsw-alias-label-tertiary); font-size: 12.5px; }
+.apStatus { padding: 0 24px 8px; }
+.apStatus .error { margin-top: 6px; }
+.apBusy { margin-top: 8px; font-size: 12.5px; color: var(--dsw-alias-label-tertiary); }
+.apFoot { display: flex; align-items: center; gap: 8px; padding: 4px 24px 16px; }
+.apFoot .grow { flex: 1; }
+.apOpt {
+  height: 28px; padding: 0 10px; border: none; border-radius: 7px; background: transparent;
+  color: var(--dsw-alias-label-tertiary); font-size: 12px;
+}
+.apOpt:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
+.apOpt[aria-pressed='true'] {
+  background: rgba(103, 158, 254, 0.14); color: var(--dsw-static-deepseek-450);
+}
+.apCancel { min-width: 64px; padding: 5px 14px; }
 
 /* ---- 欢迎页 / 图工坊占位 ---- */
 .welcome { max-width: 620px; margin: 8vh auto 0; text-align: center; color: var(--dsw-alias-label-secondary); }

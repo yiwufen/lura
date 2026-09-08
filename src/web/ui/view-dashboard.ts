@@ -128,9 +128,10 @@ export function renderDashboard(main: HTMLElement): () => void {
           el('p', {}, ['在上方写下任务即可发起第一个 run。']),
           el('p', {}, ['想先做一张图？去「图工坊」聊着改，满意后定稿入图库。']),
           el('p', { class: 'muted' }, [
-            'init / presets install / gc 仍是命令行动作——终端运行 ',
+            '还没有项目？点侧栏「项目」旁的「＋ 添加项目」，选一个本地 git 仓库目录，web 会自动执行初始化并注册。',
+            '（presets install / gc 等管理命令仍在终端，',
             el('code', {}, ['dsh-orchestra --help']),
-            ' 查看。',
+            ' 查看。）',
           ]),
         ]),
       );
