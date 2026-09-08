@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import type { TestContext } from 'node:test';
 import { tmpRoot, makeSrcRepo, stubDshOnPath } from './helpers.ts';
@@ -291,28 +291,32 @@ test('web preset 契约清单：/api/presets 全字段（图节点详情「能�
   assert.ok(coder.budget.wall_clock_s > 0, '预算事实');
 });
 
-test('web 实际模型档：/api/models 读 <home>/dsh/settings*.yaml（缺省档 + 变体档真实型号）', async (t) => {
+test('web 实际模型基线：/api/models 全局缺省档（型号 + 思考深度）+ dsh 环境聚合目录（ADR-016 修订二）', async (t) => {
   const ctx = await setup(t);
-  // setup 的 home 无 dsh 资产 → 诚实空档
-  const empty = (await (await j(`${ctx.api}/api/models`)).json()) as { default?: string; variants: Record<string, string> };
+  // setup 的 home/dshhome 均为空夹具 → 诚实空基线 + deepseek 缺省目录（不依赖真机 dsh 环境）
+  const empty = (await (await j(`${ctx.api}/api/models`)).json()) as {
+    default?: string;
+    reasoningEffort?: string;
+    groups: { provider: string; models: { id: string }[] }[];
+  };
   assert.equal(empty.default, undefined, '缺 settings.yaml = default 缺席不造假');
-  assert.deepEqual(empty.variants, {}, '无变体档 = variants 空');
+  assert.equal(empty.reasoningEffort, undefined);
+  assert.ok(empty.groups.some((g) => g.provider === 'deepseek-official' && g.models.some((m) => m.id === 'deepseek-v4-flash')), 'deepseek 缺省目录随响应');
 
-  // 种一份 install 同型的 settings 档（agent-default-model）
+  // 种一份 install 同型的全局缺省档（agent-default-model）
   mkdirSync(join(ctx.home, 'dsh'), { recursive: true });
   writeFileSync(
     join(ctx.home, 'dsh', 'settings.yaml'),
-    'agent-default-model:\n  provider: deepseek-official\n  model: deepseek-v4-flash\n',
+    'agent-default-model:\n  provider: deepseek-official\n  model: deepseek-v4-pro\n  reasoningEffort: off\n',
   );
-  writeFileSync(
-    join(ctx.home, 'dsh', 'settings-vision.yaml'),
-    'agent-default-model:\n  provider: deepseek-official\n  model: deepseek-v4-flash-vision-exp\n',
-  );
-  writeFileSync(join(ctx.home, 'dsh', 'settings-corrupt.yaml'), 'agent-default-model: [broken');
-  const full = (await (await j(`${ctx.api}/api/models`)).json()) as { default?: string; variants: Record<string, string> };
-  assert.equal(full.default, 'deepseek-v4-flash', '缺省档实际型号（settings.yaml）');
-  assert.equal(full.variants['vision'], 'deepseek-v4-flash-vision-exp', '变体档真实型号（非变体名 vision）');
-  assert.equal(Object.keys(full.variants).length, 1, '坏 YAML 变体档跳过（诚实缺席）');
+  const full = (await (await j(`${ctx.api}/api/models`)).json()) as {
+    default?: string;
+    reasoningEffort?: string;
+    groups: { provider: string; models: { id: string }[] }[];
+  };
+  assert.equal(full.default, 'deepseek-v4-pro', '全局缺省型号');
+  assert.equal(full.reasoningEffort, 'off', '思考深度基线');
+  assert.ok(full.groups.every((g) => g.provider !== 'zai-coding-cn'), '空 dshhome 夹具不泄漏真机 provider');
 });
 
 test('nodespec preset.yml 人读元数据：解析与诚实降级（缺目录/坏 YAML/字段非字符串）', (t) => {
@@ -407,6 +411,97 @@ test('web 动作面：POST run = spawn CLI 全链路（fake 默认 compose 两�
   const badRec = (await (await j(`${ctx.api}/api/spawns/${badPid}`)).json()) as { code: number | null; output: string };
   assert.notEqual(badRec.code, 0, '未知图参数子进程非零退出');
   assert.ok(badRec.output.includes('error:'), `死因已捕获：${badRec.output.slice(0, 200)}`);
+});
+
+test('web 动作面：POST run 节点级覆盖（ADR-016 修订）——非法值 400；合法覆盖翻译旗标经门禁 confirm 回放记入 run_started', async (t) => {
+  const ctx = await setup(t);
+
+  // 服务端封闭集合校验：诚实 400（优于 CLI 子进程秒死）
+  const badModel = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'x', graph: 'dev-flow@1.3.0', nodeModels: { requirement: 'turbo' } }),
+  });
+  assert.equal(badModel.status, 400);
+  assert.ok(((await badModel.json()) as { error: string }).error.includes('turbo'));
+
+  const badEffort = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'x', graph: 'dev-flow@1.3.0', nodeEfforts: { requirement: 'mega' } }),
+  });
+  assert.equal(badEffort.status, 400, '未知思考深度 = 400');
+
+  const noGraph = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'x', nodeModels: { requirement: 'deepseek-official/deepseek-v4-pro' } }),
+  });
+  assert.equal(noGraph.status, 400, '无 graph 带覆盖 = 400（现场构图节点未定）');
+
+  const badBudget = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'x', graph: 'dev-flow@1.3.0', nodeBudgets: { requirement: -5 } }),
+  });
+  assert.equal(badBudget.status, 400);
+
+  // 合法覆盖全链：spawn CLI（旗标翻译）→ FAKE 停在人工门禁（dev-flow testing→deploy）→
+  // confirm 放行（resume 等价——覆盖经 run_started 回放）→ delivered
+  const res = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      task: '覆盖全链冒烟',
+      graph: 'dev-flow@1.3.0',
+      fake: true,
+      nodeModels: { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-v4-flash' },
+      nodeEfforts: { requirement: 'off' },
+      nodeBudgets: { requirement: 600000 },
+    }),
+  });
+  assert.equal(res.status, 202);
+  await until(async () => {
+    const list = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: { awaitingGate: boolean }[] };
+    return list.runs.length === 1 && list.runs[0]!.awaitingGate === true;
+  }, 60_000);
+  const gateList = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: { run: string }[] };
+  const runId = gateList.runs[0]!.run;
+
+  const confirm = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(confirm.status, 202);
+  await until(async () => {
+    const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+      terminal: { status: string } | null;
+    };
+    return detail.terminal?.status === 'delivered';
+  }, 60_000);
+
+  // 详情 payload 透出 run 覆盖（run 会话图示/注意力卡的覆盖事实源）
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    run: { nodeModels?: Record<string, string>; nodeEfforts?: Record<string, string>; nodeBudgets?: Record<string, number> };
+  };
+  assert.deepEqual(detail.run.nodeModels, { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-v4-flash' });
+  assert.deepEqual(detail.run.nodeEfforts, { requirement: 'off' });
+  assert.deepEqual(detail.run.nodeBudgets, { requirement: 600000 });
+
+  // 覆盖事实只在首条 run_started 落盘一次；confirm 续跑不重发（事件溯源）
+  const eventsFile = join(ctx.home, 'projects', 'demo', 'events', `${runId}.jsonl`);
+  const lines = readFileSync(eventsFile, 'utf8').split('\n').filter((l) => l.length > 0);
+  const startedLines = lines.filter((l) => l.includes('"run_started"'));
+  assert.equal(startedLines.length, 1, 'run_started 只落盘一次');
+  const started = JSON.parse(startedLines[0]!) as {
+    node_models?: Record<string, string>;
+    node_efforts?: Record<string, string>;
+    node_budgets?: Record<string, number>;
+  };
+  assert.deepEqual(started.node_models, { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-v4-flash' });
+  assert.deepEqual(started.node_efforts, { requirement: 'off' });
+  assert.deepEqual(started.node_budgets, { requirement: 600000 });
 });
 
 test('web 动作面：POST confirm 门禁放行续跑 delivered', async (t) => {

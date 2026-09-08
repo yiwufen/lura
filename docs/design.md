@@ -548,10 +548,10 @@ while run 未终态:
 | `outputs` 约定 | 各产出制品在工作区中的物化路径（运行时按此收集）；键集 ⊇ produces，可含证据伴随产物 | 已定 |
 | `completion_standard` | 内环完成标准——非空自由文本，逐字进 job 文本 | 已定（2026-08-31，D-6） |
 | `evidence_requirements` | 产出制品必须伴随的证据类型——`evidence: {patch: {requires: test-report}}`，键 ∈ produces、目标 ∈ outputs | 已定（2026-08-31，D-6） |
-| 模型与工具配置 | 模型路由、工具集、技能 | 已定（复用 dsh preset 机制）；**v6 增补（2026-09-06）**：node-spec 可选 `model: <变体名>` 声明本节点模型档（如视觉节点的 `vision`）——`presets install` 按变体写 `<home>/dsh/settings-<变体>.yaml` + patch（settings 文档换档是唯一生效路径：组装基座的 agent-default-model 行会被用户 settings 层遮蔽，§8.45 实测），spawn 按 spec 组装第三层 patch（仅声明处） | 已定（v6 增补） |
+| 模型与工具配置 | 模型路由、工具集、技能 | 已定（复用 dsh preset 机制）；**v6 增补（2026-09-06）**：node-spec 可选 `model: <变体名>` 声明本节点模型档——`presets install` 按变体写 settings 文档 + patch，spawn 按声明组装第三层 patch。**v6 二次增补（2026-09-08，ADR-016）**：run 发起可按 run 覆盖节点模型档，记入 run_started，resume 回放。**v6 三修（2026-09-08 同日，ADR-016 修订：撤销档位制）**：`model:` 语义改为**节点默认型号**（具体 id，如 ux-eval 的 `deepseek-v4-flash-vision-exp`），无档位变体层；run 覆盖 = 具体型号（`--node-model`，值域 = MODEL_CATALOG 封闭清单）+ 思考深度（`--node-effort`，off/high/max），spawn 期按全局缺省档拷贝改写生成实例 settings 文档 + patch，安装期零变体物化 | 已定（v6 三修） |
 | `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性；v4 增 daemon 存活探测（如 `docker info` 退出码，ADR-009 决策 8） | 已定（v4 增补） |
 | 权限边界 | 节点允许触碰的边界（网络、目录、部署目标） | 已定（机制 ⏳） |
-| 成本档位 | `budget: {wall_clock_s > 0 必填, max_attempts?, max_tokens?}`；v1 中图 retry 声明是重试权威，max_attempts 仅解析不决策。`max_tokens`（v1.5 起，可选正整数；**计量口径（ADR-017，2026-09-08 修订）**：未命中输入 + 输出 + 缓存写 + 缓存读 × 0.1——缓存读全额计入曾使长上下文会话的有效预算远小于标称值）：仅增强模式执行——软线（默认 80%）经节点代理协议 `inject` 收尾指令（轮次边界生效，幂等一次），硬限 `cancel` 优雅中止 + 宽限后 kill 兜底；黑盒模式无实时读数，墙钟兜底（协议缺席即降级，公理 3）。**v4 定稿（ADR-009 决策 7）**：墙钟档位 = 现值正式化（req/arch 900s、tester 1200s、coder 1800s、conflict-resolver 1800s）；max_tokens 档位落值 req/arch 600k、coder 1.2M（单轨）、tester 800k、conflict-resolver 1M（v3 实测单实例 300–500k 加余量）；composer 1M（ADR-017，原 800k 系旧口径校准）；ux 系 60M 为旧口径下止损值（§8.45-7），口径修订后待实测重校准；run 级预算只汇总展示不执法（node_usage fold → status/report）；同 kind 连续失败重试退避（30s 起指数封顶 5min，contract 不退避） | 已定（v4 定稿；口径 ADR-017 修订） |
+| 成本档位 | `budget: {wall_clock_s > 0 必填, max_attempts?, max_tokens?}`；v1 中图 retry 声明是重试权威，max_attempts 仅解析不决策。`max_tokens`（v1.5 起，可选正整数；**计量口径（ADR-017，2026-09-08 修订）**：未命中输入 + 输出 + 缓存写 + 缓存读 × 0.1——缓存读全额计入曾使长上下文会话的有效预算远小于标称值）：仅增强模式执行——软线（默认 80%）经节点代理协议 `inject` 收尾指令（轮次边界生效，幂等一次），硬限 `cancel` 优雅中止 + 宽限后 kill 兜底；黑盒模式无实时读数，墙钟兜底（协议缺席即降级，公理 3）。**v4 定稿（ADR-009 决策 7）**：墙钟档位 = 现值正式化（req/arch 900s、tester 1200s、coder 1800s、conflict-resolver 1800s）；max_tokens 档位落值 req/arch 600k、coder 1.2M（单轨）、tester 800k、conflict-resolver 1M（v3 实测单实例 300–500k 加余量）；composer 1M（ADR-017，原 800k 系旧口径校准）；ux 系 60M 为旧口径下止损值（§8.45-7），口径修订后待实测重校准；run 级预算只汇总展示不执法（node_usage fold → status/report）；同 kind 连续失败重试退避（30s 起指数封顶 5min，contract 不退避）；**v6 增补（2026-09-08，ADR-016）**：run 发起可用 `--node-budget <节点>=<tokens>` 按 run 覆盖节点 max_tokens（覆盖值同样按 ADR-017 折算口径执法；仅显式 --graph，记入 run_started，resume 回放；墙钟/max_attempts 不覆盖） | 已定（v4 定稿；口径 ADR-017 修订） |
 | 可靠性认证 | 验证类节点自身的可靠性背书 | 概念已定（形式 ⏳） |
 
 ### 13.2 Artifact Contract（交付四元组）
@@ -875,6 +875,27 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 
 **代价（已接受）**：既有档位（req/arch 600k、ux 60M 等）均按旧口径校准，新口径下普遍偏松——重校准留实测驱动，不在本修订内一次性调完；折算总量与四桶直觉和不相等（分项 ×0.1 标注缓解）；0.1 为全局常数，不区分供应商/模型档的定价差异。
 
+
+### ADR-016 · run 发起时的节点级覆盖：模型档与 token 上限（v6 增补）
+
+**背景**：web 发起 run 的真实使用反馈（2026-09-08，用户发起）——发起表单是「表单字段堆叠」形态（下拉+文本域+折叠高级项），与 v6 会话式壳层（ADR-012）的心智不符；且发起时对节点实际用什么模型、跑多大预算**零控制面**：模型档是安装期物化的静态事实（缺省 flash + preset 声明的变体），token 上限是 preset 契约值，用户只能改 preset node-spec 再重装。用户在发起时刻（知道任务难度、愿意为关键节点配强模型）是最有信息量的决策点，却没有决策通道。
+
+**决策**：
+
+1. **覆盖值域 = 封闭的安装档集合（模型），正整数（预算）**：模型覆盖取值 `'default' | <MODEL_VARIANTS 键>`（当前 `pro`→deepseek-v4-pro、`vision`→deepseek-v4-flash-vision-exp；型号目录以 dsh llm-deepseek 官方目录为准——deepseek-v4-flash/pro 两正式型号 + vision 实验档）。不提供自由输入型号：封闭集合才能在发起时 fail-fast，且完全复用既有变体档机制（settings-<变体>.yaml + 第三层 --patch，§13.1 v6 增补），机制零新增。`presets install` 从「只物化 preset 声明的变体」改为**全量物化所有变体档**（覆盖可用性不依赖任何 preset 恰好声明过）。
+2. **覆盖键 = 节点名，仅显式选图可用**：`--node-model <节点>=<档>[,...]`、`--node-budget <节点>=<tokens>[,...]`（同 `--inject` 风格）；要求显式 `--graph`——缺省两段式（composer 现场构图）发起时节点未定，无从覆盖，传了即拒绝（与「图是数据、发起时冻结」一致：覆盖是 run 参数，不进图 DSL、不进 preset 契约）。fanout 节点的覆盖对该节点全部实例轨生效。
+3. **预算覆盖只覆盖 `budget.max_tokens`**：墙钟、max_attempts 不覆盖（preset 契约的完成标准语义）；执法机制不变——BudgetGuard 80% 软着陆 / 100% cancel / 墙钟兜底照旧，覆盖只是换参数，判断仍在 supervisor，插件零感知。
+4. **模型覆盖复用 `modelVariant` 通道**：覆盖值替换 spec.model 参与 exec 组装（`default` = 剥掉变体 patch 用缺省档）；exec/协议层零改动。
+5. **溯源走事件**：`run_started` 增 `node_models` / `node_budgets` 字段（与 `task`/`fake` 同层的 run 级事实）；resume/confirm 从日志回放（事件优先于 CLI 重传——覆盖是 run 的既定事实，续跑不改判），不新增任何持久状态字段。
+6. **web 发起面 = dsh 新建会话 hero 蓝本（ADR-012 视觉纪律延伸）**：发起表单重做为「前置条件 chip 化（项目/图/起点分支）+ 输入卡主角（任务文本）+ 底部控件行（高级折叠/发起）」；选图后内嵌图可视化（复用 M19 布局纯函数与节点点击锚点），节点可点开配置卡（模型档下拉 + token 上限输入，placeholder = preset 契约值，空 = 跟随 preset）——只发送显式覆盖，未触碰节点走契约缺省。图选「agent 现场构图」时配置面隐藏（决策 2 的界面表达）。
+
+**不变量全检**：铁律（覆盖走既有变体档/BudgetGuard/dsh --patch 通道，零新执行机制）；复杂性预算（零新事件类型——run_started 加法字段同 `fake` 先例；零新状态字段；六项资产不动；执行器不新增构造）；图是数据（覆盖不进图 DSL）；状态推导（事件记录 + fold 透出，无第二份状态）；插件零路由决策（插件对覆盖无感知）。
+
+**代价（已接受）**：可选项受安装档封闭集合约束（新型号 = 改 MODEL_VARIANTS + 重装，不接受自由输入的失败后置）；旧 home 需重跑 `presets install` 才有全量变体档（运行时对覆盖档的存在性 fail-fast 提示，不静默）；覆盖按节点名 ⇒ 同名重跑须重传（不记忆——记忆 = 新状态，违背事件溯源纪律）。
+
+**修订（2026-09-08 同日，用户拍板：撤销档位制）**：模型覆盖不设「档位」间接层（default/pro/vision 变体别名废弃），配置维度收敛为**模型（具体型号直选）+ 思考深度**两个，均 run 发起时按节点配置——`--node-model <节点>=<型号>`（值域 = MODEL_CATALOG 封闭清单：deepseek-v4-flash / deepseek-v4-pro / deepseek-v4-flash-vision-exp，来源同前）+ 新增 `--node-effort <节点>=<off|high|max>`（dsh llm-deepseek reasoningEffort 词汇）。机制从「安装期物化变体档」改为「**spawn 期生成**」：节点存在型号/深度覆盖（或 node-spec 声明了默认型号）时，运行时把全局缺省档（settings.yaml 的 provider/model/reasoningEffort）拷贝改写为实例 settings 文档 + patch，写进实例 `.node-agent/`、插在全局模型档与节点叠加之间——安装期不再物化任何变体档，MODEL_VARIANTS 删除。node-spec `model:` 字段语义从「变体名」改为**节点默认型号**（具体 id；ux-eval 直接声明 `deepseek-v4-flash-vision-exp`），run 覆盖替换之，无能力约束语义。**能力降级保护不做**（用户拍板：型号选择完全自由、风险自担——上一轮讨论的能力约束提案不采纳）；事件字段 `node_models` 值语义改为型号 id、新增 `node_efforts`。
+
+**修订二（2026-09-08 同日三修，用户实测反馈：模型清单须与 dsh web 一致）**：可选模型清单不硬编——dsh web 的列表 = 全部 LLM 插件的 provider 目录并集（deepseek-official + 用户 settings 配置的 llm-pi-ai providers 等），orchestra 硬编 deepseek 目录即漏掉 zai-coding-cn（实测教训）。修法：**运行时从 dsh 环境聚合同一事实源**——settings（`llm-deepseek.models` 覆盖 / `llm-pi-ai.providers` 配置）+ pi-ai 内置数据（沿 PATH 定位 dsh 包根读取），dsh 未装诚实降级为 deepseek 缺省目录。覆盖值相应改为 **`<provider>/<型号>` 复合 id**（agent-default-model 需要 provider+model 两元；跨 provider 覆盖的前提）。连带机制修正：settings 换档是**整文档替换**（§8.45 实录），生成实例 settings 文档必须**全量透传用户 settings 其余段**（llm-pi-ai 凭据引用段等），否则覆盖到 zai 模型后 provider 未注册——透传由生成器自动完成。目录具建议性（dsh web 同语义）：node-spec 默认型号可不在目录内（vision-exp），覆盖值域 = 目录复合 id 全集。web 下拉按 provider 分组（optgroup），缺省项文案 = `default (<有效缺省>)`（用户拍板措辞）。
 
 ---
 

@@ -2,11 +2,15 @@
  * 发起 run 表单共用件（从 launch 弹层抽出，供弹层与工作台落地页共用）：表单语义单源——
  * web 不再提供演示模式（缺省真跑，不展示 fake）；run 级 token 预算默认 0.8M（800000）。
  * POST 202 只回 pid——新 run 经列表差集轮询发现后跳转（15s 诚实超时提示）。
+ * M26（ADR-016）hero 重做：前置条件 chip 化（项目/图/起点分支）+ 任务输入卡主角 + 底部控件行
+ * （蓝本 = dsh 新建会话：单卡、选择器做小 chip、次要项收折叠）；选图后内嵌图配置面板
+ * （graphConfig：可视化 + 节点点击覆盖模型档/token 上限），现场构图时隐藏。
  */
 import { api } from './api.ts';
 import { el, errorBar } from './util.ts';
 import { hrefRun } from './router.ts';
 import { filterVisible, onArchivedChanged, readArchivedSlugs } from './projectArchive.ts';
+import { buildGraphConfig, overrideBodyFields } from './graphConfig.ts';
 
 export interface LaunchFormHandle {
   node: HTMLElement;
@@ -23,7 +27,7 @@ export function buildLaunchForm(opts: {
   onCancel?: () => void;
   /** 新 run 发现并跳转前回调（弹层借此收mask） */
   onNavigate?: () => void;
-  /** 工作台内嵌紧凑形态：项目/图两列 + 任务 + 单行底部（控制落地页首屏高度） */
+  /** 工作台内嵌紧凑形态：chip 行 + 任务 + 单行底部（控制落地页首屏高度；图配置折叠为 details） */
   compact?: boolean;
 } = {}): LaunchFormHandle {
   const { prefillSlug, prefillGraphId, heading, onCancel, onNavigate, compact } = opts;
@@ -44,29 +48,50 @@ export function buildLaunchForm(opts: {
     {},
     [
       el('summary', {}, ['高级']),
-      el('div', { class: 'row' }, [el('label', {}, ['run 级 token 预算（默认 0.8M）']), budget]),
+      el('div', { class: 'row' }, [el('label', {}, ['run 级 token 预算（默认 0.8M，composer 决策输入）']), budget]),
       el('div', { class: 'row' }, [el('label', {}, ['并发槽']), jobs]),
     ],
   );
-  const cellProject = el('div', { class: 'cell' }, [el('label', {}, ['项目']), slugSel]);
-  const cellGraph = el('div', { class: 'cell' }, [el('label', {}, ['图（缺省 = agent 现场构图，两段式交付）']), graphSel]);
-  const cellBase = el('div', { class: 'cell' }, [el('label', {}, ['起点分支（缺省 = 源仓库默认分支）']), baseSel]);
+
+  // 前置条件 chip（dsh hero 蓝本：选择器做标题下的小 pill，不做大表单字段）
+  const chip = (tag: string, sel: HTMLSelectElement): HTMLElement =>
+    el('span', { class: 'lchip' }, [el('span', { class: 'lchipTag' }, [tag]), sel]);
+  const chipsRow = el('div', { class: 'launchChips' }, [
+    chip('项目', slugSel),
+    chip('图', graphSel),
+    chip('起点分支', baseSel),
+  ]);
+
+  // 图配置面板（M26）：选图后可视化 + 节点覆盖；紧凑形态折叠为 details（首屏高度），选图自动展开
+  const graphCfg = buildGraphConfig();
+  const graphArea = compact
+    ? el('details', { class: 'launchGraphFold' }, [el('summary', {}, ['节点配置（选图后可配模型档 / token 上限）']), graphCfg.node])
+    : graphCfg.node;
+  const openGraphFold = (): void => {
+    if (compact) (graphArea as HTMLDetailsElement).open = true;
+  };
+  graphSel.addEventListener('change', () => {
+    graphCfg.setGraph(graphSel.value);
+    if (graphSel.value !== '') openGraphFold();
+  });
 
   const card = el(
     'div',
     { class: `launchCard${compact ? ' dashCompact' : ''}`, ...(heading !== undefined ? { role: 'dialog', 'aria-label': heading } : {}) },
     compact
       ? [
-        el('div', { class: 'rowPair' }, [cellProject, cellGraph, cellBase]),
+        ...(heading !== undefined ? [el('h2', {}, [heading])] : []),
+        chipsRow,
         el('div', { class: 'row' }, [task]),
+        graphArea,
         el('div', { class: 'foot dashFoot' }, [advDetails, el('span', { class: 'grow' }), submit]),
         status,
       ]
       : [
         ...(heading !== undefined ? [el('h2', {}, [heading])] : []),
-        cellProject,
-        el('div', { class: 'row' }, [el('label', {}, ['任务']), task]),
-        el('div', { class: 'rowPair' }, [cellGraph, cellBase]),
+        chipsRow,
+        el('div', { class: 'row' }, [task]),
+        graphArea,
         advDetails,
         status,
         el('div', { class: 'foot' }, [...(onCancel !== undefined ? [cancel] : []), submit]),
@@ -137,6 +162,11 @@ export function buildLaunchForm(opts: {
         graphSel.append(opt);
       }
       if (slugSel.value !== '') loadBranches(slugSel.value);
+      // 预选图（图库「用此图发起」）：直接进配置面板
+      if (prefillGraphId !== undefined && graphSel.value === prefillGraphId) {
+        graphCfg.setGraph(prefillGraphId);
+        openGraphFold();
+      }
     } catch (e) {
       status.replaceChildren(errorBar((e as Error).message));
     }
@@ -155,6 +185,8 @@ export function buildLaunchForm(opts: {
     if (baseSel.value !== '') body.base = baseSel.value;
     if (budget.value !== '') body.budget = Number(budget.value);
     if (jobs.value !== '') body.jobs = Number(jobs.value);
+    // 节点级覆盖（ADR-016）：只带显式项；覆盖仅显式图可用（面板隐藏时 overrides 恒空）
+    Object.assign(body, overrideBodyFields(graphCfg.overrides()));
     void api
       .postRun(slug, body)
       .then(async ({ pid }) => {
@@ -195,5 +227,12 @@ export function buildLaunchForm(opts: {
     );
   }
 
-  return { node: card, focus: (): void => task.focus(), dispose: unsubArch };
+  return {
+    node: card,
+    focus: (): void => task.focus(),
+    dispose: (): void => {
+      unsubArch();
+      graphCfg.dispose();
+    },
+  };
 }

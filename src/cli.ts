@@ -13,7 +13,8 @@ import { defaultHome, initProject, syncMirror } from './repo/project.ts';
 import { git, gitOk, identityArgs } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
-import { installPresets, modelPatchPath, nodePatchPath } from './nodespec/install.ts';
+import { installPresets, modelPatchPath, nodePatchPath, REASONING_EFFORTS } from './nodespec/install.ts';
+import { catalogIds, readModelCatalog, splitComposite } from './nodespec/dshmodels.ts';
 import { enhancedProfileReady, setupOrchestraProfile } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
@@ -109,6 +110,53 @@ function parseInject(spec: string): Record<string, string> {
   return out;
 }
 
+/** --node-model coder=zai-coding-cn/glm-4.7 → { coder: 'zai-coding-cn/glm-4.7', ... }
+ *  （ADR-016 修订二：值 = <provider>/<型号> 复合，值域 = dsh 环境聚合目录；仅显式 --graph 可用） */
+function parseNodeModels(spec: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const known = catalogIds(readModelCatalog());
+  for (const part of spec.split(',')) {
+    const m = /^([a-z0-9-]+)=(.+)$/.exec(part.trim());
+    if (!m) throw new Error(`bad --node-model spec '${part}' (expect node=provider/model)`);
+    const model = m[2]!;
+    if (!known.includes(model)) {
+      throw new Error(
+        `--node-model 未知模型 '${model}'（值域 = <provider>/<型号>，已知：${known.join(', ')}）`,
+      );
+    }
+    out[m[1]!] = model;
+  }
+  return out;
+}
+
+/** --node-effort coder=off,testing=max → { coder: 'off', ... }（ADR-016 修订：思考深度，dsh reasoningEffort 词汇） */
+function parseNodeEfforts(spec: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of spec.split(',')) {
+    const m = /^([a-z0-9-]+)=([a-z0-9-]+)$/.exec(part.trim());
+    if (!m) throw new Error(`bad --node-effort spec '${part}' (expect node=effort)`);
+    const effort = m[2]!;
+    if (!REASONING_EFFORTS.includes(effort)) {
+      throw new Error(`--node-effort 未知思考深度 '${effort}'（已知：${REASONING_EFFORTS.join(', ')}）`);
+    }
+    out[m[1]!] = effort;
+  }
+  return out;
+}
+
+/** --node-budget coder=1200000 → { coder: 1200000 }（ADR-016：只覆盖 max_tokens，墙钟不覆盖） */
+function parseNodeBudgets(spec: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const part of spec.split(',')) {
+    const m = /^([a-z0-9-]+)=([0-9]+)$/.exec(part.trim());
+    if (!m) throw new Error(`bad --node-budget spec '${part}' (expect node=tokens)`);
+    const n = Number(m[2]!);
+    if (!Number.isInteger(n) || n <= 0) throw new Error(`--node-budget 须为正整数 token 数（得到 '${part}'）`);
+    out[m[1]!] = n;
+  }
+  return out;
+}
+
 /** --fake / --inject → fake 选项；注入仅 fake 模式下有意义 */
 function parseFake(args: Args): { behaviors: Record<string, string> } | null {
   const inject = args.flags.get('inject');
@@ -185,7 +233,7 @@ async function cmdRun(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const task = args.flags.get('task');
   if (!slug || !task) {
-    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
+    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<off|high|max>[,...]] [--node-budget <node>=<tokens>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
@@ -226,6 +274,26 @@ async function cmdRun(args: Args): Promise<number> {
   const graph = graphArg !== undefined ? loadGraphArg(graphArg, registry, home) : loadNamedGraph('compose', registry, home);
   const budgetArg = args.flags.get('budget');
   const runBudgetTokens = budgetArg !== undefined ? parseBudget(budgetArg) : undefined;
+  // 节点级覆盖（ADR-016 修订：型号/思考深度/预算）：键 = 节名，仅显式 --graph 的 run 可用（现场构图节点未定）；
+  // 记入 run_started，resume/confirm 从日志回放（续跑不重传）
+  const nodeModelArg = args.flags.get('node-model');
+  const nodeEffortArg = args.flags.get('node-effort');
+  const nodeBudgetArg = args.flags.get('node-budget');
+  if ((nodeModelArg !== undefined || nodeEffortArg !== undefined || nodeBudgetArg !== undefined) && graphArg === undefined) {
+    throw new Error('--node-model/--node-effort/--node-budget 需要显式 --graph（缺省路径由 composer 现场构图，节点在发起时未定）');
+  }
+  const nodeModels = nodeModelArg !== undefined ? parseNodeModels(nodeModelArg) : undefined;
+  const nodeEfforts = nodeEffortArg !== undefined ? parseNodeEfforts(nodeEffortArg) : undefined;
+  const nodeBudgets = nodeBudgetArg !== undefined ? parseNodeBudgets(nodeBudgetArg) : undefined;
+  if (nodeModels !== undefined || nodeEfforts !== undefined || nodeBudgets !== undefined) {
+    const names = new Set(graph.nodes.map((n) => n.name));
+    for (const map of [nodeModels, nodeEfforts, nodeBudgets] as const) {
+      if (map === undefined) continue;
+      for (const name of Object.keys(map)) {
+        if (!names.has(name)) throw new Error(`节点覆盖引用了图中不存在的节点 '${name}'（graph ${graph.id}）`);
+      }
+    }
+  }
   const fake = parseFake(args);
   const noPlugin = args.flags.has('no-plugin');
   if (!fake) {
@@ -254,6 +322,9 @@ async function cmdRun(args: Args): Promise<number> {
     noPlugin,
     registry,
     ...(runBudgetTokens !== undefined ? { runBudgetTokens } : {}),
+    ...(nodeModels !== undefined && Object.keys(nodeModels).length > 0 ? { nodeModels } : {}),
+    ...(nodeEfforts !== undefined && Object.keys(nodeEfforts).length > 0 ? { nodeEfforts } : {}),
+    ...(nodeBudgets !== undefined && Object.keys(nodeBudgets).length > 0 ? { nodeBudgets } : {}),
     signal: rig.signal,
   });
   rig.detach();

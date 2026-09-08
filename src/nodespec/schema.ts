@@ -34,7 +34,8 @@ export interface NodeSpec {
   environment: { requires: readonly string[]; daemons?: readonly string[] };
   /** v1 中图 retry 声明是重试权威（design §10.5 诚实地板），max_attempts 仅解析不决策 */
   budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number };
-  /** 可选模型档变体（design §13.1 v6 增补）：如视觉节点的 `vision`——install 按变体写 settings/patch，spawn 组装第三层 patch */
+  /** 可选节点默认型号（ADR-016 修订：具体型号 id，如视觉节点的 `deepseek-v4-flash-vision-exp`；
+   *  无档位/能力约束语义；模型目录（dsh 环境聚合）具建议性——可调用型号可不在目录内） */
   model?: string;
 }
 
@@ -241,7 +242,7 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
   let model: string | undefined;
   if (doc.model !== undefined) {
     if (typeof doc.model !== 'string' || !NAME_RE.test(doc.model)) {
-      errors.push(`model: must match ${NAME_RE.source} (settings variant name, e.g. 'vision')`);
+      errors.push(`model: must match ${NAME_RE.source} (default model id, e.g. 'deepseek-v4-flash-vision-exp')`);
     } else {
       model = doc.model;
     }

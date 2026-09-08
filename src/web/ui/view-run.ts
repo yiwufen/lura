@@ -1,9 +1,9 @@
 import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp, type PresetSpecView, type ModelEnv } from './api.ts';
-import { el, errorBar, phaseClass, splitUsage, fmtDuration, failureKindLabel } from './util.ts';
 import { el, errorBar, phaseClass, splitUsage, fmtDuration, failureKindLabel, truncate } from './util.ts';
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG, type NodeModelTags } from './graph.ts';
-import { loadModels, loadSpecs, renderNodeInfo, specOf } from './nodeinfo.ts';
+import { fmtTokenCap, loadModels, loadSpecs, renderNodeInfo, specOf } from './nodeinfo.ts';
+import { runNodeModelTags } from './graphConfig.ts';
 import { hrefGraphsId, hrefSession } from './router.ts';
 import { integrationChips } from './integration.ts';
 import type { Integration } from '../../repo/integration.ts';
@@ -622,8 +622,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       ['vgreen', '验证 green'],
       ['vred', '验证 red'],
     ];
-    // 型号行说明只在实际有标注时出现（specs/模型档不可得 = 无标注，图例不悬空解释）
-    const modelTags = nodeModelTags(g);
+    // 型号行说明只在实际有标注时出现（specs/模型档不可得 = 无标注，图例不悬空解释）；
+    // 标注 = run 覆盖（run_started.node_models）> 节点默认型号 > 全局缺省——发起时选的模型在这里如实呈现
+    const modelTags = runNodeModelTags(g.graph, specs, models, d.run?.nodeModels);
     const hasModelTags = Object.values(modelTags).some((s) => s.length > 0);
     const legend = el('div', { class: 'kv glegend' }, [
       el('span', { class: 'muted' }, ['执行叠加：']),
@@ -646,21 +647,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     );
     graphBox.replaceChildren(h2, legend, holder);
     alignBreathe(holder);
-  }
-
-  /** 图节点 → 实际工作模型标注（run 页读面）：节点 preset 注册表 join 本 home 模型档——
-   *  声明 model 变体的节点取变体档型号（ux-eval 的 vision → settings-vision.yaml 的 deepseek-v4-flash-vision-exp），
-   *  未声明的取缺省档型号（settings.yaml 的 deepseek-v4-flash）；契约/模型档不可得或 preset 未命中 = 缺席不造假。
-   *  图库/图工坊不传标注（图本身无固定模型——型号是 run 环境事实，不是图声明）。 */
-  function nodeModelTags(g: GraphResp): NodeModelTags {
-    const out: Record<string, string> = {};
-    if (specs === null || models === null || !g.available || g.graph === undefined) return out;
-    for (const [name, decl] of Object.entries(g.graph.nodes)) {
-      const spec = specOf(decl, specs).spec;
-      const m = spec !== null ? (spec.model !== undefined ? models.variants[spec.model] : models.default) : undefined;
-      if (m !== undefined && m.length > 0) out[name] = m;
-    }
-    return out;
   }
 
   /** 抽屉内联查看器开关：同路径再点 = 收起；文本惰性拉取（512KB 截断同正文查看器）。
@@ -690,6 +676,18 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           renderDrawer(lastD!, g);
         }
       });
+  }
+
+  /** 本节点在 run 发起时的显式覆盖行（模型/思考深度/token 上限；无覆盖 = null 不渲染） */
+  function runOverrideLine(d: RunDetail, node: string): string | null {
+    const bits: string[] = [];
+    const m = d.run?.nodeModels?.[node];
+    if (m !== undefined) bits.push(`模型 ${m}`);
+    const e = d.run?.nodeEfforts?.[node];
+    if (e !== undefined) bits.push(`思考深度 ${e}`);
+    const b = d.run?.nodeBudgets?.[node];
+    if (b !== undefined) bits.push(`token ≤${fmtTokenCap(b)}`);
+    return bits.length > 0 ? `run 覆盖：${bits.join(' · ')}` : null;
   }
 
   /** 刀 2b：节点注意力卡（D-14 四区：结论/制品/过程/会话 + 契约区——preset 契约 join 回答「能做什么/产出什么」；
@@ -806,6 +804,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       ),
       // 契约区（design §18）：能做什么/产出什么——图可回读即呈现（与图库/图工坊预览同一渲染件）
       ...(decl !== undefined && g?.graph !== undefined ? [renderNodeInfo(g.graph, selectedNode, specs)] : []),
+      // run 覆盖事实（ADR-016 修订二）：发起时对本节点的显式覆盖（只列显式项，未覆盖不造假）
+      ...(runOverrideLine(d, selectedNode) !== null ? [el('div', { class: 'kv', style: 'margin-top:8px' }, [runOverrideLine(d, selectedNode)!])] : []),
       ...(insts.length === 0
         ? [el('div', { class: 'muted', style: 'margin-top:12px' }, ['该节点尚无实例——未调度（上游 when 未过/门禁未放行）或未物化'])]
         : cards),

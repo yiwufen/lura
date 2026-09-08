@@ -1,4 +1,4 @@
-import { modelPatchPath, modelVariantPatchPath, nodePatchPath } from '../nodespec/install.ts';
+import { modelPatchPath, nodePatchPath } from '../nodespec/install.ts';
 import type { NodeExecutable } from './process.ts';
 
 /**
@@ -7,7 +7,8 @@ import type { NodeExecutable } from './process.ts';
  * flash 档经 settings.path 覆盖（用户 settings 层会遮蔽组装基座，只能换文档）。
  * job 文本恒为单个 argv 元素（implementation §4 指针纪律）。
  * v1.5：profile 参数切黑盒/增强——orchestra-node = headless + 协议实现插件（node-protocol.md）。
- * v6 增补（design §13.1）：spec 声明模型变体时插第三层 patch（settings 换档，仅声明处生效）。
+ * ADR-016 修订：变体档（安装期物化）废弃，节点级模型/思考深度覆盖由调用方在 spawn 期
+ * 生成实例 settings 文档 + patch（loop），经 overridePatch 插在全局模型档与节点叠加之间。
  */
 export function realNodeExecutable(opts: {
   home: string;
@@ -16,10 +17,9 @@ export function realNodeExecutable(opts: {
   jobText: string;
   /** 默认 headless（黑盒）；orchestra-node 装配了协议实现（hello/usage/终态归因） */
   profile?: 'headless' | 'orchestra-node';
-  /** 可选模型变体（node-spec `model` 字段）：insert 到全局模型档与节点叠加之间 */
-  modelVariant?: string;
+  /** 运行期生成的模型覆盖 patch（settings 换文档）：插在全局模型档与节点叠加之间 */
+  overridePatch?: string;
 }): NodeExecutable {
-  const variantPatch = opts.modelVariant !== undefined ? modelVariantPatchPath(opts.home, opts.modelVariant) : null;
   return {
     file: 'dsh',
     args: [
@@ -27,7 +27,7 @@ export function realNodeExecutable(opts: {
       opts.profile ?? 'headless',
       '--patch',
       modelPatchPath(opts.home),
-      ...(variantPatch !== null ? ['--patch', variantPatch] : []),
+      ...(opts.overridePatch !== undefined ? ['--patch', opts.overridePatch] : []),
       '--patch',
       nodePatchPath(opts.presetsDir, opts.presetId),
       opts.jobText,

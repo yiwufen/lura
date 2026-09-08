@@ -31,6 +31,8 @@ import {
   verdictRouteOf,
 } from './routing.ts';
 import { realNodeExecutable } from './exec.ts';
+import { REASONING_EFFORTS, writeNodeModelOverride } from '../nodespec/install.ts';
+import { catalogIds, readModelCatalog, splitComposite } from '../nodespec/dshmodels.ts';
 import { enhancedProfileReady } from '../nodespec/profile.ts';
 import { validateContract } from '../contract/validate.ts';
 import { composeJob, type JobInput } from '../job/compose.ts';
@@ -72,6 +74,15 @@ export interface RunGraphOptions {
   /** run 级预算 tokens（v5，ADR-010 决策 3）：仅作为 composer 的输入事实注入（不执法）；
    * 未声明 = 无预算约束 */
   runBudgetTokens?: number;
+  /** run 发起的节点级模型覆盖（ADR-016 修订二）：节点名 → <provider>/<型号> 复合 id；
+   * spawn 期按全局缺省档拷贝改写生成实例 settings 文档 + patch；记入 run_started，
+   * resume 时日志事件优先（opts 仅新 run 生效） */
+  nodeModels?: Record<string, string>;
+  /** run 发起的节点级思考深度覆盖（ADR-016 修订）：节点名 → off|high|max */
+  nodeEfforts?: Record<string, string>;
+  /** run 发起的节点级 token 上限覆盖（v6 ADR-016）：节点名 → max_tokens；
+   * 只替换 BudgetGuard 参数，墙钟/max_attempts 不覆盖 */
+  nodeBudgets?: Record<string, number>;
   /** 优雅关闭（implementation §4）：abort 后停派发、SIGTERM 全部在跑进程组后返回 interrupted；
    * 不落任何节点事件——被终止的 attempt 保持孤儿态（spawned 无 exited），
    * 与 kill -9 同路径，由 resume 统一收敛，run 不终态 */
@@ -407,8 +418,49 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   if (base === null) {
     throw new Error(`runGraph: project has no base commit (empty entry); graph ${g.id} requires one`);
   }
+  // 节点级覆盖（ADR-016 修订）：resume 时日志事件优先——覆盖是 run 的既定事实，续跑不改判
+  const nodeModels = prior?.nodeModels ?? opts.nodeModels;
+  const nodeEfforts = prior?.nodeEfforts ?? opts.nodeEfforts;
+  const nodeBudgets = prior?.nodeBudgets ?? opts.nodeBudgets;
   if (!prior) {
-    log.append({ type: 'run_started', run, graph: g.id, base, task: opts.task, fake: opts.fake != null });
+    // 启动期校验（仅新 run；resume 的覆盖键对采纳图可能惰性——不因 inert 键阻断续跑）
+    const hasOverrides = nodeModels !== undefined || nodeEfforts !== undefined || nodeBudgets !== undefined;
+    if (hasOverrides) {
+      const names = new Set(g.nodes.map((n) => n.name));
+      for (const map of [nodeModels, nodeEfforts, nodeBudgets] as const) {
+        if (map === undefined) continue;
+        for (const name of Object.keys(map)) {
+          if (!names.has(name)) throw new Error(`runGraph: 节点覆盖引用了图中不存在的节点 '${name}'（graph ${g.id}）`);
+        }
+      }
+      const known = catalogIds(readModelCatalog());
+      for (const m of new Set(Object.values(nodeModels ?? {}))) {
+        if (splitComposite(m) === null) {
+          throw new Error(`runGraph: 模型覆盖 '${m}' 须为 <provider>/<型号> 复合形态（已知：${known.join(', ')}）`);
+        }
+        if (!known.includes(m)) {
+          throw new Error(`runGraph: 未知模型 '${m}'（已知：${known.join(', ')}）`);
+        }
+      }
+      for (const e of new Set(Object.values(nodeEfforts ?? {}))) {
+        if (!REASONING_EFFORTS.includes(e)) {
+          throw new Error(`runGraph: 未知思考深度 '${e}'（已知：${REASONING_EFFORTS.join(', ')}）`);
+        }
+      }
+    }
+  }
+  if (!prior) {
+    log.append({
+      type: 'run_started',
+      run,
+      graph: g.id,
+      base,
+      task: opts.task,
+      fake: opts.fake != null,
+      ...(nodeModels !== undefined && Object.keys(nodeModels).length > 0 ? { node_models: nodeModels } : {}),
+      ...(nodeEfforts !== undefined && Object.keys(nodeEfforts).length > 0 ? { node_efforts: nodeEfforts } : {}),
+      ...(nodeBudgets !== undefined && Object.keys(nodeBudgets).length > 0 ? { node_budgets: nodeBudgets } : {}),
+    });
   }
 
   const inflight = new Map<string, Inflight>();
@@ -784,13 +836,25 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     } else {
       // T3.4 真节点：dsh headless + 双 --patch；env 继承父环境（R5：编排变量不走 .env 走进程 env）
       // v1.5 增强探测：协议实现已在 orchestra-node profile 装配即切换（认协议不认包，缺席即黑盒）
+      // 模型覆盖（ADR-016 修订）：run 覆盖 > spec 声明的节点默认型号；有覆盖时 spawn 期把全局
+      // 缺省档拷贝改写为实例 settings 文档 + patch（写进 .node-agent/，随 worktree GC 自清）
+      const ovModel = nodeModels?.[node.name] ?? node.spec.model;
+      const ovEffort = nodeEfforts?.[node.name];
+      let overridePatch: string | null = null;
+      if (ovModel !== undefined || ovEffort !== undefined) {
+        mkdirSync(agentDir, { recursive: true });
+        overridePatch = writeNodeModelOverride(agentDir, opts.home ?? defaultHome(), {
+          ...(ovModel !== undefined ? { model: ovModel } : {}),
+          ...(ovEffort !== undefined ? { effort: ovEffort } : {}),
+        });
+      }
       exe = realNodeExecutable({
         home: opts.home ?? defaultHome(),
         presetsDir: opts.presetsDir ?? defaultPresetsDir(),
         presetId: node.spec.id,
         jobText: job.text,
         profile: !opts.noPlugin && enhancedProfileReady() ? 'orchestra-node' : 'headless',
-        ...(node.spec.model !== undefined ? { modelVariant: node.spec.model } : {}),
+        ...(overridePatch !== null ? { overridePatch } : {}),
       });
       // git 信道节点必须在 worktree 内 commit，而 worktree 的 git 元数据在 repo.git（cwd 外）；
       // dsh sandbox-policy 的 workspace-write 每会话只有一个可写根（session cwd），
@@ -828,8 +892,10 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       env,
       wallClockS: node.spec.budget.wall_clock_s,
     });
-    const guard = node.spec.budget.max_tokens
-      ? new BudgetGuard(sockPath, node.spec.budget.max_tokens, instName)
+    // token 上限（ADR-016）：run 覆盖替换 spec 声明——执法机制（80% 软着陆/100% cancel）不变
+    const maxTokens = nodeBudgets?.[node.name] ?? node.spec.budget.max_tokens;
+    const guard = maxTokens
+      ? new BudgetGuard(sockPath, maxTokens, instName)
       : null;
     const tail = new NodeEventTail(eventsFile, instName);
     tail.start(async (events) => {

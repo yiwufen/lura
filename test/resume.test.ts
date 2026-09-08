@@ -160,6 +160,37 @@ test('resume: run_started 记 fake 身份，resume 幂等不重发（T18.5）', 
   strictEqual(fold(events).run?.fake, true);
 });
 
+test('resume: 节点级覆盖（ADR-016）不重传——事件优先，run_started 回放即 run 的既定事实', async (t: TestContext) => {
+  const p = await setup(t);
+  const graph = loadV2Graph(registry);
+
+  const ac = new AbortController();
+  const first = await runGraph({
+    root: p.root, repoDir: p.repoDir, base: p.base, graph, task: '覆盖回放',
+    fake: { behaviors: { coding: 'timeout' } },
+    nodeModels: { coding: 'deepseek-official/deepseek-v4-pro' },
+    nodeEfforts: { coding: 'off' },
+    nodeBudgets: { coding: 123456 },
+    signal: ac.signal,
+    onSpawned: (info) => {
+      if (info.inst === 'coding-1') ac.abort();
+    },
+  });
+  strictEqual(first.status, 'interrupted');
+
+  // resume 不传覆盖（CLI 无旗标可传）：loop 从 prior run_started 回放（prior?.nodeModels ?? opts）
+  const result = await resumeRun({
+    root: p.root, repoDir: p.repoDir, runId: first.runId, graph, fake: { behaviors: {} },
+  });
+  strictEqual(result.status, 'delivered', result.why);
+  const events = new EventLog(join(p.root, 'events', `${result.runId}.jsonl`)).readAll();
+  strictEqual(events.filter((e) => e.type === 'run_started').length, 1, 'run_started 幂等不重发');
+  const state = fold(events);
+  deepStrictEqual(state.run?.nodeModels, { coding: 'deepseek-official/deepseek-v4-pro' }, '覆盖事实经 resume 存续');
+  deepStrictEqual(state.run?.nodeEfforts, { coding: 'off' });
+  deepStrictEqual(state.run?.nodeBudgets, { coding: 123456 });
+});
+
 test('resume: 已终态 run 幂等返回既有结果，不产生新事件', async (t: TestContext) => {
   const p = await setup(t);
   const graph = loadV2Graph(registry);

@@ -23,6 +23,8 @@ import { builtinGraphDir, registeredGraphDir, resolveGraphFile } from '../graph/
 import { loadRegistry } from '../nodespec/registry.ts';
 import { readPresetMeta } from '../nodespec/meta.ts';
 import { readModelEnv } from './modelenv.ts';
+import { REASONING_EFFORTS } from '../nodespec/install.ts';
+import { catalogIds, readModelCatalog, splitComposite, userDshSettingsFile } from '../nodespec/dshmodels.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { trueOrphans } from './orphans.ts';
@@ -58,6 +60,55 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
+/** POST runs 的节点级覆盖校验（ADR-016 修订二）：模型 = <provider>/<型号> ∈ dsh 环境聚合目录、
+ * 深度 ∈ REASONING_EFFORTS、预算为正整数；键合法性（节点名 ∈ 图）由 CLI 在图解析后判 */
+function parseNodeOverrides(
+  b: Record<string, unknown>,
+  settingsFile: string,
+): { ok: true; models: Map<string, string>; efforts: Map<string, string>; budgets: Map<string, number> } | { ok: false; error: string } {
+  const models = new Map<string, string>();
+  const efforts = new Map<string, string>();
+  const budgets = new Map<string, number>();
+  if (b.nodeModels !== undefined) {
+    if (typeof b.nodeModels !== 'object' || b.nodeModels === null || Array.isArray(b.nodeModels)) {
+      return { ok: false, error: 'nodeModels must be an object of node → model' };
+    }
+    const known = catalogIds(readModelCatalog({ settingsFile }));
+    for (const [node, model] of Object.entries(b.nodeModels as Record<string, unknown>)) {
+      if (typeof model !== 'string') return { ok: false, error: `nodeModels.${node} must be a provider/model string` };
+      if (splitComposite(model) === null || !known.includes(model)) {
+        return { ok: false, error: `nodeModels.${node} 未知模型 '${model}'（值域 = <provider>/<型号>，已知：${known.join(', ')}）` };
+      }
+      models.set(node, model);
+    }
+  }
+  if (b.nodeEfforts !== undefined) {
+    if (typeof b.nodeEfforts !== 'object' || b.nodeEfforts === null || Array.isArray(b.nodeEfforts)) {
+      return { ok: false, error: 'nodeEfforts must be an object of node → effort' };
+    }
+    for (const [node, effort] of Object.entries(b.nodeEfforts as Record<string, unknown>)) {
+      if (typeof effort !== 'string') return { ok: false, error: `nodeEfforts.${node} must be an effort string` };
+      if (!REASONING_EFFORTS.includes(effort)) {
+        return { ok: false, error: `nodeEfforts.${node} 未知思考深度 '${effort}'（已知：${REASONING_EFFORTS.join(', ')}）` };
+      }
+      efforts.set(node, effort);
+    }
+  }
+  if (b.nodeBudgets !== undefined) {
+    if (typeof b.nodeBudgets !== 'object' || b.nodeBudgets === null || Array.isArray(b.nodeBudgets)) {
+      return { ok: false, error: 'nodeBudgets must be an object of node → tokens' };
+    }
+    for (const [node, tokens] of Object.entries(b.nodeBudgets as Record<string, unknown>)) {
+      if (typeof tokens !== 'number' || !Number.isInteger(tokens) || tokens <= 0) {
+        return { ok: false, error: `nodeBudgets.${node} must be a positive integer (tokens)` };
+      }
+      budgets.set(node, tokens);
+    }
+  }
+  return { ok: true, models, efforts, budgets };
+}
+
+/** run 摘要（对齐 cmdStatus 列表行语义：状态/完成数/门禁/孤儿/任务截断） */
 /** run 摘要（列表行语义对齐 cmdStatus，例外：orphans 是进程组探测后的真孤儿数，fold 原始口径含在跑实例） */
 interface RunSummary {
   run: string;
@@ -557,11 +608,16 @@ export function startWebServer(opts: {
       return jsonResponse(res, 200, { dir: registry.dir, presets });
     }
 
-    // GET /api/models —— 本 home 实际工作模型档（<home>/dsh/settings*.yaml agent-default-model）：
-    // 预设未声明 model 变体走 default，声明变体（ux-eval 的 vision）走 variants[变体名]。
-    // run 图节点标注「实际使用模型」的环境事实源（型号不入 preset 契约，display 层按需查）
+    // GET /api/models —— 全局缺省档（settings.yaml agent-default-model：缺省型号 + 思考深度基线）
+    // 与 dsh 环境聚合模型目录（provider 分组）：发起面板节点配置卡的下拉数据源
     if (req.method === 'GET' && parts.length === 2 && parts[1] === 'models') {
-      return jsonResponse(res, 200, readModelEnv(home));
+      const env = readModelEnv(home);
+      return jsonResponse(res, 200, {
+        ...env,
+        groups: readModelCatalog({
+          settingsFile: opts.dshHome !== undefined ? join(opts.dshHome, 'settings.yaml') : userDshSettingsFile(),
+        }).groups,
+      });
     }
 
     // /api/projects/:slug/...
@@ -626,6 +682,27 @@ export function startWebServer(opts: {
         if (typeof b.inject === 'string' && b.inject.length > 0) args.push('--inject', b.inject);
         if (typeof b.jobs === 'number' && Number.isInteger(b.jobs) && b.jobs > 0) {
           args.push('--jobs', String(b.jobs));
+        }
+        // 节点级覆盖（ADR-016 修订）：服务端封闭集合校验（诚实 400，优于 CLI 子进程秒死）；
+        // 仅显式 graph 的 run 可带（与 CLI 同判）
+        const overrides = parseNodeOverrides(b, opts.dshHome !== undefined ? join(opts.dshHome, 'settings.yaml') : userDshSettingsFile());
+        if (!overrides.ok) return jsonResponse(res, 400, { error: overrides.error });
+        if (
+          (overrides.models.size > 0 || overrides.efforts.size > 0 || overrides.budgets.size > 0) &&
+          (typeof b.graph !== 'string' || b.graph.length === 0)
+        ) {
+          return jsonResponse(res, 400, {
+            error: 'nodeModels/nodeEfforts/nodeBudgets 需要显式 graph（缺省路径由 composer 现场构图）',
+          });
+        }
+        if (overrides.models.size > 0) {
+          args.push('--node-model', [...overrides.models].map(([n, t]) => `${n}=${t}`).join(','));
+        }
+        if (overrides.efforts.size > 0) {
+          args.push('--node-effort', [...overrides.efforts].map(([n, t]) => `${n}=${t}`).join(','));
+        }
+        if (overrides.budgets.size > 0) {
+          args.push('--node-budget', [...overrides.budgets].map(([n, t]) => `${n}=${t}`).join(','));
         }
         if (presetsDir !== undefined) args.push('--presets', presetsDir);
         const pid = spawnCli(args);
