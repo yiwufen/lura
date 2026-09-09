@@ -23,6 +23,8 @@ export interface RunStartedEvent {
   node_efforts?: Record<string, string>;
   /** run 发起的节点级 token 上限覆盖（v6 ADR-016）：节点名 → max_tokens（正整数） */
   node_budgets?: Record<string, number>;
+  /** run 发起的节点级墙钟覆盖（v6 ADR-016 修订三）：节点名 → wall_clock_s（正整数秒） */
+  node_times?: Record<string, number>;
 }
 export interface NodeReadyEvent {
   type: 'node_ready';

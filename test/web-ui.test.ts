@@ -11,9 +11,10 @@ import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
 import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
 import { parseArchivedList, filterVisible, ARCHIVE_STORAGE_KEY } from '../src/web/ui/projectArchive.ts';
 import { filterVisibleGraphs, GRAPH_ARCHIVE_STORAGE_KEY, GRAPH_ARCHIVE_CHANGED_EVENT } from '../src/web/ui/graphArchive.ts';
+import { parseLaunchDraft } from '../src/web/ui/launchDraft.ts';
 import { slugOfDir, dupStateOf } from '../src/web/ui/addProject.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
-import { integrationChips } from '../src/web/ui/integration.ts';
+import { integrationChips, exitLabels } from '../src/web/ui/integration.ts';
 import type { ChatRow } from '../src/web/dshsessions.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
 import type { RunDetail } from '../src/web/ui/api.ts';
@@ -555,6 +556,19 @@ test('web-ui 图库归档偏好：存储键/事件与项目归档互不冲突（
   assert.notEqual(GRAPH_ARCHIVE_STORAGE_KEY, ARCHIVE_STORAGE_KEY, '图/项目归档各存各键，互不覆盖');
 });
 
+test('web-ui 发起表单草稿：parseLaunchDraft 往返 + 容错（坏 JSON/非对象/字段非字符串整份弃用）', () => {
+  const draft = { task: '交付一个图', slug: 'bkit', graph: 'single@*', base: 'main', budget: '800000', jobs: '' };
+  assert.deepEqual(parseLaunchDraft(JSON.stringify(draft)), draft, '合法草稿原样往返');
+  assert.deepEqual(parseLaunchDraft(JSON.stringify({ ...draft, extra: 'x' })), draft, '未知字段丢弃');
+  assert.deepEqual(parseLaunchDraft(JSON.stringify({ ...draft, budget: '' })), { ...draft, budget: '' }, '空串字段原样保留（= 该项未填）');
+  assert.equal(parseLaunchDraft(null), null);
+  assert.equal(parseLaunchDraft('not-json'), null, '坏 JSON = 无草稿');
+  assert.equal(parseLaunchDraft('42'), null, '非对象 = 无草稿');
+  assert.equal(parseLaunchDraft('"task"'), null, '字符串根 = 无草稿');
+  assert.equal(parseLaunchDraft('{"task":1}'), null, '字段非字符串整份弃用（草稿由 saveLaunchDraft 原子写，残缺 = 被篡改/异构，不部分回收）');
+  assert.equal(parseLaunchDraft('{}'), null, '缺字段 = 无草稿');
+});
+
 test('web-ui 图配置面板（ADR-016 修订二）：effectiveModel 覆盖（复合）> 节点默认型号；shortModel 缩写', () => {
   const decl = { preset: { id: 'ux-eval', range: '1.x', raw: 'ux-eval@1.x' }, consumes: [], produces: ['shot'] };
   const spec = { id: 'ux-eval', version: '1.0.0', consumes: [], produces: ['shot'], outputs: {}, completion: 'c', evidence: {}, budget: { wall_clock_s: 100 }, model: 'deepseek-v4-flash-vision-exp' } as unknown as import('../src/web/ui/api.ts').PresetSpecView;
@@ -604,11 +618,18 @@ test('web-ui 图配置面板：overrideBodyFields 只带显式项，全跟随 = 
   assert.deepEqual(overrideBodyFields({}), {});
   assert.deepEqual(overrideBodyFields({ a: {} }), {}, '空覆盖项不产生字段');
   assert.deepEqual(
-    overrideBodyFields({ a: { model: 'zai-coding-cn/glm-4.7' }, b: { effort: 'off' }, c: { budget: 600000 }, d: { model: 'deepseek-official/deepseek-v4-flash', effort: 'max', budget: 1 } }),
+    overrideBodyFields({
+      a: { model: 'zai-coding-cn/glm-4.7' },
+      b: { effort: 'off' },
+      c: { budget: 600000 },
+      e: { time: 3600 },
+      d: { model: 'deepseek-official/deepseek-v4-flash', effort: 'max', budget: 1, time: 7200 },
+    }),
     {
       nodeModels: { a: 'zai-coding-cn/glm-4.7', d: 'deepseek-official/deepseek-v4-flash' },
       nodeEfforts: { b: 'off', d: 'max' },
       nodeBudgets: { c: 600000, d: 1 },
+      nodeTimes: { e: 3600, d: 7200 },
     },
   );
 });
@@ -711,4 +732,67 @@ test('web-ui 集成状态行：合入/推送/PR/本地徽章推导（色类语�
 
   // 未交付：零徽章（整行隐藏由调用方负责）
   assert.deepEqual(integrationChips(mkInteg({ present: false })), []);
+});
+
+test('web-ui 集成状态行分发（ADR-018）：有 origin 只出远程组；无 origin 只出本地组；未探测全组', () => {
+  const mk = (o: {
+    mergedIntoBase?: 'yes' | 'no' | 'unknown';
+    mergedVia?: 'pr' | 'git' | null;
+    pushed?: 'yes' | 'no' | 'diverged' | 'unknown';
+    pr?: { number: number; state: 'OPEN' | 'MERGED' | 'CLOSED'; url: string } | null;
+    local?: { into: string; target: string; materialized: 'yes' | 'no' | 'unknown'; mergedIntoBranch: 'yes' | 'no' | 'unknown'; notes: string[] } | null;
+  }): Integration => ({
+    present: true,
+    branch: 'run/r1/mainline',
+    sha: '0123456789abcdef0123456789abcdef01234567',
+    base: 'main',
+    origin: {
+      mergedIntoBase: o.mergedIntoBase ?? 'no',
+      mergedVia: o.mergedVia ?? null,
+      pushed: o.pushed ?? 'no',
+      pr: o.pr ?? null,
+      notes: [],
+    },
+    local: o.local ?? null,
+  });
+
+  // 用户实例形态：origin 已合入 + PR 已合并 + 本地未知——有 origin 形态下本地徽章不再混入
+  const prForm = integrationChips(
+    mk({ mergedIntoBase: 'yes', mergedVia: 'pr', pr: { number: 40, state: 'MERGED', url: 'u' }, local: null }),
+    true,
+  );
+  assert.deepEqual(prForm.map((c) => c.label), ['已合入 main', 'PR #40 已合并'], '远程只显示远程的');
+  // 未探测（into 路径未知）：全组照旧——远程组恒可得，本地未知是指路徽章
+  const unknown = integrationChips(
+    mk({ mergedIntoBase: 'yes', mergedVia: 'pr', pr: { number: 40, state: 'MERGED', url: 'u' }, local: null }),
+    null,
+  );
+  assert.deepEqual(unknown.map((c) => c.label), ['已合入 main', 'PR #40 已合并', '本地未知']);
+  // 无 origin 纯本地形态：只出本地组（origin/PR 概念不适用）
+  const localForm = integrationChips(
+    mk({ pushed: 'no', local: { into: '/w', target: 'main', materialized: 'yes', mergedIntoBranch: 'yes', notes: [] } }),
+    false,
+  );
+  assert.deepEqual(localForm.map((c) => c.label), ['本地 main 已合入'], '本地只显示本地的');
+  const localMat = integrationChips(
+    mk({ pushed: 'no', local: { into: '/w', target: 'main', materialized: 'yes', mergedIntoBranch: 'no', notes: [] } }),
+    false,
+  );
+  assert.deepEqual(localMat.map((c) => c.label), ['已物化本地分支']);
+});
+
+test('web-ui 交付出口文案（ADR-018 分流）：有 origin = 短标签「检出测试分支」；无 origin/未探测 = 现状文案', () => {
+  // 有 origin：merge 钮短标签，动作恒定（检出 run 分支并合入 main，无可选项），详情走悬停与反馈条
+  const testing = exitLabels(true);
+  assert.equal(testing.label.merge, '检出测试分支');
+  assert.equal(testing.pending.merge, '检出中…');
+  assert.equal(testing.label.fetch, '同步到本地');
+  assert.equal(testing.label.pr, '推送并开 PR');
+  assert.equal(testing.pending.pr, '推送开 PR 中…');
+  // 无 origin：现状文案逐项不变
+  const local = exitLabels(false);
+  assert.deepEqual(local.label, { fetch: '同步到本地', merge: '合并进本地', pr: '推送并开 PR' });
+  assert.deepEqual(local.pending, { fetch: '同步中…', merge: '合并中…', pr: '推送开 PR 中…' });
+  // 未探测（null）：按无 origin 形态呈现（探测失败同此降级）
+  assert.deepEqual(exitLabels(null), local, '未探测/探测失败 = 纯本地形态');
 });

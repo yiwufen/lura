@@ -163,7 +163,7 @@ dsh-orchestra web
 
 - **工作区栏**：顶部「发起 run」按钮与搜索框；下方三组自上而下——**「进行中」**（跨项目的活跃 run：等门禁/运行中，状态点脉冲，打开侧栏即看到「谁在跑、谁等我」）、**「构图」**（图工坊 / 图库两个入口）、**「项目」**（按项目分组列出 run 会话，项目按最近活跃排序——每行一个 run，状态点（运行中/等门禁/已交付/失败；失败为菱形，不靠颜色也能认）+ 任务摘要 + 相对时间，5s 轮询刷新新 run；零 run 的项目也列出（标注「无 run」））。搜索态下「进行中」组隐去、只留命中项目。
 - **发起 run**：两个入口同一张表单（语义单源）——工作台页首的**紧凑内嵌表单**（打开即填）与侧栏按钮的**弹层**（可从任意页呼出）。表单为 hero 形态（M26，蓝本 = dsh 新建会话）：**前置条件做成标题下的小 chip 行**——项目 / 图 / 起点分支三个 pill 选择器（图下拉缺省 = agent 现场构图、两段式交付；起点分支**缺省 = main 并显式展示**——缺省不是隐形协议，选项随所选项目加载，发起即 CLI `--base`，解析结果随 run 启动行 `base: <ref>@<sha>` 展示，见 [run](#run)）；**任务输入卡是主角**（大号文本域）；底部控件行收「高级」折叠（run 级 token 预算默认 0.8M——仅构图节点的决策输入事实，不对节点执法；节点级执法 = preset 预算档位，可经节点级覆盖调整，ADR-009 决策 7 / ADR-016 / 并发槽）与「发起」按钮。提交后自动发现新 run 并跳转（离线试跑走 CLI `--fake`，web 表单不提供演示模式）。
-- **节点级覆盖（M26，ADR-016 修订二）**：选了具体图（非现场构图）后，表单内嵌**图配置面板**——分层 SVG 图示各节点当前**实际会用的模型**（节点默认型号或全局缺省档），**点击任一节点**展开配置卡：**模型**下拉（`default (…)` = 有效缺省；其余按 **provider 分组**列出 dsh 环境实际可用的全部型号——与 dsh web 模型列表同源，如 deepseek-official 的 flash/pro、zai-coding-cn 的 glm 系列）、**思考深度**下拉（`default (…)` / off / high / max）与 **token 上限**输入（placeholder = preset 契约上限，清空 = 跟随）。已覆盖节点在图上高亮并显示 `≤N` 上限标注，配置卡下方 chip 清单可单条清除。发起即 CLI `--node-model` / `--node-effort` / `--node-budget`（只带显式覆盖项）；覆盖事实记入 run 事件，resume/confirm 自动回放。紧凑形态下图配置折叠收起（选图后自动展开，控制落地页首屏高度）。
+- **节点级覆盖（M26，ADR-016 修订二/修订三）**：选了具体图（非现场构图）后，表单内嵌**图配置面板**——分层 SVG 图示各节点当前**实际会用的模型**（节点默认型号或全局缺省档），**点击任一节点**展开配置卡：**模型**下拉（`default (…)` = 有效缺省；其余按 **provider 分组**列出 dsh 环境实际可用的全部型号——与 dsh web 模型列表同源，如 deepseek-official 的 flash/pro、zai-coding-cn 的 glm 系列）、**思考深度**下拉（`default (…)` / off / high / max）、**token 上限**输入（placeholder = preset 契约上限，清空 = 跟随）与**时限**输入（单位秒，placeholder = preset 契约墙钟折算，清空 = 跟随）。已覆盖节点在图上高亮并显示 `≤N`（token）/ `⏱N`（时限）标注，配置卡下方 chip 清单可单条清除。发起即 CLI `--node-model` / `--node-effort` / `--node-budget` / `--node-time`（只带显式覆盖项）；覆盖事实记入 run 事件，resume/confirm 自动回放。紧凑形态下图配置折叠收起（选图后自动展开，控制落地页首屏高度）。
 
 
 | 路由 | 视图 |
@@ -187,8 +187,8 @@ dsh-orchestra web
 - **图（冻结图 + 执行叠加，可交互)**：从冻结图数据机械生成的只读 SVG——最长路径分层布局（层深 = 到入口的最长数据边距离），节点标 preset 与 fanout 声明，数据边标 `when` 出口谓词，人工门禁徽标与路由回边（`on/goto/max/with`）挂靠其引用边绘制；执行随事件流实时叠加：节点着色（绿=成功、黄=进行、蓝=就绪、红=失败、无实例不着色）、fanout 轨数（×N）、attempt、token（叠加行只留总量，四桶分项悬停该行可见全文，明细仍在节点卡过程区）；**验证节点带结论角标**（右上角绿/红实心圆——扫图即答「验证过没过」；红 = 独立验证报告 red，是路由事实不改相位色；角标取节点最新 attempt，修复环的中间轮红不冒充终态红）。图来源三形态：采纳图制品 / 内置图可完整呈现；**显式路径图诚实降级**——不画假图，给一句人话解释 + 图库同名图跳转（注明另一版本仅供参考）+「为什么画不出？以后怎么看？」折叠（含 `graphs register` 注册指引）。**点击节点**：选中高亮 + 右侧**节点注意力卡**（fanout 多轨/重试多 attempt 逐实例成卡，五区按序）——**结论区**（验证节点才有：green/red 徽标 + summary 原文 + 「证据」直达测试报告制品）、**制品区**（该实例登记的制品，点击在卡内就地展开——内容不出右栏；正文制品树的点击仍在原位展开）、**过程区**（attempt / fanout 轨 / 相位 / 分支 / token / 失败原因 / worktree 路径）、**会话入口**（「查看会话」进入节点会话视图）、**契约区**（preset 契约：能做什么/产出什么——与图库预览同一张节点契约卡，无实例的未调度节点也有完整内容）；再点同一节点或按 Esc 取消。
 - **实例时间线**（相位/attempt/分支/token/失败原因一列）与**制品**树（按实例分组 + `.meta` 溯源 + 点击文件就地展开内容并滚入视口，超 512KB 截断；**截图等图片制品按图片渲染**，png/jpg/jpeg/gif/webp/svg；再点已打开的制品收起，拉取失败再点重试）。compose 两段式的 run 在概要区「采纳切换」行有**「沉淀入图库」**按钮（= CLI `graphs save`，幂等）——把 composer 现场构的图沉淀为可复用的命名资产。
 - **交付报告**（折叠，终态 run）：`report` 命令的同一份文案（头部**验证结论一节**（verdict + summary 原文，验证节点的独立结论）/ mainline / 节点时间线 / 制品溯源 / token 成本 / 失败归因与重跑建议），展开时按需拉取——合并决策的完整存档面。
-- **交付出口三动作**（delivered run 内容头，与放行/放弃/resume 同一位置；均 spawn CLI 同语义命令，ADR-015）：**同步到本地**（= `fetch`：物化 `run/<id>/mainline` 同名分支，只写运行时命名空间，当前分支/工作区零触碰）→ **合并进 main**（= `merge`：合入目标分支——缺省 main 与 run 起点对偶，按钮旁 `▾` 展开分支清单可改目标；`--no-ff` 合并 commit 可整体 revert；冲突 abort 停摆给手工指引不代决）→ **推送并开 PR**（= `pr`：push origin + `gh pr create --base main`；缺 gh/无 origin/失败诚实给出手工等价命令）。目标推导**零输入**——本地路径注册的项目按钮直达源仓库；远程源的项目点击后才展开一次路径输入（按项目记住，之后又是纯按钮）。在途动作在各自按钮上显示进行中文案；结果以**轻量反馈条**呈现于正文顶部（状态点 + 一行摘要，CLI 原文默认折叠，可关闭）——成功不打扰，停摆/失败才提高存在感。
-- **集成状态行**（delivered run 概要区，紧随终态行）：三出口做完后「进 main 没、推没推、PR 咋样」的持续对账面——**已合入 main**（绿，悬停注明判定来源：PR 已合并或 git ancestry）/ **未合入 main**（灰）/ **PR #N open / 已合并 / 已关闭**（蓝/绿/红，可直接点开；GitHub 远程才适用）/ **已推送·未开 PR**（蓝，含 pr 出口 push 成功而建 PR 失败的悬置态）/ **未推送**（灰——推送只发生在显式 pr 出口，「明示才推」）/ **本地 main 已合入**（绿）/ **已物化本地分支**（蓝，尚未合入目标）/ **未同步本地**（灰）。前两组按**项目源远程**判定——远程身份沿镜像 origin 追链取终点：本地路径源的项目会取到工作副本的 origin（如 GitHub），推送/PR 按它判定（物化进工作副本不算推送）；纯本地项目退化为项目源仓视角。本地一组的工作副本路径沿用交付出口的记忆（用一次动作即有）；合入基线分支缺省 main（与 merge/pr 出口同源）。判定全部查 git/gh 既有事实（gh PR 状态优先，`ls-remote` / `merge-base` 兜底；web 服务进程需能访问该远程——gh 与网络可达时 PR 徽章才可见），源同步失败、gh 缺失、远程不可达一律如实显示「未知」并在悬停给原因——不猜不造假；交付出口动作完成后自动重拉对账。
+- **交付出口三动作**（delivered run 内容头，与放行/放弃/resume 同一位置；均 spawn CLI 同语义命令，ADR-015）：**同步到本地**（= `fetch`：物化 `run/<id>/mainline` 同名分支，只写运行时命名空间，当前分支/工作区零触碰）→ **合并进 main**（= `merge`：合入目标分支——缺省 main 与 run 起点对偶，按钮旁 `▾` 展开分支清单可改目标；`--no-ff` 合并 commit 可整体 revert；冲突 abort 停摆给手工指引不代决）→ **推送并开 PR**（= `pr`：push origin + `gh pr create --base main`；缺 gh/无 origin/失败诚实给出手工等价命令。**钮随分流出现**（ADR-018 同一探测）：纯本地副本（无 `origin`）无远程可推，此钮不出现）。目标推导**零输入**——本地路径注册的项目按钮直达源仓库；远程源的项目点击后才展开一次路径输入（按项目记住，之后又是纯按钮）。在途动作在各自按钮上显示进行中文案；结果以**轻量反馈条**呈现于正文顶部（状态点 + 一行摘要，CLI 原文默认折叠，可关闭）——成功不打扰，停摆/失败才提高存在感。
+- **集成状态行**（delivered run 概要区，紧随终态行）：三出口做完后「进 main 没、推没推、PR 咋样」的持续对账面。**徽章按 merge 出口同一分流分发**（ADR-018，探测你的工作副本有无 `origin`）：**有 `origin`（PR 工作流形态）只显示远程组**——**已合入 main**（绿，悬停注明判定来源：PR 已合并或 git ancestry）/ **未合入 main**（灰）/ **PR #N open / 已合并 / 已关闭**（蓝/绿/红，可直接点开）/ **已推送·未开 PR**（蓝，含 pr 出口 push 成功而建 PR 失败的悬置态）/ **未推送**（灰——推送只发生在显式 pr 出口，「明示才推」）；本地 main 只是快进镜像，物化/合入对账对它无意义。**无 `origin`（纯本地形态）只显示本地组**——**本地 main 已合入**（绿）/ **已物化本地分支**（蓝，尚未合入目标）/ **未同步本地**（灰）；origin/PR 概念对无 origin 副本不适用。工作副本路径未知（未探测）时全组呈现——远程组按项目源远程判定恒可得，本地组那枚「本地未知」是指路徽章（用一次交付出口动作即有本地视角）。判定来源：远程身份沿镜像 origin 追链取终点——本地路径源的项目会取到工作副本的 origin（如 GitHub），推送/PR 按它判定（物化进工作副本不算推送）；合入基线分支缺省 main（与 merge/pr 出口同源）。判定全部查 git/gh 既有事实（gh PR 状态优先，`ls-remote` / `merge-base` 兜底；web 服务进程需能访问该远程——gh 与网络可达时 PR 徽章才可见），源同步失败、gh 缺失、远程不可达一律如实显示「未知」并在悬停给原因——不猜不造假；交付出口动作完成后自动重拉对账。
 - **细节**（折叠）：决策记录（composer 现场构图的产物；直接指定图时如实说明没有）、人工门禁与路由触发记录。
 
 **节点会话**（`…/n/<inst>`）：只读回放该实例里 dsh 智能体的工作过程——记录按用户注意力收敛，呈现正文对话：user 任务与 assistant 回复（最小 markdown 渲染：代码块/列表/粗体；思考过程折叠可展开），**工具调用不显示**（工具行与无正文的纯工具回合一并折叠，头部注明收敛条数）。运行中的实例走 SSE 增量推送（live），终态走归档全量。**诚实降级**：演示模式（FAKE 桩）节点不产生 dsh 会话；真跑实例若会话档缺失（未产生/被清理）或格式版本不识别，只显示原因不显示内容。会话档读取尊重 `$DSH_HOME`（缺省 `~/.dsh`），web 对其只读。
@@ -232,7 +232,7 @@ usage: presets install [--home <dir>] [--presets <src-dir>]
 ### run
 
 ```
-usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<off|high|max>[,...]] [--node-budget <node>=<tokens>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
+usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<off|high|max>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
 ```
 
 | 选项 | 说明 |
@@ -244,7 +244,8 @@ usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>
 | `--budget` | 正整数 token 数。**只是 composer 决策的输入事实，运行时不执法**——真正的墙钟/token 上限在每个 preset 的 `budget:` 段。 |
 | `--node-model` | **节点级模型覆盖（ADR-016 修订二）**：`<节点>=<provider>/<型号>[,...]`，直选具体型号，值域 = **dsh 环境聚合目录**（与 dsh web 模型列表同源：deepseek-official + 你 settings 里配置的 llm-pi-ai providers 等），如 `zai-coding-cn/glm-4.7`。未覆盖节点走「节点默认型号（preset `model:` 声明）或全局缺省档（flash）」；spawn 时生成实例 settings 文档（**你 dsh settings 的其余段全量透传**——llm-pi-ai 等插件配置随之生效）+ patch。无档位/能力约束——型号选择完全自由。**要求显式 `--graph`**；节点名须在图中、未知型号诚实拒绝。覆盖记入 `run_started`，resume/confirm 从日志回放。 |
 | `--node-effort` | **节点级思考深度覆盖（ADR-016 修订）**：`<节点>=<off\|high\|max>[,...]`（dsh reasoningEffort 词汇，缺省 high）。约束同 `--node-model`。 |
-| `--node-budget` | **节点级 token 上限覆盖（ADR-016）**：`<节点>=<正整数>[,...]`，替换该节点 `budget.max_tokens` 进入预算执法（软线 80% 收尾注入 / 硬限 cancel，机制不变）；墙钟与 max_attempts 不覆盖。约束同 `--node-model`（显式 `--graph`、节点名在图中）。 |
+| `--node-budget` | **节点级 token 上限覆盖（ADR-016）**：`<节点>=<正整数>[,...]`，替换该节点 `budget.max_tokens` 进入预算执法（软线 80% 收尾注入 / 硬限 cancel，机制不变）；max_attempts 不覆盖。约束同 `--node-model`（显式 `--graph`、节点名在图中）。 |
+| `--node-time` | **节点级墙钟时限覆盖（ADR-016 修订三）**：`<节点>=<正整数秒>[,...]`，替换该节点 `budget.wall_clock_s`（到点 SIGTERM→宽限→SIGKILL 序列不变）。任务难时单独放宽某节点时限用，如 `dev=3600`。约束同 `--node-model`（显式 `--graph`、节点名在图中）；覆盖记入 `run_started`，resume/confirm 从日志回放。 |
 | `--fake` | 桩执行（离线、不耗 token）。run 级身份：记入 `run_started` 事件，后续 `resume`/`confirm` 缺省跟随（见下）。 |
 | `--inject` | 故障注入，必须伴随 `--fake`，见[高级](#高级故障注入-inject)。 |
 | `--jobs` | 并发槽位。缺省 = `max(1, min(8, 总内存/2/300MB, CPU数-1))`。 |
@@ -324,7 +325,13 @@ usage: fetch --project <slug> --into <本地仓库路径> [--run <id>] [--home <
 usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch main] [--home <dir>]
 ```
 
-**本地集成出口**：物化 + 合入**目标分支（缺省 main，`--branch` 可选）**——缺省与 run 的 base 缺省同源对偶（run 从 main 起跑 → 交付合回 main），不借道你当前所在的分支。目标非当前检出分支时先 `git checkout <目标>`（本地未提交变更挡路 = 诚实停摆给指引，退出码 1；检出成功后驻留目标分支），再 `git merge --no-ff`——合并提交即集成线（可整体 `git revert -m 1`），与 run 内 fan-in 集成线同构。目标分支不存在时诚实报错；幂等（mainline 已在历史内 = 已是最新，退出 0）；冲突 = `merge --abort` 回滚 + 手工指引诚实停摆（不代决）。**web 端「合并进 main」按钮即此命令**——按钮旁 `▾` 展开分支清单可改目标（点选后按钮标签随之变化，再按主体执行）。
+**本地集成出口**：物化 + 按你工作副本**有无 `origin` 分流**（ADR-018）：
+
+- **无 `origin`（纯本地仓库）**：合入**目标分支（缺省 main，`--branch` 可选）**——缺省与 run 的 base 缺省同源对偶（run 从 main 起跑 → 交付合回 main），不借道你当前所在的分支；目标非当前检出分支时先 `git checkout <目标>`（检出成功后驻留目标分支），再 `git merge --no-ff`——合并提交即集成线（可整体 `git revert -m 1`）。目标分支不存在时诚实报错。纯本地只有一个 main，合入 main 本身就是集成的完成。
+- **有 `origin`（维护远程、走 PR 工作流）**：方向反转——检出 `run/<id>/mainline`，把**本地 main 合进 run 分支**（合并提交 `orchestra: merge main into run <id>`，零网络），测试集成在 run 分支上进行；**本地 main 不再被此命令写入**——它从此只由「远程 PR 合入 + `git pull --ff-only`」更新（本地与远程两个 main 都可写 = 同一份内容合并两次、SHA 必不相同，分叉是结构性必然）。收尾提示：测试通过后走 `pr` 出口推送开 PR；本地 main 落后 `origin/main` 时提示先 `git pull --ff-only` 再集成。`main` 分支不存在时跳过合入步不挡路（run 分支即最新状态）。
+- **逃逸口**：有 `origin` 时显式 `--branch` 尊重你的指令走上一条旧形态，但输出警示——此路径会产生不同 SHA 的双合并、本地 main 与 origin/main 分叉，对齐命令 = `git fetch origin && git reset --hard origin/main`（注意先处理未提交改动）。
+
+两形态共同口径：检出被本地未提交变更挡路 = 诚实停摆给指引（退出码 1）；幂等（已在历史内 = 已是最新，退出 0）；冲突 = `merge --abort` 回滚 + 手工指引诚实停摆（不代决）。**web 端按钮随分流**：无 origin 形态为「合并进 main」钮（旁 `▾` 展开分支清单可改目标）；有 origin 形态为「检出测试分支」单钮（动作恒定：检出 run 分支并把 main 合进来，main 不会被写入——无可选项，动作详情在悬停与反馈条里，测试通过后推送并开 PR）。
 
 ### pr
 
@@ -333,6 +340,8 @@ usage: pr --project <slug> --into <本地仓库路径> [--run <id>] [--base main
 ```
 
 **托管集成出口**：物化 + `git push origin run/<id>/mainline` + `gh pr create --base <main> --head run/<id>/mainline`——推远程只发生在此显式命令内（「明示才推」）。护栏：`gh` 前置检查**先于推送**（缺 gh 不推、不开 PR，避免悬置分支）；副本无 origin / 推送失败 / 建 PR 失败（如同 head 的 PR 已存在、凭据/网络）= 诚实报错并给出等价手工命令，退出码 1。推送前刷新 origin，run 基线落后 `origin/<base>` 时给警示不阻断（冲突在 PR 层消化）。`--base` 缺省 main；`--gh` 覆盖 gh 可执行路径（或环境变量 `DSH_ORCHESTRA_GH`）。**web 端「推送并开 PR」按钮即此命令**（gh 可执行继承运行 `web` 的环境）。
+
+与 merge 出口的分流（ADR-018）配套：有 origin 仓库的推荐闭环 = `merge`（测试集成在 run 分支）→ `pr`（推送并开 PR）→ GitHub 合入后 `git pull --ff-only` 更新本地 main——全程无分叉。
 
 ### gc
 
@@ -549,7 +558,7 @@ refs/run/<id>/artifacts          # 制品树（file 信道制品 + 溯源，repo
 | `gh 不可用（不在 PATH…）——不推送、不开 PR` | 装 gh 或用输出里的手工等价命令（`git push` + `gh pr create`）；也可 `--gh <path>` 指定可执行 |
 | `节点 '<node>' 第 N 次尝试失败（<kind>）… 按诚实地板判 run 终态失败` | 重试耗尽且图未声明升级路由——不静默降级；看 `report` 的失败归因，修任务或图后重跑 |
 | `--inject requires --fake` / `--budget 须为正整数 token 数…` / `bad --inject spec …` | 参数错误，见 usage 行 |
-| `--node-model/--node-effort/--node-budget 需要显式 --graph…` | 节点级覆盖仅显式选图可用——缺省路径由 composer 现场构图，节点在发起时未定（ADR-016） |
+| `--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph…` | 节点级覆盖仅显式选图可用——缺省路径由 composer 现场构图，节点在发起时未定（ADR-016） |
 | `未知模型 '<模型>'` / `未知思考深度 '<深度>'` | 模型值域 = `<provider>/<型号>`（dsh 环境聚合目录）；深度 = off/high/max，检查拼写 |
 | `节点 '<node>' 声明的默认型号 '…' 不在模型清单…重跑 presets install` | 旧 home 的 preset 未刷新——重跑 `presets install` |
 | `节点覆盖引用了图中不存在的节点 '<node>'` | 覆盖键 = 图内节点名，检查拼写（发起表单经图示点击选择不会触发） |

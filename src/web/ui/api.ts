@@ -71,6 +71,7 @@ export interface RunDetail {
     nodeModels?: Record<string, string>;
     nodeEfforts?: Record<string, string>;
     nodeBudgets?: Record<string, number>;
+    nodeTimes?: Record<string, number>;
   } | null;
   adopted: { graph: string; inst: string; path: string } | null;
   decision: unknown;
@@ -132,6 +133,8 @@ export interface PostRunBody {
   nodeEfforts?: Record<string, string>;
   /** run 级节点级 token 上限覆盖（ADR-016）：节点名 → max_tokens */
   nodeBudgets?: Record<string, number>;
+  /** run 级节点级墙钟覆盖（ADR-016 修订三）：节点名 → wall_clock_s（正整数秒） */
+  nodeTimes?: Record<string, number>;
 }
 
 /** 节点会话（server 折叠好的聊天行；降级形态只带原因，T20.2 契约） */
@@ -187,6 +190,11 @@ export interface SpawnStatus {
 export interface SourceResp {
   kind: 'local' | 'url' | 'empty';
   intoDefault?: string;
+}
+
+/** merge 出口形态探测（ADR-018）：--into 副本有无 origin（探测失败诚实降级 false） */
+export interface ExitModeResp {
+  intoOrigin: boolean;
 }
 
 /** 添加项目目录浏览器（GET /api/fs/list）——一层子目录条目 */
@@ -259,6 +267,11 @@ export const api = {
     request<{ branches: string[] }>(`/api/projects/${encodeURIComponent(slug)}/branches`),
   source: (slug: string) =>
     request<SourceResp>(`/api/projects/${encodeURIComponent(slug)}/source`),
+  /** merge 出口形态探测（ADR-018）：分流呈现面（有 origin = 测试集成形态）；只读、服务器零状态 */
+  exitMode: (slug: string, into: string) =>
+    request<ExitModeResp>(
+      `/api/projects/${encodeURIComponent(slug)}/exit-mode?into=${encodeURIComponent(into)}`,
+    ),
   /** 添加项目：目录浏览一层（path 缺省 = 用户主目录） */
   fsList: (path?: string) =>
     request<FsListingResp>(`/api/fs/list${path !== undefined ? `?path=${encodeURIComponent(path)}` : ''}`),

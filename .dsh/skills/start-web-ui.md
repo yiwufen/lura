@@ -1,6 +1,6 @@
 ---
 name: start-web-ui
-description: Use when you need to build, serve, or visually inspect/test this repository's web UI (dsh-orchestra). Covers install/build/serve and the stale-artifact pitfalls, verified hash routes with API-level fallbacks, per-view acceptance hooks (workbench, run detail & delivery exits, node session, studio, graphs/contract card, theme, sidebar, token usage), and browser-verification techniques.
+description: Use when you need to build, serve, or visually inspect/test this repository's web UI (dsh-orchestra). Covers install/build/serve and the stale-artifact pitfalls, verified hash routes with API-level fallbacks, per-view acceptance hooks (workbench incl. launch-form input draft persistence, run detail & delivery exits, node session, studio, graphs/contract card, theme, sidebar, token usage), and browser-verification techniques.
 invocation:
   modelInvocable: true
   userInvocable: true
@@ -64,6 +64,10 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
    每 5s 或 SSE 重建），缓存下来的元素引用会被 detach——对已 detach 元素 `getComputedStyle` 回空串
    （`parseFloat('')=NaN`），采样尾部会整段变 null。每帧 `document.querySelector` 重取目标再测就不会被
    重绘打断，且能顺带看到 `animation-delay` 被回拨、`currentTime` 连续不归零（相位对齐生效的证据）。
+- **验「刷新后仍在/重开回填」必须真刷新**：`browser_navigate`/`page.goto` 到与当前完全相同的 URL（含相同
+  hash，如 `http://127.0.0.1:8788/#/`）是 no-op——页面不重载，DOM 仍是旧实例，会误判成「持久化没生效」。
+  用 `location.reload()`（或 page.reload()），并在断言里核对
+  `performance.getEntriesByType('navigation')[0].type === 'reload'` 证明这一帧真来自导航。
 - **`<details>` 是否真收起，看 details 元素自身**：`details.getBoundingClientRect().height ≈ summary`
   高度（内容未被绘制）或 `details.open`；勿用子元素 getBoundingClientRect——closed `<details>` 的
   子元素仍保留布局盒（rect 非零），会误判为「可见」。
@@ -137,6 +141,20 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   - fake/演示模式已下架：发起表单与图工坊新建会话表单无「演示模式」复选框，run 详情无
     「演示模式（FAKE）」徽标。侧栏/工作台残存的「FAKE 轮」等字样是**历史 run 标题**（数据行），
     不是 UI 控件，别误判为泄漏。
+  - **输入草稿（浏览器缓存，launchDraft）**：输入随填随存 `localStorage['dsh-orchestra:launchDraft']`，
+    快照六字段 `{task,slug,graph,base,budget,jobs}` = 各控件原文（空串原样回填——用户清空预算即走 CLI
+    默认，不被缺省 800000 覆盖）。工作台内嵌表单与「＋ 发起 run」弹层**共用一份**：取消/ESC、刷新、
+    新标签页、切视图后重开都回填。优先级与回落：显式预选 > 草稿（侧栏「新建任务」的项目、图库「用此图
+    发起」的图覆盖草稿同字段，任务文本仍来自草稿）；草稿里的项目/图已不在清单（归档/删除）= 回落缺省；
+    起点分支因选项异步到达，等 branches 清单回来只回填一次且仅当清单含该分支。无草稿时不写键（首开空白
+    是真空白）；run 确认创建后 `clearLaunchDraft()` 清空（防旧任务诱发重复发起）。
+  - 草稿验收法（实测通过）：① `localStorage.removeItem('dsh-orchestra:launchDraft')` + 真刷新 → 任务空、
+    预算 800000、默认项目/图，且 localStorage 无该键；② 填六字段 → 真刷新逐项回填（含弹层同址打开）；
+    ③ 清空任务/预算再刷新保持为空（尊重显式清空，不复活旧值）；④ 归档草稿项目后刷新 → 该项目从下拉
+    消失、回落到首个可见项目而任务文本保留。
+  - 已知小疵（P3，不阻断）：内嵌表单与弹层**各自持有输入状态**、只共享草稿——在弹层改完点「取消」，
+    工作台内嵌表单仍显示旧值（草稿已是新值，8s 轮询也不重建它），此时点内嵌表单的「发起」会用旧值
+    创建并清空草稿；刷新/切视图后一致。
 - 服务正常时 console 无 error、`/api/*` 全部 200。
 
 ## run 详情（#/p/<project>/r/<run>）

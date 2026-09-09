@@ -171,6 +171,7 @@ test('resume: 节点级覆盖（ADR-016）不重传——事件优先，run_star
     nodeModels: { coding: 'deepseek-official/deepseek-v4-pro' },
     nodeEfforts: { coding: 'off' },
     nodeBudgets: { coding: 123456 },
+    nodeTimes: { coding: 7200 },
     signal: ac.signal,
     onSpawned: (info) => {
       if (info.inst === 'coding-1') ac.abort();
@@ -189,6 +190,7 @@ test('resume: 节点级覆盖（ADR-016）不重传——事件优先，run_star
   deepStrictEqual(state.run?.nodeModels, { coding: 'deepseek-official/deepseek-v4-pro' }, '覆盖事实经 resume 存续');
   deepStrictEqual(state.run?.nodeEfforts, { coding: 'off' });
   deepStrictEqual(state.run?.nodeBudgets, { coding: 123456 });
+  deepStrictEqual(state.run?.nodeTimes, { coding: 7200 });
 });
 
 test('resume: 已终态 run 幂等返回既有结果，不产生新事件', async (t: TestContext) => {

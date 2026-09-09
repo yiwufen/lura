@@ -144,7 +144,20 @@ function parseNodeEfforts(spec: string): Record<string, string> {
   return out;
 }
 
-/** --node-budget coder=1200000 → { coder: 1200000 }（ADR-016：只覆盖 max_tokens，墙钟不覆盖） */
+/** --node-time coder=3600,testing=1800 → { coder: 3600 }（ADR-016 修订三：覆盖 wall_clock_s，正整数秒） */
+function parseNodeTimes(spec: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const part of spec.split(',')) {
+    const m = /^([a-z0-9-]+)=([0-9]+)$/.exec(part.trim());
+    if (!m) throw new Error(`bad --node-time spec '${part}' (expect node=seconds)`);
+    const n = Number(m[2]!);
+    if (!Number.isInteger(n) || n <= 0) throw new Error(`--node-time 须为正整数秒数（得到 '${part}'）`);
+    out[m[1]!] = n;
+  }
+  return out;
+}
+
+/** --node-budget coder=1200000 → { coder: 1200000 }（ADR-016：只覆盖 max_tokens） */
 function parseNodeBudgets(spec: string): Record<string, number> {
   const out: Record<string, number> = {};
   for (const part of spec.split(',')) {
@@ -233,7 +246,7 @@ async function cmdRun(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const task = args.flags.get('task');
   if (!slug || !task) {
-    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<off|high|max>[,...]] [--node-budget <node>=<tokens>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
+    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<off|high|max>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
@@ -274,20 +287,25 @@ async function cmdRun(args: Args): Promise<number> {
   const graph = graphArg !== undefined ? loadGraphArg(graphArg, registry, home) : loadNamedGraph('compose', registry, home);
   const budgetArg = args.flags.get('budget');
   const runBudgetTokens = budgetArg !== undefined ? parseBudget(budgetArg) : undefined;
-  // 节点级覆盖（ADR-016 修订：型号/思考深度/预算）：键 = 节名，仅显式 --graph 的 run 可用（现场构图节点未定）；
+  // 节点级覆盖（ADR-016 修订三：型号/思考深度/预算/墙钟）：键 = 节名，仅显式 --graph 的 run 可用（现场构图节点未定）；
   // 记入 run_started，resume/confirm 从日志回放（续跑不重传）
   const nodeModelArg = args.flags.get('node-model');
   const nodeEffortArg = args.flags.get('node-effort');
   const nodeBudgetArg = args.flags.get('node-budget');
-  if ((nodeModelArg !== undefined || nodeEffortArg !== undefined || nodeBudgetArg !== undefined) && graphArg === undefined) {
-    throw new Error('--node-model/--node-effort/--node-budget 需要显式 --graph（缺省路径由 composer 现场构图，节点在发起时未定）');
+  const nodeTimeArg = args.flags.get('node-time');
+  if (
+    (nodeModelArg !== undefined || nodeEffortArg !== undefined || nodeBudgetArg !== undefined || nodeTimeArg !== undefined) &&
+    graphArg === undefined
+  ) {
+    throw new Error('--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph（缺省路径由 composer 现场构图，节点在发起时未定）');
   }
   const nodeModels = nodeModelArg !== undefined ? parseNodeModels(nodeModelArg) : undefined;
   const nodeEfforts = nodeEffortArg !== undefined ? parseNodeEfforts(nodeEffortArg) : undefined;
   const nodeBudgets = nodeBudgetArg !== undefined ? parseNodeBudgets(nodeBudgetArg) : undefined;
-  if (nodeModels !== undefined || nodeEfforts !== undefined || nodeBudgets !== undefined) {
+  const nodeTimes = nodeTimeArg !== undefined ? parseNodeTimes(nodeTimeArg) : undefined;
+  if (nodeModels !== undefined || nodeEfforts !== undefined || nodeBudgets !== undefined || nodeTimes !== undefined) {
     const names = new Set(graph.nodes.map((n) => n.name));
-    for (const map of [nodeModels, nodeEfforts, nodeBudgets] as const) {
+    for (const map of [nodeModels, nodeEfforts, nodeBudgets, nodeTimes] as const) {
       if (map === undefined) continue;
       for (const name of Object.keys(map)) {
         if (!names.has(name)) throw new Error(`节点覆盖引用了图中不存在的节点 '${name}'（graph ${graph.id}）`);
@@ -325,6 +343,7 @@ async function cmdRun(args: Args): Promise<number> {
     ...(nodeModels !== undefined && Object.keys(nodeModels).length > 0 ? { nodeModels } : {}),
     ...(nodeEfforts !== undefined && Object.keys(nodeEfforts).length > 0 ? { nodeEfforts } : {}),
     ...(nodeBudgets !== undefined && Object.keys(nodeBudgets).length > 0 ? { nodeBudgets } : {}),
+    ...(nodeTimes !== undefined && Object.keys(nodeTimes).length > 0 ? { nodeTimes } : {}),
     signal: rig.signal,
   });
   rig.detach();
@@ -677,11 +696,19 @@ async function resolveDeliveredRun(
  * 物化（ADR-015 事实层）：把 mainline 写成用户副本的同名分支 run/<id>/mainline——
  * 只写运行时命名空间，用户既有 ref 与工作区零触碰；分支起点即 run 基线，分叉结构上不可能。
  * 不强制：同名分支已被用户移动（tip 分歧）时 git 拒绝非快进，诚实呈报不覆盖。
+ * ADR-018 例外：本地分支已包含交付 sha（方向反转的测试合并提交使分支领先交付 ref）时
+ * 跳过重物化——merge → pr 闭环的第二程不再被快进护栏挡住；真分叉（不含 sha）仍拒绝。
  */
 async function materializeMainline(repoDir: string, runId: string, into: string): Promise<string> {
   const ref = `refs/heads/run/${runId}/mainline`;
   const sha = await revParse(repoDir, ref);
   if (sha === null) throw new Error(`run '${runId}' 无 mainline ref（检查 status --run ${runId}）`);
+  if (
+    (await gitOk(['rev-parse', '--verify', ref], { cwd: into })) &&
+    (await gitOk(['merge-base', '--is-ancestor', sha, ref], { cwd: into }))
+  ) {
+    return sha;
+  }
   try {
     await git(['fetch', repoDir, `${ref}:${ref}`], { cwd: into });
   } catch {
@@ -720,11 +747,14 @@ async function cmdFetch(args: Args): Promise<number> {
 }
 
 /**
- * merge（ADR-015 本地集成出口，二轮修订）：物化 + 合入目标分支（--branch，缺省 main——
- * 与 base 缺省同源对偶：run 从 main 起跑 → 交付合回 main，不借道当前检出分支）。
- * 目标非当前检出分支时先 checkout（工作区不干净挡路 = 诚实停摆给指引；检出后驻留目标分支）；
- * 再 git merge --no-ff——合并提交即集成线（与 run 内 fan-in 同构）、可整体 revert；
- * "Already up to date" 幂等识别。冲突挡路 = abort + 手工指引诚实停摆（不代决）。
+ * merge（ADR-015 本地集成出口；ADR-018 方向反转分流）：对 --into 仓库 git remote 只读探测（零网络）分流——
+ * 无 origin（纯本地）：检出目标分支（--branch 缺省 main，与 base 缺省同源对偶）+ --no-ff 合入 run 分支——
+ * 只有一个 main，合入 main 即集成完成。
+ * 有 origin（PR 工作流）：方向反转——检出 run/<id>/mainline，把本地 main 合进 run 分支（测试集成在
+ * run 分支上）；本地 main 不再被写入（双 main 双写 = 同一合并执行两次、SHA 必不同，结构性分叉），
+ * 从此只由远程 PR 合入 + 快进 pull 更新；显式 --branch = 逃逸口（尊重显式意图，走旧形态 + 分叉警示）。
+ * 共同口径：目标非当前检出分支时先 checkout（脏树挡路 = 诚实停摆给指引）；合并提交即集成线（可整体
+ * revert）；"Already up to date" 幂等识别；冲突挡路 = abort + 手工指引诚实停摆（不代决）。
  */
 async function cmdMerge(args: Args): Promise<number> {
   const slug = args.flags.get('project');
@@ -737,12 +767,29 @@ async function cmdMerge(args: Args): Promise<number> {
   if (!existsSync(join(into, '.git'))) {
     throw new Error(`--into ${into} 不是 git 工作副本（须为含 .git 的用户仓库）`);
   }
+  const explicitBranch = args.flags.get('branch') !== undefined;
   const target = args.flags.get('branch') ?? 'main';
   if (target.length === 0 || target.startsWith('-')) {
     throw new Error(`--branch ${JSON.stringify(target)} 无效（不能为空、不能以 - 开头）`);
   }
   const { repoDir, runId } = await resolveDeliveredRun(home, slug, args.flags.get('run') ?? null);
   await materializeMainline(repoDir, runId, into);
+  const remotes = await git(['remote'], { cwd: into }).catch(() => '');
+  const hasOrigin = remotes.split('\n').map((s) => s.trim()).includes('origin');
+  if (!hasOrigin || explicitBranch) {
+    if (hasOrigin && explicitBranch) {
+      process.stdout?.write?.(
+        `警示：有 origin 的仓库经此路径合入本地 ${target} 后，远程 PR 合入将产生不同 SHA 的双合并，本地 ${target} 将与 origin/${target} 分叉；` +
+          `对齐命令 = git fetch origin && git reset --hard origin/${target}（注意先处理未提交改动）。\n`,
+      );
+    }
+    return mergeIntoTarget(into, runId, target);
+  }
+  return mergeMainIntoRunBranch(into, slug, runId);
+}
+
+/** ADR-015 旧形态（无 origin 纯本地 / 有 origin 显式 --branch 逃逸口）：检出 target → --no-ff 合入 run 分支 */
+async function mergeIntoTarget(into: string, runId: string, target: string): Promise<number> {
   const current = await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: into });
   if (current !== target) {
     const exists = await gitOk(['rev-parse', '--verify', `refs/heads/${target}`], { cwd: into });
@@ -783,6 +830,65 @@ async function cmdMerge(args: Args): Promise<number> {
     );
     return 1;
   }
+}
+
+/** ADR-018 有 origin 形态（方向反转）：检出 run 分支、main 合进 run 分支——测试集成在 run 分支上，main 零写入。
+ *  集成来源恒为 main：非 main 来源会把外来提交带进后续 PR（污染交付），不提供选择。 */
+async function mergeMainIntoRunBranch(into: string, slug: string, runId: string): Promise<number> {
+  const runBranch = `run/${runId}/mainline`;
+  const current = await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: into });
+  if (current !== runBranch) {
+    try {
+      await git(['checkout', runBranch], { cwd: into });
+      process.stdout?.write?.(`已切换检出分支：${current} → ${runBranch}\n`);
+    } catch {
+      process.stdout?.write?.(
+        `无法切换到 ${runBranch}（本地未提交变更挡路）——运行时不代决。\n` +
+          `手工处理：在 ${into} 里提交或 stash 后 git checkout ${runBranch} && git merge main。\n`,
+      );
+      return 1;
+    }
+  }
+  if (!(await gitOk(['rev-parse', '--verify', 'refs/heads/main'], { cwd: into }))) {
+    process.stdout?.write?.(
+      `main 分支不存在——跳过合入步，${runBranch} 即最新状态。\n` +
+        `测试通过后推送：pr --project ${slug} --run ${runId} --into ${into}（推送并开 PR）\n`,
+    );
+    return 0;
+  }
+  try {
+    const out = await git(
+      [...identityArgs(), 'merge', '--no-ff', '-m', `orchestra: merge main into run ${runId}`, 'main'],
+      { cwd: into },
+    );
+    if (out.includes('Already up to date')) {
+      process.stdout?.write?.(`已是最新：main 已在 ${runBranch} 历史内（幂等无害）\n`);
+    } else {
+      const head = await git(['rev-parse', 'HEAD'], { cwd: into });
+      process.stdout?.write?.(
+        `已合并：main → ${runBranch}（merge commit ${head.slice(0, 10)}）——测试集成在 run 分支上，main 未被写入\n`,
+      );
+    }
+  } catch {
+    await git(['merge', '--abort'], { cwd: into }).catch(() => undefined);
+    process.stdout?.write?.(
+      `合并没有完成（main 与 ${runBranch} 冲突）——运行时不代决。\n` +
+        `手工处理：在 ${into} 里 git checkout ${runBranch} && git merge main，就地解冲突提交。\n`,
+    );
+    return 1;
+  }
+  // 零网络读面（refs/remotes 是上次 fetch/pull 的既有事实，不发起网络）：基线落后提示先快进再集成
+  if (await gitOk(['rev-parse', '--verify', 'refs/remotes/origin/main'], { cwd: into })) {
+    const behind = await git(['rev-list', '--count', 'main..refs/remotes/origin/main'], { cwd: into }).catch(() => '0');
+    if (/^[1-9]/.test(behind)) {
+      process.stdout?.write?.(`本地 main 落后 origin/main ${behind} 个提交——先 git pull --ff-only 再集成（PR 基于最新 main）。\n`);
+    }
+  }
+  process.stdout?.write?.(
+    `本地 main 从此只由「远程 PR 合入 + git pull --ff-only」写入（全程只有 PR 合入这一次合并写 main）。\n` +
+      `测试通过后推送：pr --project ${slug} --run ${runId} --into ${into}（推送并开 PR；合入后本地 main 用 git pull --ff-only 快进更新）\n`,
+  );
+  return 0;
 }
 
 /** 交付出口提示块：pr 失败/缺件时给出的等价手工命令（不半途静默） */
