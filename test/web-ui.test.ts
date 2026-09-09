@@ -5,7 +5,7 @@ import { relativeTimeLabel, dotClass } from '../src/web/ui/util.ts';
 import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt, splitUsage, fmtDuration, failureKindLabel } from '../src/web/ui/util.ts';
 import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
 import { specOf, outputLine, fmtTokenCap, presetDescLine } from '../src/web/ui/nodeinfo.ts';
-import { effectiveModel, effectiveEffort, shortModel, launchModelTags, runNodeModelTags, overrideBodyFields } from '../src/web/ui/graphConfig.ts';
+import { effectiveModel, effectiveEffort, shortModel, launchModelTags, runNodeModelTags, overrideBodyFields, visionOverrideWarning } from '../src/web/ui/graphConfig.ts';
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
 import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
@@ -616,6 +616,37 @@ test('web-ui 图配置面板（ADR-016 修订二）：effectiveModel 覆盖（�
   assert.equal(shortModel('zai-coding-cn/glm-4.7'), 'glm-4.7', 'chip 缩写剥 provider');
   assert.equal(shortModel('deepseek-official/deepseek-v4-pro'), 'pro', 'chip 缩写再剥 deepseek-v4-');
   assert.equal(shortModel('glm-4.7'), 'glm-4.7', '裸 id 原样');
+});
+
+test('web-ui 图配置面板（ADR-016 修订四）：visionOverrideWarning——needs-vision 节点选无声明型号即警示', () => {
+  const spec = {
+    id: 'ux-eval', version: '1.0.0', consumes: [], produces: ['shot'], outputs: {}, completion: 'c', evidence: {},
+    budget: { wall_clock_s: 100 }, model: 'deepseek-v4-flash-vision-exp', modelRequires: ['vision'],
+  } as unknown as import('../src/web/ui/api.ts').PresetSpecView;
+  const plain = {
+    id: 'coder', version: '1.0.0', consumes: [], produces: ['patch'], outputs: {}, completion: 'c', evidence: {},
+    budget: { wall_clock_s: 100 },
+  } as unknown as import('../src/web/ui/api.ts').PresetSpecView;
+  const models = {
+    groups: [
+      { provider: 'deepseek-official', models: [{ id: 'deepseek-v4-flash', inputModalities: ['text'] }, { id: 'deepseek-v4-flash-vision-exp', inputModalities: ['text', 'image'] }] },
+      { provider: 'zai-coding-cn', models: [{ id: 'glm-4.7', inputModalities: ['text'] }] },
+    ],
+  };
+  assert.match(
+    String(visionOverrideWarning(spec, { model: 'deepseek-official/deepseek-v4-flash' }, models)),
+    /无 image 输入声明——发起将被拒绝/,
+    '目录内 text 型号 = 拦截预警',
+  );
+  assert.equal(visionOverrideWarning(spec, { model: 'deepseek-official/deepseek-v4-flash-vision-exp' }, models), null, 'image 声明型号 = 无警示');
+  assert.match(
+    String(visionOverrideWarning(spec, { model: 'zai-coding-cn/glm-9-unlisted' }, models)),
+    /不在目录内——发起时无能力声明事实/,
+    '目录外 = 无事实提示（fail-open 同口径）',
+  );
+  assert.equal(visionOverrideWarning(spec, undefined, models), null, '未选覆盖 = 无警示（默认路径由 CLI 判定）');
+  assert.equal(visionOverrideWarning(plain, { model: 'deepseek-official/deepseek-v4-flash' }, models), null, '无 vision 需求节点 = 自由选择不警示');
+  assert.equal(visionOverrideWarning(spec, { model: 'deepseek-official/deepseek-v4-flash' }, null), null, '目录数据缺席 = 不警示（诚实降级）');
 });
 
 test('web-ui 图配置面板：launchModelTags = 覆盖生效后的图节点型号标注', () => {

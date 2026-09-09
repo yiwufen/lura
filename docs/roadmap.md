@@ -476,7 +476,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ## 3.16 M28 · 发起期模型能力硬拦截（vision）+ spec.model 生效修复（2026-09-09）
 
-### 当前状态：进行中
+### 当前状态：已收口（2026-09-09：T28.0 docs（cd27983）→ T28.1 契约（schema/聚合/解析/判定）→ T28.2 生效（install 裸 id 修复 + CLI 硬拦）→ T28.3 web 读面 → T28.4 收口，全量 309 绿零回归（+16）。实测结论见 implementation §8.56：dsh 模型接入实证收敛为官方两插件家族（deepseek + pi-ai，settings 级完全自定义且能力字段一等）→ 探针方案放弃、静态聚合分支固定 2 无增长税；dsh-llm-pi-ai 合并链（entry.input ?? 内置 ?? defaultInput + modelOverrides 补丁）必须整链复刻——漏读 modelOverrides 会把合法配置误判 text-only 造成拦截误杀；裸 id spec.model 此前被 spawn 期静默丢弃（splitComposite 裸 id = null 保持基线）——「显示 vision-exp、实际跑 flash」的显示与运行时不一致随本阶段修复；dist 产物滞后新 schema 会被 presets install 模板自检撞红（自检读源仓 presets/），dist 重建是发字段变更的固定动作）
 
 > 设计依据 design ADR-016 修订四（用户拍板，2026-09-09）：**能力 = 声明，与型号本质无关**（vision 型号未声明 `inputModalities: image` 时 dsh 同样拒图）——判定零型号本质推断，orchestra 零自制能力事实。四层：① 事实层 = 既有 dsh 环境聚合目录扩展读取声明字段（`llm-deepseek.models[].inputModalities` / `llm-pi-ai` 的 `models[].input` + `modelOverrides` + 路由 `defaultInput` 合并链复刻 + pi-ai 内置数据 `input`；出口统一 `inputModalities`；兜底常量不带模态）；② 声明层 = node-spec 可选 `model_requires: [vision]`（显式字段，不从默认型号推断——推断双向都会错）；③ 执法层 = CLI 发起期 fail-fast（有效型号 = 覆盖 ?? spec.model ?? 全局缺省；目录命中且无 image 声明 → 拒；目录外 → 放行+提示 fail-open；resume 不改判）；④ 兜底 = dsh 请求期拒图既有行为不动。连带前置修复：`model:` 裸 id 在 spawn 期被静默丢弃（显示 vision-exp、实际跑全局缺省档）——裸 id 解析规则（目录命中优先全局缺省 provider 组 → 唯一命中 → 否则全局缺省 provider + 裸 id，fail-loud）。撤销修订一「能力降级保护不做」的 image 部分。
 

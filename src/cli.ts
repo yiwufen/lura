@@ -13,8 +13,8 @@ import { defaultHome, initProject, syncMirror } from './repo/project.ts';
 import { git, gitOk, identityArgs } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
-import { installPresets, modelPatchPath, nodePatchPath, REASONING_EFFORTS } from './nodespec/install.ts';
-import { catalogIds, readModelCatalog, splitComposite } from './nodespec/dshmodels.ts';
+import { installPresets, modelPatchPath, nodePatchPath, REASONING_EFFORTS, agentBaseModel } from './nodespec/install.ts';
+import { catalogIds, checkVisionRequirement, readModelCatalog, splitComposite } from './nodespec/dshmodels.ts';
 import { enhancedProfileReady, setupOrchestraProfile } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
@@ -314,6 +314,21 @@ async function cmdRun(args: Args): Promise<number> {
   }
   const fake = parseFake(args);
   const noPlugin = args.flags.has('no-plugin');
+  // 发起期能力硬拦截（ADR-016 修订四）：needs-vision 节点的有效型号（覆盖 ?? spec.model ?? 全局缺省）
+  // 必须有 image 声明才放行；目录外无声明事实 = 放行 + 提示（fail-open）。纯参数校验，fake 同拦
+  // （与 parseNodeModels 的目录值域校验同口径），早于 runGraph/run_started。
+  const vision = checkVisionRequirement(
+    graph.nodes.map((n) => ({ name: n.name, spec: n.spec })),
+    nodeModels,
+    readModelCatalog(),
+    agentBaseModel(home),
+  );
+  if (vision.errors.length > 0) {
+    throw new Error(`模型能力拦截（model_requires）：\n- ${vision.errors.join('\n- ')}`);
+  }
+  for (const w of vision.warnings) {
+    process.stdout?.write?.(`提示: ${w}\n`);
+  }
   if (!fake) {
     checkRealAssets(home, registry, graph);
     const daemonErr = await checkDaemonsAlive(graph.nodes.map((n) => n.spec));

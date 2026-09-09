@@ -1,0 +1,10 @@
+id: vision-eval
+version: 1.0.0
+produces: [shot]
+outputs:
+  shot: { channel: file, path: .dsh-outputs/shot.png }
+completion: "视觉验收完成并截图落盘"
+environment: {}
+budget: { wall_clock_s: 600 }
+model: deepseek-v4-flash-vision-exp
+model_requires: [vision]

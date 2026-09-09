@@ -2,7 +2,7 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } f
 import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { packageRoot } from '../pkgroot.ts';
-import { renderOverrideSettingsDoc, splitComposite, userDshSettingsFile } from './dshmodels.ts';
+import { renderOverrideSettingsDoc, resolveModelComposite, splitComposite, userDshSettingsFile, readModelCatalog, type ModelCatalog } from './dshmodels.ts';
 import { defaultHome } from '../repo/project.ts';
 import { loadRegistry } from './registry.ts';
 
@@ -71,27 +71,43 @@ export function modelPatchPath(home: string): string {
   return join(dshAssetsDir(home), 'model.patch.yml');
 }
 
+/** 全局缺省档（<home>/dsh/settings.yaml 的 agent-default-model；坏形/缺席回落冒烟档）。
+ *  发起期能力拦截（ADR-016 修订四）与 spawn 期覆盖生成共用同一基线 */
+export function agentBaseModel(home: string): { provider: string; model: string; reasoningEffort?: string } {
+  try {
+    return parseAgentDefaultModel(readFileSync(modelSettingsPath(home), 'utf8'))
+      ?? { provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model };
+  } catch {
+    return { provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model };
+  }
+}
+
 /** spawn 期模型覆盖文件生成（ADR-016 修订二）：实例 settings 文档 = 用户 dsh settings 全量透传
  *  （llm-pi-ai 等插件段必须随文档——settings 换档是整文档替换，缺段 = provider 未注册）+
- *  agent-default-model 按 <provider>/<型号> 复合覆盖改写；写入 dir（实例 .node-agent/，随
- *  worktree GC 自清），返回 patch 路径。ov.model 缺席 = 保留全局基线型号/provider。 */
+ *  agent-default-model 按 <provider>/<型号> 复合改写；写入 dir（实例 .node-agent/，随
+ *  worktree GC 自清），返回 patch 路径。ov.model 缺席 = 保留全局基线型号/provider。
+ *  裸型号 id（node-spec `model:`，ADR-016 修订四修复）经目录解析 provider——此前裸 id 被
+ *  静默丢弃（节点实际跑全局缺省档）；目录外回落基线 provider + 裸 id（fail-loud）。 */
 export function writeNodeModelOverride(
   dir: string,
   home: string,
   ov: { model?: string; effort?: string },
+  catalog: ModelCatalog = readModelCatalog(),
 ): string {
-  let base: { provider: string; model: string; reasoningEffort?: string };
-  try {
-    base = parseAgentDefaultModel(readFileSync(modelSettingsPath(home), 'utf8'))
-      ?? { provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model };
-  } catch {
-    base = { provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model };
+  const base = agentBaseModel(home);
+  let provider: string;
+  let model: string;
+  if (ov.model === undefined) {
+    provider = base.provider;
+    model = base.model;
+  } else {
+    const composite = resolveModelComposite(ov.model, catalog, base.provider);
+    [provider, model] = splitComposite(composite)!;
   }
-  const split = ov.model !== undefined ? splitComposite(ov.model) : null;
   const doc = renderOverrideSettingsDoc(
     {
-      provider: split !== null ? split[0] : base.provider,
-      model: split !== null ? split[1] : base.model,
+      provider,
+      model,
       reasoningEffort: ov.effort ?? base.reasoningEffort,
     },
     userDshSettingsFile(),

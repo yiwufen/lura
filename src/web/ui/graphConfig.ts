@@ -2,8 +2,10 @@
  * 发起表单的图配置面板（M26，ADR-016 修订）：选图后可视化冻结图 + 节点点击配置卡——
  * run 级节点覆盖（模型/思考深度/token 上限/时限）的唯一编辑面。图示复用 graphSVG（M19 布局纯函数，
  * data-node 点击锚点），契约 join 复用 nodeinfo（preset 契约 + /api/models 基线与型号清单）；
- * 覆盖只记显式项，未触碰节点走「节点默认型号（preset 声明）或全局缺省档」；无档位/能力约束
- * （用户拍板：型号选择自由、风险自担）。图清空（现场构图）时整体隐藏并清空状态。
+ * 覆盖只记显式项，未触碰节点走「节点默认型号（preset 声明）或全局缺省档」。型号/深度自由选择，
+ * 唯一约束 = model_requires vision 的发起期硬拦截（ADR-016 修订四：能力 = dsh 声明字段，
+ * 下拉 image 型号带 · vision 后缀、needs-vision 节点选无声明型号即时警示；CLI 为权威拦截）。
+ * 图清空（现场构图）时整体隐藏并清空状态。
  * 型号解析/标注/body 组装为纯函数，node:test 直测（零 DOM）。
  */
 import type { GraphDoc, GraphNodeDecl } from '../../graph/schema.ts';
@@ -87,6 +89,29 @@ export function runNodeModelTags(
   const overrides: NodeOverrides = {};
   for (const [n, m] of Object.entries(nodeModels ?? {})) overrides[n] = { model: m };
   return launchModelTags(doc, specs, models, overrides);
+}
+
+/** needs-vision 节点的覆盖警示（纯函数，ADR-016 修订四）：节点声明 vision 需求且已选覆盖型号——
+ *  所选在目录内但无 image 声明 → 拦截预警（发起将被 CLI 拒绝）；目录外 → 无能力事实提示（放行）。
+ *  null = 无警示（节点无 vision 需求 / 未选覆盖 / 型号有 image 声明 / 目录数据缺席） */
+export function visionOverrideWarning(
+  spec: PresetSpecView | null,
+  ov: NodeOverride | undefined,
+  models: ModelEnv | null,
+): string | null {
+  if (!spec?.modelRequires?.includes('vision') || ov?.model === undefined || models === null) return null;
+  const i = ov.model.indexOf('/');
+  if (i <= 0) return null;
+  const entry = models.groups
+    .find((g) => g.provider === ov.model!.slice(0, i))
+    ?.models.find((m) => m.id === ov.model!.slice(i + 1));
+  if (entry === undefined) {
+    return `所选型号不在目录内——发起时无能力声明事实，将放行并由 dsh 请求期兜底`;
+  }
+  if (!entry.inputModalities?.includes('image')) {
+    return `该节点需要 vision（model_requires），所选型号无 image 输入声明——发起将被拒绝（CLI 硬拦截）`;
+  }
+  return null;
 }
 
 /** 覆盖状态 → PostRunBody 增量（纯函数）：只带显式项；全跟随 = 字段都不带 */
@@ -226,7 +251,8 @@ export function buildGraphConfig(): GraphConfigHandle {
     const spec = specs !== null ? specOf(decl, specs).spec : null;
     const ov = overrides[name];
 
-    // 模型下拉：default（有效缺省）/ dsh 环境聚合目录按 provider 分组（值 = <provider>/<型号> 复合）
+    // 模型下拉：default（有效缺省）/ dsh 环境聚合目录按 provider 分组（值 = <provider>/<型号> 复合）；
+    // image 声明型号带 · vision 后缀（ADR-016 修订四：能力 = 声明）
     const modelSel = el('select') as HTMLSelectElement;
     const followModel = spec?.model ?? models?.default;
     const modelFollow = el('option', {}, [followModel !== undefined ? `default (${followModel})` : 'default']);
@@ -235,22 +261,32 @@ export function buildGraphConfig(): GraphConfigHandle {
     for (const g of models?.groups ?? []) {
       const og = el('optgroup', { label: g.provider });
       for (const m of g.models) {
-        const o = el('option', {}, [m.id]);
+        const label = m.inputModalities?.includes('image') ? `${m.id} · vision` : m.id;
+        const o = el('option', {}, [label]);
         o.value = `${g.provider}/${m.id}`;
         og.append(o);
       }
       modelSel.append(og);
     }
     modelSel.value = ov?.model ?? '';
+    // needs-vision 节点的即时警示（CLI 为权威拦截，此处只提示）
+    const visionWarn = el('div', { class: 'muted launchVisionWarn' });
+    const updateVisionWarn = (): void => {
+      const w = visionOverrideWarning(spec, overrides[name], models);
+      visionWarn.textContent = w ?? '';
+      visionWarn.style.display = w !== null ? '' : 'none';
+    };
     modelSel.addEventListener('change', () => {
       const cur = overrides[name] ?? {};
       if (modelSel.value === '') delete cur.model;
       else cur.model = modelSel.value;
       if (Object.keys(cur).length === 0) delete overrides[name];
       else overrides[name] = cur;
+      updateVisionWarn();
       renderGraph();
       renderChips();
     });
+    updateVisionWarn();
 
     // 思考深度下拉：default（全局基线）/ off / high / max
     const effortSel = el('select') as HTMLSelectElement;
@@ -317,6 +353,7 @@ export function buildGraphConfig(): GraphConfigHandle {
         el('div', { class: 'cell' }, [el('label', {}, ['token 上限']), budget]),
         el('div', { class: 'cell' }, [el('label', {}, ['时限（秒）']), time]),
       ]),
+      visionWarn,
     );
   }
 

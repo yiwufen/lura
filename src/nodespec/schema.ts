@@ -37,12 +37,18 @@ export interface NodeSpec {
   /** 可选节点默认型号（ADR-016 修订：具体型号 id，如视觉节点的 `deepseek-v4-flash-vision-exp`；
    *  无档位/能力约束语义；模型目录（dsh 环境聚合）具建议性——可调用型号可不在目录内） */
   model?: string;
+  /** 节点所需模型输入能力（ADR-016 修订四）：词汇封闭 vision——发起期对有效型号
+   *  （覆盖 ?? model ?? 全局缺省）做 image 声明硬拦截，判定只认 dsh 声明字段 */
+  model_requires?: readonly string[];
 }
 
 const ROOT_FIELDS = [
   'id', 'version', 'consumes', 'produces', 'outputs',
-  'completion', 'evidence', 'environment', 'budget', 'model',
+  'completion', 'evidence', 'environment', 'budget', 'model', 'model_requires',
 ] as const;
+
+/** model_requires 的封闭词汇（ADR-016 修订四）：当前仅 vision（image 输入） */
+const MODEL_REQUIRES_VOCAB = ['vision'] as const;
 
 const BUDGET_FIELDS = ['wall_clock_s', 'max_attempts', 'max_tokens'] as const;
 
@@ -248,6 +254,25 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
     }
   }
 
+  let model_requires: readonly string[] | undefined;
+  if (doc.model_requires !== undefined) {
+    if (!Array.isArray(doc.model_requires) || doc.model_requires.length === 0
+      || doc.model_requires.some((x) => typeof x !== 'string')) {
+      errors.push(`model_requires: must be a non-empty array of capability names (known: ${MODEL_REQUIRES_VOCAB.join(', ')})`);
+    } else {
+      const arr = doc.model_requires as readonly string[];
+      const seen = new Set<string>();
+      for (const x of arr) {
+        if (!(MODEL_REQUIRES_VOCAB as readonly string[]).includes(x)) {
+          errors.push(`model_requires: unknown capability '${x}' (known: ${MODEL_REQUIRES_VOCAB.join(', ')})`);
+        }
+        if (seen.has(x)) errors.push(`model_requires: duplicate '${x}'`);
+        seen.add(x);
+      }
+      if (arr.every((x) => (MODEL_REQUIRES_VOCAB as readonly string[]).includes(x))) model_requires = arr;
+    }
+  }
+
   if (errors.length > 0) {
     throw new Error(`invalid node-spec ${at}:\n- ${errors.join('\n- ')}`);
   }
@@ -263,5 +288,6 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
     environment,
     budget,
     ...(model !== undefined ? { model } : {}),
+    ...(model_requires !== undefined ? { model_requires } : {}),
   };
 }

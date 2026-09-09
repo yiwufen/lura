@@ -19,12 +19,13 @@ import { buildRunReport } from '../report/run.ts';
 import { readIntegration } from '../repo/integration.ts';
 import { collectRunVerdicts } from '../report/verdicts.ts';
 import { parseGraph } from '../graph/schema.ts';
-import { builtinGraphDir, registeredGraphDir, resolveGraphFile } from '../graph/resolve.ts';
+import { builtinGraphDir, registeredGraphDir, resolveGraphFile, loadNamedGraph } from '../graph/resolve.ts';
 import { loadRegistry } from '../nodespec/registry.ts';
 import { readPresetMeta } from '../nodespec/meta.ts';
 import { readModelEnv } from './modelenv.ts';
-import { REASONING_EFFORTS } from '../nodespec/install.ts';
-import { catalogIds, readModelCatalog, splitComposite, userDshSettingsFile } from '../nodespec/dshmodels.ts';
+import { REASONING_EFFORTS, agentBaseModel } from '../nodespec/install.ts';
+import { catalogIds, checkVisionRequirement, readModelCatalog, splitComposite, userDshSettingsFile } from '../nodespec/dshmodels.ts';
+import { loadGraph } from '../graph/loader.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { trueOrphans } from './orphans.ts';
@@ -616,6 +617,7 @@ export function startWebServer(opts: {
         budget: s.budget,
         environment: s.environment,
         ...(s.model !== undefined ? { model: s.model } : {}),
+        ...(s.model_requires !== undefined ? { modelRequires: [...s.model_requires] } : {}),
       }));
       return jsonResponse(res, 200, { dir: registry.dir, presets });
     }
@@ -720,6 +722,29 @@ export function startWebServer(opts: {
           return jsonResponse(res, 400, {
             error: 'nodeModels/nodeEfforts/nodeBudgets/nodeTimes 需要显式 graph（缺省路径由 composer 现场构图）',
           });
+        }
+        // 能力拦截预检（ADR-016 修订四）：与 CLI 同一纯函数（权威拦截在 CLI，此处即时 400）；
+        // 图解析失败静默跳过——图校验语义归 CLI 诚实报错，预检不重复
+        if (typeof b.graph === 'string' && b.graph.length > 0) {
+          try {
+            const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
+            const frozen = existsSync(b.graph)
+              ? loadGraph(readFileSync(b.graph, 'utf8'), registry, { ctx: b.graph })
+              : loadNamedGraph(b.graph, registry, home);
+            const vision = checkVisionRequirement(
+              frozen.nodes.map((n) => ({ name: n.name, spec: n.spec })),
+              Object.fromEntries(overrides.models),
+              readModelCatalog({
+                settingsFile: opts.dshHome !== undefined ? join(opts.dshHome, 'settings.yaml') : userDshSettingsFile(),
+              }),
+              agentBaseModel(home),
+            );
+            if (vision.errors.length > 0) {
+              return jsonResponse(res, 400, { error: `模型能力拦截（model_requires）：${vision.errors.join('；')}` });
+            }
+          } catch {
+            // 预检尽力而为：图/注册表解析异常交 CLI
+          }
         }
         if (overrides.models.size > 0) {
           args.push('--node-model', [...overrides.models].map(([n, t]) => `${n}=${t}`).join(','));

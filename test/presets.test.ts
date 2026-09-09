@@ -51,6 +51,7 @@ test('presets: install 复制模板 + 写 dsh 资产，注册表与内置图可�
 
   // ADR-016 修订：档位/变体层废弃——只物化全局缺省档，节点默认型号随 spec（ux-eval 直接声明 vision-exp 型号）
   strictEqual(loadRegistry(r.presetsDir).specs.get('ux-eval')?.model, 'deepseek-v4-flash-vision-exp', 'spec 解析节点默认型号');
+  deepStrictEqual(loadRegistry(r.presetsDir).specs.get('ux-eval')?.model_requires, ['vision'], 'spec 解析能力声明（ADR-016 修订四，显式字段）');
   ok(!existsSync(join(home, 'dsh', 'settings-pro.yaml')), '变体 settings 已废弃');
   ok(!existsSync(join(home, 'dsh', 'settings-vision.yaml')), '变体 settings 已废弃');
 });
@@ -131,4 +132,33 @@ test('presets: spawn 期模型覆盖文件生成——复合 id + 用户 setting
   const s3 = parseAgentDefaultModel(readFileSync(join(home2, 'a', 'model-settings.yaml'), 'utf8'));
   deepStrictEqual(s3, { provider: 'deepseek-official', model: 'deepseek-v4-pro' });
   ok(patch3.endsWith('model.patch.yaml'));
+});
+
+test('presets: 裸型号 id（node-spec model:）生效——目录解析 provider，目录外回落基线 provider（ADR-016 修订四修复：不再静默丢弃）', (t: TestContext) => {
+  const home = tmpRoot(t);
+  installPresets({ home });
+  const dir = join(home, 'wt', '.node-agent');
+  mkdirSync(dir, { recursive: true });
+
+  // 目录内唯一命中：裸 glm-5v-turbo 解析到 zai-coding-cn
+  writeNodeModelOverride(
+    dir,
+    home,
+    { model: 'glm-5v-turbo' },
+    { groups: [{ provider: 'zai-coding-cn', models: [{ id: 'glm-5v-turbo', inputModalities: ['text', 'image'] }] }] },
+  );
+  deepStrictEqual(
+    parseAgentDefaultModel(readFileSync(join(dir, 'model-settings.yaml'), 'utf8')),
+    { provider: 'zai-coding-cn', model: 'glm-5v-turbo' },
+    '裸 id 经目录解析出 provider 后改写',
+  );
+
+  // 目录外（settings 缺省态的 vision-exp）：回落基线 provider + 裸 id——
+  // 修复前此处被静默丢弃（节点实际跑全局缺省 flash），显示与运行时不一致
+  writeNodeModelOverride(dir, home, { model: 'deepseek-v4-flash-vision-exp' }, { groups: [] });
+  deepStrictEqual(
+    parseAgentDefaultModel(readFileSync(join(dir, 'model-settings.yaml'), 'utf8')),
+    { provider: SMOKE_MODEL.provider, model: 'deepseek-v4-flash-vision-exp' },
+    '目录外 = 基线 provider + 裸 id（fail-loud，配置错误由 dsh 请求期报错）',
+  );
 });
