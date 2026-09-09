@@ -71,6 +71,12 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - **`<details>` 是否真收起，看 details 元素自身**：`details.getBoundingClientRect().height ≈ summary`
   高度（内容未被绘制）或 `details.open`；勿用子元素 getBoundingClientRect——closed `<details>` 的
   子元素仍保留布局盒（rect 非零），会误判为「可见」。
+- **「刷新后是否保持」必须真刷新**：`page.goto` 到**同一 URL（含同 hash）是 no-op**——SPA 不重载，DOM 还是旧的，
+  会把「localStorage 持久化」误判成失效（实测踩过：storage 已清空却仍见归档态）。验持久化/首帧状态用
+  `page.reload()`（`browser_run_code_unsafe` 里 `await page.reload()` 后再 evaluate）；改 hash 才走路由。
+- **MCP 截图落盘位置**：`browser_take_screenshot` 的相对 `filename` 落在 Playwright 服务进程的 cwd（= 本仓库根），
+  不是 `.playwright-mcp/`（那里只有 snapshot yml）；要存别处给显式相对路径（如 `.dsh-outputs/screenshot.png`）。
+  验收收尾把落在仓库根的临时 png 删掉，别混进工作树。
 - **焦点态量测先确认 `:focus` 命中再信 computed style**：`el.focus()` 后同一条 evaluate 里立刻读
   `getComputedStyle(el).borderColor/boxShadow`，偶发读到**未应用焦点规则的旧值**（border 不变、
   box-shadow none），误判成「焦点态没实现」。可靠做法 = 先断言 `document.activeElement===el` 与
@@ -281,6 +287,35 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - 型号**不**进契约卡：卡内只展示 preset 能力/产出（`GET /api/presets`），人话行可能带「vision 模型档」
   之类是 preset 作者文本、非实际型号标注；节点**实际工作模型**在 run 图节点框 `.gmodel` 行（见 run 详情节），
   别在契约卡里找型号（既定版「契约卡不动」，找错地方会误判模型没展示）。
+
+## 图库（#/graphs）：自制图归档
+
+图库列表 = `GET /api/graphs` → `graphs[]{id,nodes,source}`；`source==='registered'` = **自制图**
+（`<home>/graphs/<id>.yml`），`builtin` = 产品自带（仓库 `graphs/`）。归档是**呈现层视图偏好**
+（graphArchive.ts，同项目归档语义），不是删除机制。
+
+- **入口**：仅注册图行有 `.gLibRow button.wbProjAct`「归档」（title/aria-label 含「从图列表与发起表单隐藏，
+  数据保留」）；内置行**无任何动作按钮**——内置图不提供归档是既定规格，别报成缺陷。点按钮 `stopPropagation`，
+  不触发行选中。
+- **偏好面**：localStorage `dsh-orchestra:archivedGraphs`（JSON id 数组）+ window 事件
+  `dsh-orchestra:archived-graphs-changed`。数据保留可证：归档后 `<home>/graphs/<id>.yml` 仍在、
+  `curl /api/graphs/<id>` 仍 200 返回图、`/api/graphs` 仍列出该 id（过滤只发生在浏览器侧）。
+- **图库行为**：常态列表过滤已归档图；有归档时列表顶 `.wbArchToggle`「已归档（N）」（`aria-expanded`）
+  → 换列归档行，行上 `.wbProjAct`「恢复」；归档集合里的行**一律**渲染「恢复」（含内置图被手工写入偏好的
+  防御态）；全部恢复后 toggle 自动消失回图列表；全归档空态 = 列表文案「（无可见图——已全部归档，上方
+  「已归档」可恢复）」+ 预览清空。预览 `.gLibPreview` 对归档图不出「用此图发起 run」主按钮，换 `.muted`
+  提示「已归档——在「已归档」视图恢复后可发起 run」（在归档视图内也是这句文案，属既定措辞，别当缺陷）。
+- **深链** `#/graphs/<id>` 落在已归档图 = 首屏直接进归档视图（行选中 + 预览照常渲染，数据保留）。
+- **发起表单消费**：图下拉 = `.launchMask select` 第 2 个（弹层）/ `.launchChips select` 第 2 个（工作台内嵌），
+  顺序固定「项目 / 图 / 起点分支」。已归档图从下拉隐身、原选中被归档回落空值「（agent 现场构图——缺省）」；
+  图未归档时图库预览「用此图发起 run」仍能预选（`select.value == <id>` + 图配置面板展开）。归档/恢复变化
+  经 window 事件同页即时重拉——**跨标签页不会同步**（未订阅 `storage` 事件，与项目归档同现状，勿误判）。
+- **验收手法**：归档点击用
+  `[...document.querySelectorAll('.gLibRow')].find(r => r.textContent.includes('<id>')).querySelector('button.wbProjAct').click()`
+  （列表随 `load()` 重绘，别缓存 ref）。主流程判据四连：①行从常态列表消失 ②`.wbArchToggle` 出现且计数对
+  ③localStorage 写入 id ④发起表单图下拉该选项消失；反向恢复后四项各自还原。持久化判据用 `page.reload()`
+  （见「操作纪律」：同 URL `goto` 不重载）。全归档边界 = localStorage 写全量 id 后刷新。
+- **收尾**：把 localStorage `dsh-orchestra:archivedGraphs` 清回 `[]`，否则误归档的图留在环境里。
 
 ## 侧栏会话列表（项目/进行中）
 
