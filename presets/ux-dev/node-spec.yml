@@ -15,4 +15,4 @@ completion: |-
   不要写 .dsh/skills/（经验执笔归 ux-eval，你只消费）。
 environment:
   requires: [dsh]
-budget: { wall_clock_s: 1800, max_tokens: 60000000 }
+budget: { wall_clock_s: 3600, max_tokens: 60000000 }  # 3600：2026-09-09 rmttt5jernjsc 撞 1800 墙钟（任务未竟非故障），用户拍板放宽
