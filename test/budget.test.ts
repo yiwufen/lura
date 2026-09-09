@@ -185,6 +185,42 @@ test('run 级预算覆盖（ADR-016 --node-budget）：spec 无 max_tokens 也�
   deepStrictEqual(started.node_budgets, { a: max }, '覆盖事实入 run_started');
 });
 
+test('run 级墙钟覆盖（ADR-016 修订三 --node-time）：spec 墙钟 60s、覆盖 1s → 桩未完先杀 → timeout 归因', async (t: TestContext) => {
+  // spec 墙钟 60s 远大于桩工作时长（6×400ms）：若覆盖无效则桩干完交付——失败即覆盖生效的直接证据
+  const p = await setup(t, 100_000, 60);
+  const registry = loadRegistry(p.registryRoot);
+  const graph = loadGraph(
+    ['graph: budget-time-ov@1.0.0', 'nodes:', '  a: { preset: req-analyst@1.x, produces: [spec] }'].join('\n'),
+    registry,
+  );
+  const result = await runGraph({
+    root: p.root,
+    repoDir: p.repoDir,
+    base: p.base,
+    graph,
+    task: 't',
+    fake: {
+      behaviors: {},
+      plugins: {
+        a: {
+          reasons: Array.from({ length: 6 }, () => 'completed'),
+          usage: Array.from({ length: 6 }, () => usageOf(10_000)),
+          sock: 'defy',
+          usageIntervalMs: 400,
+          waitMs: 100,
+        },
+      },
+    },
+    nodeTimes: { a: 1 },
+  });
+  strictEqual(result.status, 'failed');
+  const events = eventsOf(p, result);
+  const fail = events.find((e) => e.type === 'attempt_failed')!;
+  strictEqual(fail.kind, 'timeout', '覆盖 1s 先于桩完成到点：覆盖参数进了 launchNode 墙钟');
+  const started = events[0] as Extract<Envelope, { type: 'run_started' }>;
+  deepStrictEqual(started.node_times, { a: 1 }, '覆盖事实入 run_started');
+});
+
 test('cacheRead 折算（ADR-017）：纯缓存读 85k × 0.1 = 8.5k 落软线区间 → soft inject（1:1 会硬限、剔除会无动作）', async (t: TestContext) => {
   const max = 10_000;
   const p = await setup(t, max, 60);

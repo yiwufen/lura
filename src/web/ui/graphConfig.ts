@@ -1,6 +1,6 @@
 /**
  * 发起表单的图配置面板（M26，ADR-016 修订）：选图后可视化冻结图 + 节点点击配置卡——
- * run 级节点覆盖（模型/思考深度/token 上限）的唯一编辑面。图示复用 graphSVG（M19 布局纯函数，
+ * run 级节点覆盖（模型/思考深度/token 上限/时限）的唯一编辑面。图示复用 graphSVG（M19 布局纯函数，
  * data-node 点击锚点），契约 join 复用 nodeinfo（preset 契约 + /api/models 基线与型号清单）；
  * 覆盖只记显式项，未触碰节点走「节点默认型号（preset 声明）或全局缺省档」；无档位/能力约束
  * （用户拍板：型号选择自由、风险自担）。图清空（现场构图）时整体隐藏并清空状态。
@@ -10,10 +10,10 @@ import type { GraphDoc, GraphNodeDecl } from '../../graph/schema.ts';
 import type { ModelEnv, PostRunBody, PresetSpecView } from './api.ts';
 import { api, type GraphResp } from './api.ts';
 import { graphSVG, type NodeModelTags } from './graph.ts';
-import { el } from './util.ts';
+import { el, fmtDuration } from './util.ts';
 import { fmtTokenCap, loadModels, loadSpecs, specOf } from './nodeinfo.ts';
 
-/** 节点覆盖状态：只存显式设置项（model/effort/budget 缺席 = 跟随节点默认或全局基线） */
+/** 节点覆盖状态：只存显式设置项（model/effort/budget/time 缺席 = 跟随节点默认或全局基线） */
 export interface NodeOverride {
   /** <provider>/<型号> 复合 id（值域 = dsh 环境聚合目录） */
   model?: string;
@@ -21,6 +21,8 @@ export interface NodeOverride {
   effort?: string;
   /** token 上限（正整数） */
   budget?: number;
+  /** 墙钟时限（正整数秒；ADR-016 修订三） */
+  time?: number;
 }
 export type NodeOverrides = Record<string, NodeOverride>;
 
@@ -90,19 +92,22 @@ export function runNodeModelTags(
 /** 覆盖状态 → PostRunBody 增量（纯函数）：只带显式项；全跟随 = 字段都不带 */
 export function overrideBodyFields(
   overrides: NodeOverrides,
-): Pick<PostRunBody, 'nodeModels' | 'nodeEfforts' | 'nodeBudgets'> {
+): Pick<PostRunBody, 'nodeModels' | 'nodeEfforts' | 'nodeBudgets' | 'nodeTimes'> {
   const nodeModels: Record<string, string> = {};
   const nodeEfforts: Record<string, string> = {};
   const nodeBudgets: Record<string, number> = {};
+  const nodeTimes: Record<string, number> = {};
   for (const [node, ov] of Object.entries(overrides)) {
     if (ov.model !== undefined) nodeModels[node] = ov.model;
     if (ov.effort !== undefined) nodeEfforts[node] = ov.effort;
     if (ov.budget !== undefined) nodeBudgets[node] = ov.budget;
+    if (ov.time !== undefined) nodeTimes[node] = ov.time;
   }
   return {
     ...(Object.keys(nodeModels).length > 0 ? { nodeModels } : {}),
     ...(Object.keys(nodeEfforts).length > 0 ? { nodeEfforts } : {}),
     ...(Object.keys(nodeBudgets).length > 0 ? { nodeBudgets } : {}),
+    ...(Object.keys(nodeTimes).length > 0 ? { nodeTimes } : {}),
   };
 }
 
@@ -121,7 +126,7 @@ export function buildGraphConfig(): GraphConfigHandle {
   const cfgBox = el('div', { class: 'launchNodeCfg' });
   const chipsBox = el('div', { class: 'launchOvChips' });
   const title = el('div', { class: 'launchGraphTitle muted' }, [
-    '点击节点配置模型、思考深度与 token 上限（不改动 = 跟随节点默认 / 全局基线）',
+    '点击节点配置模型、思考深度、token 上限与时限（不改动 = 跟随节点默认 / 全局基线）',
   ]);
   root.append(title, svgHolder, cfgBox, chipsBox);
   root.style.display = 'none';
@@ -163,11 +168,14 @@ export function buildGraphConfig(): GraphConfigHandle {
       svgHolder.replaceChildren(el('div', { class: 'muted launchGraphFallback' }, ['图内容不可读（', resp?.reason ?? '未知原因', '）']));
       return;
     }
-    // token 覆盖进 overlay 行（`≤N`）；型号标注走 .gmodel 行（有效型号 = 覆盖/节点默认/全局缺省）。
+    // token/时限覆盖进 overlay 行（`≤N` / `⏱N`）；型号标注走 .gmodel 行（有效型号 = 覆盖/节点默认/全局缺省）。
     // graphSVG 产出 SVG 字符串，与 run 视图同路 innerHTML 注入（字符串进 el() 会沦为转义文本——浏览器验收实锤）
     const overlay = new Map<string, { tracks: number; attempt: number; token?: string }>();
     for (const [name, ov] of Object.entries(overrides)) {
-      if (ov.budget !== undefined) overlay.set(name, { tracks: 0, attempt: 0, token: `≤${fmtTokenCap(ov.budget)}` });
+      const bits: string[] = [];
+      if (ov.budget !== undefined) bits.push(`≤${fmtTokenCap(ov.budget)}`);
+      if (ov.time !== undefined) bits.push(`⏱${fmtDuration(ov.time)}`);
+      if (bits.length > 0) overlay.set(name, { tracks: 0, attempt: 0, token: bits.join(' · ') });
     }
     svgHolder.innerHTML = graphSVG(
       d,
@@ -193,6 +201,7 @@ export function buildGraphConfig(): GraphConfigHandle {
       if (ov.model !== undefined) bits.push(shortModel(ov.model));
       if (ov.effort !== undefined) bits.push(`深度 ${ov.effort}`);
       if (ov.budget !== undefined) bits.push(`≤${fmtTokenCap(ov.budget)}`);
+      if (ov.time !== undefined) bits.push(`⏱${fmtDuration(ov.time)}`);
       const x = el('button', { class: 'launchOvX', title: '清除该节点覆盖' }, ['×']);
       x.addEventListener('click', () => {
         delete overrides[name];
@@ -280,6 +289,23 @@ export function buildGraphConfig(): GraphConfigHandle {
       renderGraph();
     });
 
+    // 时限输入（秒，ADR-016 修订三）：placeholder = preset 契约墙钟；空 = 跟随
+    const time = el('input', { type: 'number', min: '1', title: '墙钟时限（秒）' }) as HTMLInputElement;
+    const clock = spec?.budget.wall_clock_s;
+    time.placeholder = clock !== undefined ? `${clock}（preset 契约 ${fmtDuration(clock)}）` : '秒';
+    time.value = ov?.time !== undefined ? String(ov.time) : '';
+    time.addEventListener('input', () => {
+      const cur = overrides[name] ?? {};
+      const v = time.value.trim();
+      const n = v.length > 0 ? Number(v) : NaN;
+      if (Number.isInteger(n) && n > 0) cur.time = n;
+      else delete cur.time;
+      if (Object.keys(cur).length === 0) delete overrides[name];
+      else overrides[name] = cur;
+      time.setCustomValidity(Number.isInteger(n) || v.length === 0 ? '' : '须为正整数（秒）');
+      renderGraph();
+    });
+
     cfgBox.replaceChildren(
       el('div', { class: 'launchNodeCfgHead' }, [
         el('span', { class: 'mono' }, [name]),
@@ -289,6 +315,7 @@ export function buildGraphConfig(): GraphConfigHandle {
         el('div', { class: 'cell' }, [el('label', {}, ['模型']), modelSel]),
         el('div', { class: 'cell' }, [el('label', {}, ['思考深度']), effortSel]),
         el('div', { class: 'cell' }, [el('label', {}, ['token 上限']), budget]),
+        el('div', { class: 'cell' }, [el('label', {}, ['时限（秒）']), time]),
       ]),
     );
   }

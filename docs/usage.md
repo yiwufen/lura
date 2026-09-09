@@ -163,7 +163,7 @@ dsh-orchestra web
 
 - **工作区栏**：顶部「发起 run」按钮与搜索框；下方三组自上而下——**「进行中」**（跨项目的活跃 run：等门禁/运行中，状态点脉冲，打开侧栏即看到「谁在跑、谁等我」）、**「构图」**（图工坊 / 图库两个入口）、**「项目」**（按项目分组列出 run 会话，项目按最近活跃排序——每行一个 run，状态点（运行中/等门禁/已交付/失败；失败为菱形，不靠颜色也能认）+ 任务摘要 + 相对时间，5s 轮询刷新新 run；零 run 的项目也列出（标注「无 run」））。搜索态下「进行中」组隐去、只留命中项目。
 - **发起 run**：两个入口同一张表单（语义单源）——工作台页首的**紧凑内嵌表单**（打开即填）与侧栏按钮的**弹层**（可从任意页呼出）。表单为 hero 形态（M26，蓝本 = dsh 新建会话）：**前置条件做成标题下的小 chip 行**——项目 / 图 / 起点分支三个 pill 选择器（图下拉缺省 = agent 现场构图、两段式交付；起点分支**缺省 = main 并显式展示**——缺省不是隐形协议，选项随所选项目加载，发起即 CLI `--base`，解析结果随 run 启动行 `base: <ref>@<sha>` 展示，见 [run](#run)）；**任务输入卡是主角**（大号文本域）；底部控件行收「高级」折叠（run 级 token 预算默认 0.8M——仅构图节点的决策输入事实，不对节点执法；节点级执法 = preset 预算档位，可经节点级覆盖调整，ADR-009 决策 7 / ADR-016 / 并发槽）与「发起」按钮。提交后自动发现新 run 并跳转（离线试跑走 CLI `--fake`，web 表单不提供演示模式）。
-- **节点级覆盖（M26，ADR-016 修订二）**：选了具体图（非现场构图）后，表单内嵌**图配置面板**——分层 SVG 图示各节点当前**实际会用的模型**（节点默认型号或全局缺省档），**点击任一节点**展开配置卡：**模型**下拉（`default (…)` = 有效缺省；其余按 **provider 分组**列出 dsh 环境实际可用的全部型号——与 dsh web 模型列表同源，如 deepseek-official 的 flash/pro、zai-coding-cn 的 glm 系列）、**思考深度**下拉（`default (…)` / off / high / max）与 **token 上限**输入（placeholder = preset 契约上限，清空 = 跟随）。已覆盖节点在图上高亮并显示 `≤N` 上限标注，配置卡下方 chip 清单可单条清除。发起即 CLI `--node-model` / `--node-effort` / `--node-budget`（只带显式覆盖项）；覆盖事实记入 run 事件，resume/confirm 自动回放。紧凑形态下图配置折叠收起（选图后自动展开，控制落地页首屏高度）。
+- **节点级覆盖（M26，ADR-016 修订二/修订三）**：选了具体图（非现场构图）后，表单内嵌**图配置面板**——分层 SVG 图示各节点当前**实际会用的模型**（节点默认型号或全局缺省档），**点击任一节点**展开配置卡：**模型**下拉（`default (…)` = 有效缺省；其余按 **provider 分组**列出 dsh 环境实际可用的全部型号——与 dsh web 模型列表同源，如 deepseek-official 的 flash/pro、zai-coding-cn 的 glm 系列）、**思考深度**下拉（`default (…)` / off / high / max）、**token 上限**输入（placeholder = preset 契约上限，清空 = 跟随）与**时限**输入（单位秒，placeholder = preset 契约墙钟折算，清空 = 跟随）。已覆盖节点在图上高亮并显示 `≤N`（token）/ `⏱N`（时限）标注，配置卡下方 chip 清单可单条清除。发起即 CLI `--node-model` / `--node-effort` / `--node-budget` / `--node-time`（只带显式覆盖项）；覆盖事实记入 run 事件，resume/confirm 自动回放。紧凑形态下图配置折叠收起（选图后自动展开，控制落地页首屏高度）。
 
 
 | 路由 | 视图 |
@@ -232,7 +232,7 @@ usage: presets install [--home <dir>] [--presets <src-dir>]
 ### run
 
 ```
-usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<off|high|max>[,...]] [--node-budget <node>=<tokens>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
+usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<off|high|max>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
 ```
 
 | 选项 | 说明 |
@@ -244,7 +244,8 @@ usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>
 | `--budget` | 正整数 token 数。**只是 composer 决策的输入事实，运行时不执法**——真正的墙钟/token 上限在每个 preset 的 `budget:` 段。 |
 | `--node-model` | **节点级模型覆盖（ADR-016 修订二）**：`<节点>=<provider>/<型号>[,...]`，直选具体型号，值域 = **dsh 环境聚合目录**（与 dsh web 模型列表同源：deepseek-official + 你 settings 里配置的 llm-pi-ai providers 等），如 `zai-coding-cn/glm-4.7`。未覆盖节点走「节点默认型号（preset `model:` 声明）或全局缺省档（flash）」；spawn 时生成实例 settings 文档（**你 dsh settings 的其余段全量透传**——llm-pi-ai 等插件配置随之生效）+ patch。无档位/能力约束——型号选择完全自由。**要求显式 `--graph`**；节点名须在图中、未知型号诚实拒绝。覆盖记入 `run_started`，resume/confirm 从日志回放。 |
 | `--node-effort` | **节点级思考深度覆盖（ADR-016 修订）**：`<节点>=<off\|high\|max>[,...]`（dsh reasoningEffort 词汇，缺省 high）。约束同 `--node-model`。 |
-| `--node-budget` | **节点级 token 上限覆盖（ADR-016）**：`<节点>=<正整数>[,...]`，替换该节点 `budget.max_tokens` 进入预算执法（软线 80% 收尾注入 / 硬限 cancel，机制不变）；墙钟与 max_attempts 不覆盖。约束同 `--node-model`（显式 `--graph`、节点名在图中）。 |
+| `--node-budget` | **节点级 token 上限覆盖（ADR-016）**：`<节点>=<正整数>[,...]`，替换该节点 `budget.max_tokens` 进入预算执法（软线 80% 收尾注入 / 硬限 cancel，机制不变）；max_attempts 不覆盖。约束同 `--node-model`（显式 `--graph`、节点名在图中）。 |
+| `--node-time` | **节点级墙钟时限覆盖（ADR-016 修订三）**：`<节点>=<正整数秒>[,...]`，替换该节点 `budget.wall_clock_s`（到点 SIGTERM→宽限→SIGKILL 序列不变）。任务难时单独放宽某节点时限用，如 `dev=3600`。约束同 `--node-model`（显式 `--graph`、节点名在图中）；覆盖记入 `run_started`，resume/confirm 从日志回放。 |
 | `--fake` | 桩执行（离线、不耗 token）。run 级身份：记入 `run_started` 事件，后续 `resume`/`confirm` 缺省跟随（见下）。 |
 | `--inject` | 故障注入，必须伴随 `--fake`，见[高级](#高级故障注入-inject)。 |
 | `--jobs` | 并发槽位。缺省 = `max(1, min(8, 总内存/2/300MB, CPU数-1))`。 |
@@ -557,7 +558,7 @@ refs/run/<id>/artifacts          # 制品树（file 信道制品 + 溯源，repo
 | `gh 不可用（不在 PATH…）——不推送、不开 PR` | 装 gh 或用输出里的手工等价命令（`git push` + `gh pr create`）；也可 `--gh <path>` 指定可执行 |
 | `节点 '<node>' 第 N 次尝试失败（<kind>）… 按诚实地板判 run 终态失败` | 重试耗尽且图未声明升级路由——不静默降级；看 `report` 的失败归因，修任务或图后重跑 |
 | `--inject requires --fake` / `--budget 须为正整数 token 数…` / `bad --inject spec …` | 参数错误，见 usage 行 |
-| `--node-model/--node-effort/--node-budget 需要显式 --graph…` | 节点级覆盖仅显式选图可用——缺省路径由 composer 现场构图，节点在发起时未定（ADR-016） |
+| `--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph…` | 节点级覆盖仅显式选图可用——缺省路径由 composer 现场构图，节点在发起时未定（ADR-016） |
 | `未知模型 '<模型>'` / `未知思考深度 '<深度>'` | 模型值域 = `<provider>/<型号>`（dsh 环境聚合目录）；深度 = off/high/max，检查拼写 |
 | `节点 '<node>' 声明的默认型号 '…' 不在模型清单…重跑 presets install` | 旧 home 的 preset 未刷新——重跑 `presets install` |
 | `节点覆盖引用了图中不存在的节点 '<node>'` | 覆盖键 = 图内节点名，检查拼写（发起表单经图示点击选择不会触发） |

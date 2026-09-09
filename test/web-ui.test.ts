@@ -590,11 +590,18 @@ test('web-ui 图配置面板：overrideBodyFields 只带显式项，全跟随 = 
   assert.deepEqual(overrideBodyFields({}), {});
   assert.deepEqual(overrideBodyFields({ a: {} }), {}, '空覆盖项不产生字段');
   assert.deepEqual(
-    overrideBodyFields({ a: { model: 'zai-coding-cn/glm-4.7' }, b: { effort: 'off' }, c: { budget: 600000 }, d: { model: 'deepseek-official/deepseek-v4-flash', effort: 'max', budget: 1 } }),
+    overrideBodyFields({
+      a: { model: 'zai-coding-cn/glm-4.7' },
+      b: { effort: 'off' },
+      c: { budget: 600000 },
+      e: { time: 3600 },
+      d: { model: 'deepseek-official/deepseek-v4-flash', effort: 'max', budget: 1, time: 7200 },
+    }),
     {
       nodeModels: { a: 'zai-coding-cn/glm-4.7', d: 'deepseek-official/deepseek-v4-flash' },
       nodeEfforts: { b: 'off', d: 'max' },
       nodeBudgets: { c: 600000, d: 1 },
+      nodeTimes: { e: 3600, d: 7200 },
     },
   );
 });

@@ -81,8 +81,11 @@ export interface RunGraphOptions {
   /** run 发起的节点级思考深度覆盖（ADR-016 修订）：节点名 → off|high|max */
   nodeEfforts?: Record<string, string>;
   /** run 发起的节点级 token 上限覆盖（v6 ADR-016）：节点名 → max_tokens；
-   * 只替换 BudgetGuard 参数，墙钟/max_attempts 不覆盖 */
+   * 只替换 BudgetGuard 参数，max_attempts 不覆盖 */
   nodeBudgets?: Record<string, number>;
+  /** run 发起的节点级墙钟覆盖（v6 ADR-016 修订三）：节点名 → wall_clock_s（正整数秒）；
+   * 只替换 launchNode 墙钟参数，超时序列不变 */
+  nodeTimes?: Record<string, number>;
   /** 优雅关闭（implementation §4）：abort 后停派发、SIGTERM 全部在跑进程组后返回 interrupted；
    * 不落任何节点事件——被终止的 attempt 保持孤儿态（spawned 无 exited），
    * 与 kill -9 同路径，由 resume 统一收敛，run 不终态 */
@@ -422,12 +425,14 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   const nodeModels = prior?.nodeModels ?? opts.nodeModels;
   const nodeEfforts = prior?.nodeEfforts ?? opts.nodeEfforts;
   const nodeBudgets = prior?.nodeBudgets ?? opts.nodeBudgets;
+  const nodeTimes = prior?.nodeTimes ?? opts.nodeTimes;
   if (!prior) {
     // 启动期校验（仅新 run；resume 的覆盖键对采纳图可能惰性——不因 inert 键阻断续跑）
-    const hasOverrides = nodeModels !== undefined || nodeEfforts !== undefined || nodeBudgets !== undefined;
+    const hasOverrides =
+      nodeModels !== undefined || nodeEfforts !== undefined || nodeBudgets !== undefined || nodeTimes !== undefined;
     if (hasOverrides) {
       const names = new Set(g.nodes.map((n) => n.name));
-      for (const map of [nodeModels, nodeEfforts, nodeBudgets] as const) {
+      for (const map of [nodeModels, nodeEfforts, nodeBudgets, nodeTimes] as const) {
         if (map === undefined) continue;
         for (const name of Object.keys(map)) {
           if (!names.has(name)) throw new Error(`runGraph: 节点覆盖引用了图中不存在的节点 '${name}'（graph ${g.id}）`);
@@ -460,6 +465,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       ...(nodeModels !== undefined && Object.keys(nodeModels).length > 0 ? { node_models: nodeModels } : {}),
       ...(nodeEfforts !== undefined && Object.keys(nodeEfforts).length > 0 ? { node_efforts: nodeEfforts } : {}),
       ...(nodeBudgets !== undefined && Object.keys(nodeBudgets).length > 0 ? { node_budgets: nodeBudgets } : {}),
+      ...(nodeTimes !== undefined && Object.keys(nodeTimes).length > 0 ? { node_times: nodeTimes } : {}),
     });
   }
 
@@ -890,7 +896,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     const launched = launchNode(exe, {
       cwd: wtPath,
       env,
-      wallClockS: node.spec.budget.wall_clock_s,
+      // 墙钟覆盖（ADR-016 修订三）：替换值进同一 SIGTERM→宽限→SIGKILL 序列，机制不动
+      wallClockS: nodeTimes?.[node.name] ?? node.spec.budget.wall_clock_s,
     });
     // token 上限（ADR-016）：run 覆盖替换 spec 声明——执法机制（80% 软着陆/100% cancel）不变
     const maxTokens = nodeBudgets?.[node.name] ?? node.spec.budget.max_tokens;

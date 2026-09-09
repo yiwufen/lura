@@ -446,6 +446,13 @@ test('web 动作面：POST run 节点级覆盖（ADR-016 修订）——非法�
   });
   assert.equal(badBudget.status, 400);
 
+  const badTime = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'x', graph: 'dev-flow@1.3.0', nodeTimes: { requirement: 0 } }),
+  });
+  assert.equal(badTime.status, 400, '非正整数秒时限 = 400');
+
   // 合法覆盖全链：spawn CLI（旗标翻译）→ FAKE 停在人工门禁（dev-flow testing→deploy）→
   // confirm 放行（resume 等价——覆盖经 run_started 回放）→ delivered
   const res = await j(`${ctx.api}/api/projects/demo/runs`, {
@@ -458,6 +465,7 @@ test('web 动作面：POST run 节点级覆盖（ADR-016 修订）——非法�
       nodeModels: { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-v4-flash' },
       nodeEfforts: { requirement: 'off' },
       nodeBudgets: { requirement: 600000 },
+      nodeTimes: { requirement: 7200 },
     }),
   });
   assert.equal(res.status, 202);
@@ -483,11 +491,12 @@ test('web 动作面：POST run 节点级覆盖（ADR-016 修订）——非法�
 
   // 详情 payload 透出 run 覆盖（run 会话图示/注意力卡的覆盖事实源）
   const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
-    run: { nodeModels?: Record<string, string>; nodeEfforts?: Record<string, string>; nodeBudgets?: Record<string, number> };
+    run: { nodeModels?: Record<string, string>; nodeEfforts?: Record<string, string>; nodeBudgets?: Record<string, number>; nodeTimes?: Record<string, number> };
   };
   assert.deepEqual(detail.run.nodeModels, { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-v4-flash' });
   assert.deepEqual(detail.run.nodeEfforts, { requirement: 'off' });
   assert.deepEqual(detail.run.nodeBudgets, { requirement: 600000 });
+  assert.deepEqual(detail.run.nodeTimes, { requirement: 7200 });
 
   // 覆盖事实只在首条 run_started 落盘一次；confirm 续跑不重发（事件溯源）
   const eventsFile = join(ctx.home, 'projects', 'demo', 'events', `${runId}.jsonl`);
