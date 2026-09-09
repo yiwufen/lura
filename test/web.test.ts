@@ -446,6 +446,13 @@ test('web 动作面：POST run 节点级覆盖（ADR-016 修订）——非法�
   });
   assert.equal(badBudget.status, 400);
 
+  const badTime = await j(`${ctx.api}/api/projects/demo/runs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'x', graph: 'dev-flow@1.3.0', nodeTimes: { requirement: 0 } }),
+  });
+  assert.equal(badTime.status, 400, '非正整数秒时限 = 400');
+
   // 合法覆盖全链：spawn CLI（旗标翻译）→ FAKE 停在人工门禁（dev-flow testing→deploy）→
   // confirm 放行（resume 等价——覆盖经 run_started 回放）→ delivered
   const res = await j(`${ctx.api}/api/projects/demo/runs`, {
@@ -458,6 +465,7 @@ test('web 动作面：POST run 节点级覆盖（ADR-016 修订）——非法�
       nodeModels: { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-v4-flash' },
       nodeEfforts: { requirement: 'off' },
       nodeBudgets: { requirement: 600000 },
+      nodeTimes: { requirement: 7200 },
     }),
   });
   assert.equal(res.status, 202);
@@ -483,11 +491,12 @@ test('web 动作面：POST run 节点级覆盖（ADR-016 修订）——非法�
 
   // 详情 payload 透出 run 覆盖（run 会话图示/注意力卡的覆盖事实源）
   const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
-    run: { nodeModels?: Record<string, string>; nodeEfforts?: Record<string, string>; nodeBudgets?: Record<string, number> };
+    run: { nodeModels?: Record<string, string>; nodeEfforts?: Record<string, string>; nodeBudgets?: Record<string, number>; nodeTimes?: Record<string, number> };
   };
   assert.deepEqual(detail.run.nodeModels, { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-v4-flash' });
   assert.deepEqual(detail.run.nodeEfforts, { requirement: 'off' });
   assert.deepEqual(detail.run.nodeBudgets, { requirement: 600000 });
+  assert.deepEqual(detail.run.nodeTimes, { requirement: 7200 });
 
   // 覆盖事实只在首条 run_started 落盘一次；confirm 续跑不重发（事件溯源）
   const eventsFile = join(ctx.home, 'projects', 'demo', 'events', `${runId}.jsonl`);
@@ -1136,10 +1145,12 @@ test('web M25：交付出口三端点——fetch 物化同名分支（当前分�
     return detail.terminal?.status === 'delivered';
   }, 30_000);
 
-  // 用户工作副本 = 从源仓库 clone 后停在功能分支 feat——merge 缺省 main 应先切 main 再合入（ADR-015 修订）
+  // 用户工作副本 = 从源仓库 clone 后停在功能分支 feat——merge 缺省 main 应先切 main 再合入（ADR-015 修订）。
+  // clone 自带 origin remote；旧形态回归锚必须是无 origin 纯本地仓（ADR-018 探测分流），移除之
   const into = join(ctx.tmp, 'into');
   await new Promise<void>((resolve, reject) =>
     execFile('git', ['clone', ctx.src, into], (e) => (e ? reject(e) : resolve())));
+  await gitIn(into, ['remote', 'remove', 'origin']);
   await gitIn(into, ['checkout', '-b', 'feat']);
   const headBefore = await gitIn(into, ['rev-parse', 'HEAD']);
   const has = (cwd: string, ref: string): Promise<boolean> =>
@@ -1181,15 +1192,37 @@ test('web M25：交付出口三端点——fetch 物化同名分支（当前分�
   const parents = (await gitIn(into, ['rev-list', '--parents', '-n', '1', 'HEAD'])).split(/\s+/);
   assert.equal(parents.length, 3, `--no-ff 合并提交：${parents.join(' ')}`);
 
-  // pr = 托管出口：DSH_ORCHESTRA_GH 环境缝注入不可用 gh → 前置检查先于推送，诚实停摆给手工命令
+  // pr = 托管出口：DSH_ORCHESTRA_GH 环境缝注入不可用 gh → 前置检查先于推送，诚实停摆给手工命令。
+  // pr 出口需要 origin（merge 腿的旧形态锚须无 origin）——此处补挂，gh 检查先于推送不会真推
   process.env.DSH_ORCHESTRA_GH = '/nonexistent/gh';
   try {
+    await gitIn(into, ['remote', 'add', 'origin', ctx.src]);
     const prec = await waitSpawn(await post('pr'));
     assert.equal(prec.code, 1, `缺 gh = 诚实停摆非异常路径：${prec.output}`);
     assert.ok(prec.output.includes('gh 不可用') && prec.output.includes('手工等价命令'), prec.output);
   } finally {
     delete process.env.DSH_ORCHESTRA_GH;
   }
+});
+
+test('web M27：merge 出口形态探测端点——有 origin true / 无 origin false / 非法路径降级 false（ADR-018）', async (t) => {
+  const ctx = await setup(t);
+  const mode = async (into: string): Promise<{ intoOrigin: boolean }> =>
+    (await (await j(`${ctx.api}/api/projects/demo/exit-mode?into=${encodeURIComponent(into)}`)).json()) as {
+      intoOrigin: boolean;
+    };
+
+  // 无 origin 副本 = 纯本地形态
+  assert.equal((await mode(ctx.src)).intoOrigin, false, '无 origin → intoOrigin false');
+  // 有 origin 副本 = 测试集成形态
+  const origin = join(ctx.tmp, 'probe-origin.git');
+  await new Promise<void>((resolve, reject) =>
+    execFile('git', ['init', '--bare', origin], {}, (e) => (e ? reject(e) : resolve())));
+  await gitIn(ctx.src, ['remote', 'add', 'origin', origin]);
+  assert.equal((await mode(ctx.src)).intoOrigin, true, '有 origin → intoOrigin true');
+  // 探测失败诚实降级 false（按无 origin 形态呈现，CLI 侧自检兜底）
+  assert.equal((await mode('/nonexistent/repo')).intoOrigin, false, '路径不存在 → false');
+  assert.equal((await mode('')).intoOrigin, false, '缺 into → false');
 });
 
 test('web 集成状态读面纯函数：gh JSON 解析容错 / 多 PR 取代表 / GitHub slug 推导', () => {

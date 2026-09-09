@@ -60,15 +60,16 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-/** POST runs 的节点级覆盖校验（ADR-016 修订二）：模型 = <provider>/<型号> ∈ dsh 环境聚合目录、
- * 深度 ∈ REASONING_EFFORTS、预算为正整数；键合法性（节点名 ∈ 图）由 CLI 在图解析后判 */
+/** POST runs 的节点级覆盖校验（ADR-016 修订二/三）：模型 = <provider>/<型号> ∈ dsh 环境聚合目录、
+ * 深度 ∈ REASONING_EFFORTS、预算为正整数 tokens、时限为正整数秒；键合法性（节点名 ∈ 图）由 CLI 在图解析后判 */
 function parseNodeOverrides(
   b: Record<string, unknown>,
   settingsFile: string,
-): { ok: true; models: Map<string, string>; efforts: Map<string, string>; budgets: Map<string, number> } | { ok: false; error: string } {
+): { ok: true; models: Map<string, string>; efforts: Map<string, string>; budgets: Map<string, number>; times: Map<string, number> } | { ok: false; error: string } {
   const models = new Map<string, string>();
   const efforts = new Map<string, string>();
   const budgets = new Map<string, number>();
+  const times = new Map<string, number>();
   if (b.nodeModels !== undefined) {
     if (typeof b.nodeModels !== 'object' || b.nodeModels === null || Array.isArray(b.nodeModels)) {
       return { ok: false, error: 'nodeModels must be an object of node → model' };
@@ -105,7 +106,18 @@ function parseNodeOverrides(
       budgets.set(node, tokens);
     }
   }
-  return { ok: true, models, efforts, budgets };
+  if (b.nodeTimes !== undefined) {
+    if (typeof b.nodeTimes !== 'object' || b.nodeTimes === null || Array.isArray(b.nodeTimes)) {
+      return { ok: false, error: 'nodeTimes must be an object of node → seconds' };
+    }
+    for (const [node, seconds] of Object.entries(b.nodeTimes as Record<string, unknown>)) {
+      if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds <= 0) {
+        return { ok: false, error: `nodeTimes.${node} must be a positive integer (seconds)` };
+      }
+      times.set(node, seconds);
+    }
+  }
+  return { ok: true, models, efforts, budgets, times };
 }
 
 /** run 摘要（对齐 cmdStatus 列表行语义：状态/完成数/门禁/孤儿/任务截断） */
@@ -663,6 +675,20 @@ export function startWebServer(opts: {
         return jsonResponse(res, 200, { branches });
       }
 
+      // GET /api/projects/:slug/exit-mode?into=<path> —— merge 出口形态探测（ADR-018）：
+      // --into 副本有无 origin 决定交付出口呈现形态（有 origin = 测试集成形态）。只读零网络；
+      // 探测失败（路径不存在/非 git 仓）诚实降级 false（按无 origin 形态呈现），CLI 侧自检兜底。
+      // 服务器零新增状态（ADR-014 同族护栏：客户端给路径、不记忆）
+      if (req.method === 'GET' && parts[3] === 'exit-mode' && parts.length === 4) {
+        const into = (url.searchParams.get('into') ?? '').trim();
+        const intoOrigin =
+          into.length > 0 &&
+          (await git(['remote'], { cwd: into })
+            .then((out) => out.split('\n').map((s) => s.trim()).includes('origin'))
+            .catch(() => false));
+        return jsonResponse(res, 200, { intoOrigin });
+      }
+
       // POST /api/projects/:slug/runs —— spawn CLI run（run id 由列表刷新发现）
       if (req.method === 'POST' && parts[3] === 'runs' && parts.length === 4) {
         const body = await readBody(req);
@@ -688,11 +714,11 @@ export function startWebServer(opts: {
         const overrides = parseNodeOverrides(b, opts.dshHome !== undefined ? join(opts.dshHome, 'settings.yaml') : userDshSettingsFile());
         if (!overrides.ok) return jsonResponse(res, 400, { error: overrides.error });
         if (
-          (overrides.models.size > 0 || overrides.efforts.size > 0 || overrides.budgets.size > 0) &&
+          (overrides.models.size > 0 || overrides.efforts.size > 0 || overrides.budgets.size > 0 || overrides.times.size > 0) &&
           (typeof b.graph !== 'string' || b.graph.length === 0)
         ) {
           return jsonResponse(res, 400, {
-            error: 'nodeModels/nodeEfforts/nodeBudgets 需要显式 graph（缺省路径由 composer 现场构图）',
+            error: 'nodeModels/nodeEfforts/nodeBudgets/nodeTimes 需要显式 graph（缺省路径由 composer 现场构图）',
           });
         }
         if (overrides.models.size > 0) {
@@ -703,6 +729,9 @@ export function startWebServer(opts: {
         }
         if (overrides.budgets.size > 0) {
           args.push('--node-budget', [...overrides.budgets].map(([n, t]) => `${n}=${t}`).join(','));
+        }
+        if (overrides.times.size > 0) {
+          args.push('--node-time', [...overrides.times].map(([n, s]) => `${n}=${s}`).join(','));
         }
         if (presetsDir !== undefined) args.push('--presets', presetsDir);
         const pid = spawnCli(args);
@@ -1048,8 +1077,8 @@ export function startWebServer(opts: {
           return jsonResponse(res, 202, { ok: true, pid });
         }
 
-        // POST /runs/:id/merge —— 本地集成出口（ADR-015）：spawn CLI merge（物化 + --no-ff 合入
-        // 目标分支，缺省 main；目标非检出分支 CLI 侧先 checkout）；branch 透传（web ▾ 分支清单改目标）；
+        // POST /runs/:id/merge —— 本地集成出口（ADR-015/018）：spawn CLI merge（物化 + 合入；
+        // 分流在 CLI 侧——有 origin 缺省方向反转）。branch 透传 = 显式 --branch（旧形态逃逸口）；
         // 冲突 abort + 手工指引的停摆不代决语义随 CLI 子进程输出呈现。仅 delivered 可触发
         if (req.method === 'POST' && parts.length === 6 && parts[5] === 'merge') {
           if (state.terminal?.status !== 'delivered') {

@@ -1,6 +1,6 @@
 ---
 name: start-web-ui
-description: Use when you need to build, serve, or visually inspect/test this repository's web UI (dsh-orchestra). Covers install/build/serve and the stale-artifact pitfalls, verified hash routes with API-level fallbacks, per-view acceptance hooks (workbench, run detail & delivery exits, node session, studio, graphs/contract card, theme, sidebar, token usage), and browser-verification techniques.
+description: Use when you need to build, serve, or visually inspect/test this repository's web UI (dsh-orchestra). Covers install/build/serve and the stale-artifact pitfalls, verified hash routes with API-level fallbacks, per-view acceptance hooks (workbench incl. launch-form input draft persistence, run detail & delivery exits, node session, studio, graphs/contract card, theme, sidebar, token usage), and browser-verification techniques.
 invocation:
   modelInvocable: true
   userInvocable: true
@@ -68,9 +68,19 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
    每 5s 或 SSE 重建），缓存下来的元素引用会被 detach——对已 detach 元素 `getComputedStyle` 回空串
    （`parseFloat('')=NaN`），采样尾部会整段变 null。每帧 `document.querySelector` 重取目标再测就不会被
    重绘打断，且能顺带看到 `animation-delay` 被回拨、`currentTime` 连续不归零（相位对齐生效的证据）。
+- **验「刷新后仍在/重开回填」必须真刷新**：`browser_navigate`/`page.goto` 到与当前完全相同的 URL（含相同
+  hash，如 `http://127.0.0.1:8788/#/`）是 no-op——页面不重载，DOM 仍是旧实例，会误判成「持久化没生效」。
+  用 `location.reload()`（或 page.reload()），并在断言里核对
+  `performance.getEntriesByType('navigation')[0].type === 'reload'` 证明这一帧真来自导航。
 - **`<details>` 是否真收起，看 details 元素自身**：`details.getBoundingClientRect().height ≈ summary`
   高度（内容未被绘制）或 `details.open`；勿用子元素 getBoundingClientRect——closed `<details>` 的
   子元素仍保留布局盒（rect 非零），会误判为「可见」。
+- **「刷新后是否保持」必须真刷新**：`page.goto` 到**同一 URL（含同 hash）是 no-op**——SPA 不重载，DOM 还是旧的，
+  会把「localStorage 持久化」误判成失效（实测踩过：storage 已清空却仍见归档态）。验持久化/首帧状态用
+  `page.reload()`（`browser_run_code_unsafe` 里 `await page.reload()` 后再 evaluate）；改 hash 才走路由。
+- **MCP 截图落盘位置**：`browser_take_screenshot` 的相对 `filename` 落在 Playwright 服务进程的 cwd（= 本仓库根），
+  不是 `.playwright-mcp/`（那里只有 snapshot yml）；要存别处给显式相对路径（如 `.dsh-outputs/screenshot.png`）。
+  验收收尾把落在仓库根的临时 png 删掉，别混进工作树。
 - **焦点态量测先确认 `:focus` 命中再信 computed style**：`el.focus()` 后同一条 evaluate 里立刻读
   `getComputedStyle(el).borderColor/boxShadow`，偶发读到**未应用焦点规则的旧值**（border 不变、
   box-shadow none），误判成「焦点态没实现」。可靠做法 = 先断言 `document.activeElement===el` 与
@@ -135,6 +145,20 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   - fake/演示模式已下架：发起表单与图工坊新建会话表单无「演示模式」复选框，run 详情无
     「演示模式（FAKE）」徽标。侧栏/工作台残存的「FAKE 轮」等字样是**历史 run 标题**（数据行），
     不是 UI 控件，别误判为泄漏。
+  - **输入草稿（浏览器缓存，launchDraft）**：输入随填随存 `localStorage['dsh-orchestra:launchDraft']`，
+    快照六字段 `{task,slug,graph,base,budget,jobs}` = 各控件原文（空串原样回填——用户清空预算即走 CLI
+    默认，不被缺省 800000 覆盖）。工作台内嵌表单与「＋ 发起 run」弹层**共用一份**：取消/ESC、刷新、
+    新标签页、切视图后重开都回填。优先级与回落：显式预选 > 草稿（侧栏「新建任务」的项目、图库「用此图
+    发起」的图覆盖草稿同字段，任务文本仍来自草稿）；草稿里的项目/图已不在清单（归档/删除）= 回落缺省；
+    起点分支因选项异步到达，等 branches 清单回来只回填一次且仅当清单含该分支。无草稿时不写键（首开空白
+    是真空白）；run 确认创建后 `clearLaunchDraft()` 清空（防旧任务诱发重复发起）。
+  - 草稿验收法（实测通过）：① `localStorage.removeItem('dsh-orchestra:launchDraft')` + 真刷新 → 任务空、
+    预算 800000、默认项目/图，且 localStorage 无该键；② 填六字段 → 真刷新逐项回填（含弹层同址打开）；
+    ③ 清空任务/预算再刷新保持为空（尊重显式清空，不复活旧值）；④ 归档草稿项目后刷新 → 该项目从下拉
+    消失、回落到首个可见项目而任务文本保留。
+  - 已知小疵（P3，不阻断）：内嵌表单与弹层**各自持有输入状态**、只共享草稿——在弹层改完点「取消」，
+    工作台内嵌表单仍显示旧值（草稿已是新值，8s 轮询也不重建它），此时点内嵌表单的「发起」会用旧值
+    创建并清空草稿；刷新/切视图后一致。
 - 服务正常时 console 无 error、`/api/*` 全部 200。
 
 ## run 详情（#/p/<project>/r/<run>）
@@ -267,6 +291,35 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - 型号**不**进契约卡：卡内只展示 preset 能力/产出（`GET /api/presets`），人话行可能带「vision 模型档」
   之类是 preset 作者文本、非实际型号标注；节点**实际工作模型**在 run 图节点框 `.gmodel` 行（见 run 详情节），
   别在契约卡里找型号（既定版「契约卡不动」，找错地方会误判模型没展示）。
+
+## 图库（#/graphs）：自制图归档
+
+图库列表 = `GET /api/graphs` → `graphs[]{id,nodes,source}`；`source==='registered'` = **自制图**
+（`<home>/graphs/<id>.yml`），`builtin` = 产品自带（仓库 `graphs/`）。归档是**呈现层视图偏好**
+（graphArchive.ts，同项目归档语义），不是删除机制。
+
+- **入口**：仅注册图行有 `.gLibRow button.wbProjAct`「归档」（title/aria-label 含「从图列表与发起表单隐藏，
+  数据保留」）；内置行**无任何动作按钮**——内置图不提供归档是既定规格，别报成缺陷。点按钮 `stopPropagation`，
+  不触发行选中。
+- **偏好面**：localStorage `dsh-orchestra:archivedGraphs`（JSON id 数组）+ window 事件
+  `dsh-orchestra:archived-graphs-changed`。数据保留可证：归档后 `<home>/graphs/<id>.yml` 仍在、
+  `curl /api/graphs/<id>` 仍 200 返回图、`/api/graphs` 仍列出该 id（过滤只发生在浏览器侧）。
+- **图库行为**：常态列表过滤已归档图；有归档时列表顶 `.wbArchToggle`「已归档（N）」（`aria-expanded`）
+  → 换列归档行，行上 `.wbProjAct`「恢复」；归档集合里的行**一律**渲染「恢复」（含内置图被手工写入偏好的
+  防御态）；全部恢复后 toggle 自动消失回图列表；全归档空态 = 列表文案「（无可见图——已全部归档，上方
+  「已归档」可恢复）」+ 预览清空。预览 `.gLibPreview` 对归档图不出「用此图发起 run」主按钮，换 `.muted`
+  提示「已归档——在「已归档」视图恢复后可发起 run」（在归档视图内也是这句文案，属既定措辞，别当缺陷）。
+- **深链** `#/graphs/<id>` 落在已归档图 = 首屏直接进归档视图（行选中 + 预览照常渲染，数据保留）。
+- **发起表单消费**：图下拉 = `.launchMask select` 第 2 个（弹层）/ `.launchChips select` 第 2 个（工作台内嵌），
+  顺序固定「项目 / 图 / 起点分支」。已归档图从下拉隐身、原选中被归档回落空值「（agent 现场构图——缺省）」；
+  图未归档时图库预览「用此图发起 run」仍能预选（`select.value == <id>` + 图配置面板展开）。归档/恢复变化
+  经 window 事件同页即时重拉——**跨标签页不会同步**（未订阅 `storage` 事件，与项目归档同现状，勿误判）。
+- **验收手法**：归档点击用
+  `[...document.querySelectorAll('.gLibRow')].find(r => r.textContent.includes('<id>')).querySelector('button.wbProjAct').click()`
+  （列表随 `load()` 重绘，别缓存 ref）。主流程判据四连：①行从常态列表消失 ②`.wbArchToggle` 出现且计数对
+  ③localStorage 写入 id ④发起表单图下拉该选项消失；反向恢复后四项各自还原。持久化判据用 `page.reload()`
+  （见「操作纪律」：同 URL `goto` 不重载）。全归档边界 = localStorage 写全量 id 后刷新。
+- **收尾**：把 localStorage `dsh-orchestra:archivedGraphs` 清回 `[]`，否则误归档的图留在环境里。
 
 ## 侧栏会话列表（项目/进行中）
 

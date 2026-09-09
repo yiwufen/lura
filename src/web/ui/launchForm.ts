@@ -5,12 +5,16 @@
  * M26（ADR-016）hero 重做：前置条件 chip 化（项目/图/起点分支）+ 任务输入卡主角 + 底部控件行
  * （蓝本 = dsh 新建会话：单卡、选择器做小 chip、次要项收折叠）；选图后内嵌图配置面板
  * （graphConfig：可视化 + 节点点击覆盖模型档/token 上限），现场构图时隐藏。
+ * 输入草稿（launchDraft）：任务/项目/图/起点分支/预算/并发随填随存 localStorage，
+ * 关闭、刷新、重开都回填；显式预选（prefillSlug/prefillGraphId）优先于草稿；run 确认创建后清空。
  */
 import { api } from './api.ts';
 import { el, errorBar } from './util.ts';
 import { hrefRun } from './router.ts';
 import { filterVisible, onArchivedChanged, readArchivedSlugs } from './projectArchive.ts';
+import { filterVisibleGraphs, onGraphArchiveChanged, readArchivedGraphIds } from './graphArchive.ts';
 import { buildGraphConfig, overrideBodyFields } from './graphConfig.ts';
+import { clearLaunchDraft, readLaunchDraft, saveLaunchDraft } from './launchDraft.ts';
 
 export interface LaunchFormHandle {
   node: HTMLElement;
@@ -31,6 +35,10 @@ export function buildLaunchForm(opts: {
   compact?: boolean;
 } = {}): LaunchFormHandle {
   const { prefillSlug, prefillGraphId, heading, onCancel, onNavigate, compact } = opts;
+  // 上次输入草稿（launchDraft）：打开即回填；显式预选仍优先（侧栏「新建任务」/图库「用此图发起」的意图明确）
+  const draft = readLaunchDraft();
+  // 草稿的起点分支不能开窗即设——分支选项随项目异步到达，选项就位前设 select.value 会被浏览器丢弃
+  let pendingBase: string | null = draft !== null && draft.base !== '' ? draft.base : null;
   const slugSel = el('select') as HTMLSelectElement;
   const task = el('textarea', { placeholder: '要交付什么？（任务文本，必填）' }) as HTMLTextAreaElement;
   const graphSel = el('select') as HTMLSelectElement;
@@ -42,6 +50,34 @@ export function buildLaunchForm(opts: {
   const submit = el('button', { class: 'primary' }, ['发起']);
   const cancel = el('button', {}, ['取消']);
   if (onCancel !== undefined) cancel.addEventListener('click', onCancel);
+
+  // 草稿回填（程序化赋值不触发 input/change，无回写环）；预算空串 = 上次被清空（走 CLI 默认），原样尊重
+  if (draft !== null) {
+    task.value = draft.task;
+    budget.value = draft.budget;
+    jobs.value = draft.jobs;
+  }
+  // 随填随存：任一字段输入/变更即落草稿（弹层取消/ESC、关页、刷新都不丢）
+  const persistDraft = (): void => {
+    saveLaunchDraft({
+      task: task.value,
+      slug: slugSel.value,
+      graph: graphSel.value,
+      base: baseSel.value,
+      budget: budget.value,
+      jobs: jobs.value,
+    });
+  };
+  for (const [node, ev] of [
+    [task, 'input'],
+    [slugSel, 'change'],
+    [graphSel, 'change'],
+    [baseSel, 'change'],
+    [budget, 'input'],
+    [jobs, 'input'],
+  ] as const) {
+    node.addEventListener(ev, persistDraft);
+  }
 
   const advDetails = el(
     'details',
@@ -119,11 +155,20 @@ export function buildLaunchForm(opts: {
         const prev = baseSel.value;
         baseSel.replaceChildren(branchDefault());
         for (const b of branches) baseSel.append(el('option', { value: b }, [b]));
-        if ([...baseSel.options].some((o) => o.value === prev)) baseSel.value = prev;
+        // 草稿分支只在新清单里真有该分支时回填一次，否则保持既有语义（保留现选 / 缺省项）
+        const want = pendingBase ?? prev;
+        pendingBase = null;
+        if ([...baseSel.options].some((o) => o.value === want)) baseSel.value = want;
       })
-      .catch(() => baseSel.replaceChildren(branchDefault())); // 清单失败保留缺省项——run 时 CLI 诚实校验
+      .catch(() => {
+        pendingBase = null;
+        baseSel.replaceChildren(branchDefault());
+      }); // 清单失败保留缺省项——run 时 CLI 诚实校验
   };
-  slugSel.addEventListener('change', () => loadBranches(slugSel.value));
+  slugSel.addEventListener('change', () => {
+    pendingBase = null; // 用户换项目即弃用草稿分支回填（旧项目的分支对新项目无意义）
+    loadBranches(slugSel.value);
+  });
 
   /** 项目下拉填充（归档项目不出现在发起表单——与侧栏/工作台一致的项目隐身语义） */
   const fillSlugs = (list: { slug: string }[], keep: string | undefined): void => {
@@ -147,25 +192,51 @@ export function buildLaunchForm(opts: {
   };
   const unsubArch = onArchivedChanged(() => void reloadProjects());
 
+  /** 图下拉填充（el() 不落空串属性，option 的空 value 必须显式设——否则 value 退化为占位文本
+   * 本身、被当 --graph 参数发给 CLI 立即失败，浏览器验收实锤） */
+  const fillGraphs = (list: { id: string; nodes: number }[], keep: string | undefined): void => {
+    graphSel.replaceChildren();
+    const composerDefault = el('option', {}, ['（agent 现场构图——缺省）']);
+    composerDefault.value = '';
+    graphSel.append(composerDefault);
+    for (const g of list) {
+      const opt = el('option', { value: g.id }, [`${g.id}（${g.nodes} 节点）`]);
+      if (g.id === keep) opt.selected = true;
+      graphSel.append(opt);
+    }
+  };
+  /** 归档变化后重拉图选项（保持原选中；原选中图被归档则回落「agent 现场构图」缺省并收起图配置） */
+  const reloadGraphs = async (): Promise<void> => {
+    try {
+      const prev = graphSel.value;
+      // { graphs } 解构自 GraphsResp——graphs 已是数组，再取 .graphs 是 undefined（曾被 catch 静默吞掉，
+      // 归档广播后下拉纹丝不动，视觉验收 P2 实锤）
+      const { graphs } = await api.graphs();
+      fillGraphs(filterVisibleGraphs(graphs, readArchivedGraphIds()), prev);
+      if (prev !== '' && graphSel.value === '') graphCfg.setGraph(null);
+    } catch {
+      // 拉取失败保留现选项（既有表单不打断）
+    }
+  };
+  const unsubGraphArch = onGraphArchiveChanged(() => void reloadGraphs());
+
   void (async (): Promise<void> => {
     try {
       const [projects, graphs] = await Promise.all([api.projects(), api.graphs()]);
-      fillSlugs(filterVisible(projects.projects, readArchivedSlugs()), prefillSlug);
-      // el() 不落空串属性（style 惯例），option 的空 value 必须显式设——否则 value 退化为
-      // 占位文本本身、被当 --graph 参数发给 CLI 立即失败（浏览器验收实锤）
-      const composerDefault = el('option', {}, ['（agent 现场构图——缺省）']);
-      composerDefault.value = '';
-      graphSel.append(composerDefault);
-      for (const g of graphs.graphs) {
-        const opt = el('option', { value: g.id }, [`${g.id}（${g.nodes} 节点）`]);
-        if (g.id === prefillGraphId) opt.selected = true;
-        graphSel.append(opt);
-      }
+      const visible = filterVisible(projects.projects, readArchivedSlugs());
+      // 草稿项目/图只在清单里仍存在（未被归档/删除）时回填，否则回落既有缺省行为
+      const keepSlug = prefillSlug ?? (draft !== null && visible.some((p) => p.slug === draft.slug) ? draft.slug : undefined);
+      fillSlugs(visible, keepSlug);
+      const visibleGraphs = filterVisibleGraphs(graphs.graphs, readArchivedGraphIds());
+      const keepGraph = prefillGraphId ?? (draft !== null && visibleGraphs.some((g) => g.id === draft.graph) ? draft.graph : undefined);
+      fillGraphs(visibleGraphs, keepGraph);
       if (slugSel.value !== '') loadBranches(slugSel.value);
-      // 预选图（图库「用此图发起」）：直接进配置面板
+      // 预选图（图库「用此图发起」）：直接进配置面板；草稿图静默回填（不自动展开折叠）
       if (prefillGraphId !== undefined && graphSel.value === prefillGraphId) {
         graphCfg.setGraph(prefillGraphId);
         openGraphFold();
+      } else if (keepGraph !== undefined && graphSel.value === keepGraph) {
+        graphCfg.setGraph(keepGraph);
       }
     } catch (e) {
       status.replaceChildren(errorBar((e as Error).message));
@@ -197,6 +268,7 @@ export function buildLaunchForm(opts: {
           const now = await api.projects().catch(() => null);
           const found = now?.projects.find((p) => p.slug === slug)?.runs.find((r) => !before.has(r.run));
           if (found !== undefined) {
+            clearLaunchDraft(); // run 已确认创建：草稿完成使命，清空防旧任务残留诱发重复发起
             onNavigate?.();
             location.hash = hrefRun(slug, found.run);
             return;
@@ -232,6 +304,7 @@ export function buildLaunchForm(opts: {
     focus: (): void => task.focus(),
     dispose: (): void => {
       unsubArch();
+      unsubGraphArch();
       graphCfg.dispose();
     },
   };
