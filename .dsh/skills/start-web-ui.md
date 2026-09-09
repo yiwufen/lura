@@ -55,6 +55,10 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 ## 浏览器验收操作纪律
 
 - **视觉判据以截图/snapshot 为准**：亲自看图，不要用 DOM 推断代替看，不要脑补。
+- **截图落盘位置**：Playwright MCP 的 `browser_take_screenshot` **传 `filename` 时相对工作树根落盘**
+  （如 `filename:"a.png"` → `<worktree>/a.png`，**不是** `.playwright-mcp/a.png`）；不传 filename 时默认写
+  `.playwright-mcp/page-<ts>.png`。找不到截图文件先 `ls <worktree 根>`，别急着满盘 find。
+  交付指定路径（如 `.dsh-outputs/screenshot.png`）用 `cp` 搬；自定义 filename 会往工作树根留垃圾，记得删。
 - **snapshot ref 会过期**：工作台每 5s 轮询 `/api/projects` 全量重绘（`replaceChildren`），此前拿到的
   元素 ref 在下一轮询后失效（click 报 "Ref not found"）。交互测试用 DOM 选择器点
   （如 `a.dashRowMain[href*="/r/"]` 的 `element.click()`），不依赖旧 snapshot 的 ref。
@@ -292,6 +296,41 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   「（项目已全部归档——左侧「项目 · 已归档（N）」可恢复…）」；发起表单项目下拉空。用 localStorage 全量写 slug 再刷新即可触发。
 - 侧栏宽 260→280px 为常驻行操作让位（`.frame` 的 `grid-template-columns: 280px 1fr`）；`.pname` 超长项目名
   ellipsis + `title` 兜底。
+
+### 侧栏任务行操作（归档 / 显示更多）
+
+任务行结构 = `.wbRunRowWrap`（`a.wbSessionRow` 链接 + 贴行右 `button.wbRunAct`）；按钮挂在 `<a>` 外层
+（`<a>` 内嵌交互元素非法），点击 `stopPropagation` 不触发行导航，行仍按 key 跨 5s 轮询复用。
+
+- **归档**：`归档` = `setRunArchived(slug, run, true)`（runArchive.ts）——该 run 从侧栏项目组、跨项目
+  「进行中」组、工作台各分组**一致隐身**；事件日志与 run 详情深链 `#/p/<slug>/r/<run>` 原样可达（真数据验过）。
+  归档偏好 = localStorage `dsh-orchestra:archivedRuns`（JSON 数组，元素 `"<slug>|<run>"`，`|` 分隔因 run id
+  仅项目内唯一），跨页刷新保持；各消费面订阅 `dsh-orchestra:archivedRuns-changed` 即时重绘。
+  项目内出 `button.wbArchToggle`「已归档任务（N）」：点开在可见行下方**追加**归档行（行上 `恢复`），
+  按钮文案变「‹ 返回任务列表」，全部恢复后自动收起（与项目级归档同款 `.wbArchToggle` 类名——**同一选择器
+  两处用**：组级切换在「项目」组头 section 内，任务级切换在某个项目 section 内，取值前先按所在 section 限定）。
+- **渐进披露**：每个项目先列 `RUN_PAGE_SIZE`=8 条，`button.wbMoreRuns`「显示更多（还有 N 个）」每点一次
+  +8 条（纯视图状态 `revealedBatches`，跨 5s 轮询保持、整页刷新复位）；放完按钮消失。工作台「最近」同语义，
+  每批 12 条 + `button.dashMore`「显示更多（还有 N 个）」。
+- **搜索态**：命中规则 = run id / 任务文本 / 图 id；归档 run 与可见 run 同规则，命中全在归档列时项目仍呈现
+  （只显示「已归档任务（N）」一行，需展开才见命中）——设计取舍，别当缺陷。
+- **全归档空态**（验收法：读 `/api/projects` 拼全部 `slug|run` 写进 localStorage 后整页刷新）：
+  工作台正文「（暂无可见任务——已归档任务在左侧对应项目行的「已归档任务」可恢复）」——与「暂无 run」是
+  两条不同文案（区分真无 run 与全被归档）；侧栏各项目 0 行 + 「已归档任务（N）」，进行中组消失。
+  **验完把该键清回 `[]`**，否则任务会一直隐身。
+- **验收选择器与量测**（ref 随 5s 轮询过期，一律 evaluate 内 DOM 查询）：
+  - 项目 section 定位：`.wbList > .wbSection` 按 `.wbProjectRow .pname` 文本匹配。**别用
+    `document.querySelectorAll('.wbSection')`**——`.wbSectionGrow`（wbList 的父容器）也是同类名，其
+    `querySelectorAll('.wbRunRowWrap')` 会递归把全项目行都数进来（曾把 orchestra 8 条误读成 53 条）。
+  - 计数断言样例（orchestra 35 run）：8 →（点）16 → 24 → 32 → 35 且按钮消失；bkit 9 run：8 +
+    「还有 1 个」→ 点一次 9 且按钮消失。工作台 78 条最近：12 → 24 → … → 78 按钮消失。
+  - 布局量测：行高 32；`.title` 右缘 < `.time` 左缘、`.time` 右缘 < `.wbRunAct` 左缘（归档钮不遮时间戳）、
+    按钮右缘 ≤ wrap 右缘；1440/1024 视口 `documentElement.scrollWidth == clientWidth`（无横向溢出）。
+  - 键盘：`.wbRunAct` / `.wbMoreRuns` 均可 focus + Enter 触发。**但 5s 轮询 draw() 首行
+    `list.replaceChildren()` 会摘下重挂整树，聚焦后停顿 >1 个周期即掉到 BODY（`.wbMoreRuns` 节点本身每轮
+    重建，dataset 探针都不留）**——验键盘可达性必须「focus 后立即 Enter/点击」，不能按「焦点保持」判。
+  - 工作台分组不是侧栏那套类名：容器 `.dashCol .dashSection`、标题 `h2`、行 `.dashRow`、展开按钮 `.dashMore`；
+    别拿 `.wbSection`/`.wbGroupLabel` 去查工作台（查不到会误判成没渲染）。
 
 ### 添加项目（目录浏览器 / spawn CLI init 自动注册）
 
