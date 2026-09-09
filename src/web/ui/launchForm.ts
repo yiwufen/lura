@@ -10,6 +10,7 @@ import { api } from './api.ts';
 import { el, errorBar } from './util.ts';
 import { hrefRun } from './router.ts';
 import { filterVisible, onArchivedChanged, readArchivedSlugs } from './projectArchive.ts';
+import { filterVisibleGraphs, onGraphArchiveChanged, readArchivedGraphIds } from './graphArchive.ts';
 import { buildGraphConfig, overrideBodyFields } from './graphConfig.ts';
 
 export interface LaunchFormHandle {
@@ -147,20 +148,38 @@ export function buildLaunchForm(opts: {
   };
   const unsubArch = onArchivedChanged(() => void reloadProjects());
 
+  /** 图下拉填充（el() 不落空串属性，option 的空 value 必须显式设——否则 value 退化为占位文本
+   * 本身、被当 --graph 参数发给 CLI 立即失败，浏览器验收实锤） */
+  const fillGraphs = (list: { id: string; nodes: number }[], keep: string | undefined): void => {
+    graphSel.replaceChildren();
+    const composerDefault = el('option', {}, ['（agent 现场构图——缺省）']);
+    composerDefault.value = '';
+    graphSel.append(composerDefault);
+    for (const g of list) {
+      const opt = el('option', { value: g.id }, [`${g.id}（${g.nodes} 节点）`]);
+      if (g.id === keep) opt.selected = true;
+      graphSel.append(opt);
+    }
+  };
+  /** 归档变化后重拉图选项（保持原选中；原选中图被归档则回落「agent 现场构图」缺省并收起图配置） */
+  const reloadGraphs = async (): Promise<void> => {
+    try {
+      const prev = graphSel.value;
+      const { graphs } = await api.graphs();
+      fillGraphs(filterVisibleGraphs(graphs.graphs, readArchivedGraphIds()), prev);
+      if (prev !== '' && graphSel.value === '') graphCfg.setGraph(null);
+    } catch {
+      // 拉取失败保留现选项（既有表单不打断）
+    }
+  };
+  const unsubGraphArch = onGraphArchiveChanged(() => void reloadGraphs());
+
   void (async (): Promise<void> => {
     try {
       const [projects, graphs] = await Promise.all([api.projects(), api.graphs()]);
       fillSlugs(filterVisible(projects.projects, readArchivedSlugs()), prefillSlug);
-      // el() 不落空串属性（style 惯例），option 的空 value 必须显式设——否则 value 退化为
-      // 占位文本本身、被当 --graph 参数发给 CLI 立即失败（浏览器验收实锤）
-      const composerDefault = el('option', {}, ['（agent 现场构图——缺省）']);
-      composerDefault.value = '';
-      graphSel.append(composerDefault);
-      for (const g of graphs.graphs) {
-        const opt = el('option', { value: g.id }, [`${g.id}（${g.nodes} 节点）`]);
-        if (g.id === prefillGraphId) opt.selected = true;
-        graphSel.append(opt);
-      }
+      // 归档图不出现在图下拉（与图库一致的自制图归档隐身语义；内置图不可归档不受影响）
+      fillGraphs(filterVisibleGraphs(graphs.graphs, readArchivedGraphIds()), prefillGraphId);
       if (slugSel.value !== '') loadBranches(slugSel.value);
       // 预选图（图库「用此图发起」）：直接进配置面板
       if (prefillGraphId !== undefined && graphSel.value === prefillGraphId) {
@@ -232,6 +251,7 @@ export function buildLaunchForm(opts: {
     focus: (): void => task.focus(),
     dispose: (): void => {
       unsubArch();
+      unsubGraphArch();
       graphCfg.dispose();
     },
   };

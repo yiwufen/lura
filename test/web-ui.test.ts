@@ -9,7 +9,8 @@ import { effectiveModel, effectiveEffort, shortModel, launchModelTags, runNodeMo
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
 import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
-import { parseArchivedList, filterVisible } from '../src/web/ui/projectArchive.ts';
+import { parseArchivedList, filterVisible, ARCHIVE_STORAGE_KEY } from '../src/web/ui/projectArchive.ts';
+import { filterVisibleGraphs, GRAPH_ARCHIVE_STORAGE_KEY, GRAPH_ARCHIVE_CHANGED_EVENT } from '../src/web/ui/graphArchive.ts';
 import { slugOfDir, dupStateOf } from '../src/web/ui/addProject.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
 import { integrationChips } from '../src/web/ui/integration.ts';
@@ -539,6 +540,19 @@ test('web-ui 项目归档偏好：filterVisible 过滤已归档项目（空集�
   assert.deepEqual(filterVisible(items, new Set(['b'])).map((p) => p.slug), ['a', 'c']);
   assert.equal(filterVisible(items, new Set()).length, 3, '无归档 = 原样');
   assert.deepEqual(filterVisible([], new Set(['x'])), []);
+});
+
+test('web-ui 图库归档偏好：filterVisibleGraphs 过滤已归档图（空集原样返回）', () => {
+  const items = [{ id: 'a', nodes: 2, source: 'registered' }, { id: 'b', nodes: 3, source: 'registered' }, { id: 'c', nodes: 4, source: 'builtin' }];
+  assert.deepEqual(filterVisibleGraphs(items, new Set(['b'])).map((g) => g.id), ['a', 'c']);
+  assert.equal(filterVisibleGraphs(items, new Set()).length, 3, '无归档 = 原样');
+  assert.deepEqual(filterVisibleGraphs([], new Set(['x'])), []);
+});
+
+test('web-ui 图库归档偏好：存储键/事件与项目归档互不冲突（同先例独立持久化）', () => {
+  assert.equal(GRAPH_ARCHIVE_STORAGE_KEY, 'dsh-orchestra:archivedGraphs');
+  assert.equal(GRAPH_ARCHIVE_CHANGED_EVENT, 'dsh-orchestra:archived-graphs-changed');
+  assert.notEqual(GRAPH_ARCHIVE_STORAGE_KEY, ARCHIVE_STORAGE_KEY, '图/项目归档各存各键，互不覆盖');
 });
 
 test('web-ui 图配置面板（ADR-016 修订二）：effectiveModel 覆盖（复合）> 节点默认型号；shortModel 缩写', () => {
