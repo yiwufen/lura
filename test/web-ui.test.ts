@@ -10,6 +10,7 @@ import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
 import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
 import { parseArchivedList, filterVisible } from '../src/web/ui/projectArchive.ts';
+import { parseLaunchDraft } from '../src/web/ui/launchDraft.ts';
 import { slugOfDir, dupStateOf } from '../src/web/ui/addProject.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
 import { integrationChips } from '../src/web/ui/integration.ts';
@@ -539,6 +540,19 @@ test('web-ui 项目归档偏好：filterVisible 过滤已归档项目（空集�
   assert.deepEqual(filterVisible(items, new Set(['b'])).map((p) => p.slug), ['a', 'c']);
   assert.equal(filterVisible(items, new Set()).length, 3, '无归档 = 原样');
   assert.deepEqual(filterVisible([], new Set(['x'])), []);
+});
+
+test('web-ui 发起表单草稿：parseLaunchDraft 往返 + 容错（坏 JSON/非对象/字段非字符串整份弃用）', () => {
+  const draft = { task: '交付一个图', slug: 'bkit', graph: 'single@*', base: 'main', budget: '800000', jobs: '' };
+  assert.deepEqual(parseLaunchDraft(JSON.stringify(draft)), draft, '合法草稿原样往返');
+  assert.deepEqual(parseLaunchDraft(JSON.stringify({ ...draft, extra: 'x' })), draft, '未知字段丢弃');
+  assert.deepEqual(parseLaunchDraft(JSON.stringify({ ...draft, budget: '' })), { ...draft, budget: '' }, '空串字段原样保留（= 该项未填）');
+  assert.equal(parseLaunchDraft(null), null);
+  assert.equal(parseLaunchDraft('not-json'), null, '坏 JSON = 无草稿');
+  assert.equal(parseLaunchDraft('42'), null, '非对象 = 无草稿');
+  assert.equal(parseLaunchDraft('"task"'), null, '字符串根 = 无草稿');
+  assert.equal(parseLaunchDraft('{"task":1}'), null, '字段非字符串整份弃用（草稿由 saveLaunchDraft 原子写，残缺 = 被篡改/异构，不部分回收）');
+  assert.equal(parseLaunchDraft('{}'), null, '缺字段 = 无草稿');
 });
 
 test('web-ui 图配置面板（ADR-016 修订二）：effectiveModel 覆盖（复合）> 节点默认型号；shortModel 缩写', () => {
