@@ -125,17 +125,20 @@ test('run_started 节点级覆盖字段（ADR-016 修订）：fold 透出；旧�
     node_models: { coder: 'deepseek-v4-pro', tester: 'deepseek-v4-flash' },
     node_efforts: { coder: 'max' },
     node_budgets: { coder: 1200000 },
+    node_times: { coder: 3600 },
   });
   const state = fold(log.readAll());
   deepStrictEqual(state.run?.nodeModels, { coder: 'deepseek-v4-pro', tester: 'deepseek-v4-flash' });
   deepStrictEqual(state.run?.nodeEfforts, { coder: 'max' });
   deepStrictEqual(state.run?.nodeBudgets, { coder: 1200000 });
+  deepStrictEqual(state.run?.nodeTimes, { coder: 3600 });
 
   // 旧版本日志（无字段）与未覆盖 run 同语义：undefined，不造空对象
   const legacy = fold([{ type: 'run_started', run: 'r2', graph: 'g', base: 'b', seq: 0, t: 'x' }]);
   strictEqual(legacy.run?.nodeModels, undefined);
   strictEqual(legacy.run?.nodeEfforts, undefined);
   strictEqual(legacy.run?.nodeBudgets, undefined);
+  strictEqual(legacy.run?.nodeTimes, undefined);
 });
 
 test('duplicate registered events for same attempt are idempotent', (t) => {

@@ -748,7 +748,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       });
   }
 
-  /** 本节点在 run 发起时的显式覆盖行（模型/思考深度/token 上限；无覆盖 = null 不渲染） */
+  /** 本节点在 run 发起时的显式覆盖行（模型/思考深度/token 上限/时限；无覆盖 = null 不渲染） */
   function runOverrideLine(d: RunDetail, node: string): string | null {
     const bits: string[] = [];
     const m = d.run?.nodeModels?.[node];
@@ -757,6 +757,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     if (e !== undefined) bits.push(`思考深度 ${e}`);
     const b = d.run?.nodeBudgets?.[node];
     if (b !== undefined) bits.push(`token ≤${fmtTokenCap(b)}`);
+    const t = d.run?.nodeTimes?.[node];
+    if (t !== undefined) bits.push(`时限 ${fmtDuration(t)}`);
     return bits.length > 0 ? `run 覆盖：${bits.join(' · ')}` : null;
   }
 

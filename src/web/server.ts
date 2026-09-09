@@ -60,15 +60,16 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-/** POST runs 的节点级覆盖校验（ADR-016 修订二）：模型 = <provider>/<型号> ∈ dsh 环境聚合目录、
- * 深度 ∈ REASONING_EFFORTS、预算为正整数；键合法性（节点名 ∈ 图）由 CLI 在图解析后判 */
+/** POST runs 的节点级覆盖校验（ADR-016 修订二/三）：模型 = <provider>/<型号> ∈ dsh 环境聚合目录、
+ * 深度 ∈ REASONING_EFFORTS、预算为正整数 tokens、时限为正整数秒；键合法性（节点名 ∈ 图）由 CLI 在图解析后判 */
 function parseNodeOverrides(
   b: Record<string, unknown>,
   settingsFile: string,
-): { ok: true; models: Map<string, string>; efforts: Map<string, string>; budgets: Map<string, number> } | { ok: false; error: string } {
+): { ok: true; models: Map<string, string>; efforts: Map<string, string>; budgets: Map<string, number>; times: Map<string, number> } | { ok: false; error: string } {
   const models = new Map<string, string>();
   const efforts = new Map<string, string>();
   const budgets = new Map<string, number>();
+  const times = new Map<string, number>();
   if (b.nodeModels !== undefined) {
     if (typeof b.nodeModels !== 'object' || b.nodeModels === null || Array.isArray(b.nodeModels)) {
       return { ok: false, error: 'nodeModels must be an object of node → model' };
@@ -105,7 +106,18 @@ function parseNodeOverrides(
       budgets.set(node, tokens);
     }
   }
-  return { ok: true, models, efforts, budgets };
+  if (b.nodeTimes !== undefined) {
+    if (typeof b.nodeTimes !== 'object' || b.nodeTimes === null || Array.isArray(b.nodeTimes)) {
+      return { ok: false, error: 'nodeTimes must be an object of node → seconds' };
+    }
+    for (const [node, seconds] of Object.entries(b.nodeTimes as Record<string, unknown>)) {
+      if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds <= 0) {
+        return { ok: false, error: `nodeTimes.${node} must be a positive integer (seconds)` };
+      }
+      times.set(node, seconds);
+    }
+  }
+  return { ok: true, models, efforts, budgets, times };
 }
 
 /** run 摘要（对齐 cmdStatus 列表行语义：状态/完成数/门禁/孤儿/任务截断） */
@@ -702,11 +714,11 @@ export function startWebServer(opts: {
         const overrides = parseNodeOverrides(b, opts.dshHome !== undefined ? join(opts.dshHome, 'settings.yaml') : userDshSettingsFile());
         if (!overrides.ok) return jsonResponse(res, 400, { error: overrides.error });
         if (
-          (overrides.models.size > 0 || overrides.efforts.size > 0 || overrides.budgets.size > 0) &&
+          (overrides.models.size > 0 || overrides.efforts.size > 0 || overrides.budgets.size > 0 || overrides.times.size > 0) &&
           (typeof b.graph !== 'string' || b.graph.length === 0)
         ) {
           return jsonResponse(res, 400, {
-            error: 'nodeModels/nodeEfforts/nodeBudgets 需要显式 graph（缺省路径由 composer 现场构图）',
+            error: 'nodeModels/nodeEfforts/nodeBudgets/nodeTimes 需要显式 graph（缺省路径由 composer 现场构图）',
           });
         }
         if (overrides.models.size > 0) {
@@ -717,6 +729,9 @@ export function startWebServer(opts: {
         }
         if (overrides.budgets.size > 0) {
           args.push('--node-budget', [...overrides.budgets].map(([n, t]) => `${n}=${t}`).join(','));
+        }
+        if (overrides.times.size > 0) {
+          args.push('--node-time', [...overrides.times].map(([n, s]) => `${n}=${s}`).join(','));
         }
         if (presetsDir !== undefined) args.push('--presets', presetsDir);
         const pid = spawnCli(args);

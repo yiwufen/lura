@@ -144,7 +144,20 @@ function parseNodeEfforts(spec: string): Record<string, string> {
   return out;
 }
 
-/** --node-budget coder=1200000 → { coder: 1200000 }（ADR-016：只覆盖 max_tokens，墙钟不覆盖） */
+/** --node-time coder=3600,testing=1800 → { coder: 3600 }（ADR-016 修订三：覆盖 wall_clock_s，正整数秒） */
+function parseNodeTimes(spec: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const part of spec.split(',')) {
+    const m = /^([a-z0-9-]+)=([0-9]+)$/.exec(part.trim());
+    if (!m) throw new Error(`bad --node-time spec '${part}' (expect node=seconds)`);
+    const n = Number(m[2]!);
+    if (!Number.isInteger(n) || n <= 0) throw new Error(`--node-time 须为正整数秒数（得到 '${part}'）`);
+    out[m[1]!] = n;
+  }
+  return out;
+}
+
+/** --node-budget coder=1200000 → { coder: 1200000 }（ADR-016：只覆盖 max_tokens） */
 function parseNodeBudgets(spec: string): Record<string, number> {
   const out: Record<string, number> = {};
   for (const part of spec.split(',')) {
@@ -233,7 +246,7 @@ async function cmdRun(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const task = args.flags.get('task');
   if (!slug || !task) {
-    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<off|high|max>[,...]] [--node-budget <node>=<tokens>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
+    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<off|high|max>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
@@ -274,20 +287,25 @@ async function cmdRun(args: Args): Promise<number> {
   const graph = graphArg !== undefined ? loadGraphArg(graphArg, registry, home) : loadNamedGraph('compose', registry, home);
   const budgetArg = args.flags.get('budget');
   const runBudgetTokens = budgetArg !== undefined ? parseBudget(budgetArg) : undefined;
-  // 节点级覆盖（ADR-016 修订：型号/思考深度/预算）：键 = 节名，仅显式 --graph 的 run 可用（现场构图节点未定）；
+  // 节点级覆盖（ADR-016 修订三：型号/思考深度/预算/墙钟）：键 = 节名，仅显式 --graph 的 run 可用（现场构图节点未定）；
   // 记入 run_started，resume/confirm 从日志回放（续跑不重传）
   const nodeModelArg = args.flags.get('node-model');
   const nodeEffortArg = args.flags.get('node-effort');
   const nodeBudgetArg = args.flags.get('node-budget');
-  if ((nodeModelArg !== undefined || nodeEffortArg !== undefined || nodeBudgetArg !== undefined) && graphArg === undefined) {
-    throw new Error('--node-model/--node-effort/--node-budget 需要显式 --graph（缺省路径由 composer 现场构图，节点在发起时未定）');
+  const nodeTimeArg = args.flags.get('node-time');
+  if (
+    (nodeModelArg !== undefined || nodeEffortArg !== undefined || nodeBudgetArg !== undefined || nodeTimeArg !== undefined) &&
+    graphArg === undefined
+  ) {
+    throw new Error('--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph（缺省路径由 composer 现场构图，节点在发起时未定）');
   }
   const nodeModels = nodeModelArg !== undefined ? parseNodeModels(nodeModelArg) : undefined;
   const nodeEfforts = nodeEffortArg !== undefined ? parseNodeEfforts(nodeEffortArg) : undefined;
   const nodeBudgets = nodeBudgetArg !== undefined ? parseNodeBudgets(nodeBudgetArg) : undefined;
-  if (nodeModels !== undefined || nodeEfforts !== undefined || nodeBudgets !== undefined) {
+  const nodeTimes = nodeTimeArg !== undefined ? parseNodeTimes(nodeTimeArg) : undefined;
+  if (nodeModels !== undefined || nodeEfforts !== undefined || nodeBudgets !== undefined || nodeTimes !== undefined) {
     const names = new Set(graph.nodes.map((n) => n.name));
-    for (const map of [nodeModels, nodeEfforts, nodeBudgets] as const) {
+    for (const map of [nodeModels, nodeEfforts, nodeBudgets, nodeTimes] as const) {
       if (map === undefined) continue;
       for (const name of Object.keys(map)) {
         if (!names.has(name)) throw new Error(`节点覆盖引用了图中不存在的节点 '${name}'（graph ${graph.id}）`);
@@ -325,6 +343,7 @@ async function cmdRun(args: Args): Promise<number> {
     ...(nodeModels !== undefined && Object.keys(nodeModels).length > 0 ? { nodeModels } : {}),
     ...(nodeEfforts !== undefined && Object.keys(nodeEfforts).length > 0 ? { nodeEfforts } : {}),
     ...(nodeBudgets !== undefined && Object.keys(nodeBudgets).length > 0 ? { nodeBudgets } : {}),
+    ...(nodeTimes !== undefined && Object.keys(nodeTimes).length > 0 ? { nodeTimes } : {}),
     signal: rig.signal,
   });
   rig.detach();
