@@ -1,6 +1,6 @@
 {
   "name": "@lihangcz/dsh-orchestra",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "AI 端到端交付运行时：dsh preset 节点 + 制品契约 + git 统一基座 + 薄执行器（design.md）",
   "license": "Apache-2.0",
   "type": "module",
