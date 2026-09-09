@@ -9,6 +9,7 @@ outputs:
 evidence:
   ux-report: { requires: screenshot }
 model: deepseek-v4-flash-vision-exp
+model_requires: [vision]
 completion: |-
   模拟用户体验的视觉验收（操作者 + 评判者 + 经验执笔人），三件事按序做：
   1. 开工先看会话技能目录：本项目 .dsh/skills/ 下的技能是既往实测经验

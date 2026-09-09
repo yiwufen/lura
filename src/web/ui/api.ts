@@ -45,6 +45,9 @@ export interface PresetSpecView {
   environment?: { requires: string[]; daemons?: string[] };
   /** node-spec `model` 字段 = 节点默认型号（具体型号 id；可不在目录内——目录具建议性）；缺席 = 走全局缺省档 */
   model?: string;
+  /** node-spec `model_requires` = 节点所需输入能力（ADR-016 修订四）：含 vision 的节点在发起期
+   *  对有效型号做 image 声明硬拦截（CLI 权威；配置卡即时警示同口径） */
+  modelRequires?: string[];
 }
 
 /** 全局模型基线 + dsh 环境聚合模型目录（GET /api/models）：未覆盖节点的型号基线 = 全局缺省档；
@@ -54,8 +57,9 @@ export interface ModelEnv {
   default?: string;
   /** 全局思考深度基线（agent-default-model.reasoningEffort） */
   reasoningEffort?: string;
-  /** dsh 环境聚合目录（provider 分组，与 dsh web 模型列表同源） */
-  groups: { provider: string; models: { id: string; name?: string }[] }[];
+  /** dsh 环境聚合目录（provider 分组，与 dsh web 模型列表同源）；inputModalities = 输入模态
+   *  声明（ADR-016 修订四，含 image = vision 型号；缺席视为纯 text） */
+  groups: { provider: string; models: { id: string; name?: string; inputModalities?: string[] }[] }[];
 }
 
 export interface RunDetail {

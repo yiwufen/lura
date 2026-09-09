@@ -62,6 +62,15 @@ test('node-spec: id/version/produces/budget 形态校验', () => {
   throws(() => parseNodeSpec('id: a\nversion: 1.0.0\nproduces: [spec]\noutputs: {spec: {channel: file, path: a.md}}\ncompletion: c\nbudget: {wall_clock_s: 10, max_attempts: 0}\n'), /max_attempts/);
 });
 
+test('node-spec: model_requires——词汇封闭 vision、非空、去重（ADR-016 修订四）', () => {
+  const head = 'id: a\nversion: 1.0.0\nproduces: [spec]\noutputs: {spec: {channel: file, path: a.md}}\ncompletion: c\nbudget: {wall_clock_s: 10}\n';
+  deepStrictEqual(parseNodeSpec(`${head}model_requires: [vision]\n`).model_requires, ['vision'], '合法声明解析');
+  strictEqual(parseNodeSpec(head).model_requires, undefined, '缺席合法（可选字段）');
+  throws(() => parseNodeSpec(`${head}model_requires: [audio]\n`), /unknown capability 'audio'/);
+  throws(() => parseNodeSpec(`${head}model_requires: []\n`), /non-empty array/);
+  throws(() => parseNodeSpec(`${head}model_requires: [vision, vision]\n`), /duplicate 'vision'/);
+});
+
 test('node-spec: outputs 信道约定校验', () => {
   const head = 'id: a\nversion: 1.0.0\ncompletion: c\nbudget: {wall_clock_s: 10}\n';
   // git 信道带 path / file 信道缺 path / 未知信道 / 产出类型无约定 / 越界路径
@@ -95,7 +104,7 @@ test('registry: 扫描夹具目录，容忍其他 sidecar', () => {
     reg.specs.has('reviewer') && reg.specs.has('arch') && reg.specs.has('resolver') && reg.specs.has('parallel-coder') &&
     reg.specs.has('deployer') && reg.specs.has('composer') && reg.specs.has('generalist'),
   );
-  strictEqual(reg.specs.size, 10); // v1 四夹具 + v3 三夹具 + v4 deployer + v5 composer/generalist（ADR-010）
+  strictEqual(reg.specs.size, 11); // v1 四夹具 + v3 三夹具 + v4 deployer + v5 composer/generalist（ADR-010）+ M28 vision-eval（能力拦截用例）
 });
 
 test('registry: 目录缺 node-spec.yml / id 与目录名不符 / 坏 YAML 均被拒', (t: TestContext) => {

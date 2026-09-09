@@ -170,6 +170,9 @@ export function renderNodeInfo(doc: GraphDoc, nodeName: string, presets: PresetS
     produceRow,
     ...evidenceRow,
     ...(budgetText !== null ? [el('div', { class: 'kv muted' }, [`预算：${budgetText}`])] : []),
+    ...(spec?.modelRequires?.includes('vision')
+      ? [el('div', { class: 'kv' }, [el('span', { class: 'muted' }, ['模型：']), el('span', {}, ['需要 vision（发起期对有效型号做 image 声明硬拦截，ADR-016 修订四）'])])]
+      : []),
     ...(declNotes.length > 0 ? [el('div', { class: 'kv muted' }, declNotes.map((n, i) => (i > 0 ? ` · ${n}` : n)))] : []),
     ...completionBlock,
   );

@@ -171,6 +171,57 @@ test('cli: --node-model/--node-effort/--node-budget/--node-time 节点级覆盖�
   deepStrictEqual(started.node_times, { requirement: 7200 });
 });
 
+test('cli: 发起期能力硬拦截（ADR-016 修订四）——无 image 声明覆盖拒绝；spec.model 目录外放行+提示；settings 声明 vision 型号放行', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# vision gate smoke\n' });
+  const home = join(root, 'home');
+  const graphFile = join(root, 'vision.yml');
+  writeFileSync(
+    graphFile,
+    'graph: vision@1.0.0\nnodes:\n  vision: { preset: vision-eval@1.x, produces: [shot] }\nedges: []\n',
+  );
+
+  // DSH_HOME 隔离：空夹具 = deepseek 缺省目录（flash/pro 全 text、无 vision-exp）
+  const dshHome = join(root, 'dshhome');
+  mkdirSync(dshHome, { recursive: true });
+
+  // ① 覆盖到无 image 声明型号 → 发起即拒（早于 run_started，无 events 落盘）
+  const reject = await sh(process.execPath, [
+    CLI, 'run', '--project', 'vgate', '--task', 'x', '--source', src, '--graph', graphFile,
+    '--node-model', 'vision=deepseek-official/deepseek-v4-flash',
+    '--home', home, '--presets', FIXTURES, '--fake',
+  ], { env: { DSH_HOME: dshHome } });
+  strictEqual(reject.code, 1, reject.stdout + reject.stderr);
+  ok(reject.stdout.includes('模型能力拦截'), reject.stdout);
+  ok(reject.stdout.includes('无 image 输入声明'), reject.stdout);
+  strictEqual(existsSync(join(home, 'projects', 'vgate', 'events')), false, '拒绝发生在 run_started 之前（零事件）');
+
+  // ② 无覆盖：spec.model（vision-exp）目录外 → 放行 + 提示（fail-open 无事实不拦）
+  const warn = await sh(process.execPath, [
+    CLI, 'run', '--project', 'vgate2', '--task', 'x', '--source', src, '--graph', graphFile,
+    '--home', home, '--presets', FIXTURES, '--fake',
+  ], { env: { DSH_HOME: dshHome } });
+  strictEqual(warn.code, 0, warn.stdout + warn.stderr);
+  ok(warn.stdout.includes('不在模型目录内'), warn.stdout);
+  ok(warn.stdout.includes('delivered'), warn.stdout);
+
+  // ③ settings 声明 vision-exp（inputModalities text+image）→ 覆盖到它放行
+  const dshHome2 = join(root, 'dshhome2');
+  mkdirSync(dshHome2, { recursive: true });
+  writeFileSync(
+    join(dshHome2, 'settings.yaml'),
+    'llm-deepseek:\n  models:\n    - id: deepseek-v4-flash\n    - id: deepseek-v4-flash-vision-exp\n      inputModalities: [text, image]\n',
+  );
+  const pass = await sh(process.execPath, [
+    CLI, 'run', '--project', 'vgate3', '--task', 'x', '--source', src, '--graph', graphFile,
+    '--node-model', 'vision=deepseek-official/deepseek-v4-flash-vision-exp',
+    '--home', home, '--presets', FIXTURES, '--fake',
+  ], { env: { DSH_HOME: dshHome2 } });
+  strictEqual(pass.code, 0, pass.stdout + pass.stderr);
+  ok(pass.stdout.includes('delivered'), pass.stdout);
+});
+
 test('cli: init 显式注册项目 + 脏文件警告；status 无 --run 列全部 run 摘要', async (t: TestContext) => {
   const root = tmpRoot(t);
   const src = join(root, 'src');
