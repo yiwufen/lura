@@ -268,6 +268,23 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .wbSessionRow .slot { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; }
 .wbSessionRow .title { margin: 0 6px 0 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; }
 .wbSessionRow .time { margin-left: auto; flex: none; font-size: 12px; line-height: 17px; color: var(--dsw-alias-label-tertiary); }
+/* 任务行 = 链接 + 贴行右动作按钮（归档/恢复）：按钮不在 <a> 内（嵌套交互元素非法），悬停整行仍高亮 */
+.wbRunRowWrap { display: flex; align-items: center; border-radius: 8px; }
+.wbRunRowWrap .wbSessionRow { flex: 1; min-width: 0; }
+.wbRunRowWrap:hover .wbSessionRow { background: var(--dsw-alias-interactive-bg-hover); }
+.wbRunAct {
+  flex: none; height: 22px; padding: 0 7px; border: none; border-radius: 6px; background: transparent;
+  color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 22px; white-space: nowrap;
+}
+.wbRunAct:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.wbRunAct:active { color: var(--dsw-alias-label-primary); }
+/* 过长任务列表的「显示更多」行：每点一次多放 8 条（runArchive.ts RUN_PAGE_SIZE） */
+.wbMoreRuns {
+  display: block; width: calc(100% - 8px); margin: 2px 4px; height: 28px; padding: 0 10px;
+  border: none; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-tertiary);
+  font-size: 12.5px; text-align: left;
+}
+.wbMoreRuns:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dsw-static-neutral-bluish-600); }
 .dot.dot-run { background: var(--dsw-static-deepseek-450); animation: dot-pulse 1.6s ease-in-out infinite; }
 .dot.dot-gate { background: var(--dsw-alias-state-warn-primary); }
@@ -310,6 +327,13 @@ a:hover { color: var(--dsw-alias-label-primary); }
 .dashRow .badge { flex: none; }
 .dashRow .time { flex: none; font-size: 12px; }
 .dashRowActions { flex: none; display: inline-flex; gap: 6px; }
+/* 「最近」过长时的「显示更多」行（每点一次多放 12 条，与侧栏任务行同一渐进披露语义） */
+.dashMore {
+  display: block; width: 100%; max-width: 820px; height: 34px; margin-top: 2px; padding: 0 10px;
+  border: none; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-tertiary);
+  font-size: 12.5px; text-align: left;
+}
+.dashMore:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
 /* 工作台内容整体收窄为居中列（阅读宽 820，margin auto）：宽屏右缘空白与左侧对称，不再偏置 */
 .dashCol { max-width: 820px; margin: 0 auto; }
 .dashCol > * + * { margin-top: 14px; }

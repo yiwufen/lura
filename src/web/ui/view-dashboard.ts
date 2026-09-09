@@ -2,6 +2,8 @@
  * `#/` 工作台（落地页）：打开即用的任务面——「对象先撞进眼睛，动作贴着对象」。
  * 发起表单常驻页首（launchForm 共用件）→ 等待确认（门禁 run 行内直接放行/放弃）→
  * 进行中 → 最近（终态按时间倒序，新失败天然置顶、红菱标眼）。全部为空时回落产品介绍空态。
+ * 任务归档（runArchive.ts）与侧栏一致：归档 run 从各组隐身（事件日志与深链保留）；
+ * 「最近」过长时渐进披露——先列 12 条，「显示更多」每点一次多放 12 条。
  * 数据 = api.projects()（5s 轮询）；分组逻辑抽纯函数 partitionRuns（node:test 直测）。
  */
 import { api, type ProjectsResp, type RunSummary } from './api.ts';
@@ -9,6 +11,7 @@ import { el, dotClass, errorBar, relativeTimeLabel, truncate } from './util.ts';
 import { hrefGraphs, hrefRun, hrefStudio } from './router.ts';
 import { buildLaunchForm } from './launchForm.ts';
 import { filterVisible, onArchivedChanged, readArchivedSlugs } from './projectArchive.ts';
+import { filterArchivedRuns, onRunArchivedChanged, pageSlice, readArchivedRunKeys } from './runArchive.ts';
 
 export interface RunRef {
   slug: string;
@@ -16,6 +19,9 @@ export interface RunRef {
 }
 
 const TERMINAL = new Set(['delivered', 'failed', 'aborted', 'cancelled']);
+
+/** 「最近」每批条数：首屏 12 条，点一次「显示更多」再放 12 条（过长任务列表渐进披露） */
+const RECENT_PAGE_SIZE = 12;
 
 /** 全量 run 三分组（纯函数）：等待确认（门禁）→ 进行中（未终态）→ 最近（终态，时间倒序） */
 export function partitionRuns(projects: { slug: string; runs: RunSummary[] }[]): {
@@ -61,6 +67,10 @@ export function renderDashboard(main: HTMLElement): () => void {
 
   let alive = true;
   let timer: ReturnType<typeof setInterval> | undefined;
+  /** 最近一次拉取（「显示更多」是纯视图展开，不重新拉数据即可重绘） */
+  let latest: ProjectsResp | null = null;
+  /** 「最近」已点「显示更多」次数（纯视图状态）：展示上限 = RECENT_PAGE_SIZE ×（次数 + 1） */
+  let recentRevealed = 0;
 
   function section(title: string, rows: HTMLElement[]): HTMLElement | null {
     if (rows.length === 0) return null;
@@ -116,9 +126,9 @@ export function renderDashboard(main: HTMLElement): () => void {
     return row;
   }
 
-  function draw(data: ProjectsResp): void {
-    // 归档项目整体隐身（视图偏好，projectArchive.ts）：run 行也不再出现（跨分组一致）
-    const projects = filterVisible(data.projects, readArchivedSlugs());
+  function draw(): void {
+    const data = latest;
+    if (data === null) return;
     if (data.projects.length === 0) {
       listBox.replaceChildren(
         el('div', { class: 'welcome' }, [
@@ -137,29 +147,67 @@ export function renderDashboard(main: HTMLElement): () => void {
       );
       return;
     }
-    if (projects.length === 0) {
+    // 归档项目整体隐身（视图偏好，projectArchive.ts）：run 行也不再出现（跨分组一致）
+    const visible = filterVisible(data.projects, readArchivedSlugs());
+    if (visible.length === 0) {
       // 项目全部归档：不发欢迎页（数据还在），给恢复指引（侧栏「项目 · 已归档」）
       listBox.replaceChildren(
         el('div', { class: 'wbEmpty' }, ['（项目已全部归档——左侧「项目 · 已归档（N）」可恢复，run 数据原样保留）']),
       );
       return;
     }
+    // 归档任务隐身（runArchive.ts）：与侧栏任务列表一致；恢复入口在侧栏对应项目行「已归档任务」
+    const archivedRunKeys = readArchivedRunKeys();
+    const projects = visible.map((p) => ({ slug: p.slug, runs: filterArchivedRuns(p.slug, p.runs, archivedRunKeys) }));
+    const archivedCount = visible.reduce((n, p) => n + p.runs.length, 0) - projects.reduce((n, p) => n + p.runs.length, 0);
     const { gate, running, recent } = partitionRuns(projects);
     const sections: HTMLElement[] = [];
     const s1 = section('等待确认——run 停在人工门禁', gate.map(gateRow));
     if (s1 !== null) sections.push(s1);
     const s2 = section('进行中', running.map(simpleRow));
     if (s2 !== null) sections.push(s2);
-    const s3 = section('最近', recent.slice(0, 12).map(simpleRow));
-    if (s3 !== null) sections.push(s3);
-    listBox.replaceChildren(...(sections.length > 0 ? sections : [el('div', { class: 'wbEmpty' }, ['暂无 run'])]));
+    const { shown, hidden } = pageSlice(recent, RECENT_PAGE_SIZE, recentRevealed);
+    const s3 = section('最近', shown.map(simpleRow));
+    if (s3 !== null) {
+      if (hidden > 0) {
+        const more = el(
+          'button',
+          {
+            class: 'dashMore',
+            type: 'button',
+            title: `再显示 ${Math.min(RECENT_PAGE_SIZE, hidden)} 个任务`,
+            'aria-label': `显示更多任务（还有 ${hidden} 个）`,
+          },
+          [`显示更多（还有 ${hidden} 个）`],
+        ) as HTMLButtonElement;
+        more.addEventListener('click', () => {
+          recentRevealed += 1;
+          draw();
+        });
+        s3.append(more);
+      }
+      sections.push(s3);
+    }
+    if (sections.length > 0) {
+      listBox.replaceChildren(...sections);
+      return;
+    }
+    // 全空：区分「真的没有 run」与「run 全被归档」（后者给恢复指引，不误报空）
+    listBox.replaceChildren(
+      el('div', { class: 'wbEmpty' }, [
+        archivedCount > 0
+          ? '（暂无可见任务——已归档任务在左侧对应项目行的「已归档任务」可恢复）'
+          : '暂无 run',
+      ]),
+    );
   }
 
   async function refresh(): Promise<void> {
     try {
       const data = await api.projects();
       if (!alive) return;
-      draw(data);
+      latest = data;
+      draw();
     } catch {
       // 轮询失败保持原状（表单与既有列表不打断）
     }
@@ -169,10 +217,12 @@ export function renderDashboard(main: HTMLElement): () => void {
   void refresh();
   // 归档变化即时重绘（工作台 run 分组与表单项目选项与侧栏一致隐身）
   const unsubArch = onArchivedChanged(() => void refresh());
+  const unsubRunArch = onRunArchivedChanged(() => draw());
   return () => {
     alive = false;
     clearInterval(timer);
     unsubArch();
+    unsubRunArch();
     form.dispose();
   };
 }
