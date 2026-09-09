@@ -9,9 +9,11 @@ import { effectiveModel, effectiveEffort, shortModel, launchModelTags, runNodeMo
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
 import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
-import { parseArchivedList, filterVisible, ARCHIVE_STORAGE_KEY } from '../src/web/ui/projectArchive.ts';
+import { parseArchivedList, filterVisible } from '../src/web/ui/projectArchive.ts';
+import { RUN_PAGE_SIZE, parseArchivedRunKeys, filterArchivedRuns, pageSlice, paginateRuns, runArchiveKey } from '../src/web/ui/runArchive.ts';
 import { filterVisibleGraphs, GRAPH_ARCHIVE_STORAGE_KEY, GRAPH_ARCHIVE_CHANGED_EVENT } from '../src/web/ui/graphArchive.ts';
 import { parseLaunchDraft } from '../src/web/ui/launchDraft.ts';
+import { ARCHIVE_STORAGE_KEY } from '../src/web/ui/projectArchive.ts';
 import { slugOfDir, dupStateOf } from '../src/web/ui/addProject.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
 import { integrationChips, exitLabels } from '../src/web/ui/integration.ts';
@@ -541,6 +543,39 @@ test('web-ui 项目归档偏好：filterVisible 过滤已归档项目（空集�
   assert.deepEqual(filterVisible(items, new Set(['b'])).map((p) => p.slug), ['a', 'c']);
   assert.equal(filterVisible(items, new Set()).length, 3, '无归档 = 原样');
   assert.deepEqual(filterVisible([], new Set(['x'])), []);
+});
+
+test('web-ui 任务归档偏好：runArchiveKey 带 slug 前缀（跨项目同名 run 不互串）', () => {
+  assert.equal(runArchiveKey('bkit', 'r1'), 'bkit|r1');
+  assert.notEqual(runArchiveKey('a', 'r1'), runArchiveKey('b', 'r1'));
+});
+
+test('web-ui 任务归档偏好：parseArchivedRunKeys 容错（坏 JSON/非数组/非字符串成员丢弃）', () => {
+  assert.deepEqual(parseArchivedRunKeys(null), []);
+  assert.deepEqual(parseArchivedRunKeys('["bkit|r1","bkit|r2"]'), ['bkit|r1', 'bkit|r2']);
+  assert.deepEqual(parseArchivedRunKeys('["a|r",1,null,{},"b|r"]'), ['a|r', 'b|r'], '非字符串成员丢弃');
+  assert.deepEqual(parseArchivedRunKeys('not-json'), []);
+  assert.deepEqual(parseArchivedRunKeys('{"a":1}'), [], '非数组 = 空');
+});
+
+test('web-ui 任务归档偏好：filterArchivedRuns 只按本项目的归档键过滤', () => {
+  const runs = [{ run: 'r1' }, { run: 'r2' }, { run: 'r3' }];
+  assert.deepEqual(filterArchivedRuns('a', runs, new Set(['a|r2'])).map((r) => r.run), ['r1', 'r3']);
+  assert.equal(filterArchivedRuns('a', runs, new Set()).length, 3, '无归档 = 原样');
+  assert.deepEqual(filterArchivedRuns('a', runs, new Set(['b|r1'])).map((r) => r.run), ['r1', 'r2', 'r3'], '他项目归档键不影响');
+  assert.deepEqual(filterArchivedRuns('a', [], new Set(['a|r1'])), []);
+});
+
+test('web-ui 任务列表渐进披露：pageSlice 每批 pageSize 条，revealed 每加一多放一批', () => {
+  const items = Array.from({ length: 20 }, (_, i) => `r${i}`);
+  assert.deepEqual(pageSlice(items, 8, 0), { shown: items.slice(0, 8), hidden: 12 }, '首屏 8 条，剩 12');
+  assert.deepEqual(pageSlice(items, 8, 1), { shown: items.slice(0, 16), hidden: 4 }, '点一次「显示更多」再放 8 条');
+  assert.deepEqual(pageSlice(items, 8, 2), { shown: items, hidden: 0 }, '超长则全放，剩余归零');
+  assert.deepEqual(pageSlice(items, 8, 99), { shown: items, hidden: 0 }, '再点多也封顶在总数');
+  assert.deepEqual(pageSlice(items, 8, -1), { shown: items.slice(0, 8), hidden: 12 }, '非法次数按 0 批算');
+  assert.deepEqual(pageSlice([], 8, 0), { shown: [], hidden: 0 }, '空列表');
+  assert.deepEqual(paginateRuns(items, 0), { shown: items.slice(0, RUN_PAGE_SIZE), hidden: 20 - RUN_PAGE_SIZE }, 'paginateRuns = pageSize 8 封装');
+  assert.equal(RUN_PAGE_SIZE, 8, '任务列表每批条数 = 8（任务文本约定）');
 });
 
 test('web-ui 图库归档偏好：filterVisibleGraphs 过滤已归档图（空集原样返回）', () => {
