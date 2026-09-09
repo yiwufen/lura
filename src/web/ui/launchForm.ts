@@ -165,8 +165,10 @@ export function buildLaunchForm(opts: {
   const reloadGraphs = async (): Promise<void> => {
     try {
       const prev = graphSel.value;
+      // { graphs } 解构自 GraphsResp——graphs 已是数组，再取 .graphs 是 undefined（曾被 catch 静默吞掉，
+      // 归档广播后下拉纹丝不动，视觉验收 P2 实锤）
       const { graphs } = await api.graphs();
-      fillGraphs(filterVisibleGraphs(graphs.graphs, readArchivedGraphIds()), prev);
+      fillGraphs(filterVisibleGraphs(graphs, readArchivedGraphIds()), prev);
       if (prev !== '' && graphSel.value === '') graphCfg.setGraph(null);
     } catch {
       // 拉取失败保留现选项（既有表单不打断）

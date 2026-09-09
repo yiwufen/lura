@@ -110,20 +110,23 @@ export function renderGraphs(main: HTMLElement, preselect?: string): void {
           el('span', { class: 'mono title' }, [g.id]),
           el('span', { class: `badge${g.source === 'registered' ? ' b-blue' : ''}` }, [g.source === 'registered' ? '注册' : '内置']),
           el('span', { class: 'muted' }, [`${g.nodes} 节点`]),
-          // 归档动作只给注册图（自制图）；内置图是产品自带，不提供归档
-          ...(g.source === 'registered'
+          // 行动按归档态分流：归档集合里的行一律可「恢复」（含内置图被手工写入偏好的防御态——
+          // 归档视图空态承诺「可恢复」就得给恢复路径）；「归档」动作仍只给注册图（内置图是产品自带，不提供归档）
+          ...(archivedRow
             ? [
-                archivedRow
-                  ? rowAct('恢复', `恢复 ${g.id}（重新显示在图列表与发起表单）`, () => {
-                      setGraphArchived(g.id, false);
-                      void load();
-                    })
-                  : rowAct('归档', `归档 ${g.id}（从图列表与发起表单隐藏，数据保留，「已归档」可恢复）`, () => {
-                      setGraphArchived(g.id, true);
-                      void load();
-                    }),
+                rowAct('恢复', `恢复 ${g.id}（重新显示在图列表与发起表单）`, () => {
+                  setGraphArchived(g.id, false);
+                  void load();
+                }),
               ]
-            : []),
+            : g.source === 'registered'
+              ? [
+                  rowAct('归档', `归档 ${g.id}（从图列表与发起表单隐藏，数据保留，「已归档」可恢复）`, () => {
+                    setGraphArchived(g.id, true);
+                    void load();
+                  }),
+                ]
+              : []),
         ],
       );
       row.addEventListener('click', () => {
