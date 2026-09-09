@@ -153,10 +153,10 @@ test('e2e v3: 3 实例并行 → fan-in 干净合并 → 验证 delivered（§1 
   const tree = await git(['ls-tree', '--name-only', mainlineSha!], { gitDir: p.repoDir });
   for (const slot of [1, 2, 3]) ok(tree.includes(`slot-${slot}.txt`), `mainline 树应含 slot-${slot}.txt`);
 
-  // 制品树实例命名空间：三轨证据同 basename 不同径
+  // 制品树实例命名空间：三轨证据同 basename 不同径（注册顺序随并行完成序波动——集合等价）
   const regEvents = events.filter((e) => e.type === 'registered' && e.inst.startsWith('coding-'));
   deepStrictEqual(
-    regEvents.flatMap((e) => (e as Extract<Envelope, { type: 'registered' }>).blobs.map((b) => b.p)),
+    regEvents.flatMap((e) => (e as Extract<Envelope, { type: 'registered' }>).blobs.map((b) => b.p)).sort(),
     ['coding-i1a1/test-report.json', 'coding-i2a1/test-report.json', 'coding-i3a1/test-report.json'],
   );
 
