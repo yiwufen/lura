@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { deepStrictEqual, match, ok, rejects, strictEqual } from 'node:assert';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { acquireRunLock } from '../src/scheduler/runlock.ts';
 import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
@@ -12,12 +12,34 @@ stubDshOnPath();
 /**
  * run 级单写者锁（implementation §6.11）：单测覆盖获取/探活/接管/幂等/释放语义；
  * CLI e2e 覆盖 2026-09-07 双 supervisor 事故场景——活锁拒绝（resume 与 confirm --abort
- * 两条写者入口）、死锁接管续走。语义基线：探活只会把死判活（保守），永不会把活判死。
+ * 两条写者入口）、死锁接管续走；末两例为真实时序（真活 supervisor 并发 resume、
+ * SIGKILL 崩溃后接管续跑到终态）。语义基线：探活只会把死判活（保守），永不会把活判死。
  */
 
 const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'agent-presets');
 const V2_GRAPH = join(import.meta.dirname, 'fixtures', 'graphs', 'dev-flow@1.1.0.yml');
+/** 门禁图（gate.test 同款）：跑到 testing 前暂停为 interrupted（awaitingConfirm） */
+const GATE_GRAPH = `
+graph: gate@1.0.0
+nodes:
+  requirement: { preset: req-analyst@1.x, produces: [spec] }
+  coding: { preset: coder@1.x, consumes: [spec], produces: [patch] }
+  testing: { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
+edges:
+  - { from: requirement, to: coding }
+  - { from: [requirement, coding], to: testing }
+interrupts:
+  - { edge: coding->testing, on: manual-confirm }
+`;
+
+async function until(cond: () => boolean, ms = 20_000): Promise<void> {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error('runlock test: condition not met in time');
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
 
 function lockPath(root: string, run: string): string {
   return join(root, 'locks', `${run}.lock`);
@@ -173,4 +195,81 @@ test('cli e2e: 死锁自动接管，run 照常续走（终态幂等返回）', a
   strictEqual(res.code, 0, res.stderr + res.stdout);
   ok(res.stdout.includes('delivered'), `终态幂等返回：${res.stdout}`);
   ok(!existsSync(lockPath(projRoot(), runId)), '接管后续走收尾应释放锁');
+});
+
+test('cli e2e: 真活 supervisor 期间 resume 被拒，SIGKILL 崩溃后接管续跑到 delivered', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# live race\n' });
+  const home = join(root, 'home');
+  const projRoot = join(home, 'projects', 'liverace');
+
+  // 后台起 run：requirement 注入 timeout 行为（FAKE 桩挂死）→ supervisor 持锁驻留
+  const bg = spawn(process.execPath, [
+    CLI, 'run', '--project', 'liverace', '--task', '真实时序', '--source', src,
+    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES,
+    '--fake', '--inject', 'requirement=timeout',
+  ], { stdio: 'ignore' });
+  t.after(() => bg.kill('SIGKILL'));
+
+  const eventsDir = join(projRoot, 'events');
+  await until(() => existsSync(eventsDir) && readdirSync(eventsDir).length > 0);
+  const runId = readdirSync(eventsDir).find((f) => f.endsWith('.jsonl'))!.replace(/\.jsonl$/, '');
+  await until(() => existsSync(lockPath(projRoot, runId)));
+  const holderPid = readPid(projRoot, runId);
+  ok(Number.isInteger(holderPid) && holderPid !== process.pid, '锁持有者 = 后台 supervisor 进程');
+
+  // 9/7 场景真实复刻：supervisor 活着时 resume → 拒绝，信息带真实 pid，锁不被破坏
+  const res = await sh(process.execPath, [
+    CLI, 'resume', '--project', 'liverace', '--run', runId,
+    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  strictEqual(res.code, 1, '活 supervisor 期间 resume 必须非零退出');
+  ok(res.stdout.includes(holderPid.toString()), `拒绝原因须带真实持有者 pid：${res.stdout}`);
+  strictEqual(readPid(projRoot, runId), holderPid, '拒绝不得破坏既有锁（不抢）');
+
+  // 模拟崩溃：SIGKILL supervisor → 锁残留（正确性不依赖释放）
+  bg.kill('SIGKILL');
+  await new Promise((r) => bg.on('exit', r));
+  ok(existsSync(lockPath(projRoot, runId)), 'SIGKILL 后锁残留，由接管路径消化');
+
+  // 死锁接管续走：孤儿收敛（requirement attempt 1 按 crash）→ retry attempt 2 走 ok → delivered
+  const res2 = await sh(process.execPath, [
+    CLI, 'resume', '--project', 'liverace', '--run', runId,
+    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  strictEqual(res2.code, 0, res2.stderr + res2.stdout);
+  ok(res2.stdout.includes('delivered'), `崩溃恢复续跑应 delivered：${res2.stdout}`);
+  ok(!existsSync(lockPath(projRoot, runId)), '续跑收尾释放锁');
+});
+
+test('cli e2e: interrupted run 植死锁，resume 接管放行到 delivered', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# gate takeover\n' });
+  const home = join(root, 'home');
+  const projRoot = join(home, 'projects', 'gatetakeover');
+  const graphFile = join(root, 'gate.yml');
+  writeFileSync(graphFile, GATE_GRAPH);
+
+  // 跑到人工门禁暂停：supervisor 退出（interrupted 非终态）、锁已释放
+  const r1 = await sh(process.execPath, [
+    CLI, 'run', '--project', 'gatetakeover', '--task', '门禁接管', '--source', src,
+    '--graph', graphFile, '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  strictEqual(r1.code, 0, r1.stderr + r1.stdout);
+  ok(r1.stdout.includes('awaiting-confirm'), `应停在门禁：${r1.stdout}`);
+  const runId = /run:\s*(\S+)/.exec(r1.stdout)?.[1];
+  ok(runId, r1.stdout);
+
+  // 植死锁（模拟上个 supervisor 崩溃残留）→ resume 接管 = confirm 放行 → 过门禁到 delivered
+  const pid = await deadPid();
+  plant(projRoot, runId, JSON.stringify({ pid, acquiredAt: '2026-09-07T14:41:33Z' }) + '\n');
+  const r2 = await sh(process.execPath, [
+    CLI, 'resume', '--project', 'gatetakeover', '--run', runId,
+    '--graph', graphFile, '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  strictEqual(r2.code, 0, r2.stderr + r2.stdout);
+  ok(r2.stdout.includes('delivered'), `接管放行应 delivered：${r2.stdout}`);
+  ok(!existsSync(lockPath(projRoot, runId)), '续跑收尾释放锁');
 });

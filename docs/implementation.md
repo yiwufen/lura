@@ -303,7 +303,7 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 
 
 **已知边界（接受）**：同毫秒双 resume 抢同一死锁的接管竞态（unlink 前复核 + 有界重试，单用户本机无人手触发路径）；升级窗口（老版本代码起的 run 无锁文件）；pid 复用造成的假拒绝（保守方向，拒绝信息给足判断依据）。**平台契约**：signal 0 与进程组语义承诺 POSIX（Windows 原生非目标，跨平台是 Node 实现的意外事实）——进程操作词汇表统一收口在 `scheduler/process.ts`。
 
-**收口实测（2026-09-10）**：锁语义 6 例（首登/幂等/活锁拒绝不抢锁/死锁接管/空坏文件接管/幂等 release）+ CLI e2e 3 例（活锁拒绝 resume 与 confirm --abort——9/7 场景回归、死锁接管终态幂等续走且收尾释放锁）；既有 CLI run 测试隐式覆盖"正常路径锁获取/释放零干扰"。全量 318 绿（基线 309 + 9）。
+**收口实测（2026-09-10）**：锁语义 6 例（首登/幂等/活锁拒绝不抢锁/死锁接管/空坏文件接管/幂等 release）+ CLI e2e 5 例——活锁拒绝 resume 与 confirm --abort（9/7 场景回归）、死锁接管终态幂等续走、**真实时序两例**（后台 CLI run 持锁驻留期间并发 resume 被拒且信息带真实 supervisor pid → SIGKILL 崩溃锁残留 → 接管续走：孤儿收敛 + retry attempt 2 → delivered；门禁 interrupted run 植死锁 → resume 接管放行到 delivered）；既有 CLI run 测试隐式覆盖"正常路径锁获取/释放零干扰"。全量 320 绿（基线 309 + 11）。真模型与 web 交互面的用户级验证待后续真实使用（FAKE 已覆盖进程边界与时序语义）。
 
 ---
 
