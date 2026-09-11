@@ -15,6 +15,8 @@ import { git, gitBuffer } from '../repo/git.ts';
 import { lsArtifacts } from '../repo/artifacts/materialize.ts';
 import { EventLog } from '../events/log.ts';
 import { fold } from '../events/fold.ts';
+import { readRunLock } from '../scheduler/runlock.ts';
+import { probePid } from '../scheduler/process.ts';
 import { buildRunReport } from '../report/run.ts';
 import { readIntegration } from '../repo/integration.ts';
 import { collectRunVerdicts } from '../report/verdicts.ts';
@@ -122,7 +124,12 @@ function parseNodeOverrides(
 }
 
 /** run 摘要（对齐 cmdStatus 列表行语义：状态/完成数/门禁/孤儿/任务截断） */
-/** run 摘要（列表行语义对齐 cmdStatus，例外：orphans 是进程组探测后的真孤儿数，fold 原始口径含在跑实例） */
+/**
+ * run 摘要（列表行语义对齐 cmdStatus，例外：orphans 是进程组探测后的真孤儿数，fold 原始口径含在跑实例）。
+ * 状态推导（§6.12 读面收口）：终态 > 门禁驻留（interrupted）> 锁探活——非终态非门禁时
+ * 锁文件是 supervisor 存活的唯一事实源：无锁/死锁 = stopped（stop 与崩溃遗留同形，
+ * 都是"不在执行、待处置"），活锁 = running。
+ */
 interface RunSummary {
   run: string;
   graph: string;
@@ -135,17 +142,26 @@ interface RunSummary {
   updatedAt?: number;
 }
 
-function summarize(runId: string, state: ReturnType<typeof fold>, lastT?: string): RunSummary {
+function summarize(runId: string, state: ReturnType<typeof fold>, lastT?: string, root?: string): RunSummary {
   const phases = [...state.insts.values()].map((s) => s.phase);
   const done = phases.filter((p) => p === 'succeeded' || p === 'failed').length;
   const awaitingGate =
     state.gates.length > 0 &&
     state.terminal === null &&
     ![...state.insts.values()].some((s) => s.phase === 'running');
+  let status: string;
+  if (state.terminal !== null) {
+    status = state.terminal.status;
+  } else if (awaitingGate) {
+    status = 'interrupted';
+  } else {
+    const lock = root !== undefined ? readRunLock(root, runId) : null;
+    status = lock !== null && probePid(lock.pid) ? 'running' : 'stopped';
+  }
   return {
     run: runId,
     graph: state.run?.graph ?? '?',
-    status: state.terminal?.status ?? state.run?.status ?? '?',
+    status,
     done,
     total: state.insts.size,
     awaitingGate,
@@ -196,7 +212,7 @@ function listRuns(home: string, slug: string, limit: number): RunSummary[] {
   for (const f of readdirSync(dir).filter((f) => f.endsWith('.jsonl')).sort().reverse()) {
     const id = f.slice(0, -'.jsonl'.length);
     const events = new EventLog(join(dir, f)).readAll();
-    out.push(summarize(id, fold(events), events.at(-1)?.t));
+    out.push(summarize(id, fold(events), events.at(-1)?.t, projectRoot(home, slug)));
     if (out.length >= limit) break;
   }
   return out;
@@ -797,7 +813,7 @@ export function startWebServer(opts: {
             for (const [k, v] of Object.entries(s.usage!.tokens)) sum[k] = (sum[k] ?? 0) + v;
           }
           return jsonResponse(res, 200, {
-            summary: summarize(runId, state, loaded.events.at(-1)?.t),
+            summary: summarize(runId, state, loaded.events.at(-1)?.t, projectRoot(home, slug)),
             run: state.run,
             adopted: state.adopted,
             decision,

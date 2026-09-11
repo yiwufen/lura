@@ -12,7 +12,13 @@ import { loadGraph } from '../src/graph/loader.ts';
 import type { TestContext } from 'node:test';
 
 /** node-stubs 无 fetch 声明（web.test 同局面）——本文件用到的最小面 */
-declare const fetch: (input: string, init?: { method?: string }) => Promise<{ status: number; text(): Promise<string> }>;
+declare const fetch: (
+  input: string,
+  init?: { method?: string },
+) => Promise<{ status: number; text(): Promise<string>; json(): Promise<unknown> }>;
+
+/** node-stubs 的 process 无 pid 字段——窄化取本进程 pid */
+const myPid = (): number => (process as unknown as { pid: number }).pid;
 
 stubDshOnPath();
 
@@ -206,6 +212,97 @@ test('cli e2e: stop 对死锁非终态诚实报告（崩溃遗留归因）', asy
   ]);
   strictEqual(res.code, 0, res.stderr + res.stdout);
   ok(res.stdout.includes('崩溃遗留'), `死锁归因：${res.stdout}`);
+});
+
+test('web 读面状态三态：锁探活推导 stopped / running；门禁收紧 interrupted（§6.12 读面收口）', async (t: TestContext) => {
+  const { startWebServer } = await import('../src/web/server.ts');
+  const { loadRegistry: loadReg } = await import('../src/nodespec/registry.ts');
+  const { initProject: initProj } = await import('../src/repo/project.ts');
+  const { runGraph: runG } = await import('../src/scheduler/loop.ts');
+  const { loadGraph: loadG } = await import('../src/graph/loader.ts');
+  const { readRunLock } = await import('../src/scheduler/runlock.ts');
+
+  const tmp = tmpRoot(t);
+  const home = join(tmp, 'home');
+  const dshHome = join(tmp, 'dshhome');
+  mkdirSync(dshHome, { recursive: true });
+  const src = await makeSrcRepo(join(tmp, 'src'), { 'README.md': 'hello\n' });
+  const proj = await initProj({ home, slug: 'demo', source: { kind: 'local', path: src.path } });
+  const registry = loadReg(FIXTURES);
+  const { port, close } = await startWebServer({ home, presetsDir: FIXTURES, dshHome, port: 0 });
+  t.after(() => close());
+  const api = `http://127.0.0.1:${port}`;
+  const summaryOf = async (runId: string): Promise<{ status: string; awaitingGate: boolean }> => {
+    const d = (await (await fetch(`${api}/api/projects/demo/runs/${runId}`)).json()) as {
+      summary: { status: string; awaitingGate: boolean };
+    };
+    return d.summary;
+  };
+
+  // ① stopped：进程内优雅关闭（AbortController = stop 同路径）→ 无锁非终态 → stopped
+  const ac = new AbortController();
+  const stopped = await runG({
+    root: proj.root, repoDir: proj.repoDir, base: src.head,
+    graph: loadG(readFileSync(V2_GRAPH, 'utf8'), registry),
+    task: 'stopped 判定夹具', fake: { behaviors: { requirement: 'timeout' } },
+    registry, home, presetsDir: FIXTURES, signal: ac.signal,
+    onSpawned: () => ac.abort(),
+  });
+  strictEqual(stopped.status, 'interrupted', stopped.why);
+  strictEqual(await summaryOf(stopped.runId) === undefined, false); // 类型窄化占位
+  const s1 = await summaryOf(stopped.runId);
+  strictEqual(s1.status, 'stopped', `优雅关闭后无锁 → stopped：${JSON.stringify(s1)}`);
+
+  // ② running：同一 run 植活锁（本测试进程 pid）→ running
+  mkdirSync(join(proj.root, 'locks'), { recursive: true });
+  writeFileSync(
+    join(proj.root, 'locks', `${stopped.runId}.lock`),
+    JSON.stringify({ pid: myPid(), acquiredAt: new Date().toISOString() }) + '\n',
+  );
+  strictEqual((await summaryOf(stopped.runId)).status, 'running', '活锁 → running');
+  ok(readRunLock(proj.root, stopped.runId) !== null);
+
+  // ③ interrupted（收紧回归）：门禁驻留原显示 running，现为 interrupted
+  const gated = await runG({
+    root: proj.root, repoDir: proj.repoDir, base: src.head,
+    graph: loadG(GATE_GRAPH, registry),
+    task: 'interrupted 判定夹具', fake: { behaviors: {} }, registry, home, presetsDir: FIXTURES,
+  });
+  strictEqual(gated.status, 'interrupted');
+  const s3 = await summaryOf(gated.runId);
+  strictEqual(s3.status, 'interrupted', `门禁驻留收紧：${JSON.stringify(s3)}`);
+  strictEqual(s3.awaitingGate, true);
+});
+
+test('cli: status 列表对停止 run 显示 stopped（读面同源）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# status stopped\n' });
+  const home = join(root, 'home');
+  const runRes = await sh(process.execPath, [
+    CLI, 'run', '--project', 'ststatus', '--task', '状态展示', '--source', src,
+    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+  const res = await sh(process.execPath, [
+    CLI, 'status', '--project', 'ststatus', '--home', home,
+  ]);
+  strictEqual(res.code, 0, res.stderr);
+  ok(res.stdout.includes('delivered'), `终态 run：${res.stdout}`);
+
+  // 造 stopped：重跑一个非终态 run 后直接清锁（supervisor 不在）——列表与单 run 两形态
+  const graphFile = join(root, 'gate.yml');
+  writeFileSync(graphFile, GATE_GRAPH);
+  const g = await sh(process.execPath, [
+    CLI, 'run', '--project', 'ststatus', '--task', '门禁', '--source', src,
+    '--graph', graphFile, '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  strictEqual(g.code, 0, g.stderr + g.stdout);
+  const res2 = await sh(process.execPath, [
+    CLI, 'status', '--project', 'ststatus', '--home', home,
+  ]);
+  ok(res2.stdout.includes('interrupted'), `门禁驻留显示 interrupted：${res2.stdout}`);
+  ok(res2.stdout.includes('⏸门禁待确认'), res2.stdout);
 });
 
 test('web: stop 端点——非终态 202 spawn、终态 400 预检', async (t: TestContext) => {

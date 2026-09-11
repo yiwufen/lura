@@ -630,10 +630,20 @@ function cmdStatus(args: Args): number {
       // ⏸ 只在「确实停在人工门禁待确认」时提示（非终态且无在跑实例）；delivered/aborted 终态后不再指使动作
       const awaitingGate = state.gates.length > 0 && state.terminal === null
         && ![...state.insts.values()].some((s) => s.phase === 'running');
+      // 状态推导（§6.12 读面收口，与 web summarize 同源）：非终态时锁文件是 supervisor 存活的
+      // 唯一事实源——无锁/死锁 = stopped（stop 与崩溃遗留同形），活锁 = running
+      const lock = readRunLock(join(home, 'projects', slug), id);
+      const status = state.terminal !== null
+        ? state.terminal.status
+        : awaitingGate
+          ? 'interrupted'
+          : lock !== null && probePid(lock.pid)
+            ? 'running'
+            : 'stopped';
       const marks =
         `${awaitingGate ? '  ⏸门禁待确认' : ''}${state.orphans.length > 0 ? `  ⚠${state.orphans.length} 在跑未收敛` : ''}`;
       process.stdout?.write?.(
-        `${id}  ${state.run?.graph ?? '?'}  ${state.terminal?.status ?? state.run?.status ?? '?'}  ${done}/${state.insts.size} inst${marks}${task}\n`,
+        `${id}  ${state.run?.graph ?? '?'}  ${status}  ${done}/${state.insts.size} inst${marks}${task}\n`,
       );
     }
     return 0;
@@ -643,8 +653,19 @@ function cmdStatus(args: Args): number {
     throw new Error(`no event log for run '${run}' at ${file}`);
   }
   const state = fold(new EventLog(file).readAll());
+  // 状态推导同列表分支（§6.12 读面收口）：终态 > 门禁 interrupted > 锁探活 stopped/running
+  const awaitingGate1 = state.gates.length > 0 && state.terminal === null
+    && ![...state.insts.values()].some((s) => s.phase === 'running');
+  const lock1 = readRunLock(join(home, 'projects', slug), run);
+  const status1 = state.terminal !== null
+    ? state.terminal.status
+    : awaitingGate1
+      ? 'interrupted'
+      : lock1 !== null && probePid(lock1.pid)
+        ? 'running'
+        : 'stopped';
   const out: string[] = [];
-  out.push(`run ${state.run?.id ?? '?'} graph ${state.run?.graph ?? '?'} — ${state.run?.status ?? 'unknown'}`);
+  out.push(`run ${state.run?.id ?? '?'} graph ${state.run?.graph ?? '?'} — ${status1}`);
   for (const [inst, s] of state.insts) {
     const wt = s.worktree ? ` [${s.worktree.branch}]` : '';
     const usage = s.usage ? ` 用量 ${fmtTokens(s.usage.tokens)}` : '';    const enhanced = s.enhancedBy ? ' ⚡' : '';

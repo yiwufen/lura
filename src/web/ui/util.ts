@@ -53,11 +53,12 @@ export function phaseClass(phase: string): string {
   return '';
 }
 
-/** 会话行状态点（对齐 dsh web StateDot 词表映射本系统域）：run=进行 gate=门禁 ok=绿 fail=红 */
+/** 会话行状态点（对齐 dsh web StateDot 词表映射本系统域）：run=进行 gate=门禁 ok=绿 fail=红 stopped=中性灰（无脉冲） */
 export function dotClass(status: string, awaitingGate: boolean): string {
   if (awaitingGate) return 'dot-gate';
   if (status === 'delivered' || status === 'succeeded') return 'dot-ok';
   if (status === 'failed' || status === 'aborted') return 'dot-fail';
+  if (status === 'stopped') return '';
   if (status === 'running' || status === 'interrupted') return 'dot-run';
   return '';
 }

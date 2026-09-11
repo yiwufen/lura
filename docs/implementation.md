@@ -323,6 +323,8 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 
 
 **收口实测（2026-09-10）**：6 例——① 活 supervisor 全生命周期闭环（后台挂起 run → stop → 优雅关闭、恰好一条 `stop_requested{signal:SIGINT}`、无 run_terminal → resume 续走 delivered）；② Ctrl+C 直发信号同路径回归（rig.fired 记录）；③ 终态幂等报告；④ 无锁非终态（门禁驻留）诚实归因；⑤ 死锁非终态"崩溃遗留"归因；⑥ web 端点非终态 202 / 终态 400。顺带修一既有盲区：信号落在"无在跑实例"派发间隙窗口原会穿过退避/门禁/结算检查落入 deadlock 判定（误报 throw），现为直接落 stop_requested 返回 interrupted。全量 326 绿（基线 320 + 6）；tsc 零新增（444 = 分支基线，验收口径 node --test）。
 
+**读面状态收口（2026-09-11，用户实测纠偏）**：web 点击停止后 run 徽标仍显示 running——物理停止完全成功（实测：stop_requested 落盘、锁已释放、supervisor 退出），但**读面状态推导缺 supervisor 存活维度**：`summarize`/`cmdStatus` 原取 `terminal ?? run.status`，而 fold 对非终态 run 永远给 'running'（优雅关闭不落节点事件是设计内——孤儿留 resume 收敛），且 stop_requested 是最后一条事件、SSE 之后无推送。**此前"web 读面 trueOrphans 已覆盖"的论断被实测推翻**——orphans 只是附注字段，主徽标（注意力主通道）不消费它。修法（纯读，零机制）：状态推导三态化——终态 > 门禁驻留 `interrupted`（收紧，原 'running' 误导）> **锁探活**（`readRunLock` + `probePid`：无锁/死锁 = `stopped`——stop 与崩溃遗留同形，都表达"不在执行、待处置"；活锁 = `running`）；锁文件是 supervisor 存活的唯一事实源，读它不产生状态（推导仍单份在 fold + 锁事实）。前端：`stopped` 徽标中性灰无脉冲、详情 notes 给"resume 续跑或 confirm --abort 放弃"指引、动作区只留 resume（无 supervisor 可停）；纠正时机 = run 详情页既有 5s 保险轮询（supervisor 优雅关闭 ≤2.5s + 锁释放后下一轮即纠正，无需新增推送机制）。CLI `status` 列表与单 run 两处同源同修。实测补充 2 例（web 三态判定 + CLI status 列表），全量 328 绿。
+
 ---
 
 ---
