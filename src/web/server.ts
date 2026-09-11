@@ -15,9 +15,7 @@ import { git, gitBuffer } from '../repo/git.ts';
 import { lsArtifacts } from '../repo/artifacts/materialize.ts';
 import { EventLog } from '../events/log.ts';
 import { fold } from '../events/fold.ts';
-import { readRunLock } from '../scheduler/runlock.ts';
-import { probePid } from '../scheduler/process.ts';
-import { isGroupAlive } from './orphans.ts';
+import { groupPidsOf, localLiveness, reconcile, runView, type RunView } from '../report/reconcile.ts';
 import { buildRunReport } from '../report/run.ts';
 import { readIntegration } from '../repo/integration.ts';
 import { collectRunVerdicts } from '../report/verdicts.ts';
@@ -31,7 +29,6 @@ import { catalogIds, checkVisionRequirement, readModelCatalog, splitComposite, u
 import { loadGraph } from '../graph/loader.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
-import { trueOrphans } from './orphans.ts';
 import { spawnCli, spawnRecord } from './spawn.ts';
 import { EventTail } from './tail.ts';
 import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSION } from './dshsessions.ts';
@@ -127,9 +124,8 @@ function parseNodeOverrides(
 /** run 摘要（对齐 cmdStatus 列表行语义：状态/完成数/门禁/孤儿/任务截断） */
 /**
  * run 摘要（列表行语义对齐 cmdStatus，例外：orphans 是进程组探测后的真孤儿数，fold 原始口径含在跑实例）。
- * 状态推导（§6.12 读面收口）：终态 > 门禁驻留（interrupted）> 锁探活——非终态非门禁时
- * 锁文件是 supervisor 存活的唯一事实源：无锁/死锁 = stopped（stop 与崩溃遗留同形，
- * 都是"不在执行、待处置"），活锁 = running。
+ * 状态推导统一走 reconcile（ADR-019）：终态 > 门禁驻留（interrupted）> 探活三态（running/stopped/
+ * stopped-unknown）——「supervisor 死了」进不了事件日志，锁文件是存活唯一事实源，join 单点在 reconcile。
  */
 interface RunSummary {
   run: string;
@@ -143,33 +139,17 @@ interface RunSummary {
   updatedAt?: number;
 }
 
-function summarize(runId: string, state: ReturnType<typeof fold>, lastT?: string, root?: string): RunSummary {
-  const phases = [...state.insts.values()].map((s) => s.phase);
-  const done = phases.filter((p) => p === 'succeeded' || p === 'failed').length;
-  const awaitingGate =
-    state.gates.length > 0 &&
-    state.terminal === null &&
-    ![...state.insts.values()].some((s) => s.phase === 'running');
-  let status: string;
-  if (state.terminal !== null) {
-    status = state.terminal.status;
-  } else if (awaitingGate) {
-    status = 'interrupted';
-  } else {
-    const lock = root !== undefined ? readRunLock(root, runId) : null;
-    status = lock !== null && probePid(lock.pid) ? 'running' : 'stopped';
-  }
+function summarize(runId: string, view: RunView): RunSummary {
   return {
     run: runId,
-    graph: state.run?.graph ?? '?',
-    status,
-    done,
-    total: state.insts.size,
-    awaitingGate,
-    orphans: trueOrphans(state).length,
-    task: state.run?.task ?? null,
-    // 侧栏相对时间（M20 壳）：最近事件时刻；旧日志无事件时缺省
-    ...(lastT !== undefined ? { updatedAt: new Date(lastT).getTime() } : {}),
+    graph: view.graph,
+    status: view.status,
+    done: view.done,
+    total: view.total,
+    awaitingGate: view.awaitingGate,
+    orphans: view.orphans.length,
+    task: view.task ?? null,
+    ...(view.updatedAt !== undefined ? { updatedAt: view.updatedAt } : {}),
   };
 }
 
@@ -212,8 +192,7 @@ function listRuns(home: string, slug: string, limit: number): RunSummary[] {
   const out: RunSummary[] = [];
   for (const f of readdirSync(dir).filter((f) => f.endsWith('.jsonl')).sort().reverse()) {
     const id = f.slice(0, -'.jsonl'.length);
-    const events = new EventLog(join(dir, f)).readAll();
-    out.push(summarize(id, fold(events), events.at(-1)?.t, projectRoot(home, slug)));
+    out.push(summarize(id, runView({ eventsFile: join(dir, f), root: projectRoot(home, slug) })));
     if (out.length >= limit) break;
   }
   return out;
@@ -784,11 +763,22 @@ export function startWebServer(opts: {
       if (parts[3] === 'runs' && parts.length >= 5) {
         const runId = parts[4]!;
         if (!safeSegment(runId)) return jsonResponse(res, 404, { error: `run '${runId}' not found` });
+        // 顺序契约（ADR-019 §5.3）：supervisor 探活先于日志读取——终态在合并侧覆盖探活
+        const supervisor = localLiveness.supervisorAlive(projectRoot(home, slug), runId);
         const loaded = loadRun(home, slug, runId);
         if (loaded === null) {
           return jsonResponse(res, 404, { error: `no event log for run '${runId}'` });
         }
         const state = fold(loaded.events);
+        const view = reconcile(state, {
+          supervisor,
+          groups: localLiveness.groupsAlive(groupPidsOf(state)),
+        });
+        const lastT = loaded.events.at(-1)?.t;
+        if (lastT !== undefined) {
+          const t = new Date(lastT).getTime();
+          if (!Number.isNaN(t)) view.updatedAt = t;
+        }
 
         // GET /runs/:id —— 详情 JSON（fold 全量 + token 合计 + 决策记录 + 验证结论，D-14）
         if (req.method === 'GET' && parts.length === 5) {
@@ -814,34 +804,31 @@ export function startWebServer(opts: {
             for (const [k, v] of Object.entries(s.usage!.tokens)) sum[k] = (sum[k] ?? 0) + v;
           }
           return jsonResponse(res, 200, {
-            summary: summarize(runId, state, loaded.events.at(-1)?.t, projectRoot(home, slug)),
+            summary: summarize(runId, view),
             run: state.run,
             adopted: state.adopted,
             decision,
             verdicts,
             gates: state.gates,
             routes: state.routes,
-            orphans: trueOrphans(state),
+            orphans: view.orphans,
             terminal: state.terminal,
             durationS: t1 - t0 > 0 ? Math.round((t1 - t0) / 1000) : 0,
             tokens: { total: fmtTokens(sum), covered: usageInsts.length, of: state.insts.size },
-            // 实例相位呈现对账（§6.12 读面收口二轮）：fold 对 spawned-无-exited 恒推导 running
-            // （事件视角正确——真孤儿与在跑实例在事件流上不可区分），但物理上进程组确死的实例
-            // 呈现为 orphan——判定与 trueOrphans 同源同法（组探活；无 pid 旧日志按存活，不误标）。
+            // 实例相位呈现对账（ADR-019，reconcile 统一推导）：fold 对 spawned-无-exited 恒推导
+            // running（事件视角正确——真孤儿与在跑实例在事件流上不可区分），但物理上进程组确死的
+            // 实例呈现 orphan；吸收态不受探活改写；无 pid 旧日志按存活，不误标。
             // 只改呈现载荷；server 内部判定（awaitingGate 等）继续用 fold 原始 state。
-            insts: [...state.insts.entries()].map(([inst, s]) => ({
-              inst,
-              node: s.node,
-              attempt: s.attempt,
-              ...(s.slot !== undefined ? { slot: s.slot } : {}),
-              phase:
-                s.phase === 'running' && s.spawnPid !== undefined && !isGroupAlive(s.spawnPid)
-                  ? 'orphan'
-                  : s.phase,
-              ...(s.worktree ? { worktree: s.worktree.path, branch: s.worktree.branch } : {}),
-              ...(s.usage ? { usage: fmtTokens(s.usage.tokens) } : {}),
-              ...(s.failedKind ? { failedKind: s.failedKind } : {}),
-              ...(s.exitReason ? { exitReason: s.exitReason } : {}),
+            insts: view.insts.map((i) => ({
+              inst: i.inst,
+              node: i.node,
+              attempt: i.attempt,
+              ...(i.slot !== undefined ? { slot: i.slot } : {}),
+              phase: i.phase,
+              ...(i.worktree ? { worktree: i.worktree.path, branch: i.worktree.branch } : {}),
+              ...(i.usage ? { usage: fmtTokens(i.usage.tokens) } : {}),
+              ...(i.failedKind ? { failedKind: i.failedKind } : {}),
+              ...(i.exitReason ? { exitReason: i.exitReason } : {}),
             })),
           });
         }

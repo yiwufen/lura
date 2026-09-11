@@ -560,7 +560,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       pass.addEventListener('click', () => fire([pass, abort], () => api.confirm(slug, runId, false)));
       abort.addEventListener('click', () => fire([pass, abort], () => api.confirm(slug, runId, true)));
       headActions.replaceChildren(pass, abort);
-    } else if (d.summary.status === 'stopped') {
+    } else if (d.summary.status === 'stopped' || d.summary.status === 'stopped-unknown') {
       // 已不在执行（stop/崩溃遗留同形）：无 supervisor 可停，只留续跑入口
       const resume = el('button', {}, ['resume（断点续跑）']);
       resume.addEventListener('click', () => fire([resume], () => api.resume(slug, runId)));
@@ -583,7 +583,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const usage = splitUsage(d.tokens.total);
     const notes: string[] = [];
     if (d.summary.awaitingGate) notes.push('run 停在人工门禁——用右上角按钮放行（续跑下游）或放弃（下游 cancelled，终态 aborted）');
-    else if (d.summary.status === 'stopped')
+    else if (d.summary.status === 'stopped' || d.summary.status === 'stopped-unknown')
       notes.push('run 已停止（supervisor 不在执行，被终止的实例待收敛）——resume 续跑或 confirm --abort 放弃');
     else if (d.terminal === null && d.orphans.length > 0) notes.push(`检测到 ${d.orphans.length} 个孤儿实例——右上角 resume 重放处理`);
     const kv = el('div', { class: 'kv' }, [

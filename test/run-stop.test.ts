@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { ok, strictEqual } from 'node:assert';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
+import { RUN_WORDS } from '../src/report/vocabulary.ts';
 import { startWebServer } from '../src/web/server.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { initProject } from '../src/repo/project.ts';
@@ -265,6 +266,7 @@ test('web 读面状态三态：锁探活推导 stopped / running；门禁收紧 
   strictEqual(stopped.status, 'interrupted', stopped.why);
   const s1 = await summaryOf(stopped.runId);
   strictEqual(s1.status, 'stopped', `优雅关闭后无锁 → stopped：${JSON.stringify(s1)}`);
+  ok((RUN_WORDS as readonly string[]).includes(s1.status), '载荷闭集（ADR-019）：api 载荷 status ∈ 词表');
   // 实例相位呈现对账（读面收口二轮）：被杀实例（spawned 无 exited，fold=running）组确死 → orphan，
   // 图可视化/注意力卡/实例表消费同一载荷——状态不再分裂（按钮 stopped、图呼吸 running）
   const phases1 = await instPhasesOf(stopped.runId);
