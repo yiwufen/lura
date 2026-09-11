@@ -286,7 +286,7 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 
 - **时序事实**：hello 到达即增强（无窗口）；usage 经 500ms 轮询实时落事件；进程退出时 `tail.flush()` 终读补落（短命节点可能在首个轮询周期前退出，M5 实测修正）后折叠归因；resume 孤儿收敛同样读残留尾部。
 - **双模式切换**：`orchestra-node` 专有 profile（bundles = dsh-base + dsh-headless + node-runner，`presets install` 顺带 pnpm link 装配，失败仅警告）；spawn 探测该 profile 即切换，`--no-plugin` 强制黑盒。
 - **安装资产**：`src/nodespec/profile.ts`——DSH_HOME 解析（$DSH_HOME > ~/.dsh）、profile 目录/探测/装配。
-- **预算执行（M6 增补）**：`src/scheduler/budget.ts` BudgetGuard——node-spec `budget.max_tokens`（design §13.1）声明时启用；软线 80% 经协议 `inject` 收尾（幂等一次）、硬限 `cancel`；guard 驱动挂在 tail 回调与 handleExit flush 终读（审计兜底）；supervisor 主动 cancel 的退出归因 budget-exhausted。时序语义与实测见 §8.7。
+- **预算执行（M6 增补）**：`src/scheduler/budget.ts` BudgetGuard——node-spec `budget.max_tokens`（design §13.1）声明时启用；软线 80% 经协议 `inject` 收尾（幂等一次）、硬限 `cancel`；guard 驱动挂在 tail 回调与 handleExit flush 终读（审计兜底）；supervisor 主动 cancel 的退出归因 budget-exhausted。时序语义与实测见 §8.7。（2026-09-11 增补：`node_injected` 增可选 `delivered` 字段记录协议下行投递事实，见 §6.14。）
 
 ### 6.11 run 级单写者锁（2026-09-10）
 
@@ -336,6 +336,19 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 
 - **消费面接线**：web `summarize`/detail insts、CLI status 列表与单 run——全部从 RunView 取状态与相位；`stopped-unknown` 与 stopped 同视觉（词自述）；view-run 动作区/notes 对 stopped-unknown 同 stopped 给 resume 指引。**机制侧不接入**：scheduler/resume/gc/verdicts 与 server 内部判定继续直接 fold。**cmdStop 豁免**：动作命令即时反馈非呈现面，内联探活+终态优先复读本就是顺序契约正确实践，保留。
 
 **边界纪律（ADR-019 决策 4/5）**：①机制侧禁消费 reconcile（CQRS 读模型不回流写侧）——import 断言钉；②前端不复制推导，只渲染 RunView；③api/cli JSON 载荷 status/phase ∈ 词表闭集——载荷边界断言（不扫源码：词表词在 reconcile 自身与测试合法出现）；④reconcile 纯读零写。**误判方向闭环**：读侧假 stopped（实活）→ 用户 resume → 写侧 runlock O_EXCL + 探活保守拒绝——读侧假态无写路径放大。
+
+**组探活三态增补（2026-09-11，刀 A）**：`Liveness.groupsAlive`/`LivenessSnapshot.groups` 升三态（`'alive'|'dead'|'unknown'`），orphan 判定收紧为 `=== 'dead'`——「证不出死不标 orphan」（与 judgeSupervisor「证不出活不显示 running」同哲学）；unknown 实例相位保持 fold 原始 running（fold 相位是事件事实非探活断言，无新词位）。设计事实见 §6.14。
+
+### 6.14 执法坦白化：能力探测与降级如实上报（2026-09-11，fix/honest-degrade）
+
+**定位**：platform-adaptation §5 P2 刀 A。原则 = **零行为变更的诚实化**——不加任何新执法动作（taskkill / 直杀等是刀 C C0 降级矩阵条目），只把"静默空转的执法"变成"可见的降级事实"。动机与断裂面实测见 §8.58；上游做法参照 platform-adaptation §3 #2（fail-closed + 诚实分级）。
+
+- **组寻址能力探测**（process.ts；platform-adaptation §4.3"能力探测采事实"形态，零 `process.platform` 分支）：`groupAddressingSupported()` 模块级缓存一次性探测——spawn 牺牲品 detached 子进程，正 pid 探活成功后试负 pid signal 0；**判别式 = 正 pid 活 ∧ 负 pid ESRCH → 能力缺席**（区分牺牲品竞态退出，杜绝 POSIX 假阴性）。Linux/macOS 恒 true、Windows 恒 false（§8.58-2 实测）。`setGroupAddressingOverride(v?)` 测试缝（dsh `internals.platform` 注入先例——Linux CI 离线覆盖能力缺席分支）。
+- **probeGroup 三态**：`GroupVerdict = 'alive' | 'dead' | 'unknown'`，能力缺席 → unknown（不猜）；非法 pid 保守 alive（原语义）。消费面涟漪：`Liveness.groupsAlive` 三态 + reconcile orphan 判定（见 §6.13 增补）。
+- **ensureGroupDead 返回 `'dead' | 'incapable'`**：能力缺席立即返 incapable（不发无效信号、不空等）；resume 孤儿收敛收 incapable 时**记账照旧收敛**（exited code -1 + attempt_failed——run 不悬置），exited detail 注记「组杀不可用，进程可能仍在」并落 enforcement_gap。
+- **`node_injected` 增 `delivered?: boolean`**（可选字段，旧日志容忍同 `exited.detail` 先例；fold 无 case、零呈现涟漪）：BudgetGuard 捕获 `sendCommand` 投递布尔入事件（soft/hard 均带）。修复平台无关现行 bug——Linux 插件 listen 降级时（socket EINVAL 静默关闭）同样投递失败谎报 hard（§8.58-2 第四项）。
+- **新事件 `enforcement_gap`（observe 类，fold 无 case——纯审计，同 node_injected 先例）**：`{type:'enforcement_gap', inst, op:'wallclock-kill'|'graceful-close'|'orphan-convergence', pid}`。三条产生通道：launchNode opts 增 `onEnforcementGap` 回调（墙钟超时触发时能力缺席——kill 发生在 promise 内部无事件句柄，回调是唯一通道）；`terminate()` 返 boolean（false = 能力缺席未发信号），loop 优雅关闭路径逐 inst 落事件；resume 孤儿收敛见上。呈现面零改（审计事件，读面消费待刀 C 需要时再议）。
+- **零改动面**：probePid/runlock（正 pid signal-0 三平台可用，§6.11 平台契约不变）；cmdStop SIGINT 语义（刀 C stop 方言）；studio escalateKill（Windows 上 TerminateProcess 可用无谎报）；协议/插件（delivered 是内部事件非协议字段——node-protocol.md 零改动）；spawn/超时行为本身（能力在场路径逐字节不变）。
 
 ---
 
