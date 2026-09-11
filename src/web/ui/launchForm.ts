@@ -35,7 +35,7 @@ export function buildLaunchForm(opts: {
   compact?: boolean;
 } = {}): LaunchFormHandle {
   const { prefillSlug, prefillGraphId, heading, onCancel, onNavigate, compact } = opts;
-  // 上次输入草稿（launchDraft）：打开即回填；显式预选仍优先（侧栏「新建任务」/图库「用此图发起」的意图明确）
+  // 上次输入草稿（launchDraft）：打开即回填；显式预选仍优先（如侧栏「新建任务」的项目意图）
   const draft = readLaunchDraft();
   // 草稿的起点分支不能开窗即设——分支选项随项目异步到达，选项就位前设 select.value 会被浏览器丢弃
   let pendingBase: string | null = draft !== null && draft.base !== '' ? draft.base : null;
@@ -231,7 +231,7 @@ export function buildLaunchForm(opts: {
       const keepGraph = prefillGraphId ?? (draft !== null && visibleGraphs.some((g) => g.id === draft.graph) ? draft.graph : undefined);
       fillGraphs(visibleGraphs, keepGraph);
       if (slugSel.value !== '') loadBranches(slugSel.value);
-      // 预选图（图库「用此图发起」）：直接进配置面板；草稿图静默回填（不自动展开折叠）
+      // 预选图（prefillGraphId 调用方）：直接进配置面板；草稿图静默回填（不自动展开折叠）
       if (prefillGraphId !== undefined && graphSel.value === prefillGraphId) {
         graphCfg.setGraph(prefillGraphId);
         openGraphFold();

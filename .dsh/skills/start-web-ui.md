@@ -28,9 +28,22 @@ invocation:
        node dist/cli.js web --port 8788
 
    verify：`curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8788/` 应返回 200。
-   页面入口：http://127.0.0.1:8788/
+   页面入口：http://127.0.0.1:8788/。`web` 无 `--help`（传了会直接按缺省 8787 起、撞端口 EADDRINUSE）；
+   支持 `--port <n>` `--home <dir>` `--presets <dir>`（缺省 home = `~/.dsh-orchestra`）。
 
-4. 验收完停掉自己起的服务（记录 pid 后 kill）。
+4. 验收完停掉自己起的服务（记录 pid 后 kill）。**别用 `pkill -f "cli.js web --port <P>"`**——`-f` 会匹配到
+   你自己这条 bash 命令行，把自己一起 SIGTERM 掉；先 `pgrep -af "dist/cli.js web"` 看清 pid 再 `kill <pid>`。
+
+5. **造大量数据验收（不污染真实环境）**：`--home` 可指到临时 home，把不造的目录 symlink 到真实 home：
+
+       H=/tmp/uxeval-home; mkdir -p $H/graphs
+       for d in projects presets dsh studio; do ln -s ~/.dsh-orchestra/$d $H/$d; done
+       node dist/cli.js web --port 8790 --home $H
+
+   只往临时 home 的 `graphs/`（或 `projects/`）灌合成数据，真实 `~/.dsh-orchestra` 一个字节不动；
+   验收完 `kill` 服务 + `rm -rf $H`。合成图 yml 的坑：`/api/graphs` 按文件内容取 `graph:` 作 id、
+   解析失败的条目**静默跳过**（清单少条目、无报错）——单节点/空图必须显式写 `edges: []`，
+   写裸 `edges:`（YAML null）会被 parseGraph 拒掉，白造一批图还看不出来。
 
 ## 陈旧产物三坑（「页面不对」先查这里）
 
@@ -55,10 +68,12 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 ## 浏览器验收操作纪律
 
 - **视觉判据以截图/snapshot 为准**：亲自看图，不要用 DOM 推断代替看，不要脑补。
-- **截图落盘位置**：Playwright MCP 的 `browser_take_screenshot` **传 `filename` 时相对工作树根落盘**
+- **截图落盘位置**：`browser_take_screenshot` 的相对 `filename` 落在 Playwright 服务进程的 cwd（= 本工作树根）
   （如 `filename:"a.png"` → `<worktree>/a.png`，**不是** `.playwright-mcp/a.png`）；不传 filename 时默认写
-  `.playwright-mcp/page-<ts>.png`。找不到截图文件先 `ls <worktree 根>`，别急着满盘 find。
-  交付指定路径（如 `.dsh-outputs/screenshot.png`）用 `cp` 搬；自定义 filename 会往工作树根留垃圾，记得删。
+  `.playwright-mcp/page-<ts>.png`（那里只有 snapshot yml）。找不到截图文件先 `ls <worktree 根>`，别满盘 find。
+  给显式相对路径可直接落到交付位（`filename:".dsh-outputs/screenshot.png"`），但**目标目录必须先存在**，
+  否则报 `ENOENT: no such file or directory`（先 `mkdir -p .dsh-outputs`）。自定义 filename 会往工作树根留垃圾，
+  验收收尾把临时 png 删掉，别混进工作树。
 - **snapshot ref 会过期**：工作台每 5s 轮询 `/api/projects` 全量重绘（`replaceChildren`），此前拿到的
   元素 ref 在下一轮询后失效（click 报 "Ref not found"）。交互测试用 DOM 选择器点
   （如 `a.dashRowMain[href*="/r/"]` 的 `element.click()`），不依赖旧 snapshot 的 ref。
@@ -68,19 +83,22 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
    每 5s 或 SSE 重建），缓存下来的元素引用会被 detach——对已 detach 元素 `getComputedStyle` 回空串
    （`parseFloat('')=NaN`），采样尾部会整段变 null。每帧 `document.querySelector` 重取目标再测就不会被
    重绘打断，且能顺带看到 `animation-delay` 被回拨、`currentTime` 连续不归零（相位对齐生效的证据）。
-- **验「刷新后仍在/重开回填」必须真刷新**：`browser_navigate`/`page.goto` 到与当前完全相同的 URL（含相同
-  hash，如 `http://127.0.0.1:8788/#/`）是 no-op——页面不重载，DOM 仍是旧实例，会误判成「持久化没生效」。
-  用 `location.reload()`（或 page.reload()），并在断言里核对
-  `performance.getEntriesByType('navigation')[0].type === 'reload'` 证明这一帧真来自导航。
+- **验「刷新后仍在/重开回填/首帧状态」必须真刷新**：`browser_navigate`/`page.goto` 到与当前完全相同的 URL
+  （含相同 hash，如 `http://127.0.0.1:8788/#/`）是 no-op——SPA 不重载，DOM 仍是旧实例，会把「localStorage
+  持久化」误判成失效（实测踩过：storage 已清空却仍见归档态）。用 `page.reload()`（`browser_run_code_unsafe` 里
+  `await page.reload()` 后再 evaluate）或 `location.reload()`，并在断言里核对
+  `performance.getEntriesByType('navigation')[0].type === 'reload'` 证明这一帧真来自导航；只改 hash 才走路由
+  （SPA 内跳转，不等价于刷新）。
 - **`<details>` 是否真收起，看 details 元素自身**：`details.getBoundingClientRect().height ≈ summary`
   高度（内容未被绘制）或 `details.open`；勿用子元素 getBoundingClientRect——closed `<details>` 的
   子元素仍保留布局盒（rect 非零），会误判为「可见」。
-- **「刷新后是否保持」必须真刷新**：`page.goto` 到**同一 URL（含同 hash）是 no-op**——SPA 不重载，DOM 还是旧的，
-  会把「localStorage 持久化」误判成失效（实测踩过：storage 已清空却仍见归档态）。验持久化/首帧状态用
-  `page.reload()`（`browser_run_code_unsafe` 里 `await page.reload()` 后再 evaluate）；改 hash 才走路由。
-- **MCP 截图落盘位置**：`browser_take_screenshot` 的相对 `filename` 落在 Playwright 服务进程的 cwd（= 本仓库根），
-  不是 `.playwright-mcp/`（那里只有 snapshot yml）；要存别处给显式相对路径（如 `.dsh-outputs/screenshot.png`）。
-  验收收尾把落在仓库根的临时 png 删掉，别混进工作树。
+- **「长列表不撑页面」类布局验收的量测三件套**（改内滚/粘顶/折叠区时通用）：①
+  `document.documentElement.scrollHeight == innerHeight` 证页高不随条目数增长（先造足量数据，几条看不出差异）；
+  ② 内滚容器 `scrollHeight > clientHeight` 且 `scrollTop` 能到 `scrollHeight - clientHeight`，同时外层
+  `.contentScroll` 的 `scrollTop` 保持 0（滚的是内层不是页面）；③ **底部可达性要单独量**——
+  `lastRow.getBoundingClientRect().bottom <= innerHeight`：内滚容器的底边常按
+  `calc(100vh - <常数>)` 固定，而内容起始会随页首文案折行变化，二者不一致时最后一行会落在折线下
+  （须再滚外层才看全），只看「页面不滚」会漏掉这个缺陷。
 - **焦点态量测先确认 `:focus` 命中再信 computed style**：`el.focus()` 后同一条 evaluate 里立刻读
   `getComputedStyle(el).borderColor/boxShadow`，偶发读到**未应用焦点规则的旧值**（border 不变、
   box-shadow none），误判成「焦点态没实现」。可靠做法 = 先断言 `document.activeElement===el` 与
@@ -148,8 +166,9 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   - **输入草稿（浏览器缓存，launchDraft）**：输入随填随存 `localStorage['dsh-orchestra:launchDraft']`，
     快照六字段 `{task,slug,graph,base,budget,jobs}` = 各控件原文（空串原样回填——用户清空预算即走 CLI
     默认，不被缺省 800000 覆盖）。工作台内嵌表单与「＋ 发起 run」弹层**共用一份**：取消/ESC、刷新、
-    新标签页、切视图后重开都回填。优先级与回落：显式预选 > 草稿（侧栏「新建任务」的项目、图库「用此图
-    发起」的图覆盖草稿同字段，任务文本仍来自草稿）；草稿里的项目/图已不在清单（归档/删除）= 回落缺省；
+    新标签页、切视图后重开都回填。优先级与回落：显式预选 > 草稿（`openLaunch(slug)` 的项目预选——侧栏
+    「新建任务」；`openLaunch(slug, graphId)` 的图预选参数仍在，但**图库已不再是调用方**，图选择只从下拉来，
+    草稿的图照常静默回填；任务文本仍来自草稿）；草稿里的项目/图已不在清单（归档/删除）= 回落缺省；
     起点分支因选项异步到达，等 branches 清单回来只回填一次且仅当清单含该分支。无草稿时不写键（首开空白
     是真空白）；run 确认创建后 `clearLaunchDraft()` 清空（防旧任务诱发重复发起）。
   - 草稿验收法（实测通过）：① `localStorage.removeItem('dsh-orchestra:launchDraft')` + 真刷新 → 任务空、
@@ -280,6 +299,10 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 
 - 入口：点 SVG 节点（`g.gnode[data-node]`）→ 选中态 `gsel` + 契约卡出现；再点同节点取消；run 页 Esc
   取消。图库未选节点时有占位提示 `.gNodeHint`（「点图上的节点，看它能做什么、产出什么。」）；换图重置选中。
+  点击是**委托在容器上**的（图库 = `.gLibPreview .gsvg-wrap` 的 click 监听，`closest('g.gnode')`），
+  evaluate 里在 gnode 上派发 `MouseEvent('click',{bubbles:true})` 即可触发；注意是**切换**语义——
+  一次 evaluate 里连派两次会看到 `gsel` 却只有 `.gNodeHint`（第二次把自己关掉了），别误判成「卡没渲染」；
+  卡由 `GET /api/presets` 异步补绘（`loadSpecs()` 到位后重绘面板），读面板文本前留一拍。
 - 卡内结构：**人话行打头**（preset.yml join，如「架构师：读规格产出冻结接口与工作包分解 arch.yml…」）→
   preset 引用 + 注册表命中版本（如 `coder@2.x · 注册表 coder@2.1.0`）→ 吃进/产出（逐产出类型信道人话：
   `patch = 实例分支上的提交（git 信道…）` / `test-report = 文件 .dsh-outputs/test-report.json（file 信道）`）→
@@ -292,13 +315,33 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   之类是 preset 作者文本、非实际型号标注；节点**实际工作模型**在 run 图节点框 `.gmodel` 行（见 run 详情节），
   别在契约卡里找型号（既定版「契约卡不动」，找错地方会误判模型没展示）。
 
-## 图库（#/graphs）：自制图归档
+## 图库（#/graphs）：读面 + 自制图归档 + 长列表布局
 
 图库列表 = `GET /api/graphs` → `graphs[]{id,nodes,source}`；`source==='registered'` = **自制图**
 （`<home>/graphs/<id>.yml`），`builtin` = 产品自带（仓库 `graphs/`）。归档是**呈现层视图偏好**
 （graphArchive.ts，同项目归档语义），不是删除机制。
 
-- **入口**：仅注册图行有 `.gLibRow button.wbProjAct`「归档」（title/aria-label 含「从图列表与发起表单隐藏，
+- **本页是纯读面，没有发起入口**：预览 `previewBox` 只放 meta + 图（`.gsvg-wrap`）+ 节点面板，
+  任何图（含归档图）预览里的 `button` 数都是 0——「用此图发起 run」按钮已删，别在预览里找它，
+  也别把「预览没按钮」当缺陷。页首说明如实指路：「要用某张图发起 run，在「＋ 发起 run」表单的图下拉里选它」。
+  发起路径改走**发起表单图下拉**：`.launchChips select`（工作台内嵌）/ `.launchMask select`（弹层）第 2 个，
+  顺序固定「项目 / 图 / 起点分支」；验可达性 = 选图后工作台内嵌表单展开「节点配置（选图后可配模型档 /
+  token 上限）」面板（`.launchChips` 内那张图 + 可编辑行）且草稿 `dsh-orchestra:launchDraft.graph` 落成该 id。
+  工作台提示仍写「或到图库挑一张现成的。」（view-dashboard.ts）——图库已无动作，到那里只能看，两处口径不齐。
+- **长列表布局契约（图越攒越多时的验收对象）**：`.gLibList` 是**滚动区、不是页面长度来源**——
+  `position:sticky; top:0; align-self:flex-start; max-height:calc(100vh - 132px); overflow-y:auto;
+  scrollbar-gutter:stable`；`.gLibList .wbArchToggle` 也 `position:sticky; top:0; flex:none`
+  （缺 `flex:none` 会被 flex 压到 22px，正常 30px；列表滚到中段时它粘在列表顶不掉队）。
+  量测判据：① `document.documentElement.scrollHeight == innerHeight`（页高不随图数增长；100 张图时仍是视口高，
+  而改动前列表会把页面顶长）② `list.scrollHeight > list.clientHeight`，`list.scrollTop` 可到
+  `scrollHeight - clientHeight`，且外层 `.contentScroll` 的 `scrollTop` 保持 0（滚的是列表，不是页面）
+  ③ 两列 `getBoundingClientRect().top` 差 ≤1px（列表与预览**顶部对齐**）④ `.gLibRow` 高恒 42px；
+  图少时列表高度自适应内容（4 张图 = 180px，不高过预览列）。
+  已知小疵（P3，如实记不为通过/阻断）：列表底边 = contentTop + (100vh−132px)，而 contentTop 随页首说明折行变化
+  （1600 宽实测 137px、≤1280 宽 159px）→ 列表底边超出视口 5～27px；把列表滚到底后最后一行仍有 ~27px 在屏幕外
+  （1024×768 实测 last row bottom 795 > 768），须再滚外层 `.contentScroll`（其 `scrollHeight - clientHeight`
+  ≈ 超出量 + 48px padding）才看全。验「列表底行完整可达」要同时量 `innerHeight` 与最后一行的 `rect.bottom`。
+- **归档入口**：仅注册图行有 `.gLibRow button.wbProjAct`「归档」（title/aria-label 含「从图列表与发起表单隐藏，
   数据保留」）；内置行**无任何动作按钮**——内置图不提供归档是既定规格，别报成缺陷。点按钮 `stopPropagation`，
   不触发行选中。
 - **偏好面**：localStorage `dsh-orchestra:archivedGraphs`（JSON id 数组）+ window 事件
@@ -307,19 +350,21 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - **图库行为**：常态列表过滤已归档图；有归档时列表顶 `.wbArchToggle`「已归档（N）」（`aria-expanded`）
   → 换列归档行，行上 `.wbProjAct`「恢复」；归档集合里的行**一律**渲染「恢复」（含内置图被手工写入偏好的
   防御态）；全部恢复后 toggle 自动消失回图列表；全归档空态 = 列表文案「（无可见图——已全部归档，上方
-  「已归档」可恢复）」+ 预览清空。预览 `.gLibPreview` 对归档图不出「用此图发起 run」主按钮，换 `.muted`
-  提示「已归档——在「已归档」视图恢复后可发起 run」（在归档视图内也是这句文案，属既定措辞，别当缺陷）。
+  「已归档」可恢复）」+ 预览清空。归档图预览另出一条 `.muted` 提示「已归档——已从发起表单的图下拉隐藏，
+  在「已归档」视图恢复后可再选用」（归档视图内切换行文案为「‹ 返回图列表」，属既定措辞，别当缺陷）。
 - **深链** `#/graphs/<id>` 落在已归档图 = 首屏直接进归档视图（行选中 + 预览照常渲染，数据保留）。
-- **发起表单消费**：图下拉 = `.launchMask select` 第 2 个（弹层）/ `.launchChips select` 第 2 个（工作台内嵌），
-  顺序固定「项目 / 图 / 起点分支」。已归档图从下拉隐身、原选中被归档回落空值「（agent 现场构图——缺省）」；
-  图未归档时图库预览「用此图发起 run」仍能预选（`select.value == <id>` + 图配置面板展开）。归档/恢复变化
-  经 window 事件同页即时重拉——**跨标签页不会同步**（未订阅 `storage` 事件，与项目归档同现状，勿误判）。
+- **发起表单消费**：已归档图从图下拉隐身、原选中被归档回落空值「（agent 现场构图——缺省）」。
+  归档/恢复变化经 window 事件同页即时重拉——**跨标签页不会同步**（未订阅 `storage` 事件，与项目归档同现状，
+  勿误判）。
 - **验收手法**：归档点击用
   `[...document.querySelectorAll('.gLibRow')].find(r => r.textContent.includes('<id>')).querySelector('button.wbProjAct').click()`
-  （列表随 `load()` 重绘，别缓存 ref）。主流程判据四连：①行从常态列表消失 ②`.wbArchToggle` 出现且计数对
-  ③localStorage 写入 id ④发起表单图下拉该选项消失；反向恢复后四项各自还原。持久化判据用 `page.reload()`
-  （见「操作纪律」：同 URL `goto` 不重载）。全归档边界 = localStorage 写全量 id 后刷新。
-- **收尾**：把 localStorage `dsh-orchestra:archivedGraphs` 清回 `[]`，否则误归档的图留在环境里。
+  （列表随 `load()` 重绘，别缓存 ref；点击后 `load()` 是异步的，读计数前留一拍）。主流程判据四连：
+  ①行从常态列表消失 ②`.wbArchToggle` 出现且计数对 ③localStorage 写入 id ④发起表单图下拉该选项消失；
+  反向恢复后四项各自还原。持久化判据用 `page.reload()`（见「操作纪律」：同 URL `goto` 不重载）。
+  全归档边界 = localStorage 写全量 id 后刷新。**长列表演收**要造图（见「造大量数据验收」的临时 home 手法），
+  4 张图看不出布局差异。
+- **收尾**：把 localStorage `dsh-orchestra:archivedGraphs` 清掉（`[]` 或 `removeItem` 均可），否则误归档的图
+  留在环境里。
 
 ## 侧栏会话列表（项目/进行中）
 
