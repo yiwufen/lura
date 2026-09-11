@@ -178,6 +178,7 @@ function studioTurnNodes(t: StudioTurn, inFlight: boolean): { nodes: HTMLElement
     folded += 1;
     if (r.kind === 'user') folds.push(el('pre', { class: 'studioErrors' }, [r.text])); // 环境注入等非对话行
     else if (r.kind === 'tool') folds.push(chatRowNode(r));
+    else if (r.kind === 'error') folds.push(chatRowNode(r)); // 节点自报错误（组装节点死因原文）随过程折叠，计数不虚
     // 无正文 assistant（纯思考/用量过程行）按收敛纪律不呈现
   }
   // 组装上下文原文作为审计首项（你看到的消息已提炼为主行，原文进折叠）

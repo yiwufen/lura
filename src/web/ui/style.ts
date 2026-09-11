@@ -373,6 +373,9 @@ a:hover { color: var(--dsw-alias-label-primary); }
   border-radius: 10px; padding: 10px 14px;
 }
 .outcomeFailed .kv { align-items: flex-start; }
+/* 节点自报错误（失败实例的会话档原文）：与 runtime 归因同块但分行——死因原文不埋在折叠里 */
+.outcomeFailed .nodeErrHead { margin-top: 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+.outcomeFailed .nodeErr .errText, .instCard .nodeErr .errText { color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
 /* 参考细节折叠组（决策记录/人工门禁/路由） */
 details.fold { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 8px 14px 10px; }
 details.fold > summary { cursor: pointer; color: var(--dsw-alias-label-secondary); font-size: 13px; }
@@ -548,6 +551,11 @@ pre {
 .msg.tool .tstate { color: var(--dsw-alias-label-tertiary); flex: none; }
 .msg.tool.terr { border-left-color: var(--dsw-static-red-400); }
 .msg.tool.terr .tstate { color: var(--dsw-static-red-400); }
+/* 节点自报错误（会话档 turn/end reason=error）：死因事实行——红左边线提高存在感，原文换行不截断 */
+.msg.err { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; border-left: 3px solid var(--dsw-static-red-400); border-radius: 0; background: rgba(242, 90, 90, 0.08); padding: 8px 12px; }
+.msg.err .ebadge { flex: none; font-size: 11px; font-weight: 600; color: var(--dsw-static-red-400); }
+.msg.err .ecode { flex: none; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+.msg.err .etext { min-width: 0; color: var(--dsw-alias-state-error-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---- 图库（M21 T21.2） ---- */
 .gLib { display: flex; gap: 16px; align-items: flex-start; }

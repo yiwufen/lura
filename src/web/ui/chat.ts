@@ -1,5 +1,5 @@
 /**
- * 聊天行渲染（M22 提取自 view-session.ts）：三事件气泡（user/assistant/tool）的
+ * 聊天行渲染（M22 提取自 view-session.ts）：四类行（user/assistant/tool/error）的
  * DOM 构造共用件——节点会话视图与图工坊聊天列同源呈现。样式 = 全局 .msg.* 类。
  */
 import { el } from './util.ts';
@@ -29,6 +29,14 @@ export function chatRowNode(r: ChatRow): HTMLElement {
       wrap.append(el('div', { class: 'usage muted' }, [u]));
     }
     return wrap;
+  }
+  if (r.kind === 'error') {
+    // 节点自报错误（模型不可达/鉴权失败等死因原文）：不是对话气泡而是死因事实行——徽标 + 原文常显
+    return el('div', { class: 'msg err' }, [
+      el('span', { class: 'ebadge' }, ['节点错误']),
+      ...(r.code !== undefined ? [el('span', { class: 'ecode mono' }, [r.code])] : []),
+      el('span', { class: 'etext' }, [r.text]),
+    ]);
   }
   return el('div', { class: `msg tool${r.isError === true ? ' terr' : ''}` }, [
     el('span', { class: 'tname mono' }, [r.name]),

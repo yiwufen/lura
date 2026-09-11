@@ -447,6 +447,18 @@ test('web-ui 会话记录收敛：工具调用与无正文回合折叠，正文�
   assert.deepEqual(out.map((r) => r.text), ['任务', '查到了', '完工']);
 });
 
+test('web-ui 会话记录收敛：节点自报错误行恒保留（死因原文不是过程噪音）', () => {
+  const rows: ChatRow[] = [
+    { kind: 'user', time: 1, text: '任务' },
+    { kind: 'assistant', time: 2, text: '', reasoning: '纯思考回合' },
+    { kind: 'tool', time: 3, name: 'bash', callId: 'c1', argsPreview: '{}', hasResult: true },
+    { kind: 'error', time: 4, text: '401: 令牌已过期或验证不正确', code: 'AUTH' },
+  ];
+  const out = convergeRows(rows);
+  assert.deepEqual(out.map((r) => r.kind), ['user', 'error']);
+  assert.equal((out[1] as Extract<ChatRow, { kind: 'error' }>).code, 'AUTH');
+});
+
 test('web-ui graph 聚合（M24）：verdict 角标取节点最新 attempt——中间红不冒充终态红（D-14）', () => {
   const insts = [
     { inst: 'testing-1', node: 'testing', attempt: 1, phase: 'succeeded' },

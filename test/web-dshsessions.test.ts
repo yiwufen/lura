@@ -176,3 +176,65 @@ test('dshsessions: 长参数截断为 200 字符预览（行模型不携带全�
   const rows = foldChatRows(parseSessionLog([HEADER, TOOL_CALL(0, 'c1', 'edit', long)].join('\n')).events);
   strictEqual((rows[0] as { argsPreview: string }).argsPreview.length, 200);
 });
+
+// ---------------------------------------------------------------- 节点自报错误
+
+const FINISH_ERROR = (seq: number, message: string, code: string) =>
+  `{"type":"assistant/chunk","seq":${seq},"time":${seq + 1},"data":{"turn":1,"step":1,"chunk":{"type":"finish","reason":{"kind":"error","failure":{"message":${JSON.stringify(message)},"code":${JSON.stringify(code)}}}}}}`;
+const TURN_END = (seq: number, reason: unknown) =>
+  `{"type":"turn/end","seq":${seq},"time":${seq + 1},"data":{"turn":1,"reason":${JSON.stringify(reason)}}}`;
+
+test('dshsessions: turn/end reason=error 折叠为节点自报错误行（模型不可达/鉴权失败的原文出处）', () => {
+  const msg = '401: {"code":"401","message":"令牌已过期或验证不正确"}';
+  const rows = foldChatRows(parseSessionLog([
+    HEADER,
+    USER(0, '开工'),
+    FINISH_ERROR(1, msg, 'AUTH'), // 同回合的收尾错误：由 turn/end 取代，不重复成行
+    TURN_END(2, { kind: 'error', error: { message: msg, code: 'AUTH' } }),
+  ].join('\n')).events);
+  strictEqual(rows.length, 2, 'user + error 两行（finish 错误与 turn/end 不重复）');
+  const e = rows[1] as Extract<(typeof rows)[number], { kind: 'error' }>;
+  strictEqual(e.kind, 'error');
+  strictEqual(e.text, msg);
+  strictEqual(e.code, 'AUTH');
+});
+
+test('dshsessions: 回合未收尾即死亡（无 turn/end）时以最后一次 finish 错误兜底', () => {
+  const msg = 'DeepSeek API request failed: connect ECONNREFUSED';
+  const rows = foldChatRows(parseSessionLog([
+    HEADER,
+    FINISH_ERROR(1, msg, 'TRANSPORT'),
+  ].join('\n')).events);
+  const e = rows[0] as Extract<(typeof rows)[number], { kind: 'error' }>;
+  strictEqual(rows.length, 1);
+  strictEqual(e.text, msg);
+  strictEqual(e.code, 'TRANSPORT');
+});
+
+test('dshsessions: 重试后成功的瞬时错误不成行（turn/end completed 清挂起）', () => {
+  const rows = foldChatRows(parseSessionLog([
+    HEADER,
+    FINISH_ERROR(1, 'RATE_LIMIT 瞬时失败', 'RATE_LIMIT'),
+    TURN_END(2, { kind: 'completed' }),
+    ASSISTANT(3, [{ type: 'text', text: '重试成功' }]),
+  ].join('\n')).events);
+  deepStrictEqual(rows.map((r) => r.kind), ['assistant']);
+});
+
+test('dshsessions: 回合以错误结束但档内无 message —— 诚实占位行，不假装有原文', () => {
+  const rows = foldChatRows(parseSessionLog([HEADER, TURN_END(1, { kind: 'error', error: { code: 'UNKNOWN' } })].join('\n')).events);
+  const e = rows[0] as Extract<(typeof rows)[number], { kind: 'error' }>;
+  strictEqual(e.kind, 'error');
+  ok(e.text.includes('未记录错误原文'));
+  strictEqual(e.code, 'UNKNOWN');
+});
+
+test('dshsessions: aborted/interrupted 不是节点错误（主动取消/被中断由 runtime 归因，不冒充错误行）', () => {
+  const rows = foldChatRows(parseSessionLog([
+    HEADER,
+    TURN_END(1, { kind: 'aborted', reason: { kind: 'hook', reason: 'node-protocol-cancel' } }),
+    TURN_END(2, { kind: 'interrupted' }),
+  ].join('\n')).events);
+  strictEqual(rows.length, 0);
+});
+

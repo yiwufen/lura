@@ -1,6 +1,6 @@
 /**
  * `#/p/:slug/r/:id/n/:inst` 节点会话视图（M20 T20.5 刀 2c）：inst 内 dsh 会话档的只读呈现。
- * 行模型 = server 折叠好的 ChatRow（user/assistant/tool 三形态，折叠只在 server 一份）；
+ * 行模型 = server 折叠好的 ChatRow（user/assistant/tool/error 四形态，折叠只在 server 一份）；
  * 记录按用户注意力收敛（convergeRows）：只呈现正文对话——user 任务 + 有正文的 assistant 回复，
  * 工具调用与纯工具调用回合（无正文的过程行）不显示；assistant 文本走最小 markdown 子集
  * （markdown.ts，先转义后替换）；user/reasoning 纯文本 pre-wrap（不走 markdown）。
@@ -18,6 +18,8 @@ import type { ChatRow } from '../dshsessions.ts';
  * 会话记录收敛：只保留正文对话（user 任务 / assistant 有正文的回复）。
  * 工具调用行与无正文的 assistant 回合（纯工具调用过程）一并折叠——工具中间过程
  * 对读记录的人不是信息，是注意力税；行序与正文内容不变。live 增量帧同规则。
+ * 节点自报错误行（error）是死因事实，不是过程噪音，**恒保留**——模型不可达/鉴权失败
+ * 等失败的原文只在这里。
  */
 export function convergeRows(rows: ChatRow[]): ChatRow[] {
   return rows.filter((r) => {
@@ -59,12 +61,14 @@ export function renderSession(main: HTMLElement, slug: string, runId: string, in
     }
     const shown = convergeRows(s.rows);
     const folded = s.rows.length - shown.length;
+    const errCount = shown.filter((r) => r.kind === 'error').length;
     metaBox.replaceChildren(
       el('div', { class: 'kv' }, [
         el('span', { class: `badge ${s.mode === 'live' ? 'b-amber' : ''}` }, [s.mode === 'live' ? '运行中（实时）' : '已归档']),
         el('span', { class: 'muted' }, [
           `会话 ${s.header.id} · 开始于 ${relativeTimeLabel(s.header.createdAt)} · ${shown.length} 条消息`,
         ]),
+        ...(errCount > 0 ? [el('span', { class: 'badge b-red' }, [`节点错误 ${errCount} 条`])] : []),
         ...(folded > 0 ? [el('span', { class: 'muted' }, [`工具调用过程已收敛（${folded} 条不显示）`])] : []),
         ...(s.header.agentPreset !== undefined ? [el('span', { class: 'badge' }, [s.header.agentPreset])] : []),
       ]),
