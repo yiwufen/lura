@@ -25,7 +25,8 @@ import { artifactsRef } from './repo/refs.ts';
 import { runGraph, abortRun, genRunId, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
 import { acquireRunLock, readRunLock } from './scheduler/runlock.ts';
-import { awaitPidExit, probeGroup, probePid } from './scheduler/process.ts';
+import { awaitPidExit, probePid } from './scheduler/process.ts';
+import { groupPidsOf, localLiveness, reconcile, runView } from './report/reconcile.ts';
 import { fmtTokens } from './scheduler/nodeevents.ts';
 import { EventLog } from './events/log.ts';
 import { fold, type FoldState } from './events/fold.ts';
@@ -615,35 +616,22 @@ function cmdStatus(args: Args): number {
   const eventsDir = join(home, 'projects', slug, 'events');
   const run = args.flags.get('run');
   if (!run) {
-    // 无 --run：列项目全部 run 摘要（T4.1）
+    // 无 --run：列项目全部 run 摘要（T4.1）；状态推导统一走 reconcile（ADR-019）
     if (!existsSync(eventsDir)) {
       process.stdout?.write?.(`no runs for project '${slug}' at ${eventsDir}\n`);
       return 0;
     }
     for (const f of readdirSync(eventsDir).filter((f) => f.endsWith('.jsonl')).sort().reverse()) {
-      const state = fold(new EventLog(join(eventsDir, f)).readAll());
       const id = f.slice(0, -'.jsonl'.length);
-      const phases = [...state.insts.values()].map((s) => s.phase);
-      const done = phases.filter((p) => p === 'succeeded' || p === 'failed').length;
+      const view = runView({ eventsFile: join(eventsDir, f), root: join(home, 'projects', slug) });
       // v4（§8.12 观察）：任务文本 + 门禁/孤儿标记让多 run 可定位（run id 的 base36 时间序仅可排序）
-      const task = state.run?.task ? `  「${state.run.task.length > 24 ? `${state.run.task.slice(0, 24)}…` : state.run.task}」` : '';
-      // ⏸ 只在「确实停在人工门禁待确认」时提示（非终态且无在跑实例）；delivered/aborted 终态后不再指使动作
-      const awaitingGate = state.gates.length > 0 && state.terminal === null
-        && ![...state.insts.values()].some((s) => s.phase === 'running');
-      // 状态推导（§6.12 读面收口，与 web summarize 同源）：非终态时锁文件是 supervisor 存活的
-      // 唯一事实源——无锁/死锁 = stopped（stop 与崩溃遗留同形），活锁 = running
-      const lock = readRunLock(join(home, 'projects', slug), id);
-      const status = state.terminal !== null
-        ? state.terminal.status
-        : awaitingGate
-          ? 'interrupted'
-          : lock !== null && probePid(lock.pid)
-            ? 'running'
-            : 'stopped';
+      const task = view.task ? `  「${view.task.length > 24 ? `${view.task.slice(0, 24)}…` : view.task}」` : '';
+      // ⏸ 只在「确实停在人工门禁待确认」时提示（非终态且无在跑实例）；delivered/aborted 终态后不再指使动作；
+      // ⚠ = 真孤儿（进程组确死，reconcile 对账口径）——待 resume 收敛
       const marks =
-        `${awaitingGate ? '  ⏸门禁待确认' : ''}${state.orphans.length > 0 ? `  ⚠${state.orphans.length} 在跑未收敛` : ''}`;
+        `${view.awaitingGate ? '  ⏸门禁待确认' : ''}${view.orphans.length > 0 ? `  ⚠${view.orphans.length} 孤儿待收敛` : ''}`;
       process.stdout?.write?.(
-        `${id}  ${state.run?.graph ?? '?'}  ${status}  ${done}/${state.insts.size} inst${marks}${task}\n`,
+        `${id}  ${view.graph}  ${view.status}  ${view.done}/${view.total} inst${marks}${task}\n`,
       );
     }
     return 0;
@@ -652,37 +640,29 @@ function cmdStatus(args: Args): number {
   if (!existsSync(file)) {
     throw new Error(`no event log for run '${run}' at ${file}`);
   }
+  // 顺序契约（ADR-019 §5.3）：supervisor 探活先于日志读取——终态在合并侧覆盖探活
+  const supervisor = localLiveness.supervisorAlive(join(home, 'projects', slug), run);
   const state = fold(new EventLog(file).readAll());
-  // 状态推导同列表分支（§6.12 读面收口）：终态 > 门禁 interrupted > 锁探活 stopped/running
-  const awaitingGate1 = state.gates.length > 0 && state.terminal === null
-    && ![...state.insts.values()].some((s) => s.phase === 'running');
-  const lock1 = readRunLock(join(home, 'projects', slug), run);
-  const status1 = state.terminal !== null
-    ? state.terminal.status
-    : awaitingGate1
-      ? 'interrupted'
-      : lock1 !== null && probePid(lock1.pid)
-        ? 'running'
-        : 'stopped';
+  const view = reconcile(state, {
+    supervisor,
+    groups: localLiveness.groupsAlive(groupPidsOf(state)),
+  });
   const out: string[] = [];
-  out.push(`run ${state.run?.id ?? '?'} graph ${state.run?.graph ?? '?'} — ${status1}`);
-  for (const [inst, s] of state.insts) {
-    // 实例相位呈现对账（§6.12 读面收口二轮，与 web detail 同源同法）：
-    // fold 对 spawned-无-exited 恒 running；进程组确死 → 呈现 orphan（待 resume 收敛）
-    const phase =
-      s.phase === 'running' && s.spawnPid !== undefined && !probeGroup(s.spawnPid) ? 'orphan' : s.phase;
-    const wt = s.worktree ? ` [${s.worktree.branch}]` : '';
-    const usage = s.usage ? ` 用量 ${fmtTokens(s.usage.tokens)}` : '';    const enhanced = s.enhancedBy ? ' ⚡' : '';
-    out.push(`  ${inst}: ${phase} (attempt ${s.attempt})${wt}${enhanced}${usage}`);
+  out.push(`run ${state.run?.id ?? '?'} graph ${state.run?.graph ?? '?'} — ${view.status}`);
+  for (const i of view.insts) {
+    const wt = i.worktree ? ` [${i.worktree.branch}]` : '';
+    const usage = i.usage ? ` 用量 ${fmtTokens(i.usage.tokens)}` : '';
+    const enhanced = i.enhancedBy ? ' ⚡' : '';
+    out.push(`  ${i.inst}: ${i.phase} (attempt ${i.attempt})${wt}${enhanced}${usage}`);
   }
   // v4 run 级 token 汇总（node_usage 推导，只展示不执法——ADR-009 决策 7）
-  const usageInsts = [...state.insts.values()].filter((s) => s.usage);
+  const usageInsts = view.insts.filter((i) => i.usage);
   if (usageInsts.length > 0) {
     const sum: Record<string, number> = {};
-    for (const s of usageInsts) {
-      for (const [k, v] of Object.entries(s.usage!.tokens)) sum[k] = (sum[k] ?? 0) + v;
+    for (const i of usageInsts) {
+      for (const [k, v] of Object.entries(i.usage!.tokens)) sum[k] = (sum[k] ?? 0) + v;
     }
-    out.push(`  用量合计 ${fmtTokens(sum)}（覆盖 ${usageInsts.length}/${state.insts.size} 实例）`);
+    out.push(`  用量合计 ${fmtTokens(sum)}（覆盖 ${usageInsts.length}/${view.total} 实例）`);
   }
   for (const r of state.routes) {
     out.push(`  routed ${r.from} -> ${r.to} on ${r.on} with [${r.with.join(', ')}]`);

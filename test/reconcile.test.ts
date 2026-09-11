@@ -1,0 +1,290 @@
+import { spawn } from 'node:child_process';
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { deepStrictEqual, ok, strictEqual } from 'node:assert';
+import { fold } from '../src/events/fold.ts';
+import type { Envelope, Event } from '../src/events/types.ts';
+import {
+  judgeSupervisor,
+  localLiveness,
+  reconcile,
+  runView,
+  type Liveness,
+  type SupervisorVerdict,
+} from '../src/report/reconcile.ts';
+import { INST_WORDS, RUN_WORDS, aggregatePhase, type InstPhaseWord, type RunStatusWord } from '../src/report/vocabulary.ts';
+import { tmpRoot } from './helpers.ts';
+
+/**
+ * 读面 reconcile 层（ADR-019 / implementation §6.13）：呈现矩阵 golden 测试——事件流夹具 ×
+ * 存活事实 → 期望 RunView。加状态维度 = 词表加词 + 此矩阵加行，不再人肉盘点消费面。
+ * 探针注入（Liveness 桩）使推导确定可测；生产探针（localLiveness）的真实 /proc 路径单测覆盖。
+ */
+
+/** node-stubs 的 process 无 pid 字段——窄化取本进程 pid */
+const myPid = (): number => (process as unknown as { pid: number }).pid;
+
+let seq = 0;
+const env = (e: Event): Envelope => ({ ...e, seq: ++seq, t: '2026-09-11T12:00:00Z' }) as Envelope;
+
+/** 基线夹具：单实例已 spawn 未退出（fold=running，组活/组死由存活事实决定对账相位） */
+const BASE: Event[] = [
+  { type: 'run_started', run: 'r1', graph: 'g@1', base: 'b', task: '矩阵夹具' },
+  { type: 'node_ready', node: 'dev', inst: 'dev-1', attempt: 1 },
+  { type: 'spawned', inst: 'dev-1', pid: 111, job_sha: 'x' },
+];
+const REGISTERED: Event = { type: 'registered', inst: 'dev-1', commit: 'c1', blobs: [] };
+const DELIVERED: Event = { type: 'run_terminal', status: 'delivered', mainline: 'm', why: '主线集成' };
+const GATE_FIRED: Event = { type: 'interrupt_fired', edge: { from: 'dev', to: 'ux' }, on: 'manual-confirm' };
+const STOPPED_EV: Event = { type: 'stop_requested', signal: 'SIGINT' };
+
+interface Row {
+  name: string;
+  events: Event[];
+  supervisor: SupervisorVerdict;
+  groups: Record<number, boolean>;
+  status: RunStatusWord;
+  phases: [string, InstPhaseWord][];
+  orphans?: string[];
+  awaitingGate?: boolean;
+}
+
+const MATRIX: Row[] = [
+  {
+    name: '在跑：锁活组活 → running / running',
+    events: BASE,
+    supervisor: 'alive',
+    groups: { 111: true },
+    status: 'running',
+    phases: [['dev-1', 'running']],
+  },
+  {
+    name: 'stop 收尾中：stop_requested 已落盘但 supervisor 仍活 → running（真过渡态，轮询纠正）',
+    events: [...BASE, STOPPED_EV],
+    supervisor: 'alive',
+    groups: { 111: true },
+    status: 'running',
+    phases: [['dev-1', 'running']],
+  },
+  {
+    name: '优雅 stop 后：无锁组死 → stopped / orphan（真孤儿）',
+    events: [...BASE, STOPPED_EV],
+    supervisor: 'dead',
+    groups: { 111: false },
+    status: 'stopped',
+    phases: [['dev-1', 'orphan']],
+    orphans: ['dev-1'],
+  },
+  {
+    name: '崩溃遗留：死锁但组活 → stopped / running（分层准确：没人管了但机器还在转）',
+    events: BASE,
+    supervisor: 'dead',
+    groups: { 111: true },
+    status: 'stopped',
+    phases: [['dev-1', 'running']],
+  },
+  {
+    name: '自然交付：终态优先——探活误报 alive 也被吸收态覆盖（无结局性误报）',
+    events: [...BASE, REGISTERED, DELIVERED],
+    supervisor: 'alive',
+    groups: {},
+    status: 'delivered',
+    phases: [['dev-1', 'succeeded']],
+  },
+  {
+    name: '门禁驻留：gate 既存无在跑实例 → interrupted / awaitingGate',
+    events: [...BASE, REGISTERED, GATE_FIRED],
+    supervisor: 'alive',
+    groups: {},
+    status: 'interrupted',
+    phases: [['dev-1', 'succeeded']],
+    awaitingGate: true,
+  },
+  {
+    name: '探活证据不可读 → stopped-unknown（诚实降级不猜）',
+    events: BASE,
+    supervisor: 'unknown',
+    groups: {},
+    status: 'stopped-unknown',
+    phases: [['dev-1', 'running']],
+  },
+  {
+    name: '组事实缺失（无 pid 旧日志/未探）→ running 不误标 orphan',
+    events: BASE,
+    supervisor: 'alive',
+    groups: {},
+    status: 'running',
+    phases: [['dev-1', 'running']],
+  },
+];
+
+for (const row of MATRIX) {
+  test(`呈现矩阵：${row.name}`, () => {
+    const view = reconcile(fold(row.events.map(env)), { supervisor: row.supervisor, groups: row.groups });
+    strictEqual(view.status, row.status, `run 级词：${JSON.stringify(view)}`);
+    ok(RUN_WORDS.includes(view.status), '载荷闭集：status ∈ RUN_WORDS');
+    for (const [inst, phase] of row.phases) {
+      const i = view.insts.find((x) => x.inst === inst);
+      ok(i !== undefined, `实例 ${inst} 存在`);
+      strictEqual(i!.phase, phase, `实例 ${inst} 相位`);
+      ok(INST_WORDS.includes(i!.phase), '载荷闭集：phase ∈ INST_WORDS');
+    }
+    deepStrictEqual(view.orphans, row.orphans ?? [], '真孤儿清单');
+    if (row.awaitingGate !== undefined) strictEqual(view.awaitingGate, row.awaitingGate);
+  });
+}
+
+test('判定阶梯 judgeSupervisor：五档纯函数（可测核，ADR-019 决策 2）', () => {
+  const T = Date.parse('2026-09-11T12:00:00Z');
+  strictEqual(judgeSupervisor(null, { exists: true, startMs: T }), 'dead', '① 无锁 → dead');
+  strictEqual(judgeSupervisor({ pid: 5, acquiredAt: 'x' }, { exists: false, startMs: T }), 'dead', '② pid 亡 → dead');
+  strictEqual(
+    judgeSupervisor({ pid: 5, acquiredAt: new Date(T).toISOString() }, { exists: true, startMs: T - 60_000 }),
+    'alive',
+    '③ 起始 ≤ acquiredAt → alive（先启动后拿锁）',
+  );
+  strictEqual(
+    judgeSupervisor({ pid: 5, acquiredAt: new Date(T).toISOString() }, { exists: true, startMs: T + 60_000 }),
+    'dead',
+    '④ 起始 > acquiredAt → dead（pid 复用可判死：复用前提是原占用者已退出）',
+  );
+  strictEqual(
+    judgeSupervisor({ pid: 5, acquiredAt: new Date(T).toISOString() }, { exists: true, startMs: T + 1000 }),
+    'alive',
+    '容差吸收换算误差（秒级内不误判复用）',
+  );
+  strictEqual(
+    judgeSupervisor({ pid: 5, acquiredAt: new Date(T).toISOString() }, { exists: true, startMs: null }),
+    'unknown',
+    '⑤ proc 不可读 → unknown',
+  );
+  strictEqual(
+    judgeSupervisor({ pid: 5, acquiredAt: '未知时刻' }, { exists: true, startMs: T }),
+    'unknown',
+    '⑤ 旧锁无 acquiredAt → unknown',
+  );
+});
+
+/** 顺序契约注入测试：探针在探活时刻改写世界（模拟 t0 与 t1 之间的变化） */
+function stubLive(onProbe: () => void): Liveness {
+  return {
+    supervisorAlive: () => {
+      onProbe();
+      return 'dead';
+    },
+    groupsAlive: () => ({}),
+  };
+}
+
+test('顺序契约：探活后 run 恰好交付（终结族 t0<tx<t1）→ 终态覆盖探活，无结局性误报', (t) => {
+  const dir = tmpRoot(t);
+  const eventsFile = join(dir, 'rord.jsonl');
+  writeFileSync(eventsFile, BASE.slice(0, 2).map((e) => JSON.stringify(env(e))).join('\n') + '\n');
+  const view = runView({
+    eventsFile,
+    root: dir,
+    live: stubLive(() => {
+      appendFileSync(eventsFile, JSON.stringify(env(DELIVERED)) + '\n');
+    }),
+  });
+  strictEqual(view.status, 'delivered', '日志读到终态 ⇒ delivered，探活的 dead 被覆盖');
+});
+
+test('顺序契约：探活后 resume 续写但无终态（复活族残余）→ stopped 对探活时刻为真', (t) => {
+  const dir = tmpRoot(t);
+  const eventsFile = join(dir, 'rrev.jsonl');
+  writeFileSync(eventsFile, BASE.slice(0, 2).map((e) => JSON.stringify(env(e))).join('\n') + '\n');
+  const view = runView({
+    eventsFile,
+    root: dir,
+    live: stubLive(() => {
+      appendFileSync(eventsFile, JSON.stringify(env(BASE[2]!)) + '\n');
+    }),
+  });
+  strictEqual(view.status, 'stopped', '复活无终态：显示对 t0 为真（瞬态过时，下轮自纠）');
+});
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(() => r(), ms));
+
+async function until(cond: () => boolean, ms = 5000): Promise<void> {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error('reconcile test: condition not met in time');
+    await sleep(50);
+  }
+}
+
+test('生产探针 localLiveness：无锁 dead、活锁 alive、复用档 dead、证据不可读 unknown、pid 亡 dead（真实 /proc 路径）', async (t) => {
+  const dir = tmpRoot(t);
+  mkdirSync(join(dir, 'locks'), { recursive: true });
+  strictEqual(localLiveness.supervisorAlive(dir, 'nolock'), 'dead', '无锁');
+
+  const lockOf = (runId: string, content: unknown): void => {
+    writeFileSync(join(dir, 'locks', `${runId}.lock`), JSON.stringify(content) + '\n');
+  };
+  lockOf('live', { pid: myPid(), acquiredAt: new Date().toISOString() });
+  strictEqual(localLiveness.supervisorAlive(dir, 'live'), 'alive', '本进程持有锁（先启动后拿锁）');
+
+  lockOf('reused', { pid: myPid(), acquiredAt: '2020-01-01T00:00:00Z' });
+  strictEqual(localLiveness.supervisorAlive(dir, 'reused'), 'dead', 'pid 活但起始远晚于 acquiredAt → 复用可判死');
+
+  lockOf('unreadable', { pid: myPid(), acquiredAt: 12345 });
+  strictEqual(localLiveness.supervisorAlive(dir, 'unreadable'), 'unknown', 'acquiredAt 非法 → 证据不可读');
+
+  const dead = spawn(process.execPath, ['-e', 'process.exit(0)']);
+  const deadPid = dead.pid!;
+  lockOf('gone', { pid: deadPid, acquiredAt: new Date().toISOString() });
+  await until(() => localLiveness.supervisorAlive(dir, 'gone') === 'dead');
+  strictEqual(localLiveness.supervisorAlive(dir, 'gone'), 'dead', 'pid 亡 → 崩溃遗留');
+});
+
+test('生产探针组探活：活组 true、死透 false、非法 pid 保守按存活（吸收原 orphans.test）', async (t) => {
+  const child = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+  (child as unknown as { unref(): void }).unref();
+  const pid = child.pid!;
+  t.after(() => {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      // 组已死
+    }
+  });
+  strictEqual(localLiveness.groupsAlive([pid])[pid], true, '存活组');
+
+  process.kill(-pid, 'SIGKILL');
+  await until(() => localLiveness.groupsAlive([pid])[pid] === false);
+  strictEqual(localLiveness.groupsAlive([pid])[pid], false, 'SIGKILL 后组死透');
+
+  const bad = localLiveness.groupsAlive([0, -1, Number.NaN]);
+  for (const p of [0, -1, Number.NaN]) strictEqual(bad[p], true, `非法 pid ${p} 保守按存活（不误标）`);
+});
+
+test('词表：闭集唯一无重复；聚合按优先序取词，词表外词不参与', () => {
+  strictEqual(new Set(RUN_WORDS).size, RUN_WORDS.length);
+  strictEqual(new Set(INST_WORDS).size, INST_WORDS.length);
+  strictEqual(aggregatePhase(['succeeded', 'running']), 'running', 'running 先于 succeeded');
+  strictEqual(aggregatePhase(['orphan', 'ready']), 'orphan');
+  strictEqual(aggregatePhase(['delivered']), undefined, '词表外词（如 delivered）不参与实例聚合');
+  strictEqual(aggregatePhase([]), undefined);
+});
+
+test('边界钉①：机制侧禁消费 reconcile（CQRS 读模型不回流写侧，ADR-019 决策 1）', () => {
+  const srcRoot = join(import.meta.dirname, '..', 'src');
+  const mechFiles = [
+    ...readdirSync(join(srcRoot, 'scheduler'))
+      .filter((f) => f.endsWith('.ts'))
+      .map((f) => join(srcRoot, 'scheduler', f)),
+    ...readdirSync(join(srcRoot, 'events'))
+      .filter((f) => f.endsWith('.ts'))
+      .map((f) => join(srcRoot, 'events', f)),
+    join(srcRoot, 'gc.ts'),
+  ];
+  ok(mechFiles.length > 10, `机制侧文件盘点非空：${mechFiles.length}`);
+  for (const f of mechFiles) {
+    ok(
+      !readFileSync(f, 'utf8').includes('report/reconcile'),
+      `机制侧不得 import reconcile：${f}`,
+    );
+  }
+});
