@@ -458,6 +458,9 @@ pre {
 .gsvg .gnode.gn-ready .gname { fill: var(--dsw-static-blue-400); }
 .gsvg .gnode.gn-fail rect { stroke: var(--dsw-static-red-400); stroke-width: 1.8; }
 .gsvg .gnode.gn-fail .gname { fill: var(--dsw-static-red-400); }
+/* orphan（呈现对账相位：进程组确死待收敛）= 中性灰虚线边框，无呼吸——与 run 级 stopped 同视觉语言 */
+.gsvg .gnode.gn-idle rect { stroke: var(--dsw-static-neutral-bluish-600); stroke-width: 1.4; stroke-dasharray: 4 3; }
+.gsvg .gnode.gn-idle .gname { fill: var(--dsw-alias-label-secondary); }
 .gsvg .gname { font: 600 12.5px ui-monospace, Consolas, monospace; fill: var(--dsw-alias-label-primary); }
 .gsvg .gpreset { font: 10px system-ui, sans-serif; fill: var(--dsw-alias-label-tertiary); }
 /* run 图节点实际工作模型标注（.gmodel）：与 token 叠加行（.goverlay mono）区分字形，同 preset 行的比例字形但高一级色阶 */
@@ -815,6 +818,7 @@ button.apCrumb:disabled { opacity: 1; }
 :root[data-theme='light'] .gsvg .gnode.gn-run .gname { fill: rgb(37, 99, 235); }
 :root[data-theme='light'] .gsvg .gnode.gn-ready .gname { fill: rgb(29, 78, 216); }
 :root[data-theme='light'] .gsvg .gnode.gn-fail .gname { fill: rgb(207, 34, 46); }
+:root[data-theme='light'] .gsvg .gnode.gn-idle .gname { fill: rgb(100, 116, 139); }
 :root[data-theme='light'] .gsvg .gnode.gsel rect { stroke: rgb(29, 78, 216); }
 :root[data-theme='light'] .gsvg .gwhen { fill: rgb(29, 78, 216); }
 :root[data-theme='light'] .gsvg .ggate-on { fill: rgb(180, 83, 9); }

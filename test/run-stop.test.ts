@@ -112,6 +112,14 @@ test('cli e2e: stop 活 supervisor——优雅关闭、stop_requested 落盘、r
   ok(stopEv[0]!.includes('"SIGINT"'), `信号名记录（stop 命令 = SIGINT）：${stopEv[0]}`);
   ok(!events.some((l) => l.includes('"run_terminal"')), '停止后 run 驻留非终态（无 run_terminal）');
 
+  // CLI status 单 run 实例行同源对账：被杀实例显示 orphan（与 web detail 同法）
+  const st = await sh(process.execPath, [
+    CLI, 'status', '--project', 'stoploop', '--run', runId, '--home', p.home,
+  ]);
+  strictEqual(st.code, 0, st.stderr + st.stdout);
+  ok(st.stdout.includes('orphan'), `实例相位呈现 orphan：${st.stdout}`);
+  ok(!/running/.test(st.stdout), `无 running 呈现：${st.stdout}`);
+
   const res2 = await sh(process.execPath, [
     CLI, 'resume', '--project', 'stoploop', '--run', runId,
     '--graph', V2_GRAPH, '--home', p.home, '--presets', FIXTURES, '--fake',
@@ -238,6 +246,12 @@ test('web 读面状态三态：锁探活推导 stopped / running；门禁收紧 
     };
     return d.summary;
   };
+  const instPhasesOf = async (runId: string): Promise<{ inst: string; phase: string }[]> => {
+    const d = (await (await fetch(`${api}/api/projects/demo/runs/${runId}`)).json()) as {
+      insts: { inst: string; phase: string }[];
+    };
+    return d.insts;
+  };
 
   // ① stopped：进程内优雅关闭（AbortController = stop 同路径）→ 无锁非终态 → stopped
   const ac = new AbortController();
@@ -249,9 +263,16 @@ test('web 读面状态三态：锁探活推导 stopped / running；门禁收紧 
     onSpawned: () => ac.abort(),
   });
   strictEqual(stopped.status, 'interrupted', stopped.why);
-  strictEqual(await summaryOf(stopped.runId) === undefined, false); // 类型窄化占位
   const s1 = await summaryOf(stopped.runId);
   strictEqual(s1.status, 'stopped', `优雅关闭后无锁 → stopped：${JSON.stringify(s1)}`);
+  // 实例相位呈现对账（读面收口二轮）：被杀实例（spawned 无 exited，fold=running）组确死 → orphan，
+  // 图可视化/注意力卡/实例表消费同一载荷——状态不再分裂（按钮 stopped、图呼吸 running）
+  const phases1 = await instPhasesOf(stopped.runId);
+  ok(
+    phases1.some((i) => i.phase === 'orphan'),
+    `被杀实例应呈现 orphan：${JSON.stringify(phases1)}`,
+  );
+  ok(phases1.every((i) => i.phase !== 'running'), `停止后无呈现 running 实例：${JSON.stringify(phases1)}`);
 
   // ② running：同一 run 植活锁（本测试进程 pid）→ running
   mkdirSync(join(proj.root, 'locks'), { recursive: true });

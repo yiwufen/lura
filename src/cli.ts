@@ -25,7 +25,7 @@ import { artifactsRef } from './repo/refs.ts';
 import { runGraph, abortRun, genRunId, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
 import { acquireRunLock, readRunLock } from './scheduler/runlock.ts';
-import { awaitPidExit, probePid } from './scheduler/process.ts';
+import { awaitPidExit, probeGroup, probePid } from './scheduler/process.ts';
 import { fmtTokens } from './scheduler/nodeevents.ts';
 import { EventLog } from './events/log.ts';
 import { fold, type FoldState } from './events/fold.ts';
@@ -667,9 +667,13 @@ function cmdStatus(args: Args): number {
   const out: string[] = [];
   out.push(`run ${state.run?.id ?? '?'} graph ${state.run?.graph ?? '?'} — ${status1}`);
   for (const [inst, s] of state.insts) {
+    // 实例相位呈现对账（§6.12 读面收口二轮，与 web detail 同源同法）：
+    // fold 对 spawned-无-exited 恒 running；进程组确死 → 呈现 orphan（待 resume 收敛）
+    const phase =
+      s.phase === 'running' && s.spawnPid !== undefined && !probeGroup(s.spawnPid) ? 'orphan' : s.phase;
     const wt = s.worktree ? ` [${s.worktree.branch}]` : '';
     const usage = s.usage ? ` 用量 ${fmtTokens(s.usage.tokens)}` : '';    const enhanced = s.enhancedBy ? ' ⚡' : '';
-    out.push(`  ${inst}: ${s.phase} (attempt ${s.attempt})${wt}${enhanced}${usage}`);
+    out.push(`  ${inst}: ${phase} (attempt ${s.attempt})${wt}${enhanced}${usage}`);
   }
   // v4 run 级 token 汇总（node_usage 推导，只展示不执法——ADR-009 决策 7）
   const usageInsts = [...state.insts.values()].filter((s) => s.usage);

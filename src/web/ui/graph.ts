@@ -86,12 +86,14 @@ export function aggregateInsts(
   }
   const out = new Map<string, NodeOverlay>();
   for (const [node, a] of acc) {
+    // orphan（呈现对账相位：进程组确死的待收敛实例）排在 running 之后——有真在跑的优先显示在跑
     const phase =
       a.phases.includes('failed') ? 'failed'
         : a.phases.includes('running') ? 'running'
-          : a.phases.includes('ready') ? 'ready'
-            : a.phases.some((p) => p === 'succeeded' || p === 'delivered') ? 'succeeded'
-              : undefined;
+          : a.phases.includes('orphan') ? 'orphan'
+            : a.phases.includes('ready') ? 'ready'
+              : a.phases.some((p) => p === 'succeeded' || p === 'delivered') ? 'succeeded'
+                : undefined;
     // verdict 角标取节点最新 attempt（中间轮红已被路由消费，不冒充终态红——红灯语义 = 现在别合入）
     const attOf = new Map(insts.filter((i) => i.node === node).map((i) => [i.inst, i.attempt]));
     const maxAtt = attOf.size > 0 ? Math.max(...attOf.values()) : 0;
@@ -128,6 +130,7 @@ const r = (n: number): number => Math.round(n);
 function overlayClass(phase: string | undefined): string {
   if (phase === 'failed') return 'gn-fail';
   if (phase === 'running') return 'gn-run';
+  if (phase === 'orphan') return 'gn-idle';
   if (phase === 'ready') return 'gn-ready';
   if (phase === 'succeeded' || phase === 'delivered') return 'gn-ok';
   return '';

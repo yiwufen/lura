@@ -17,6 +17,7 @@ import { EventLog } from '../events/log.ts';
 import { fold } from '../events/fold.ts';
 import { readRunLock } from '../scheduler/runlock.ts';
 import { probePid } from '../scheduler/process.ts';
+import { isGroupAlive } from './orphans.ts';
 import { buildRunReport } from '../report/run.ts';
 import { readIntegration } from '../repo/integration.ts';
 import { collectRunVerdicts } from '../report/verdicts.ts';
@@ -824,12 +825,19 @@ export function startWebServer(opts: {
             terminal: state.terminal,
             durationS: t1 - t0 > 0 ? Math.round((t1 - t0) / 1000) : 0,
             tokens: { total: fmtTokens(sum), covered: usageInsts.length, of: state.insts.size },
+            // 实例相位呈现对账（§6.12 读面收口二轮）：fold 对 spawned-无-exited 恒推导 running
+            // （事件视角正确——真孤儿与在跑实例在事件流上不可区分），但物理上进程组确死的实例
+            // 呈现为 orphan——判定与 trueOrphans 同源同法（组探活；无 pid 旧日志按存活，不误标）。
+            // 只改呈现载荷；server 内部判定（awaitingGate 等）继续用 fold 原始 state。
             insts: [...state.insts.entries()].map(([inst, s]) => ({
               inst,
               node: s.node,
               attempt: s.attempt,
               ...(s.slot !== undefined ? { slot: s.slot } : {}),
-              phase: s.phase,
+              phase:
+                s.phase === 'running' && s.spawnPid !== undefined && !isGroupAlive(s.spawnPid)
+                  ? 'orphan'
+                  : s.phase,
               ...(s.worktree ? { worktree: s.worktree.path, branch: s.worktree.branch } : {}),
               ...(s.usage ? { usage: fmtTokens(s.usage.tokens) } : {}),
               ...(s.failedKind ? { failedKind: s.failedKind } : {}),
