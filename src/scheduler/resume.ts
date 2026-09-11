@@ -15,6 +15,7 @@ import { fold } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import { removeWorktree } from '../repo/worktree.ts';
 import { runGraph, failAttemptNow, type RunCtx, type RunResult } from './loop.ts';
+import { ensureGroupDead } from './process.ts';
 import { NodeEventTail, refineFailureKind } from './nodeevents.ts';
 
 export interface ResumeOptions {
@@ -34,29 +35,6 @@ export interface ResumeOptions {
   /** 重试退避基值 ms（v4）：透传 runGraph */
   backoffBaseMs?: number;
   signal?: AbortSignal;
-}
-
-/** 孤儿进程组处置：SIGTERM → 等死透 → SIGKILL 兜底再等（探测 ESRCH 即已死，立即返回） */
-async function ensureGroupDead(pid: number): Promise<void> {
-  for (const [sig, budgetMs] of [
-    ['SIGTERM', 2000],
-    ['SIGKILL', 1500],
-  ] as const) {
-    const t0 = Date.now();
-    try {
-      process.kill(-pid, sig);
-    } catch {
-      return;
-    }
-    while (Date.now() - t0 < budgetMs) {
-      await new Promise((r) => setTimeout(r, 50));
-      try {
-        process.kill(-pid, 0);
-      } catch {
-        return;
-      }
-    }
-  }
 }
 
 export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {

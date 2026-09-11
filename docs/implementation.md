@@ -106,6 +106,8 @@ dsh-orchestra run "任务" --graph dev-flow
 - **spawn 细节（T3.4 实测形态，M4 修订 env）**：`dsh --profile headless --patch <home>/dsh/model.patch.yml --patch <home>/presets/<id>/node.patch.yml <job>`，spawn `{ cwd: worktree, detached: true }`；env 继承父进程，仅 git 信道节点注入 `DSH_PERMISSION_MODE=danger-full-access`——sandbox-policy 的 workspace-write 每会话只有一个可写根（session cwd），而 git 多 worktree 元数据在 repo.git（cwd 外），不放开则 commit 必败（§8.5-1；R5：编排变量不走 `.env` 走进程 env）；job 仍是单个 argv 元素（无 shell，免注入；Linux ARG_MAX ≈2MB，指针纪律远小于此）。
 - **预算与终止**：每节点 attempt 墙钟上限（图里声明，默认按 preset 成本档位）；超时 `process.kill(-pid, SIGTERM)`，宽限期后 SIGKILL——进程组 kill 才能带走 dsh 的 bash 子进程。
 - **supervisor 崩溃恢复**：事件日志是唯一权威；`resume <run>` 重放 fold 重建调度态；在事件日志里是 `spawned` 但无 `exited` 的 attempt，检查进程组是否存活（dsh 会话自身持久，进程死了会话日志完整）——孤儿 attempt 按崩溃处理，可重试。web 读侧同一探测收窄呈现口径（`web/orphans.ts`）：fold 的 orphans 含健康在跑实例（spawned 无 exited 恒真），呈现层只把进程组确死的标为真孤儿——在跑 run 不误亮「孤儿」徽标，resume 指引只在真中断现场出现（§8.53）。
+- **run 级单写者锁（2026-09-10，§6.11）**：写者入口（run / resume / confirm / confirm --abort）触碰事件日志前先取 `locks/<run>.lock`（O_EXCL + pid 探活，死锁自动接管、活锁诚实拒绝）——每 run 至多一个 supervisor 由构造强制，不再依赖约定；先锁后读，孤儿收敛的"重放过期快照"窗口随之关闭。
+- **平台契约**：进程管理承诺 POSIX 语义（进程组、信号序列、signal 0 探活）——`process.kill(-pid, ...)` 负 pid 组寻址与优雅信号序列是承重结构（带走 dsh 的 bash 子孙、预算软着陆），Windows 原生无对应原语（Job Objects 不在 Node 标准面），非 v1–v6 目标；全部进程操作收口在 `scheduler/process.ts` 一处可审计。
 - **优雅关闭**：SIGINT/SIGTERM → 逐个 SIGTERM 子进程组、flush 事件日志、退出；run 不终态，可 resume。
 - **并发槽**：默认 `min(2, cpus-1)`；R3 已实测（§8.4-6）：单实例进程树峰值 RSS ≈ 217MB、并发 2 合计 ≈ 438MB——默认 2 维持，显式 `--jobs N` 覆盖。
 
@@ -137,7 +139,8 @@ src/
     log.ts               JSONL append（fsync）+ fold（推导调度态 = design §10.1）
   scheduler/
     loop.ts              派发循环（design §10.3）
-    process.ts           spawn/监控/预算/进程组终止
+    process.ts           spawn/监控/预算/进程组终止（POSIX 进程词汇表收口：组创建/组信号/组探测/进程探测）
+    runlock.ts           run 级单写者锁（§6.11）：O_EXCL + pid 探活 + 接管 + 同进程幂等
     exec.ts              真节点执行体：dsh + --profile（headless|orchestra-node）+ 双 --patch 的 argv 构造（纯函数）
     nodeevents.ts        节点代理协议唯一翻译点：NDJSON tail/折叠/kind 细化（v1.5）
     resume.ts            崩溃恢复：重放 fold → 孤儿收敛（含协议残留归因）→ 续跑
@@ -283,6 +286,24 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 
 - **双模式切换**：`orchestra-node` 专有 profile（bundles = dsh-base + dsh-headless + node-runner，`presets install` 顺带 pnpm link 装配，失败仅警告）；spawn 探测该 profile 即切换，`--no-plugin` 强制黑盒。
 - **安装资产**：`src/nodespec/profile.ts`——DSH_HOME 解析（$DSH_HOME > ~/.dsh）、profile 目录/探测/装配。
 - **预算执行（M6 增补）**：`src/scheduler/budget.ts` BudgetGuard——node-spec `budget.max_tokens`（design §13.1）声明时启用；软线 80% 经协议 `inject` 收尾（幂等一次）、硬限 `cancel`；guard 驱动挂在 tail 回调与 handleExit flush 终读（审计兜底）；supervisor 主动 cancel 的退出归因 budget-exhausted。时序语义与实测见 §8.7。
+
+### 6.11 run 级单写者锁（2026-09-10）
+
+**起因（2026-09-07 run `rmtrcmkxf9k6q` 实录）**：run 进行中一次 resume 被发起，两个 supervisor 并发追加同一事件日志——seq 重复、同一 attempt 双结局（contract 与 crash 并存）、一方判终态后另一方继续派发并终态后登记（artifacts 树两个僵尸 commit）、worktree 终态后创建无人回收。根因：单写者是架构假设而非被强制的约束，resume 只挡终态不挡活跃，孤儿收敛基于重放快照（存在"事实已发生、账未记"窗口）。
+
+**机制（design §10.6 增补）**：`src/scheduler/runlock.ts`——
+
+- **获取**：写者入口在触碰事件日志前 `openSync(locks/<run>.lock, 'wx')`（O_EXCL，互斥点）；成功后写入 `{pid, acquiredAt}` 并 fsync。
+- **探活**：已存在则解析 pid，`process.kill(pid, 0)`（POSIX signal 0 存在性检查，Node 三平台实现）：ESRCH → 判死接管（unlink 后重建，有界重试，unlink 前复核内容）；成功/EPERM/其他 → 判活拒绝（错误信息带 pid、acquiredAt、锁路径与人工逃生口）。**错误方向安全**：探活只会把死判活（pid 复用 → 拒绝 + 手工删锁逃生），永不会把活判死（抢锁双写）。
+- **空/坏文件**：复读一次（写方处于 create 与 write 之间的毫秒窗口）仍坏 → 视为写一半崩溃 → 接管。
+- **同进程幂等**：进程内 Map 记账，重复 acquire 放行——resumeRun→runGraph、cmdConfirm→abortRun 库层链路不自我死锁（防自锁是承重结构）。
+- **释放**：CLI 命令边界 finally best-effort unlink；正确性不依赖释放（崩溃残留死锁由下次探活接管）。
+- **接线**：三个 CLI 写者函数——cmdRun（生成 runId 后、runGraph 前）、resumeCore（resume 与 confirm 续跑共用，读日志前）、cmdConfirm --abort 分支（abortRun 前）。全新 run 的锁路径必不冲突（随机 run id），逃生口只被 resume/confirm 触达。
+- **锁不是状态**：不进事件词表、不参与 fold、web 零改动（拒绝 = CLI 非零退出 + stderr，spawn 面如实呈现）。
+
+**已知边界（接受）**：同毫秒双 resume 抢同一死锁的接管竞态（unlink 前复核 + 有界重试，单用户本机无人手触发路径）；升级窗口（老版本代码起的 run 无锁文件）；pid 复用造成的假拒绝（保守方向，拒绝信息给足判断依据）。**平台契约**：signal 0 与进程组语义承诺 POSIX（Windows 原生非目标，跨平台是 Node 实现的意外事实）——进程操作词汇表统一收口在 `scheduler/process.ts`。
+
+**收口实测（2026-09-10）**：锁语义 6 例（首登/幂等/活锁拒绝不抢锁/死锁接管/空坏文件接管/幂等 release）+ CLI e2e 5 例——活锁拒绝 resume 与 confirm --abort（9/7 场景回归）、死锁接管终态幂等续走、**真实时序两例**（后台 CLI run 持锁驻留期间并发 resume 被拒且信息带真实 supervisor pid → SIGKILL 崩溃锁残留 → 接管续走：孤儿收敛 + retry attempt 2 → delivered；门禁 interrupted run 植死锁 → resume 接管放行到 delivered）；既有 CLI run 测试隐式覆盖"正常路径锁获取/释放零干扰"。全量 320 绿（基线 309 + 11）。真模型与 web 交互面的用户级验证待后续真实使用（FAKE 已覆盖进程边界与时序语义）。
 
 ---
 

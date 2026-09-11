@@ -22,8 +22,9 @@ import { builtinGraphNames, loadNamedGraph, registeredGraphDir } from './graph/r
 import { builtinGraphDir } from './graph/locations.ts';
 import { checkDaemonsAlive } from './graph/validate.ts';
 import { artifactsRef } from './repo/refs.ts';
-import { runGraph, abortRun, type RunResult } from './scheduler/loop.ts';
+import { runGraph, abortRun, genRunId, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
+import { acquireRunLock } from './scheduler/runlock.ts';
 import { fmtTokens } from './scheduler/nodeevents.ts';
 import { EventLog } from './events/log.ts';
 import { fold, type FoldState } from './events/fold.ts';
@@ -341,26 +342,35 @@ async function cmdRun(args: Args): Promise<number> {
     );
   }
 
+  // run 锁（§6.11）：runId 提前生成，锁在事件日志首写（run_started）之前持有
+  const runId = genRunId();
+  const lock = await acquireRunLock(root, runId);
   const rig = attachSignal();
-  const result = await runGraph({
-    root,
-    repoDir,
-    base,
-    graph,
-    task,
-    jobs: args.flags.get('jobs') ? Number(args.flags.get('jobs')) : undefined,
-    fake,
-    home,
-    presetsDir: registry.dir,
-    noPlugin,
-    registry,
-    ...(runBudgetTokens !== undefined ? { runBudgetTokens } : {}),
-    ...(nodeModels !== undefined && Object.keys(nodeModels).length > 0 ? { nodeModels } : {}),
-    ...(nodeEfforts !== undefined && Object.keys(nodeEfforts).length > 0 ? { nodeEfforts } : {}),
-    ...(nodeBudgets !== undefined && Object.keys(nodeBudgets).length > 0 ? { nodeBudgets } : {}),
-    ...(nodeTimes !== undefined && Object.keys(nodeTimes).length > 0 ? { nodeTimes } : {}),
-    signal: rig.signal,
-  });
+  let result: RunResult;
+  try {
+    result = await runGraph({
+      runId,
+      root,
+      repoDir,
+      base,
+      graph,
+      task,
+      jobs: args.flags.get('jobs') ? Number(args.flags.get('jobs')) : undefined,
+      fake,
+      home,
+      presetsDir: registry.dir,
+      noPlugin,
+      registry,
+      ...(runBudgetTokens !== undefined ? { runBudgetTokens } : {}),
+      ...(nodeModels !== undefined && Object.keys(nodeModels).length > 0 ? { nodeModels } : {}),
+      ...(nodeEfforts !== undefined && Object.keys(nodeEfforts).length > 0 ? { nodeEfforts } : {}),
+      ...(nodeBudgets !== undefined && Object.keys(nodeBudgets).length > 0 ? { nodeBudgets } : {}),
+      ...(nodeTimes !== undefined && Object.keys(nodeTimes).length > 0 ? { nodeTimes } : {}),
+      signal: rig.signal,
+    });
+  } finally {
+    lock.release();
+  }
   rig.detach();
   return printResult(result, rig);
 }
@@ -409,6 +419,8 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
   if (!existsSync(repoDir) || !existsSync(eventsFile)) {
     throw new Error(`no event log for run '${runId}' at ${eventsFile}`);
   }
+  // run 锁（§6.11）：先锁后读——拿到锁 ⇒ 无并发写者 ⇒ 后续 fold/resumeRun 读到的必是终局
+  const lock = await acquireRunLock(root, runId);
   const state = fold(new EventLog(eventsFile).readAll());
   if (!state.run) {
     throw new Error(`event log for run '${runId}' lacks run_started; cannot resume`);
@@ -427,19 +439,24 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
   }
 
   const rig = attachSignal();
-  const result = await resumeRun({
-    root,
-    repoDir,
-    runId,
-    graph,
-    jobs: args.flags.get('jobs') ? Number(args.flags.get('jobs')) : undefined,
-    fake,
-    home,
-    presetsDir: registry.dir,
-    noPlugin,
-    registry,
-    signal: rig.signal,
-  });
+  let result: RunResult;
+  try {
+    result = await resumeRun({
+      root,
+      repoDir,
+      runId,
+      graph,
+      jobs: args.flags.get('jobs') ? Number(args.flags.get('jobs')) : undefined,
+      fake,
+      home,
+      presetsDir: registry.dir,
+      noPlugin,
+      registry,
+      signal: rig.signal,
+    });
+  } finally {
+    lock.release();
+  }
   rig.detach();
   return printResult(result, rig);
 }
@@ -464,27 +481,33 @@ async function cmdConfirm(args: Args): Promise<number> {
   if (!existsSync(repoDir) || !existsSync(eventsFile)) {
     throw new Error(`no event log for run '${runId}' at ${eventsFile}`);
   }
-  const log = new EventLog(eventsFile);
-  const state = fold(log.readAll());
-  if (!state.run) {
-    throw new Error(`event log for run '${runId}' lacks run_started; cannot abort`);
+  // run 锁（§6.11）：abort 是独立写者（run_terminal + worktree 清理），与 resume 同纪律先锁后读
+  const lock = await acquireRunLock(root, runId);
+  try {
+    const log = new EventLog(eventsFile);
+    const state = fold(log.readAll());
+    if (!state.run) {
+      throw new Error(`event log for run '${runId}' lacks run_started; cannot abort`);
+    }
+    if (state.terminal) {
+      // 已终态：幂等返回既有终态（与 resume 的终态防御同语义）
+      process.stdout?.write?.(`${state.terminal.status}: ${state.terminal.why}\nrun: ${runId}\n`);
+      return state.terminal.status === 'delivered' ? 0 : 1;
+    }
+    const presetsDir = args.flags.get('presets');
+    const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
+    // v5（ADR-010 决策 6）：与 resume 同一图回查语义（abort 不执行图，但 ctx 形态一致）
+    const graph = await resolveRunGraph(repoDir, runId, args.flags.get('graph'), state, registry, home);
+    const gate = state.gates[0];
+    const why = gate
+      ? `用户显式放弃（confirm --abort）：人工门禁 edge ${gate.from}->${gate.to}（${gate.on}）待确认`
+      : '用户显式放弃（confirm --abort）：run 未终态';
+    const result = await abortRun({ run: runId, graph, repoDir, log, inflight: new Map() }, why);
+    process.stdout?.write?.(`aborted: ${result.why}\nrun: ${result.runId}\n`);
+    return 0;
+  } finally {
+    lock.release();
   }
-  if (state.terminal) {
-    // 已终态：幂等返回既有终态（与 resume 的终态防御同语义）
-    process.stdout?.write?.(`${state.terminal.status}: ${state.terminal.why}\nrun: ${runId}\n`);
-    return state.terminal.status === 'delivered' ? 0 : 1;
-  }
-  const presetsDir = args.flags.get('presets');
-  const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
-  // v5（ADR-010 决策 6）：与 resume 同一图回查语义（abort 不执行图，但 ctx 形态一致）
-  const graph = await resolveRunGraph(repoDir, runId, args.flags.get('graph'), state, registry, home);
-  const gate = state.gates[0];
-  const why = gate
-    ? `用户显式放弃（confirm --abort）：人工门禁 edge ${gate.from}->${gate.to}（${gate.on}）待确认`
-    : '用户显式放弃（confirm --abort）：run 未终态';
-  const result = await abortRun({ run: runId, graph, repoDir, log, inflight: new Map() }, why);
-  process.stdout?.write?.(`aborted: ${result.why}\nrun: ${result.runId}\n`);
-  return 0;
 }
 
 /** init（T4.1）：显式注册项目——bare 建立与脏文件警告在此可见，run 不再隐式承担 */

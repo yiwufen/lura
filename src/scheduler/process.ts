@@ -1,7 +1,10 @@
 import { spawn } from 'node:child_process';
 
 /**
- * 节点进程管理（implementation §4）：detached 独立进程组、墙钟超时 SIGTERM→宽限→SIGKILL。
+ * 进程词汇表（POSIX 契约收口点）：组创建（detached spawn）、组信号（SIGTERM→宽限→SIGKILL）、
+ * 组探测（负 pid）、进程探测（signal 0）。本模块承诺 POSIX 进程语义——负 pid 组寻址与
+ * 优雅信号序列是承重结构（带走 dsh 的 bash 子孙、预算软着陆）；Windows 原生无对应原语，
+ * 非 v1–v6 目标（跨平台是 Node 实现的意外事实，不是设计承诺）。平台面变更只动这个文件。
  * FAKE_NODE 桩与真 dsh headless 走同一接口——T3.4 换真节点只换 NodeExecutable，不换这里。
  */
 
@@ -81,4 +84,48 @@ export function launchNode(
   };
 
   return { pid: child.pid, done, terminate };
+}
+
+/** 进程组存在性（对象 = detached 组长，负 pid 组寻址）；ESRCH = 组已死，其余错误按存活处理 */
+export function probeGroup(pgid: number): boolean {
+  if (!Number.isInteger(pgid) || pgid <= 0) return true;
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
+/**
+ * 单进程存在性（POSIX signal 0 检查）。对象必须是非组长进程（如 supervisor）——
+ * 正 pid 恒对任意进程成立；负 pid 对非组长恒 ESRCH，会误判死锁触发接管。
+ */
+export function probePid(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
+/** 进程组歼灭并等死透：SIGTERM → 等待 → SIGKILL 兜底再等（探测组已消失立即返回） */
+export async function ensureGroupDead(pid: number, graceMs = 2000): Promise<void> {
+  for (const [sig, budgetMs] of [
+    ['SIGTERM', graceMs],
+    ['SIGKILL', 1500],
+  ] as const) {
+    const t0 = Date.now();
+    try {
+      process.kill(-pid, sig);
+    } catch {
+      return;
+    }
+    while (Date.now() - t0 < budgetMs) {
+      await new Promise((r) => setTimeout(r, 50));
+      if (!probeGroup(pid)) return;
+    }
+  }
 }
