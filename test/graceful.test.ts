@@ -59,6 +59,7 @@ test('优雅关闭：abort → interrupted、无终态、attempt 留孤儿、进
 
   const pid = events.find((e) => e.type === 'spawned')!.pid;
   throws(() => process.kill(-pid, 0), '进程组应已死透');
+  ok(!events.some((e) => e.type === 'enforcement_gap'), '能力在场（Linux）：优雅关闭零执法缺口（§6.14 负锚）');
 
   ok(readdirSync(join(proj.root, 'worktrees')).length > 0, 'worktree 留存（resume 收敛时回收）');
 });

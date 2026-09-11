@@ -74,7 +74,14 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     const s = state.insts.get(inst);
     if (!s) continue;
     const pid = spawnedPid.get(inst);
-    if (pid !== undefined) await ensureGroupDead(pid);
+    let killGap = false;
+    if (pid !== undefined) {
+      killGap = (await ensureGroupDead(pid)) === 'incapable';
+      if (killGap) {
+        // 能力缺席（§6.14 刀 A）：未发任何信号、进程可能仍在——落审计缺口；收敛记账照旧（run 不悬置）
+        log.append({ type: 'enforcement_gap', inst, op: 'orphan-convergence', pid });
+      }
+    }
     // 协议残留可读（v1.5）：孤儿被杀时插件无从写终态，但 NDJSON 尾部仍可归因
     const facts = s.worktree
       ? new NodeEventTail(join(s.worktree.path, '.node-agent', 'events.jsonl'), inst).facts()
@@ -99,7 +106,8 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
       },
       kind,
       `孤儿 attempt 收敛：supervisor 中断后重放（pid=${pid ?? '?'}，design §10.6）` +
-        (facts.sawHello ? `；插件残留 reason=${facts.lastTurn?.reason ?? '-'}` : ''),
+        (facts.sawHello ? `；插件残留 reason=${facts.lastTurn?.reason ?? '-'}` : '') +
+        (killGap ? '；组杀不可用（平台无组寻址能力），进程可能仍在' : ''),
     );
     if (s.worktree) {
       await removeWorktree(opts.repoDir, s.worktree.path, { force: true }).catch(() => undefined);

@@ -95,6 +95,7 @@ test('软着陆成功：软线 usage → inject → obey 桩收尾交付，node_
   strictEqual(injections.length, 1, '软线注入幂等一次');
   const inj = injections[0] as Extract<Envelope, { type: 'node_injected' }>;
   strictEqual(inj.level, 'soft');
+  strictEqual(inj.delivered, true, '协议下行真投递（obey 桩 socket 在听，§6.14 delivered 事实）');
   ok(inj.used >= max * SOFT_LIMIT_RATIO && inj.used < max, `used=${inj.used} 应在软线与硬限之间`);
 });
 
@@ -114,6 +115,7 @@ test('硬限：usage 超 max → cancel → 桩 exit 1 → budget-exhausted 归�
   const injections = events.filter((e) => e.type === 'node_injected');
   strictEqual(injections.length, 1);
   strictEqual(injections[0]!.level, 'hard');
+  strictEqual(injections[0]!.delivered, true, 'cancel 真投递');
   const fail = events.find((e) => e.type === 'attempt_failed')!;
   strictEqual(fail.kind, 'budget-exhausted', 'guard.didCancel → budget-exhausted（非 crash）');
   ok(result.why.includes('budget-exhausted'), result.why);

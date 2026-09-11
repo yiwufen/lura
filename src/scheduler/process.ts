@@ -24,13 +24,25 @@ export interface SpawnResult {
 export interface Launched {
   pid: number;
   done: Promise<SpawnResult>;
-  /** 优雅关闭用：进程组 SIGTERM → 宽限 SIGKILL（与墙钟超时同一序列；幂等，可重复调用） */
-  terminate(): void;
+  /**
+   * 优雅关闭用：进程组 SIGTERM → 宽限 SIGKILL（与墙钟超时同一序列；幂等，可重复调用）。
+   * 返回 false = 平台无组寻址能力、未发任何信号（§6.14）——调用方须落 enforcement_gap，
+   * 不得假设进程将被终止；true = 已发信号或组已消失（正常退出竞态）。
+   */
+  terminate(): boolean;
 }
 
 export function launchNode(
   exe: NodeExecutable,
-  opts: { cwd: string; env?: Record<string, string | undefined>; wallClockS: number; graceS?: number },
+  opts: {
+    cwd: string;
+    env?: Record<string, string | undefined>;
+    wallClockS: number;
+    graceS?: number;
+    /** 墙钟超时触发时平台无组寻址能力的审计回调（§6.14 刀 A）——kill 发生在 done promise
+     *  内部、无外部句柄，回调是缺口事实的唯一出口；行为执法（真杀）属刀 C */
+    onEnforcementGap?: (gap: { op: 'wallclock-kill'; pid: number }) => void;
+  },
 ): Launched {
   const child = spawn(exe.file, [...exe.args], {
     cwd: opts.cwd,
@@ -39,7 +51,6 @@ export function launchNode(
     stdio: 'ignore',
   });
   const t0 = Date.now();
-  let terminated = false;
 
   const done = new Promise<SpawnResult>((resolve) => {
     let timedOut = false;
@@ -54,6 +65,12 @@ export function launchNode(
     };
     const timer = setTimeout(() => {
       timedOut = true;
+      if (!groupAddressingSupported()) {
+        // 能力缺席（§6.14）：组杀不可能发生——不发无效信号，如实上报；timedOut 保持置位
+        // （子进程若自然退出，归因 timeout 仍诚实——墙钟确实已超）
+        opts.onEnforcementGap?.({ op: 'wallclock-kill', pid: child.pid! });
+        return;
+      }
       killGroup('SIGTERM');
       graceTimer = setTimeout(() => killGroup('SIGKILL'), opts.graceS ?? 2000);
     }, opts.wallClockS * 1000);
@@ -67,13 +84,18 @@ export function launchNode(
     });
   });
 
-  const terminate = (): void => {
-    if (terminated) return;
-    terminated = true;
+  let terminateOutcome: boolean | undefined;
+  const terminate = (): boolean => {
+    if (terminateOutcome !== undefined) return terminateOutcome;
+    if (!groupAddressingSupported()) {
+      terminateOutcome = false; // 能力缺席（§6.14）：无法发组信号，false 交调用方落 enforcement_gap
+      return false;
+    }
     try {
       process.kill(-child.pid, 'SIGTERM');
     } catch {
-      return; // 进程组已消失
+      terminateOutcome = true; // 进程组已消失（正常退出与 kill 竞态），无需升级
+      return true;
     }
     setTimeout(() => {
       try {
@@ -82,6 +104,8 @@ export function launchNode(
         // 已退出
       }
     }, opts.graceS ?? 2000);
+    terminateOutcome = true;
+    return true;
   };
 
   return { pid: child.pid, done, terminate };
