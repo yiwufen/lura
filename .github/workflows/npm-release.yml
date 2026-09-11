@@ -33,6 +33,16 @@ jobs:
       - name: 安装依赖
         run: npm ci
 
+      # 插件构建依赖：根 package-lock 不含 packages/node-plugin 的 @deepseek-ai/* devDeps
+      # （npm 无 workspaces 字段），须经 pnpm workspace lock 安装（implementation §13 插件随包发布）。
+      # pnpm 会把根 node_modules 重排为自身布局，后续 build/test/publish 走该布局无碍。
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.23.0
+
+      - name: 安装插件构建依赖（pnpm workspace，frozen）
+        run: pnpm install --frozen-lockfile
+
       - name: 构建 dist（npm 发布物形态）
         run: npm run build
 
