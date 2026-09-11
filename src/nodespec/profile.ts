@@ -20,7 +20,7 @@ export function orchestraProfileDir(): string {
   return join(dshHome(), 'profiles', ORCHESTRA_PROFILE);
 }
 
-/** 仓库随包的协议参考实现（packages/node-plugin；发布态换成 npm 包名） */
+/** 随包发布的协议参考实现（packages/node-plugin；src 开发态与 npm 安装态同路径命中，见 implementation §13 插件随包发布） */
 export function repoNodePluginDir(): string {
   return join(packageRoot(), 'packages', 'node-plugin');
 }
@@ -50,7 +50,7 @@ export function setupOrchestraProfile(): ProfileSetupResult {
     return {
       ok: false,
       dir,
-      message: `协议实现未构建（${pluginDir}/dist 缺失）——先 pnpm -C packages/node-plugin build；本轮保持黑盒模式`,
+      message: `协议实现未构建（${pluginDir}/dist 缺失）——先 npm run build；本轮保持黑盒模式`,
     };
   }
   mkdirSync(dir, { recursive: true });
