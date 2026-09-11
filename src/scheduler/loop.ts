@@ -88,8 +88,11 @@ export interface RunGraphOptions {
   nodeTimes?: Record<string, number>;
   /** 优雅关闭（implementation §4）：abort 后停派发、SIGTERM 全部在跑进程组后返回 interrupted；
    * 不落任何节点事件——被终止的 attempt 保持孤儿态（spawned 无 exited），
-   * 与 kill -9 同路径，由 resume 统一收敛，run 不终态 */
+   * 与 kill -9 同路径，由 resume 统一收敛，run 不终态。
+   * 2026-09-10 增补（§6.12）：落一条 stop_requested control 事件（纯记录不推导），"为什么停"可归因 */
   signal?: AbortSignal;
+  /** stop_requested 事件的信号名来源（cli attachSignal 的 rig；库层调用缺省则事件不记 signal） */
+  stopSignalName?: () => 'SIGINT' | 'SIGTERM' | null;
   /** 每次物化后、spawn 前回调（测试断言 inputs/检出内容用） */
   onSpawned?: (info: { inst: string; node: string; worktree: string }) => void;
   /** 重试退避基值 ms（v4，ADR-009 决策 7）：同 kind 连续失败翻倍封顶 5min；默认 30s，测试可注入小值 */
@@ -1123,6 +1126,19 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     }
 
     if (inflight.size === 0) {
+      // 信号落在无在跑窗口（派发间隙的毫秒级盲区，stop 使其成为常触路径）：直接落 stop_requested
+      // 返回 interrupted——否则穿过退避/门禁/结算检查落入 deadlock 判定（误报）
+      if (opts.signal?.aborted) {
+        log.append({
+          type: 'stop_requested',
+          ...(opts.stopSignalName ? { signal: opts.stopSignalName() ?? undefined } : {}),
+        });
+        return {
+          runId: run,
+          status: 'interrupted',
+          why: 'supervisor 收到关闭信号；run 未终态，可用 resume 续跑',
+        };
+      }
       // v4 重试退避等待：就绪实例仅被退避挂起 ⇒ 睡到最早可派发时刻再扫描，非死锁、非终态
       if (backoffPendingUntil > Date.now()) {
         await sleep(backoffPendingUntil - Date.now());
@@ -1183,6 +1199,11 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         signalFired(opts.signal),
       ]);
       if (opts.signal.aborted) {
+        // stop_requested（§6.12）："为什么停"落日志——stop 命令与 Ctrl+C 同路径同受益
+        log.append({
+          type: 'stop_requested',
+          ...(opts.stopSignalName ? { signal: opts.stopSignalName() ?? undefined } : {}),
+        });
         for (const f of inflight.values()) {
           f.launched.terminate();
           f.tail.stop();

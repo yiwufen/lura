@@ -336,6 +336,12 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
     }),
+  stop: (slug: string, runId: string) =>
+    request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/stop`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    }),
   saveGraph: (slug: string, runId: string) =>
     request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/save-graph`, {
       method: 'POST',

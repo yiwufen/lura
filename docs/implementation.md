@@ -107,6 +107,7 @@ dsh-orchestra run "任务" --graph dev-flow
 - **预算与终止**：每节点 attempt 墙钟上限（图里声明，默认按 preset 成本档位）；超时 `process.kill(-pid, SIGTERM)`，宽限期后 SIGKILL——进程组 kill 才能带走 dsh 的 bash 子进程。
 - **supervisor 崩溃恢复**：事件日志是唯一权威；`resume <run>` 重放 fold 重建调度态；在事件日志里是 `spawned` 但无 `exited` 的 attempt，检查进程组是否存活（dsh 会话自身持久，进程死了会话日志完整）——孤儿 attempt 按崩溃处理，可重试。web 读侧同一探测收窄呈现口径（`web/orphans.ts`）：fold 的 orphans 含健康在跑实例（spawned 无 exited 恒真），呈现层只把进程组确死的标为真孤儿——在跑 run 不误亮「孤儿」徽标，resume 指引只在真中断现场出现（§8.53）。
 - **run 级单写者锁（2026-09-10，§6.11）**：写者入口（run / resume / confirm / confirm --abort）触碰事件日志前先取 `locks/<run>.lock`（O_EXCL + pid 探活，死锁自动接管、活锁诚实拒绝）——每 run 至多一个 supervisor 由构造强制，不再依赖约定；先锁后读，孤儿收敛的"重放过期快照"窗口随之关闭。
+- **stop 命令（2026-09-10，§6.12）**：把 Ctrl+C 语义开放为命令/web 动作（生命周期信号转发，非写者）——读锁探活，活 supervisor 发 SIGINT 优雅关闭，run 驻留非终态，后续 resume 续跑或 confirm --abort 放弃；优雅关闭落 `stop_requested` control 事件（审计归因）。
 - **平台契约**：进程管理承诺 POSIX 语义（进程组、信号序列、signal 0 探活）——`process.kill(-pid, ...)` 负 pid 组寻址与优雅信号序列是承重结构（带走 dsh 的 bash 子孙、预算软着陆），Windows 原生无对应原语（Job Objects 不在 Node 标准面），非 v1–v6 目标；全部进程操作收口在 `scheduler/process.ts` 一处可审计。
 - **优雅关闭**：SIGINT/SIGTERM → 逐个 SIGTERM 子进程组、flush 事件日志、退出；run 不终态，可 resume。
 - **并发槽**：默认 `min(2, cpus-1)`；R3 已实测（§8.4-6）：单实例进程树峰值 RSS ≈ 217MB、并发 2 合计 ≈ 438MB——默认 2 维持，显式 `--jobs N` 覆盖。
@@ -305,6 +306,25 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 
 
 **收口实测（2026-09-10）**：锁语义 6 例（首登/幂等/活锁拒绝不抢锁/死锁接管/空坏文件接管/幂等 release）+ CLI e2e 5 例——活锁拒绝 resume 与 confirm --abort（9/7 场景回归）、死锁接管终态幂等续走、**真实时序两例**（后台 CLI run 持锁驻留期间并发 resume 被拒且信息带真实 supervisor pid → SIGKILL 崩溃锁残留 → 接管续走：孤儿收敛 + retry attempt 2 → delivered；门禁 interrupted run 植死锁 → resume 接管放行到 delivered）；既有 CLI run 测试隐式覆盖"正常路径锁获取/释放零干扰"。全量 320 绿（基线 309 + 11）。真模型与 web 交互面的用户级验证待后续真实使用（FAKE 已覆盖进程边界与时序语义）。
 
+### 6.12 stop 命令：Ctrl+C 语义的命令化（2026-09-10）
+
+**起因**：web 发起的 run 是 server spawn 的后台 CLI 进程，用户无终端可 Ctrl+C——运行中任务此前无合法中断入口；旧 resume 对 running run 的"中断效果"是双写事故的副作用（孤儿误杀 + 双 supervisor），已被 run 锁堵死。用户使用史即立项依据（ADR-011 决策 3 增补：停止 = 生命周期动作，不触"执行中干预"红线）。
+
+**机制**：`stop` 是**生命周期信号转发，非写者**——不取写者锁、不落节点事件、不动图与参数：
+
+- 读锁（`readRunLock` 只读辅助）→ probePid：活 supervisor → `kill(pid, SIGINT)`（与 Ctrl+C 完全同语义）→ 轮询等待退出（250ms 间隔、30s 上限、**等待期内不重复发信号**——防双信号触发 supervisor 的 `process.exit(130)` 强杀路径）→ 报告后续动作（resume 续跑 / confirm --abort 放弃）。超时诚实报告（不升级 SIGKILL——强杀 supervisor 留孤儿且无遗言），给出 pid 供手工处置。
+- 无锁 / 死锁：fold 判状态——终态幂等报告；非终态（interrupted / 崩溃遗留）→ "无 supervisor 在执行" + 下一步提示；退出码 0（无事可做是正常态）。
+- **`stop_requested` control 事件**：优雅关闭路径（`opts.signal.aborted` 分支，SIGINT/SIGTERM 同路径，stop 与 Ctrl+C 同受益）由 supervisor 自己落一条 `{type:'stop_requested', signal?}`——"为什么停"从时间戳猜测变为日志事实；纯记录，fold 不推导状态（向前兼容 default 忽略既有日志不受影响）。
+- web：`POST /runs/:id/stop`（与 confirm/resume 同型 spawnCli，终态预检 400）；run 视图非门禁非终态动作区 = [停止] + [resume]。
+
+**中间态对账（干净性论证）**：stop 不发明新状态种类——被杀 attempt 留孤儿（resume 收敛：杀组 + crash + 重试）；收集/登记中途被停无半登记（CAS 构造：要么登记完成要么没发生，悬空对象归 git gc）；worktree 驻留非终态（resume 重物化前先清残留；不 resume 的由 gc 保守保留——"run 未终态……待 resume 收敛"，磁盘驻留非逻辑脏态）；死锁探活接管；web 读面 `trueOrphans` 进程组探测正确收窄（被杀组确死 → 真孤儿 + resume 指引）。
+
+**已知窗口（接受，记录）**：① 双信号强杀——stop 连点/跨进程重复触发 supervisor 第二信号 `process.exit(130)`，跳过优雅关闭；后果可收敛（孤儿进程 resume 补杀、死锁探活接管），与终端连按两次 Ctrl+C 的 Unix 惯例一致；防护 = stop 等待期内不重发 + web 按钮 fire() 防抖。② stop 后不 resume 的 worktree/分支驻留——gc 现规则保守保留非终态 run 的有引用目录，属归因材料，与门禁 interrupted 同哲学。
+
+**收口实测（2026-09-10）**：6 例——① 活 supervisor 全生命周期闭环（后台挂起 run → stop → 优雅关闭、恰好一条 `stop_requested{signal:SIGINT}`、无 run_terminal → resume 续走 delivered）；② Ctrl+C 直发信号同路径回归（rig.fired 记录）；③ 终态幂等报告；④ 无锁非终态（门禁驻留）诚实归因；⑤ 死锁非终态"崩溃遗留"归因；⑥ web 端点非终态 202 / 终态 400。顺带修一既有盲区：信号落在"无在跑实例"派发间隙窗口原会穿过退避/门禁/结算检查落入 deadlock 判定（误报 throw），现为直接落 stop_requested 返回 interrupted。全量 326 绿（基线 320 + 6）；tsc 零新增（444 = 分支基线，验收口径 node --test）。
+
+---
+
 ---
 
 ## 7. CLI 命令面
@@ -316,6 +336,7 @@ dsh-orchestra run --project <slug> --task <text> [--source <path>] [--graph <nam
 dsh-orchestra status --project <slug> [--run <id>]     # fold 展示：run 列表或单 run 节点态、mainline、实时用量（⚡增强标记）
 dsh-orchestra resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N]   # 崩溃恢复（含协议残留归因）
 dsh-orchestra confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fake] [--jobs N]   # 人工门禁放行续跑（v4，resume 同路径）；--abort 显式放弃（终态 aborted）
+dsh-orchestra stop --project <slug> --run <id>        # 停止执行中的 run（2026-09-10）：SIGINT 转发 = Ctrl+C 同语义，run 驻留非终态；之后 resume 续跑或 confirm --abort 放弃
 dsh-orchestra fetch --project <slug> --into <本地仓库路径> [--run <id>]   # 最后一公里便捷命令（v4）：mainline fetch + 快进合并；不可快进给手工指引；默认最新 delivered run
 dsh-orchestra report --project <slug> --run <id>       # 交付报告 / 失败归因（C端可读，含 token 成本与图采纳行）
 dsh-orchestra gc --project <slug> [--dry-run]          # worktree prune / ref 保留策略 / 镜像 label / 缓存 LRU

@@ -1071,6 +1071,19 @@ export function startWebServer(opts: {
           return jsonResponse(res, 202, { ok: true, pid });
         }
 
+        // POST /runs/:id/stop —— 停止执行中的 run（§6.12：SIGINT 转发 = Ctrl+C 同语义，
+        // spawn CLI；仅非终态可触发——终态 run 无 supervisor 可停）
+        if (req.method === 'POST' && parts.length === 6 && parts[5] === 'stop') {
+          if (state.terminal !== null) {
+            return jsonResponse(res, 400, {
+              error: `run 已终态（${state.terminal.status}），无 supervisor 可停止`,
+            });
+          }
+          const args = ['stop', '--project', slug, '--run', runId, '--home', home];
+          const pid = spawnCli(args);
+          return jsonResponse(res, 202, { ok: true, pid });
+        }
+
         // POST /runs/:id/save-graph —— 采纳图沉淀入注册处（M21，spawn CLI graphs save，幂等）
         if (req.method === 'POST' && parts.length === 6 && parts[5] === 'save-graph') {
           if (state.adopted === null) {

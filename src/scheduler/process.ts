@@ -129,3 +129,13 @@ export async function ensureGroupDead(pid: number, graceMs = 2000): Promise<void
     }
   }
 }
+
+/** 等单个进程退出（stop 消费：supervisor 优雅关闭的等待窗口）；到期限仍存活 → false */
+export async function awaitPidExit(pid: number, budgetMs: number, intervalMs = 250): Promise<boolean> {
+  const t0 = Date.now();
+  while (probePid(pid)) {
+    if (Date.now() - t0 >= budgetMs) return false;
+    await new Promise<void>((r) => setTimeout(() => r(), intervalMs));
+  }
+  return true;
+}

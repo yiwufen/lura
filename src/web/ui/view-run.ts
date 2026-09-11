@@ -545,9 +545,14 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       abort.addEventListener('click', () => fire([pass, abort], () => api.confirm(slug, runId, true)));
       headActions.replaceChildren(pass, abort);
     } else {
+      // 停止（§6.12）：SIGINT 转发 = Ctrl+C 同语义——web 发起的 run 无终端，这是唯一中断入口；
+      // run 驻留非终态，之后 resume 续跑或（门禁/放弃路径）处置。resume 对在跑 run 会被 run 锁
+      // 诚实拒绝（提示带 supervisor pid）——按钮并存，行为由锁守门
+      const stop = el('button', { class: 'danger' }, ['停止']);
       const resume = el('button', {}, ['resume（断点续跑）']);
-      resume.addEventListener('click', () => fire([resume], () => api.resume(slug, runId)));
-      headActions.replaceChildren(resume);
+      stop.addEventListener('click', () => fire([stop, resume], () => api.stop(slug, runId)));
+      resume.addEventListener('click', () => fire([stop, resume], () => api.resume(slug, runId)));
+      headActions.replaceChildren(stop, resume);
     }
   }
 

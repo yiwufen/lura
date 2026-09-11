@@ -35,6 +35,8 @@ export interface ResumeOptions {
   /** 重试退避基值 ms（v4）：透传 runGraph */
   backoffBaseMs?: number;
   signal?: AbortSignal;
+  /** stop_requested 事件信号名来源（cli rig；缺省则事件不记 signal） */
+  stopSignalName?: () => 'SIGINT' | 'SIGTERM' | null;
 }
 
 export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
@@ -141,5 +143,6 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     registry: opts.registry,
     backoffBaseMs: opts.backoffBaseMs,
     signal: opts.signal,
+    stopSignalName: opts.stopSignalName,
   });
 }
