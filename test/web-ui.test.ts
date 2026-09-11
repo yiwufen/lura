@@ -101,6 +101,14 @@ test('web-ui graph 聚合：相位优先级（failed 最先）/ 轨数 / attempt
   assert.equal(m.get('coding')?.token, '12k/8k tok', 'usage 总量 join + 单个 tok 后缀（非数值不加总）');
   assert.equal(m.get('deploy')?.phase, 'running');
   assert.equal(m.get('req')?.phase, 'ready');
+  // 聚合优先序走词表（ADR-019）：orphan 压过 succeeded/ready（待收敛压过已就绪），让位 running/failed
+  const mixed = aggregateInsts([
+    mk('ux', 'succeeded'),
+    mk('ux', 'orphan', { inst: 'ux-2', attempt: 2 }),
+  ]);
+  assert.equal(mixed.get('ux')?.phase, 'orphan', 'orphan 优先于 succeeded');
+  const calm = aggregateInsts([mk('ux', 'orphan'), mk('ux', 'running', { inst: 'ux-3', attempt: 3 })]);
+  assert.equal(calm.get('ux')?.phase, 'running', '有真在跑优先显示在跑');
 });
 
 test('web-ui graph 聚合：fmtTokens 全格式 → token 只留总量（框内不再常态省略号）+ tokenDetail 悬停全文', () => {
@@ -379,6 +387,9 @@ test('web-ui truncate / phaseClass', () => {
   assert.equal(phaseClass('failed'), 'b-red');
   assert.equal(phaseClass('running'), 'b-amber');
   assert.equal(phaseClass('ready'), 'b-blue');
+  assert.equal(phaseClass('orphan'), '', 'orphan 中性（与 run 级 stopped 同语言）');
+  assert.equal(phaseClass('stopped'), '');
+  assert.equal(phaseClass('stopped-unknown'), '');
   assert.equal(phaseClass('cancelled'), '');
 });
 
@@ -411,6 +422,8 @@ test('web-ui 相对时间分桶 + 会话行状态点（dsh web 词表映射）',
   assert.equal(dotClass('delivered', false), 'dot-ok');
   assert.equal(dotClass('failed', false), 'dot-fail');
   assert.equal(dotClass('aborted', false), 'dot-fail');
+  assert.equal(dotClass('stopped', false), '', 'stopped 中性灰无脉冲');
+  assert.equal(dotClass('stopped-unknown', false), '', 'stopped-unknown 同 stopped 视觉（词自述区分）');
   assert.equal(dotClass('cancelled', false), '');
 });
 

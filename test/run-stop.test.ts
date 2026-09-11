@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { ok, strictEqual } from 'node:assert';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
-import { RUN_WORDS } from '../src/report/vocabulary.ts';
+import { INST_WORDS, RUN_WORDS } from '../src/report/vocabulary.ts';
 import { startWebServer } from '../src/web/server.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { initProject } from '../src/repo/project.ts';
@@ -120,6 +120,11 @@ test('cli e2e: stop 活 supervisor——优雅关闭、stop_requested 落盘、r
   strictEqual(st.code, 0, st.stderr + st.stdout);
   ok(st.stdout.includes('orphan'), `实例相位呈现 orphan：${st.stdout}`);
   ok(!/running/.test(st.stdout), `无 running 呈现：${st.stdout}`);
+  const runWord = /— (\S+)/.exec(st.stdout)?.[1];
+  ok(
+    runWord !== undefined && (RUN_WORDS as readonly string[]).includes(runWord),
+    `CLI run 级词 ∈ 词表闭集（实得「${runWord}」）：${st.stdout}`,
+  );
 
   const res2 = await sh(process.execPath, [
     CLI, 'resume', '--project', 'stoploop', '--run', runId,
@@ -275,6 +280,10 @@ test('web 读面状态三态：锁探活推导 stopped / running；门禁收紧 
     `被杀实例应呈现 orphan：${JSON.stringify(phases1)}`,
   );
   ok(phases1.every((i) => i.phase !== 'running'), `停止后无呈现 running 实例：${JSON.stringify(phases1)}`);
+  ok(
+    phases1.every((i) => (INST_WORDS as readonly string[]).includes(i.phase)),
+    '载荷闭集（ADR-019）：detail 实例相位 ∈ INST_WORDS',
+  );
 
   // ② running：同一 run 植活锁（本测试进程 pid）→ running
   mkdirSync(join(proj.root, 'locks'), { recursive: true });

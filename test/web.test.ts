@@ -17,6 +17,7 @@ import type { Event } from '../src/events/types.ts';
 import { registerArtifacts } from '../src/repo/artifacts/registry.ts';
 import { parsePrList, pickPr, githubSlug } from '../src/repo/integration.ts';
 import { packageRoot } from '../src/pkgroot.ts';
+import { INST_WORDS, RUN_WORDS } from '../src/report/vocabulary.ts';
 
 /** 集成状态端点载荷（web.test 断言用形状，契约权威 = src/repo/integration.ts） */
 interface Integ {
@@ -129,6 +130,9 @@ test('web 读侧：projects/runs 列表与单 run 详情（fold 同源）', asyn
   };
   // §6.12 读面收口：门禁驻留（无 supervisor、无在跑实例）状态收紧为 interrupted（原 running 误导）
   assert.equal(detail.summary.status, 'interrupted');
+  // 载荷闭集（ADR-019 决策 4）：api 载荷的 status/phase 必出自词表——面可以漏，载荷出不了词表外的词
+  assert.ok((RUN_WORDS as readonly string[]).includes(detail.summary.status), 'summary.status ∈ RUN_WORDS');
+  assert.ok(detail.insts.every((i) => (INST_WORDS as readonly string[]).includes(i.phase)), 'insts[].phase ∈ INST_WORDS');
   assert.equal(detail.gates.length, 1, 'interrupt_fired 推导的门禁记录');
   assert.equal(detail.decision, null, 'dev-flow 显式图无 composer 决策记录');
   assert.ok(detail.insts.length >= 6, `dev-flow 全节点实例（fanout 轨含内），实得 ${detail.insts.length}`);
@@ -386,6 +390,10 @@ test('web 动作面：POST run = spawn CLI 全链路（fake 默认 compose 两�
   });
   const list = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: { status: string; graph: string }[] };
   assert.equal(list.runs[0]!.status, 'delivered');
+  assert.ok(
+    list.runs.every((r) => (RUN_WORDS as readonly string[]).includes(r.status)),
+    '列表载荷闭集：runs[].status ∈ RUN_WORDS（ADR-019）',
+  );
   assert.notEqual(list.runs[0]!.graph, 'compose@1.0.0', '两段式：终态图身份已切为采纳图');
 
   // spawn 退出态（只读观测面）：正常交付 = exited + code 0
