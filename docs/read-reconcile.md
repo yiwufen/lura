@@ -1,6 +1,6 @@
 # 读侧 reconcile 层方案（提案）
 
-> **状态：开放决策提案，未立项**——待用户拍板。立项后本方案转正：设计定稿进 design.md **ADR-019**（ADR-017 预算计量口径、ADR-018 merge 出口分流均已于 2026-09-08 定稿，顺延取下一号）+ roadmap 决策记录 **D-19**，实测记录进 implementation.md，本文档随之归档。
+> **状态：已立项转正（2026-09-11 用户拍板）**——ADR-019 落 design.md、D-19 落 roadmap.md、实现细节落 implementation.md §6.13。本文档转为方案存档（含两轮评审记录），后续迭代以 ADR/implementation 为准。
 >
 > 起因：2026-09-11 读面状态两连击（d23db83 徽标仍 running / 9b02827 图节点仍呼吸 running）+ implementation §8 教训沉淀「读侧组装器（reconcile 层）+ 相位词表数据化的统一架构作为独立开放决策待用户立项（§6.12 之外另立）」。
 >
