@@ -48,14 +48,14 @@
 | Node.js | ≥ 24 | 运行时基线 |
 | git | 在 PATH | 基座仓、代码制品信道、fetch/gc 全部依赖 |
 | dsh | 在 PATH | 仅真实运行需要；`--fake` 离线模式不检查 |
-| pnpm | 可选 | `presets install` 顺带装配节点代理增强模式 profile；缺失或失败仅警告并保持黑盒模式 |
+| pnpm | 可选 | 装配节点代理增强模式 profile（插件本体已随 npm 包发布，无需本地构建）；缺失或失败仅警告并保持黑盒模式 |
 | docker | 可选 | 仅 `gc` 的镜像回收使用 |
 
 ```bash
 npm install -g @lihangcz/dsh-orchestra
 ```
 
-安装物只有三块：`dist/`（编译产物）、`graphs/`（内置图）、`presets/`（10 个 preset 模板）。
+安装物四块：`dist/`（编译产物）、`graphs/`（内置图）、`presets/`（preset 模板）、`packages/node-plugin/`（节点代理插件，增强模式用）。
 
 ## 快速上手（Web 模式）
 
@@ -225,7 +225,7 @@ usage: presets install [--home <dir>] [--presets <src-dir>]
 
 - `<home>/dsh/settings.yaml`：冒烟档模型选择（凭据仍在 `~/.dsh` 原位）；
 - `<home>/dsh/model.patch.yml`：把 dsh settings 文档指向 orchestra 自有副本的 patch；
-- 顺带装配 orchestra-node profile 到 `$DSH_HOME/profiles/orchestra-node`（pnpm link，最多 180s）；失败仅警告，保持黑盒模式。
+- 顺带装配 orchestra-node profile 到 `$DSH_HOME/profiles/orchestra-node`（pnpm link 到随包插件，最多 180s）；失败仅警告，保持黑盒模式。
 
 `--presets <src-dir>` 在这里是**安装源**目录覆盖（默认随包 `presets/`）。输出 `installed:` / `presets:` / `model patch:` / `node profile:` 四行。
 

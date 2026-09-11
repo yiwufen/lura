@@ -13,13 +13,16 @@
   "files": [
     "dist",
     "graphs",
-    "presets"
+    "presets",
+    "packages/node-plugin/dist/index.js",
+    "packages/node-plugin/package.json",
+    "packages/node-plugin/cordis.patch.yml"
   ],
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && esbuild src/cli.ts src/fake/node.ts src/fake/studio.ts --bundle --platform=node --format=esm --target=node24 --minify --legal-comments=inline '--banner:js=/*! 内联依赖：yaml — ISC License, Copyright (c) 2018 Eemeli Aro, https://github.com/eemeli/yaml */ import{createRequire}from\"node:module\";const require=createRequire(import.meta.url);' --outdir=dist && esbuild src/web/ui/main.ts src/web/ui/index.html --bundle --platform=browser --format=esm --target=es2022 --minify --loader:.html=copy --outdir=dist/web",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && esbuild src/cli.ts src/fake/node.ts src/fake/studio.ts --bundle --platform=node --format=esm --target=node24 --minify --legal-comments=inline '--banner:js=/*! 内联依赖：yaml — ISC License, Copyright (c) 2018 Eemeli Aro, https://github.com/eemeli/yaml */ import{createRequire}from\"node:module\";const require=createRequire(import.meta.url);' --outdir=dist && esbuild src/web/ui/main.ts src/web/ui/index.html --bundle --platform=browser --format=esm --target=es2022 --minify --loader:.html=copy --outdir=dist/web && esbuild packages/node-plugin/src/index.ts --bundle --platform=node --format=esm --target=node22 --minify --legal-comments=inline --outfile=packages/node-plugin/dist/index.js",
     "prepublishOnly": "npm run build",
     "test": "node --test \"test/*.test.ts\""
   },

@@ -1,5 +1,6 @@
 import type { GraphDoc } from '../../graph/schema.ts';
 import type { RunDetail } from './api.ts';
+import { aggregatePhase } from '../../report/vocabulary.ts';
 import { escapeHtml, splitUsage, truncate } from './util.ts';
 
 /**
@@ -86,14 +87,9 @@ export function aggregateInsts(
   }
   const out = new Map<string, NodeOverlay>();
   for (const [node, a] of acc) {
-    // orphan（呈现对账相位：进程组确死的待收敛实例）排在 running 之后——有真在跑的优先显示在跑
-    const phase =
-      a.phases.includes('failed') ? 'failed'
-        : a.phases.includes('running') ? 'running'
-          : a.phases.includes('orphan') ? 'orphan'
-            : a.phases.includes('ready') ? 'ready'
-              : a.phases.some((p) => p === 'succeeded' || p === 'delivered') ? 'succeeded'
-                : undefined;
+    // 节点聚合相位从词表取序（ADR-019：failed > running > orphan > ready > succeeded，
+    // orphan 排 running 后——有真在跑的优先显示在跑；词表外词不参与聚合）
+    const phase = aggregatePhase(a.phases);
     // verdict 角标取节点最新 attempt（中间轮红已被路由消费，不冒充终态红——红灯语义 = 现在别合入）
     const attOf = new Map(insts.filter((i) => i.node === node).map((i) => [i.inst, i.attempt]));
     const maxAtt = attOf.size > 0 ? Math.max(...attOf.values()) : 0;
