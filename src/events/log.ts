@@ -19,6 +19,9 @@ function syncDir(dir: string): void {
   }
   try {
     fsyncSync(fd);
+  } catch {
+    // 平台不允许目录级 fsync（Windows 可打开目录 fd 但 fsync 抛 EPERM）：
+    // 放弃目录级、文件级已完成——与打开失败同一处置，不阻断 append
   } finally {
     closeSync(fd);
   }
