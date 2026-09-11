@@ -8,7 +8,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { defaultHome, syncMirror } from '../repo/project.ts';
 import { artifactsRef } from '../repo/refs.ts';
 import { git, gitBuffer } from '../repo/git.ts';
@@ -26,6 +26,7 @@ import { readPresetMeta } from '../nodespec/meta.ts';
 import { readModelEnv } from './modelenv.ts';
 import { REASONING_EFFORTS, agentBaseModel } from '../nodespec/install.ts';
 import { catalogIds, checkVisionRequirement, readModelCatalog, splitComposite, userDshSettingsFile } from '../nodespec/dshmodels.ts';
+import { filePathOf } from '../pathenv.ts';
 import { loadGraph } from '../graph/loader.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
@@ -386,7 +387,7 @@ export function startWebServer(opts: {
       const b = body as Record<string, unknown>;
       const path = typeof b.path === 'string' ? b.path.trim() : '';
       if (path.length === 0) return jsonResponse(res, 400, { error: 'path required（要接入的本地 git 仓库目录）' });
-      if (!path.startsWith('/')) return jsonResponse(res, 400, { error: '本地路径必须是绝对路径' });
+      if (!isAbsolute(path)) return jsonResponse(res, 400, { error: '本地路径必须是绝对路径' });
       if (!existsSync(path) || !statSync(path).isDirectory()) {
         return jsonResponse(res, 400, { error: `目录不存在：${path}` });
       }
@@ -409,7 +410,7 @@ export function startWebServer(opts: {
     // /api/fs/list —— 目录浏览（添加项目弹层选目录；缺省用户主目录；界面层只读面）
     if (req.method === 'GET' && parts.length === 3 && parts[1] === 'fs' && parts[2] === 'list') {
       const start = (url.searchParams.get('path') ?? '').trim();
-      if (start !== '' && !start.startsWith('/')) {
+      if (start !== '' && !isAbsolute(start)) {
         return jsonResponse(res, 400, { error: '目录路径必须是绝对路径' });
       }
       const root = start === '' ? homedir() : start;
@@ -642,10 +643,10 @@ export function startWebServer(opts: {
       // 本地路径源的 origin 就是用户工作副本，UI 零输入；远程源才需要手填一次）
       if (req.method === 'GET' && parts[3] === 'source' && parts.length === 4) {
         const origin = await git(['config', '--get', 'remote.origin.url'], { gitDir: repoDir }).catch(() => '');
-        const raw = origin.startsWith('file://') ? origin.slice('file://'.length) : origin;
-        const usable = raw.startsWith('/') && existsSync(join(raw, '.git'));
+        const raw = filePathOf(origin);
+        const usable = isAbsolute(raw) && existsSync(join(raw, '.git'));
         return jsonResponse(res, 200, {
-          kind: origin === '' ? 'empty' : raw.startsWith('/') ? 'local' : 'url',
+          kind: origin === '' ? 'empty' : isAbsolute(raw) ? 'local' : 'url',
           ...(usable ? { intoDefault: raw } : {}),
         });
       }

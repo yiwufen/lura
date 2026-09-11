@@ -5,6 +5,7 @@
  * 本模块把全局缺省档读出来给 UI：未覆盖节点的实际型号与思考深度基线。
  */
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { parseAgentDefaultModel } from '../nodespec/install.ts';
 import { dshAssetsDir } from '../nodespec/install.ts';
 
@@ -27,7 +28,7 @@ export interface ModelEnv {
 export function readModelEnv(home: string): ModelEnv {
   let doc: AgentDefaultModel | null = null;
   try {
-    doc = parseAgentDefaultModel(readFileSync(dshAssetsDir(home) + '/settings.yaml', 'utf8'));
+    doc = parseAgentDefaultModel(readFileSync(join(dshAssetsDir(home), 'settings.yaml'), 'utf8'));
   } catch {
     doc = null;
   }

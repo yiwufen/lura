@@ -161,3 +161,23 @@ export async function awaitPidExit(pid: number, budgetMs: number, intervalMs = 2
   }
   return true;
 }
+
+/** 可升级关闭的子进程形（ChildProcess 满足；结构类型避免本模块引 child_process 类型） */
+export interface EscalatableChild {
+  kill(signal?: string): boolean;
+  once(event: 'exit', listener: () => void): unknown;
+}
+
+/** 单进程信号升级（无进程组的子进程用，如 studio 会话轮）：SIGTERM → 宽限 → SIGKILL 兜底，
+ *  与组序列同一纪律；进程退出即清兜底定时器。Windows 上两信号同为 TerminateProcess，重复无害 */
+export function escalateKill(child: EscalatableChild, graceMs = 2000): void {
+  const timer = setTimeout(() => {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // 已退出
+    }
+  }, graceMs);
+  child.once('exit', () => clearTimeout(timer));
+  child.kill('SIGTERM');
+}

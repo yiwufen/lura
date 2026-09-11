@@ -7,9 +7,10 @@
  * dsh 包定位失败（未装/桩环境）= 诚实降级为 deepseek 缺省目录，不造 zda 假数据。
  */
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { pathEntries } from '../pathenv.ts';
+import { dshHome } from './profile.ts';
 
 /** deepseek-official 缺省目录（llm-deepseek DEFAULT_MODELS；settings llm-deepseek.models 可覆盖）。
  *  兜底常量不带模态（ADR-016 修订四）：orchestra 不复制插件内部 JS 常量里的能力声明——
@@ -29,9 +30,9 @@ export interface ModelCatalog {
   groups: ModelGroup[];
 }
 
-/** 用户 dsh settings 路径（$DSH_HOME 语义与 dsh 一致：env 优先，缺省 ~/.dsh） */
+/** 用户 dsh settings 路径（$DSH_HOME 解析单点：nodespec/profile.ts dshHome） */
 export function userDshSettingsFile(): string {
-  return join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'settings.yaml');
+  return join(dshHome(), 'settings.yaml');
 }
 
 /**
@@ -40,8 +41,7 @@ export function userDshSettingsFile(): string {
  * 找不到（未安装/桩脚本）= null。
  */
 export function findDshPackageRoot(pathEnv?: string): string | null {
-  const dirs = (pathEnv ?? process.env.PATH ?? '').split(delimiter).filter((d) => d.length > 0);
-  for (const dir of dirs) {
+  for (const dir of pathEntries(pathEnv)) {
     const bin = join(dir, 'dsh');
     if (!existsSync(bin)) continue;
     let resolved: string;
@@ -50,7 +50,7 @@ export function findDshPackageRoot(pathEnv?: string): string | null {
     } catch {
       continue;
     }
-    let cur = resolved.startsWith('/') ? resolved.slice(0, resolved.lastIndexOf('/')) : resolved;
+    let cur = dirname(resolved);
     for (let guard = 0; guard < 12 && cur.length > 1; guard += 1) {
       const pkgFile = join(cur, 'package.json');
       if (existsSync(pkgFile)) {
@@ -61,7 +61,9 @@ export function findDshPackageRoot(pathEnv?: string): string | null {
           // 坏 package.json 继续上溯
         }
       }
-      cur = cur.slice(0, cur.lastIndexOf('/'));
+      const next = dirname(cur);
+      if (next === cur) break;
+      cur = next;
     }
   }
   return null;
