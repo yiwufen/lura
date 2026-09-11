@@ -8,21 +8,21 @@ import { basename } from 'node:path';
 import { fold, type FoldState, type InstState } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import { readRunLock } from '../scheduler/runlock.ts';
-import { probeGroup, probePid, procStartMs } from '../scheduler/process.ts';
+import { probeGroup, probePid, procStartMs, type GroupVerdict } from '../scheduler/process.ts';
 import { type InstPhaseWord, type RunStatusWord } from './vocabulary.ts';
 
 export type SupervisorVerdict = 'alive' | 'dead' | 'unknown';
 
-/** 探针接口（注入点：生产 localLiveness / 测试桩各接线）；组探活 v1 二态——不可读按存活不误标 */
+/** 探针接口（注入点：生产 localLiveness / 测试桩各接线）；组探活三态——能力缺席/证不出按 unknown 不误标 */
 export interface Liveness {
   supervisorAlive(root: string, runId: string): SupervisorVerdict;
-  groupsAlive(pids: number[]): Record<number, boolean>;
+  groupsAlive(pids: number[]): Record<number, GroupVerdict>;
 }
 
 /** 存活事实快照：编排层一次采样所得；reconcile 只收快照不碰探针 */
 export interface LivenessSnapshot {
   supervisor: SupervisorVerdict;
-  groups: Record<number, boolean>;
+  groups: Record<number, GroupVerdict>;
 }
 
 export interface InstView {
@@ -85,7 +85,7 @@ export const localLiveness: Liveness = {
     return judgeSupervisor(lock, { exists: probePid(lock.pid), startMs: procStartMs(lock.pid) });
   },
   groupsAlive(pids) {
-    const out: Record<number, boolean> = {};
+    const out: Record<number, GroupVerdict> = {};
     for (const p of pids) out[p] = probeGroup(p);
     return out;
   },
@@ -99,7 +99,8 @@ export function groupPidsOf(state: FoldState): number[] {
 }
 
 /**
- * 纯函数推导：终态 > 门禁驻留 interrupted > 探活三态；实例相位对账（running ∧ 组确死 → orphan）。
+ * 纯函数推导：终态 > 门禁驻留 interrupted > 探活三态；实例相位对账（running ∧ 组确死 → orphan；
+ * unknown 不标——「证不出死不标 orphan」，§6.14，fold 相位是事件事实非探活断言）。
  * 吸收态（succeeded/failed/终态）不因探活改写——持久事实优先（顺序契约的合并侧）。
  */
 export function reconcile(state: FoldState, facts: LivenessSnapshot): RunView {
@@ -116,7 +117,7 @@ export function reconcile(state: FoldState, facts: LivenessSnapshot): RunView {
 
   const insts: InstView[] = [...state.insts.entries()].map(([inst, s]) => {
     let phase: InstPhaseWord = s.phase; // fold InstPhase ⊆ INST_WORDS（除 orphan 由下面对账产生）
-    if (phase === 'running' && s.spawnPid !== undefined && facts.groups[s.spawnPid] === false) {
+    if (phase === 'running' && s.spawnPid !== undefined && facts.groups[s.spawnPid] === 'dead') {
       phase = 'orphan';
     }
     return {

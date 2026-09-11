@@ -13,6 +13,7 @@ import {
   type Liveness,
   type SupervisorVerdict,
 } from '../src/report/reconcile.ts';
+import { groupAddressingSupported, type GroupVerdict } from '../src/scheduler/process.ts';
 import { INST_WORDS, RUN_WORDS, aggregatePhase, type InstPhaseWord, type RunStatusWord } from '../src/report/vocabulary.ts';
 import { tmpRoot } from './helpers.ts';
 
@@ -43,7 +44,7 @@ interface Row {
   name: string;
   events: Event[];
   supervisor: SupervisorVerdict;
-  groups: Record<number, boolean>;
+  groups: Record<number, GroupVerdict>;
   status: RunStatusWord;
   phases: [string, InstPhaseWord][];
   orphans?: string[];
@@ -55,7 +56,7 @@ const MATRIX: Row[] = [
     name: '在跑：锁活组活 → running / running',
     events: BASE,
     supervisor: 'alive',
-    groups: { 111: true },
+    groups: { 111: 'alive' },
     status: 'running',
     phases: [['dev-1', 'running']],
   },
@@ -63,7 +64,7 @@ const MATRIX: Row[] = [
     name: 'stop 收尾中：stop_requested 已落盘但 supervisor 仍活 → running（真过渡态，轮询纠正）',
     events: [...BASE, STOPPED_EV],
     supervisor: 'alive',
-    groups: { 111: true },
+    groups: { 111: 'alive' },
     status: 'running',
     phases: [['dev-1', 'running']],
   },
@@ -71,7 +72,7 @@ const MATRIX: Row[] = [
     name: '优雅 stop 后：无锁组死 → stopped / orphan（真孤儿）',
     events: [...BASE, STOPPED_EV],
     supervisor: 'dead',
-    groups: { 111: false },
+    groups: { 111: 'dead' },
     status: 'stopped',
     phases: [['dev-1', 'orphan']],
     orphans: ['dev-1'],
@@ -80,7 +81,15 @@ const MATRIX: Row[] = [
     name: '崩溃遗留：死锁但组活 → stopped / running（分层准确：没人管了但机器还在转）',
     events: BASE,
     supervisor: 'dead',
-    groups: { 111: true },
+    groups: { 111: 'alive' },
+    status: 'stopped',
+    phases: [['dev-1', 'running']],
+  },
+  {
+    name: '组探活 unknown（平台能力缺席，Windows 原生形态）→ 不标 orphan，保持 running（证不出死）',
+    events: BASE,
+    supervisor: 'dead',
+    groups: { 111: 'unknown' },
     status: 'stopped',
     phases: [['dev-1', 'running']],
   },
@@ -239,25 +248,37 @@ test('生产探针 localLiveness：无锁 dead、活锁 alive、复用档 dead�
   strictEqual(localLiveness.supervisorAlive(dir, 'gone'), 'dead', 'pid 亡 → 崩溃遗留');
 });
 
-test('生产探针组探活：活组 true、死透 false、非法 pid 保守按存活（吸收原 orphans.test）', async (t) => {
-  const child = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+test('生产探针组探活三态：活组 alive、死透 dead、能力缺席 unknown、非法 pid 保守 alive（吸收原 orphans.test）', async (t) => {
+  // 夹具可移植：execPath 长睡子进程替代 sleep（C4 前的定向修复——本测试是刀 A 核心断言面）
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore' });
   (child as unknown as { unref(): void }).unref();
   const pid = child.pid!;
   t.after(() => {
     try {
       process.kill(-pid, 'SIGKILL');
     } catch {
-      // 组已死
+      // 组已死或平台无组寻址能力
+    }
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // 已退出
     }
   });
-  strictEqual(localLiveness.groupsAlive([pid])[pid], true, '存活组');
-
-  process.kill(-pid, 'SIGKILL');
-  await until(() => localLiveness.groupsAlive([pid])[pid] === false);
-  strictEqual(localLiveness.groupsAlive([pid])[pid], false, 'SIGKILL 后组死透');
 
   const bad = localLiveness.groupsAlive([0, -1, Number.NaN]);
-  for (const p of [0, -1, Number.NaN]) strictEqual(bad[p], true, `非法 pid ${p} 保守按存活（不误标）`);
+  for (const p of [0, -1, Number.NaN]) strictEqual(bad[p], 'alive', `非法 pid ${p} 保守按存活（不误标）`);
+
+  if (!groupAddressingSupported()) {
+    strictEqual(localLiveness.groupsAlive([pid])[pid], 'unknown', '平台无负 pid 组寻址能力 → unknown 不猜（§6.14）');
+    child.kill();
+    return;
+  }
+
+  strictEqual(localLiveness.groupsAlive([pid])[pid], 'alive', '存活组');
+  process.kill(-pid, 'SIGKILL');
+  await until(() => localLiveness.groupsAlive([pid])[pid] === 'dead');
+  strictEqual(localLiveness.groupsAlive([pid])[pid], 'dead', 'SIGKILL 后组死透');
 });
 
 test('词表：闭集唯一无重复；聚合按优先序取词，词表外词不参与', () => {
