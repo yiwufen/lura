@@ -38,6 +38,13 @@ function readLock(path: string): LockContent | null {
   }
 }
 
+/** 只读锁事实（stop 等非写者消费）：无锁文件/空坏内容 → null；不探活、不接管 */
+export function readRunLock(root: string, run: string): (LockContent & { path: string }) | null {
+  const path = join(root, 'locks', `${run}.lock`);
+  const c = readLock(path);
+  return c === null ? null : { ...c, path };
+}
+
 function writeLock(path: string): void {
   const fd = openSync(path, 'wx');
   try {

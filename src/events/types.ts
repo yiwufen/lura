@@ -97,6 +97,13 @@ export interface InterruptFiredEvent {
   /** 触发词原文（manual-confirm；env-changed 预留运行时永假，不产生本事件） */
   on: string;
 }
+/** 停止请求（2026-09-10，stop 语义）：supervisor 优雅关闭时自落——"为什么停"从猜测变为日志事实
+ * （stop 命令与 Ctrl+C 同路径同受益）；纯记录，fold 不推导状态 */
+export interface StopRequestedEvent {
+  type: 'stop_requested';
+  /** 触发信号（stop 命令 = SIGINT；库层无 rig 名时缺省——仅记录，不参与推导） */
+  signal?: 'SIGINT' | 'SIGTERM';
+}
 /** 图采纳（v5，ADR-010 决策 6）：compose 阶段的 graph 制品过静态验证后冻结为执行图——
  * 两段式各是冻结图，切换发生在段间；adopted 既存 = 后续节点/终态都以采纳图为执行对象 */
 export interface GraphAdoptedEvent {
@@ -152,6 +159,7 @@ export type Event =
   | RoutedEvent
   | AttemptFailedEvent
   | InterruptFiredEvent
+  | StopRequestedEvent
   | GraphAdoptedEvent
   | RunTerminalEvent
   | NodeHelloEvent
@@ -170,6 +178,7 @@ export const EVENT_KIND: Record<Event['type'], EventKind> = {
   node_ready: 'control',
   routed: 'control',
   interrupt_fired: 'control',
+  stop_requested: 'control',
   graph_adopted: 'control',
   registered: 'control',
   attempt_failed: 'control',

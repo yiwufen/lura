@@ -127,7 +127,8 @@ test('web 读侧：projects/runs 列表与单 run 详情（fold 同源）', asyn
     terminal: unknown;
     tokens: { covered: number };
   };
-  assert.equal(detail.summary.status, 'running');
+  // §6.12 读面收口：门禁驻留（无 supervisor、无在跑实例）状态收紧为 interrupted（原 running 误导）
+  assert.equal(detail.summary.status, 'interrupted');
   assert.equal(detail.gates.length, 1, 'interrupt_fired 推导的门禁记录');
   assert.equal(detail.decision, null, 'dev-flow 显式图无 composer 决策记录');
   assert.ok(detail.insts.length >= 6, `dev-flow 全节点实例（fanout 轨含内），实得 ${detail.insts.length}`);
@@ -169,7 +170,8 @@ test('web 读侧孤儿甄别：在跑实例不误报孤儿，进程组死透才�
     };
 
   const live = await detailOf();
-  assert.equal(live.summary.status, 'running');
+  // 状态推导以锁为准（§6.12）：本合成场景无 supervisor 锁 → stopped（子进程组活 = 非"真孤儿"，收敛归 resume）
+  assert.equal(live.summary.status, 'stopped');
   assert.deepEqual(live.orphans, [], '在跑（进程组存活）不报孤儿——回归锚点：活跃 run 曾恒亮孤儿徽标');
   assert.equal(live.summary.orphans, 0);
 

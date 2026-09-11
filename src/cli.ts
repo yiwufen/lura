@@ -24,7 +24,8 @@ import { checkDaemonsAlive } from './graph/validate.ts';
 import { artifactsRef } from './repo/refs.ts';
 import { runGraph, abortRun, genRunId, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
-import { acquireRunLock } from './scheduler/runlock.ts';
+import { acquireRunLock, readRunLock } from './scheduler/runlock.ts';
+import { awaitPidExit, probeGroup, probePid } from './scheduler/process.ts';
 import { fmtTokens } from './scheduler/nodeevents.ts';
 import { EventLog } from './events/log.ts';
 import { fold, type FoldState } from './events/fold.ts';
@@ -200,11 +201,13 @@ interface SignalRig {
   detach(): void;
   /** interrupted 时的退出码（SIGINT=130 / SIGTERM=143） */
   exitCode(): number;
+  /** 已触发信号名（stop_requested 事件的记录来源；未触发 = null） */
+  fired(): 'SIGINT' | 'SIGTERM' | null;
 }
 
 function attachSignal(): SignalRig {
   const ac = new AbortController();
-  let signalName: string | null = null;
+  let signalName: 'SIGINT' | 'SIGTERM' | null = null;
   const onSignal = (name: 'SIGINT' | 'SIGTERM'): void => {
     if (signalName !== null) process.exit(130);
     signalName = name;
@@ -221,6 +224,7 @@ function attachSignal(): SignalRig {
       process.off('SIGTERM', onTerm);
     },
     exitCode: () => (signalName === 'SIGTERM' ? 143 : 130),
+    fired: () => signalName,
   };
 }
 
@@ -367,6 +371,7 @@ async function cmdRun(args: Args): Promise<number> {
       ...(nodeBudgets !== undefined && Object.keys(nodeBudgets).length > 0 ? { nodeBudgets } : {}),
       ...(nodeTimes !== undefined && Object.keys(nodeTimes).length > 0 ? { nodeTimes } : {}),
       signal: rig.signal,
+      stopSignalName: rig.fired,
     });
   } finally {
     lock.release();
@@ -453,6 +458,7 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
       noPlugin,
       registry,
       signal: rig.signal,
+      stopSignalName: rig.fired,
     });
   } finally {
     lock.release();
@@ -510,6 +516,74 @@ async function cmdConfirm(args: Args): Promise<number> {
   }
 }
 
+/**
+ * stop（2026-09-10，§6.12）：Ctrl+C 语义的命令化——生命周期信号转发，**非写者**
+ * （不取写者锁、不落节点事件）。读锁探活：活 supervisor 发 SIGINT 优雅关闭并等退出
+ * （等待期内不重发——防双信号触发 supervisor 的强杀路径）；无 supervisor 按状态诚实报告。
+ * 停止后 run 驻留非终态：resume 续跑 / confirm --abort 放弃。
+ */
+async function cmdStop(args: Args): Promise<number> {
+  const slug = args.flags.get('project');
+  const runId = args.flags.get('run');
+  if (!slug || !runId) {
+    process.stdout?.write?.('usage: stop --project <slug> --run <id> [--home <dir>]\n');
+    return 2;
+  }
+  const home = args.flags.get('home') ?? defaultHome();
+  const root = join(home, 'projects', slug);
+  const eventsFile = join(root, 'events', `${runId}.jsonl`);
+  if (!existsSync(eventsFile)) {
+    throw new Error(`no event log for run '${runId}' at ${eventsFile}`);
+  }
+
+  const lock = readRunLock(root, runId);
+  const alive = lock !== null && probePid(lock.pid);
+
+  if (!alive) {
+    const state = fold(new EventLog(eventsFile).readAll());
+    if (state.terminal) {
+      process.stdout?.write?.(`${state.terminal.status}: ${state.terminal.why}\nrun: ${runId}\n`);
+      return state.terminal.status === 'delivered' ? 0 : 1;
+    }
+    const where =
+      lock === null ? '无锁（supervisor 已正常退出）' : `锁残留但 pid ${lock.pid} 已不存在（崩溃遗留）`;
+    process.stdout?.write?.(
+      `无 supervisor 在执行（${where}）；run 未终态——resume 续跑或 confirm --abort 放弃\nrun: ${runId}\n`,
+    );
+    return 0;
+  }
+
+  try {
+    process.kill(lock.pid, 'SIGINT');
+  } catch (e) {
+    if ((e as { code?: string }).code !== 'ESRCH') {
+      throw new Error(`停止信号发送失败（pid ${lock.pid}）：${(e as Error).message}`);
+    }
+    // 探活与发信号竞态窗口里 supervisor 已退出——继续走退出后报告
+  }
+  const exited = await awaitPidExit(lock.pid, 30_000);
+  if (!exited) {
+    process.stdout?.write?.(
+      `已发送停止信号，但 supervisor（pid ${lock.pid}）30 秒内未退出——可能仍在优雅收尾；` +
+        `稍后重试 stop 或手工处置（kill ${lock.pid}）\nrun: ${runId}\n`,
+    );
+    return 1;
+  }
+  // 退出后复读终局：信号窗口内 run 可能恰好自然终态——如实报告，不假定已停
+  const after = fold(new EventLog(eventsFile).readAll());
+  if (after.terminal) {
+    process.stdout?.write?.(
+      `supervisor 已退出，run 在停止生效前已自然终态：${after.terminal.status}（${after.terminal.why}）\nrun: ${runId}\n`,
+    );
+    return after.terminal.status === 'delivered' ? 0 : 1;
+  }
+  process.stdout?.write?.(
+    `已停止（supervisor pid ${lock.pid} 优雅关闭；被终止的 attempt 留待 resume 收敛）——` +
+      `resume 续跑或 confirm --abort 放弃\nrun: ${runId}\n`,
+  );
+  return 0;
+}
+
 /** init（T4.1）：显式注册项目——bare 建立与脏文件警告在此可见，run 不再隐式承担 */
 async function cmdInit(args: Args): Promise<number> {
   const source = args.positional[0];
@@ -556,10 +630,20 @@ function cmdStatus(args: Args): number {
       // ⏸ 只在「确实停在人工门禁待确认」时提示（非终态且无在跑实例）；delivered/aborted 终态后不再指使动作
       const awaitingGate = state.gates.length > 0 && state.terminal === null
         && ![...state.insts.values()].some((s) => s.phase === 'running');
+      // 状态推导（§6.12 读面收口，与 web summarize 同源）：非终态时锁文件是 supervisor 存活的
+      // 唯一事实源——无锁/死锁 = stopped（stop 与崩溃遗留同形），活锁 = running
+      const lock = readRunLock(join(home, 'projects', slug), id);
+      const status = state.terminal !== null
+        ? state.terminal.status
+        : awaitingGate
+          ? 'interrupted'
+          : lock !== null && probePid(lock.pid)
+            ? 'running'
+            : 'stopped';
       const marks =
         `${awaitingGate ? '  ⏸门禁待确认' : ''}${state.orphans.length > 0 ? `  ⚠${state.orphans.length} 在跑未收敛` : ''}`;
       process.stdout?.write?.(
-        `${id}  ${state.run?.graph ?? '?'}  ${state.terminal?.status ?? state.run?.status ?? '?'}  ${done}/${state.insts.size} inst${marks}${task}\n`,
+        `${id}  ${state.run?.graph ?? '?'}  ${status}  ${done}/${state.insts.size} inst${marks}${task}\n`,
       );
     }
     return 0;
@@ -569,12 +653,27 @@ function cmdStatus(args: Args): number {
     throw new Error(`no event log for run '${run}' at ${file}`);
   }
   const state = fold(new EventLog(file).readAll());
+  // 状态推导同列表分支（§6.12 读面收口）：终态 > 门禁 interrupted > 锁探活 stopped/running
+  const awaitingGate1 = state.gates.length > 0 && state.terminal === null
+    && ![...state.insts.values()].some((s) => s.phase === 'running');
+  const lock1 = readRunLock(join(home, 'projects', slug), run);
+  const status1 = state.terminal !== null
+    ? state.terminal.status
+    : awaitingGate1
+      ? 'interrupted'
+      : lock1 !== null && probePid(lock1.pid)
+        ? 'running'
+        : 'stopped';
   const out: string[] = [];
-  out.push(`run ${state.run?.id ?? '?'} graph ${state.run?.graph ?? '?'} — ${state.run?.status ?? 'unknown'}`);
+  out.push(`run ${state.run?.id ?? '?'} graph ${state.run?.graph ?? '?'} — ${status1}`);
   for (const [inst, s] of state.insts) {
+    // 实例相位呈现对账（§6.12 读面收口二轮，与 web detail 同源同法）：
+    // fold 对 spawned-无-exited 恒 running；进程组确死 → 呈现 orphan（待 resume 收敛）
+    const phase =
+      s.phase === 'running' && s.spawnPid !== undefined && !probeGroup(s.spawnPid) ? 'orphan' : s.phase;
     const wt = s.worktree ? ` [${s.worktree.branch}]` : '';
     const usage = s.usage ? ` 用量 ${fmtTokens(s.usage.tokens)}` : '';    const enhanced = s.enhancedBy ? ' ⚡' : '';
-    out.push(`  ${inst}: ${s.phase} (attempt ${s.attempt})${wt}${enhanced}${usage}`);
+    out.push(`  ${inst}: ${phase} (attempt ${s.attempt})${wt}${enhanced}${usage}`);
   }
   // v4 run 级 token 汇总（node_usage 推导，只展示不执法——ADR-009 决策 7）
   const usageInsts = [...state.insts.values()].filter((s) => s.usage);
@@ -1134,6 +1233,7 @@ async function main(): Promise<void> {
   else if (cmd === 'run') code = await cmdRun(args);
   else if (cmd === 'resume') code = await cmdResume(args);
   else if (cmd === 'confirm') code = await cmdConfirm(args);
+  else if (cmd === 'stop') code = await cmdStop(args);
   else if (cmd === 'status') code = cmdStatus(args);
   else if (cmd === 'report') code = await cmdReport(args);
   else if (cmd === 'fetch') code = await cmdFetch(args);
