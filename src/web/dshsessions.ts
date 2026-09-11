@@ -238,13 +238,21 @@ export function parseSessionLog(text: string): ParsedSessionLog {
 
 // --------------------------------------------------------------------------------------
 // surface 折叠：事件序列 → 聊天行模型（渲染子集 = user/message、assistant/message、tool/result
-// 三类 surface 事件 + log-only 的 tool/call 补工具名；其余类型忽略——词表可增长，展示层向后兼容）
+// 三类 surface 事件 + log-only 的 tool/call 补工具名 + turn/end（reason=error）与 assistant/chunk
+// （finish 错误）折叠出节点自报错误行；其余类型忽略——词表可增长，展示层向后兼容）
 
 /** 聊天行（节点会话视图的消费形态）。 */
 export type ChatRow =
   | { kind: 'user'; time: number; text: string }
   | { kind: 'assistant'; time: number; text: string; reasoning?: string; usage?: Record<string, number> }
-  | { kind: 'tool'; time: number; name: string; callId: string; argsPreview: string; hasResult: boolean; isError?: boolean };
+  | { kind: 'tool'; time: number; name: string; callId: string; argsPreview: string; hasResult: boolean; isError?: boolean }
+  /**
+   * 节点自报错误（`turn/end` reason=error 的原文；回合未收尾即死亡时取最后一次 finish 错误兜底）。
+   * 模型不可达 / 鉴权失败 / 额度等节点侧死因的**唯一原文出处**：runtime 事件只留 `kind=crash` +
+   * 插件 `reason=error`，具体报错只在会话档里——展示层必须原样呈现，否则页面上只剩「进程崩溃」。
+   * `code` = dsh 侧错误码（AUTH/TRANSPORT/…），无码缺省。
+   */
+  | { kind: 'error'; time: number; text: string; code?: string };
 
 interface ContentBlockIsh {
   type?: unknown;
@@ -280,6 +288,19 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /**
+ * 错误对象 → 原文与错误码（dsh 两种形状：`failure`（assistant 回合收尾块）与 `error`（turn/end））。
+ * 只有 message 与 code 都缺才算「无错误可呈现」，返回 null（不造占位行）；只有 code 无 message 时
+ * 上层仍能带上错误码（原文缺失如实说明）。
+ */
+function errorOf(raw: unknown): { text?: string; code?: string } | null {
+  if (!isRecord(raw)) return null;
+  const text = typeof raw.message === 'string' && raw.message.length > 0 ? raw.message : undefined;
+  const code = typeof raw.code === 'string' && raw.code.length > 0 ? raw.code : undefined;
+  if (text === undefined && code === undefined) return null;
+  return { ...(text !== undefined ? { text } : {}), ...(code !== undefined ? { code } : {}) };
+}
+
+/**
  * 折叠为聊天行。surfaceOp 的 `{op:'replace', start, end}` 按面序号替换（compaction 摘要行语义）；
  * 事件 seq 连续性不执法——dsh 读取侧（scanLog）严格，展示层对既有内容宽容 rendering。
  */
@@ -299,6 +320,10 @@ export function foldChatRows(events: readonly unknown[]): ChatRow[] {
     }
     return undefined;
   };
+  // 节点自报错误：`turn/end` reason=error 是回合终态权威；assistant finish 的错误先挂起——
+  // 同回合 turn/end 一到即由它取代（重试后成功的瞬时错误随之丢弃，不冒充死因），
+  // 流末尾仍挂起 = 回合未收尾进程就死了，此时它就是唯一原文。
+  let pendingError: { time: number; text: string; code?: string } | null = null;
   for (const raw of events) {
     if (!isRecord(raw)) continue;
     const type = raw.type;
@@ -342,7 +367,35 @@ export function foldChatRows(events: readonly unknown[]): ChatRow[] {
       } else {
         append({ kind: 'tool', time, name: '?', callId, argsPreview: '', hasResult: true, isError });
       }
+    } else if (type === 'assistant/chunk') {
+      const chunk = isRecord(data.chunk) ? data.chunk : {};
+      const reason = isRecord(chunk.reason) ? chunk.reason : {};
+      if (chunk.type === 'finish' && reason.kind === 'error') {
+        const e = errorOf(reason.failure) ?? errorOf(reason.error);
+        if (e?.text !== undefined) pendingError = { time, text: e.text, ...(e.code !== undefined ? { code: e.code } : {}) };
+      }
+    } else if (type === 'turn/end') {
+      const reason = isRecord(data.reason) ? data.reason : {};
+      if (reason.kind === 'error') {
+        const e = errorOf(reason.error) ?? errorOf(reason.failure);
+        append({
+          kind: 'error',
+          time,
+          // 会话档记了错误却无 message（形状演进）：如实说明，不假装有原文
+          text: e?.text ?? '节点回合以错误结束（会话档未记录错误原文）',
+          ...(e?.code !== undefined ? { code: e.code } : {}),
+        });
+      }
+      pendingError = null; // 回合已有终态：挂起的瞬时错误不再单独成行
     }
+  }
+  if (pendingError !== null) {
+    append({
+      kind: 'error',
+      time: pendingError.time,
+      text: pendingError.text,
+      ...(pendingError.code !== undefined ? { code: pendingError.code } : {}),
+    });
   }
   return rows;
 }

@@ -7,6 +7,18 @@ import { runNodeModelTags } from './graphConfig.ts';
 import { hrefGraphsId, hrefSession } from './router.ts';
 import { integrationChips, exitLabels, type ExitKind } from './integration.ts';
 import type { Integration } from '../../repo/integration.ts';
+import type { ChatRow } from '../dshsessions.ts';
+
+/** 节点自报错误行（会话档 `turn/end` reason=error 折叠产物） */
+export type NodeError = Extract<ChatRow, { kind: 'error' }>;
+
+/**
+ * 会话行 → 节点自报错误。runtime 事件对节点失败只记 `kind=crash` + 插件 `reason=error`，
+ * 「模型不可达 / 鉴权失败」等原文只存在于节点会话档——run 页据此把死因原文呈现出来。
+ */
+export function nodeErrorsOf(rows: ChatRow[]): NodeError[] {
+  return rows.filter((r): r is NodeError => r.kind === 'error');
+}
 
 /** 图片制品（ADR-014 读面补齐）：server 端点按同一扩展名集分派 image/* Content-Type */
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']);
@@ -86,6 +98,10 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let lastD: RunDetail | null = null;
   let lastG: GraphResp | null = null;
   let lastLib: GraphsResp | null = null; // 图库清单（「图不可回读」时给同名图跳转）
+  // 失败实例的节点自报错误（死因原文）：模型不可达/鉴权失败等只在节点会话档里，run 事件只有
+  // kind=crash + 插件 reason=error。按 inst 懒拉一次会话快照并缓存（5s 轮询不重拉）。
+  // null = 拉取中；{reason} = 会话档不可用（降级原因）；{errors:[]} = 档可用但无错误原文
+  const nodeErrs = new Map<string, { errors: NodeError[] } | { reason: string } | null>();
   let saveGraphNote: string | null = null; // 沉淀动作反馈（refresh 重绘保持）
   // 交付出口三件（ADR-015）：物化 / 本地合并 / 托管 PR——同一目标推导与 spawn 轮询。
   // 本地路径源 = 源仓库即用户工作副本，纯按钮直达；远程源点击后才展开一次输入（localStorage 按项目记住，服务器零状态）
@@ -633,6 +649,72 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     );
   }
 
+  /** 失败实例的节点自报错误：按 inst 懒拉一次会话档快照（缓存；未拉过才发请求） */
+  function ensureNodeErrors(d: RunDetail): void {
+    for (const i of d.insts) {
+      if (i.phase !== 'failed' || nodeErrs.has(i.inst)) continue;
+      nodeErrs.set(i.inst, null);
+      void api
+        .session(slug, runId, i.inst)
+        .then((s) => {
+          nodeErrs.set(i.inst, s.available ? { errors: nodeErrorsOf(s.rows) } : { reason: s.reason });
+          redrawErrSurfaces();
+        })
+        .catch((e: Error) => {
+          nodeErrs.set(i.inst, { reason: e.message });
+          redrawErrSurfaces();
+        });
+    }
+  }
+
+  /** 节点错误到达后的定点补绘（失败块与节点抽屉；其余区块不受影响） */
+  function redrawErrSurfaces(): void {
+    if (!alive || lastD === null) return;
+    renderOutcome(lastD);
+    renderDrawer(lastD, lastG);
+  }
+
+  /** 一条节点自报错误行：实例 + 错误码 + 原文 + 会话档入口 */
+  function nodeErrLine(inst: string, e: NodeError): HTMLElement {
+    return el('div', { class: 'kv nodeErr' }, [
+      el('span', { class: 'mono' }, [inst]),
+      ...(e.code !== undefined ? [el('span', { class: 'badge b-red' }, [e.code])] : []),
+      el('span', { class: 'errText' }, [e.text]),
+      el('a', { class: 'muted', href: hrefSession(slug, runId, inst) }, ['会话 →']),
+    ]);
+  }
+
+  /** 实例卡里的节点自报错误行（无原文 = 无行，卡不噪音） */
+  function instNodeErrLines(inst: string): HTMLElement[] {
+    const st = nodeErrs.get(inst);
+    if (st === undefined || st === null || !('errors' in st)) return [];
+    return st.errors.map((e) =>
+      el('div', { class: 'kv nodeErr' }, [
+        el('span', { class: 'muted' }, ['节点自报错误：']),
+        ...(e.code !== undefined ? [el('span', { class: 'badge b-red' }, [e.code])] : []),
+        el('span', { class: 'errText' }, [e.text]),
+      ]),
+    );
+  }
+
+  /** 失败实例里读到的节点自报错误行（无原文 = 空数组，不占位不噪音） */
+  function nodeErrBlock(d: RunDetail): HTMLElement[] {
+    const lines: HTMLElement[] = [];
+    for (const i of d.insts) {
+      if (i.phase !== 'failed') continue;
+      const st = nodeErrs.get(i.inst);
+      if (st === undefined || st === null || !('errors' in st)) continue;
+      for (const e of st.errors) lines.push(nodeErrLine(i.inst, e));
+    }
+    if (lines.length === 0) return [];
+    return [
+      el('div', { class: 'nodeErrHead', title: '节点内 dsh 会话档的 turn/end 错误原文；页面上的「进程崩溃」只是 runtime 的归因类别' }, [
+        '节点自报错误（节点内 dsh 会话档原文——runtime 的「进程崩溃」只是归因类别）',
+      ]),
+      ...lines,
+    ];
+  }
+
   /** 失败终态的死因块（layout 置顶：失败时它是唯一对象） */
   function renderOutcome(d: RunDetail): void {
     if (d.terminal === null || d.terminal.status !== 'failed') {
@@ -646,6 +728,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           el('span', {}, [d.terminal.why]),
         ]),
         ...(d.terminal.mainline !== undefined ? [el('div', { class: 'mono muted', style: 'margin-top:6px' }, [`mainline → ${d.terminal.mainline}`])] : []),
+        ...nodeErrBlock(d),
       ]),
     );
   }
@@ -861,7 +944,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           ...(i.branch !== undefined ? [el('div', { class: 'kv mono muted' }, [i.branch])] : []),
           ...(i.usage !== undefined ? [el('div', { class: 'kv' }, [`token ${i.usage}`])] : []),
           ...(i.failedKind !== undefined ? [el('div', { class: 'kv' }, [`失败原因：${failureKindLabel(i.failedKind)}`])] : []),
-          ...(i.exitReason !== undefined ? [el('div', { class: 'kv muted' }, [i.exitReason])] : []),
+          ...(i.exitReason !== undefined ? [el('div', { class: 'kv muted' }, [`节点终端归因：${i.exitReason}`])] : []),
+          ...instNodeErrLines(i.inst),
           ...(i.worktree !== undefined ? [el('div', { class: 'kv muted mono' }, [i.worktree])] : []),
           el('div', { class: 'kv' }, [openSession]),
         ]),
@@ -1097,6 +1181,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       lastD = d;
       lastG = g;
       lastLib = lib;
+      ensureNodeErrors(d); // 失败实例的节点自报错误（懒拉一次，缓存）
       renderHead(d);
       renderMeta(d, g);
       renderOutcome(d);
