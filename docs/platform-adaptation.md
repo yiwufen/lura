@@ -2,6 +2,7 @@
 
 > 定位：多 OS 适配的前期调研与方案稿。基于 2026-09-11 的全库耦合扫描（src + packages，122 个 TS 文件）与上游 dsh 源码调研（D:\dev-place\deepseek-harness，版本 0.1.0-rc.5 源码 + 本机实装 0.1.0-rc.7）。
 > 状态：**方案稿（未定稿）**。本文修订 implementation.md §8.21-3（R6 Windows 评估）的一处事实认定，见 §2；落地动作与决策项见 §5、§6。设计与机制真理仍在 design.md，本文是准备材料，正式立项按 ADR 纪律走。
+> 2026-09-11 增补：Windows 原生实测入库 + D-C 拍板（直接 Windows 立项）+ D-D stdio 否决（named pipe 定向），实测底账 = implementation.md §8.58；正式立项 ADR 随刀 C。
 
 ---
 
@@ -11,7 +12,8 @@
 
 1. **代码里有哪些 OS 耦合？** —— 全库扫描结论：保证链中立、耦合集中在三个面（§1）；
 2. **上游 dsh 是否支持其它平台？** —— 事实核查结论：dsh 已含 Windows 沙箱后端，implementation.md §8.21-3 记载的"dsh 上游沙箱无 Windows 方言——前置阻塞"**论据失效**（§2）；
-3. **适配方案是什么？** —— 架构定型 + 三阶段任务（P0 收口刀 / P1 文档修正 / P2 平台立项），P0/P1 与"适配哪个平台"无关、净收益，P2 锁在平台立项决策后（§4、§5）。
+3. **适配方案是什么？** —— 架构定型 + 三阶段任务（P0 收口刀 / P1 文档修正 / P2 平台立项），P0/P1 与"适配哪个平台"无关、净收益，P2 锁在平台立项决策后（§4、§5）；
+4. **Windows 原生实测与立项拍板（2026-09-11）** —— 保证链成立、断裂面全量定位（implementation.md §8.58）；D-C 拍板直接 Windows、D-D stdio 否决 named pipe 定向（§6）。
 
 ---
 
@@ -47,7 +49,7 @@
 - 插件侧 listen + 残留 unlink + EINVAL 降级：packages/node-plugin/src/index.ts:126-171；FAKE 桩同型实现 src/fake/node.ts:127-179 —— 同一协议物理层共三处实现。
 - 上行信道是文件 NDJSON（`NODE_AGENT_EVENTS_FILE`），完全可移植。
 
-**正面事实**：无任何 /proc 读取（进程信息全走 signal 0）；无 fs.watch（全部增量读为 200-500ms 轮询 + 字节偏移尾读，当初为规避 WSL inotify 不可靠，客观上成为跨平台正面资产）。
+**正面事实（2026-09-11 修订）**：~~无任何 /proc 读取~~——ADR-019（晚于本文调研）引入 `procStartMs` 读 `/proc/<pid>/stat` + `/proc/stat`（process.ts:120-134），Windows 上恒 null → supervisor 三态落 unknown（活 run 呈现 stopped-unknown），进刀 C C2 可移植化（supervisor 起始时刻入锁，全平台消 /proc）；无 fs.watch 不变（全部增量读为 200-500ms 轮询 + 字节偏移尾读，当初为规避 WSL inotify 不可靠，客观上成为跨平台正面资产）。
 
 ### 1.3 呈现与边界面（路径处理，Windows 全断、macOS 安全）
 
@@ -86,10 +88,10 @@ git（≥2.34，唯一出口 repo/git.ts，execFile 无 shell、单 argv 传参�
 2. **本机实装核实**（2026-09-11）：WSL 内 npm 树中 `@deepseek-ai/dsh-sandbox-local@0.1.0-rc.7` 的构建产物含 `PLATFORM_CHAINS = { linux: ['bwrap','landlock'], darwin: ['seatbelt'], win32: ['windows-acl'] }`，且 `dsh-sandbox-windows-acl@0.1.0-rc.7` 同树在列；
 3. **Windows 在 dsh 是一等公民**：有 Wine 阻断 CI + 自有原生 Windows runner 双轨测试，pwsh 工具栈替代 bash。
 
-**保留项（Windows 立项前需核验，本文未完成）**：
-- windows-acl 的强制级别是诚实分级的 `partial`（Windows 受限令牌的固有边界：Everyone 写权残留、NTFS 硬链接别名等，见上游 `sandbox-windows-acl/README.md`）。对 orchestra 负载的预期影响有限——git 信道节点本就注入 `DSH_PERMISSION_MODE=danger-full-access` 绕过沙箱写限制（implementation.md §8.5），沙箱强度对主链路不敏感，但需正式评估；
-- dsh 在 win32 关闭 bash 工具行、启用 pwsh 行——**orchestra presets（node.patch.yml）是否引用 bash 工具行未核验**，这是 Windows 真跑的硬前置；
-- 版本对账：implementation.md 记 0.1.1-rc.2，本机实装为 0.1.0-rc.7，需确认实装版本并统一记载。
+**保留项核验结果（2026-09-11，P1 文档刀；实测底账 implementation.md §8.58）**：
+- windows-acl 强制级别 `partial` 影响评估：**仍开放，进刀 C C0 ADR 正式评估**（预期影响有限的论据不变——git 信道节点注入 `DSH_PERMISSION_MODE=danger-full-access` 绕过沙箱写限制，主链路不敏感）；
+- preset × bash/pwsh 门控：**已核验，零改造**——只读型（arch/req-analyst）自 M3 起同关 `tool-bash`+`tool-pwsh`，执行型不动 `tool-pwsh`（Windows 上放行 pwsh 等价物），与上游 `dsh-base/cordis.patch.yml` win32 门控（`tool-bash` disabled on win32 / `tool-pwsh` disabled unless win32）吻合；
+- 版本对账：**已对账**——历史记载 0.1.1-rc.2（T3.1 时代）/ 0.1.0-rc.7（本文调研时）均为当时事实，现行实装 `@deepseek-ai/dsh@0.1.5-rc.1`（子包 0.1.5-rc.2，含 sandbox-windows-acl / pwsh-sandbox 在列），后续以实装为准。
 
 **对平台矩阵的影响**：
 
@@ -97,7 +99,7 @@ git（≥2.34，唯一出口 repo/git.ts，execFile 无 shell、单 argv 传参�
 |---|---|---|
 | Linux / WSL2 | supported | 不变 |
 | macOS 原生 | 未评估 | **收口补完级**：进程组/信号/unix socket/轮询全部成立（socket 路径上限 104 已被现有 100 字符护栏兼容），dsh 沙箱有 Seatbelt 后端；剩余工作 ≈ 词汇统一收尾 + 测试桩跨平台化 + 真跑验证 |
-| Windows 原生 | 前置阻塞（等上游） | **可立项**：上游阻塞解除，剩余 = orchestra 自身三层改造（§1.2/1.3/1.4）+ 两项核验（partial 影响评估、preset bash/pwsh）+ 执法方言与 IPC 传输层决策（§5 P2） |
+| Windows 原生 | 前置阻塞（等上游） | **已立项（2026-09-11 D-C 拍板）**：上游阻塞解除 + 保证链实测成立（FAKE e2e delivered）+ 断裂面全量定位（implementation §8.58）+ 两项核验清零（preset 零改造 / 版本对账毕）；剩余 = 刀 A 坦白化降级 → 刀 C 执法方言（§5 P2） |
 
 ---
 
@@ -141,40 +143,42 @@ dsh（deepseek-harness，本项目的节点执行体上游）对多平台已有�
 | 6 | studio 超时对齐序列纪律 | session.ts 单发 SIGTERM → 补 SIGKILL 升级（修现存不一致） |
 | 7 | 构建脚本跨平台 | `rm -rf` → `node -e fs.rmSync`；test 脚本引号形态调整 |
 
-### P1 · 文档与事实修正（docs-first）
+### P1 · 文档与事实修正（docs-first）——已落地（2026-09-11，分支 `docs/r6-revision`：§8.21-3 修订标记 + R6 行更新 + §8.58 实测底账 + 本文件同步增补；任务 4 移入刀 C C0——ADR 框架内容取决于 D-C 选向，现已定 Windows）
 
-| # | 任务 |
-|---|---|
-| 1 | 修订 implementation.md §8.21-3（R6）：Windows 前置阻塞论据失效，附 §2 证据 |
-| 2 | dsh 版本对账（0.1.1-rc.2 vs 实装 0.1.0-rc.7），统一记载口径 |
-| 3 | preset × bash/pwsh 门控核验：读各 preset node.patch.yml 与 dsh win32 工具行的引用关系（Windows 立项硬前置） |
-| 4 | 多 OS 适配 ADR 框架起草（含降级矩阵草案） |
+| # | 任务 | 结果 |
+|---|---|---|
+| 1 | 修订 implementation.md §8.21-3（R6）：Windows 前置阻塞论据失效，附 §2 证据 | 落地（R6 风险行同步） |
+| 2 | dsh 版本对账（0.1.1-rc.2 vs 实装 0.1.0-rc.7），统一记载口径 | 落地（再对账至 0.1.5-rc.1） |
+| 3 | preset × bash/pwsh 门控核验：读各 preset node.patch.yml 与 dsh win32 工具行的引用关系（Windows 立项硬前置） | 落地（零改造，§2 保留项） |
+| 4 | 多 OS 适配 ADR 框架起草（含降级矩阵草案） | 移入刀 C C0（随 Windows 立项 ADR） |
 
-### P2 · 平台立项（每平台独立 ADR + gate，时机待决策）
+### P2 · 平台立项（D-C 已拍板：Windows，2026-09-11）
 
-- **macOS 刀**（建议优先）：P0 收尾 + 测试桩从 sh 脚本迁 node 脚本（`process.execPath` 直跑，免 chmod）+ `internals.platform` 测试接缝 + `it.skipIf` 约定 + 事件词汇语义归一（执法事实在写事件边缘归一为语义词，原始信号/退出码降为 detail 字段——事件词汇是最耐久的合同，fold 逻辑不应懂平台方言）；真跑验证受 dsh 本体 macOS 可用性约束。
-- **Windows 刀**：执法方言决策（taskkill /T best-effort 起步 + 诚实降级记录，Job Object 硬保证为后续方言）；ctrl.sock 物理层决策（named pipe vs stdio JSON-RPC，§6 D-D）；windows-acl partial 影响评估；preset bash/pwsh 核验前置。
+- **刀 A `fix/honest-degrade` 坦白化降级（先行，平台无关净收益）**：组寻址能力探测（牺牲品子进程一发 + 运行期缓存——§4.3 能力探测形态，零静态分支）+ probeGroup 三态（能力缺席返 unknown，"证不出死不标 orphan"，消费面对齐 ADR-019 三态词表）+ BudgetGuard 投递结果进事件载荷（Linux 插件 listen 降级时同 bug）+ kill/terminate/ensureGroupDead 能力缺席落事件（区分竞态 ESRCH 与能力缺席）。验收 = Linux 全量回归零变化 + Windows FAKE 读面诚实（stopped-unknown / delivered:false / 超时不可执法有事件）。
+- **刀 C `feat/win32-enforcement` Windows 执法方言**：C0 立项 ADR——全仓第一个 `process.platform` 分支合法性（居所收口词汇表模块）+ 降级矩阵（组杀 taskkill /T best-effort 起步、Job Object 硬保证为后续方言；windows-acl partial 影响正式评估）+ named pipe 细节（pipe 名生成、跳过 unlink 残留清理、108 护栏 POSIX-only 化）；C1 dsh spawn 解析（.cmd/PATHEXT，收口 pathenv.ts）；C2 procStartMs 可移植化（supervisor 起始时刻入锁，全平台消 /proc）；C3 named pipe 下行；C4 测试面跨平台化（夹具 sh→node 脚本、`/tmp` 清零、组断言按能力对齐/skipIf、run-stop 挂死修复，干净 cmd 矩阵验收）。gate = Windows 原生 FAKE 全链 + 离线矩阵绿；真模型冒烟按 roadmap 授权纪律（真跑前置 = C1）。
+- **macOS 刀**：挂起（D-C 拍板 Windows 优先）；测试桩跨平台化（C4）与事件词汇语义归一等件随刀 C 共享沉淀，macOS 重启时复用。
 
 ---
 
 ## 6. 开放决策（待拍板）
 
-| # | 决策 | 建议 |
+| # | 决策 | 结果 |
 |---|---|---|
 | D-A | P0 是否启动 | 已落地（2026-09-11，PR #56）：pathenv/slug 收口点 + 七项任务，验收 grep 清零，零回归 |
-| D-B | P1 是否启动 | 建议启动：事实已实证，文档欠账拖久会误导后续决策 |
-| D-C | 平台优先级（macOS 先 / 直接 Windows / 挂起等触发） | 建议 macOS 先、Windows 挂起至有真实用户信号；若用户群主要在 Windows 则直接 Windows 成立 |
-| D-D | ctrl.sock 下行物理层（Windows 立项时决） | 进 ADR 议题：named pipe（协议预留说法现成，双侧同步改造）vs stdio JSON-RPC（全平台零方言，可消掉 108 字符护栏，但占用节点 stdio 且动协议双侧） |
-| D-E | P0/P1 分支安排 | 建议各一：`fix/os-vocab-unify` / `docs/r6-revision` |
+| D-B | P1 是否启动 | 已落地（2026-09-11，`docs/r6-revision`）：四项全落（任务 4 移刀 C C0），另收编 Windows 原生实测与 D-C/D-D 拍板记录 |
+| D-C | 平台优先级（macOS 先 / 直接 Windows / 挂起等触发） | **已拍板（2026-09-11，用户）：直接 Windows**——原建议 macOS 先的前提已变：本机即 Windows 原生开发、FAKE 已通、断裂面收敛已定位，"挂起等真实用户信号"条件事实上已出现；macOS 挂起 |
+| D-D | ctrl.sock 下行物理层（Windows 立项时决） | **stdio JSON-RPC 已否决（2026-09-11，用户）**：穿宿主——信道存活性依赖"dsh headless 不读 stdin / EOF 即关机"宿主内部知识（违反 node-protocol 组合公理"互不内嵌对方内部知识"），且 `stdio:'ignore'`→`'pipe'` 夹带生命周期语义改写（supervisor 崩溃 = 管道 EOF = 按宿主惯例给节点发关机信号，动 resume/孤儿收敛已定稿设计，单此一条即出局）；**named pipe 为定向候选**（与 unix socket 同抽象两实现：内核中介 + 名字会合 + 可靠有序全双工字节流，Node net 同 API，协议词汇零改动），细则随刀 C C0 ADR |
+| D-E | 分支安排 | P0 = `fix/os-vocab-unify`（已并）、P1 = `docs/r6-revision`（本刀）、刀 A = `fix/honest-degrade`（下一轮）、刀 C = `feat/win32-enforcement` |
 
 ---
 
 ## 7. 验收口径
 
-- P0：全量测试零回归（334 基线）；各收口点无散布复写（grep 可验：`split(':')` PATH 解析、`startsWith('/')` 绝对路径判定清零）；
-- P1：implementation.md 修订合入 + 版本口径统一；
-- P2：各平台 ADR 定稿（含降级矩阵）→ 实施 → 离线矩阵绿 + 真机冒烟（真模型消耗按 roadmap 授权点纪律）。
+- P0：全量测试零回归（334 基线）；各收口点无散布复写（grep 可验：`split(':')` PATH 解析、`startsWith('/')` 绝对路径判定清零）；✓
+- P1：implementation.md 修订合入 + 版本口径统一；✓（2026-09-11）
+- 刀 A：Linux 全量回归零变化 + Windows FAKE 读面诚实（stopped-unknown / `delivered:false` / 超时不可执法有事件）；
+- 刀 C：立项 ADR 定稿（含降级矩阵）→ 实施 → 干净 cmd 环境离线矩阵绿 + FAKE 全链 + 真机冒烟（真模型消耗按 roadmap 授权点纪律）。
 
 ---
 
-*文档版本：v0.2（2026-09-11，方案稿——盘点与上游事实核查完成；P0 收口刀已落地 [PR #56](https://github.com/yiwufen/dsh-orchestra/pull/56)，P1/P2 与开放决策 D-B~D-E 待定稿）。*
+*文档版本：v0.3（2026-09-11——P0/P1 落地；Windows 原生实测入库（implementation §8.58）；D-C 拍板直接 Windows、D-D stdio 否决（named pipe 定向）；任务分刀刀 A/刀 C 见 §5 P2。v0.2：盘点与上游事实核查完成 + P0 落地 [PR #56](https://github.com/yiwufen/dsh-orchestra/pull/56)）。*
