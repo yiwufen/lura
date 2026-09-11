@@ -104,7 +104,9 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - id 获取：`curl -s http://127.0.0.1:8788/api/projects`（projects[].runs[].run）、
   `GET /api/studio/sessions`（sessions[].id）。
 - 节点会话档：`GET /api/projects/<slug>/runs/<runId>/insts/<inst>/session` →
-  `{available,mode:'live'|'archived',header,rows[]}`（inst 即 URL `/n/<node>` 里的 node 名）。
+  `{available,mode:'live'|'archived',header,rows[]}`（`<inst>` 是**实例名**如 `dev-1`，
+  即 URL `/n/<inst>` 的那一段；传节点名 `dev` 会 404 `no inst 'dev'`）。
+  `rows[].kind` ∈ user/assistant/tool/**error**；error 行 = 节点自报死因（`{code,text}`，见「失败实例的节点自报错误」）。
 - preset 契约：`GET /api/presets`（全字段 name/description/outputs/completion/evidence/budget）。
 - 模型档：`GET /api/models` → `{default, variants:{变体名:型号}}`（读 `<home>/dsh/settings*.yaml` 的
   `agent-default-model`）；run 图节点 `.gmodel` 行接它标注实际工作模型（default=未声明变体、variants[变体]=声明者）。
@@ -168,6 +170,30 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - **制品三态**：首次点击展开（文本走 pre，图片走 `img.artImg` 直连制品端点）；**再点已打开项 = 收起**；
   拉取失败后再点 = 重试。图片制品（png/jpg/jpeg/gif/webp/svg）按 `Content-Type: image/*` 渲染为图片，
   不是乱码文本。
+- **失败实例的节点自报错误**（死因原文的读面；view-run.ts `nodeErrBlock`/`instNodeErrLines`）：runtime 事件对
+  节点侧失败只记 `kind=crash` + 插件 `reason=error`——页面上那是**归因类别**；「模型不可达 / 鉴权失败 / 额度」
+  的具体原文只在节点内 dsh 会话档（`turn/end reason=error`，或回合未收尾即死时的最后一次 finish 错误）。
+  view-run 对每个 `phase==='failed'` 实例懒拉一次 `/insts/<inst>/session` 并缓存（5s 轮询不重拉），把
+  `rows[].kind==='error'` 折叠成两个呈现位：
+  - 失败终态 run 正文死因块 `.outcomeFailed` 内：`.nodeErrHead`（「节点自报错误（节点内 dsh 会话档原文——
+    runtime 的「进程崩溃」只是归因类别）」）+ 每实例一行 `.kv.nodeErr`（实例 + `.badge.b-red` 错误码 +
+    `.errText` 原文 + 「会话 →」链接到 `#/p/<slug>/r/<run>/n/<inst>`）；
+  - 图节点抽屉实例卡 `.instCard .nodeErr`（「节点自报错误：」+ 码 + 原文），同卡另有 `节点终端归因：<exitReason>` 行。
+  无原文（会话档无 error 行 / 档不可得 / FAKE 无档）**不渲染任何占位**；回归对照 = 拿一个没有错误原文的失败
+  run（契约失败、孤儿收敛等）验 `.nodeErrHead` 与 `.nodeErr` 均为 0，页面不出空壳。
+  判据与量测：`.outcomeFailed .nodeErr` 条数 == 该 run `exitReason==='error'` 实例数；`.errText` 用
+  `textContent.includes(...)` 而**不要全等**（原文是 provider 原样串，如
+  `401: {"code":"401","message":"令牌已过期或验证不正确"}`）；长原文不溢出看 `.nodeErr` 行与 `.nodeErrHead`
+  的 `scrollWidth == clientWidth`（行长文本靠 `overflow-wrap:anywhere` 换行），页面
+  `documentElement.scrollWidth == clientWidth` 佐证无横向滚动。
+  已知边界：error 行只在这两处露出——**delivered run 的「实例时间线」表对失败 attempt 仍只写「进程崩溃 (crash)」
+  且无会话链接**；该 run 若用显式路径图（图内容未入存档、页面显示「图不可回看」占位）就没有抽屉，run 页正文
+  无任何原文入口（只能手敲 `#/p/<slug>/r/<run>/n/<inst>` 到会话页看红条）。
+- **找真失败样例（模型不可达/鉴权失败）**：`curl /api/projects` 逐 run 拉 `/runs/<id>`，筛 `insts[]` 里
+  `phase==='failed' && exitReason==='error'`；再 `curl .../insts/<inst>/session` 看 `rows[].kind==='error'`
+  是否带原文。按原文直接找可扫会话档：`zstdgrep -h '"reason":{"kind":"error"' ~/.dsh/sessions/*/*/session*.jsonl.zstd`
+  （会话档是 zstd 压缩，目录名 = worktree 的 cwd 编码）。**注意面比 run 级 `status==='failed'` 宽**：
+  delivered run 里「失败后重试成功」的实例同样带节点错误原文。
 - **交付出口三钮**（delivered 内容头动作区，与放行/放弃/resume 同位置；ADR-015）：
   - 「同步到本地」（fetch）= 物化 `run/<id>/mainline` 为用户副本**同名分支**（不触碰用户既有 ref 与
     工作区，分叉结构上不可能）；同名分支已被用户移动时诚实拒绝不覆盖。
@@ -237,8 +263,11 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   头部如实注记：`N 条消息`（收敛后行数），有折叠时追加 `工具调用过程已收敛（M 条不显示）`。
 - 收敛逻辑 = `rows.filter(r => !(r.kind==='tool' || (r.kind==='assistant' && r.text==='')))`；
   `textOf` 对 assistant 内容块的 tool-call 块不产占位行（与独立工具行重复，是噪音）。
-- 验证：`document.querySelector('.chat').children.length` = 收敛行数；逐行 className 前缀只应是
-  `msg user`/`msg assistant`（无 tool）。live SSE 增量帧与归档全量同规则。
+- **节点自报错误行恒保留**（死因事实不是过程噪音）：`kind==='error'` 不被收敛折叠，头部在有错误时追加红徽标
+  `节点错误 N 条`（N = 收敛后 error 行数）。渲染件 `chat.ts` 的 `.msg.err` = 红左边线 + 「节点错误」徽标 +
+  `.ecode` 错误码 + `.etext` 原文（pre-wrap 常显）；模型不可达/鉴权失败的原文只在这里与 run 页错误块出现。
+- 验证：`document.querySelector('.chat').children.length` = 收敛行数；逐行 className 只应是
+  `msg user`/`msg assistant`/`msg err`（无 tool）。live SSE 增量帧与归档全量同规则。
 - 图工坊聊天列**另行**走「按轮分组」（见下节）——两处纪律不同，别混用判据。
 
 ## 图工坊新建会话面板（#/studio 空态）
