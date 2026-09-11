@@ -2,7 +2,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { test } from 'node:test';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { ok, strictEqual, match } from 'node:assert/strict';
 import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
@@ -78,13 +79,43 @@ test(
 );
 
 test(
-  'dist 安装形态: 节点代理插件随包（bundle 可装载 + pack 清单含三件）',
+  'dist 安装形态: 节点代理插件随包（bundle 激活冒烟 + pack 清单含三件）',
   { skip: !existsSync(DIST_CLI) && 'dist 未构建（npm run build 后可测安装形态）' },
-  async () => {
+  async (t: TestContext) => {
     const pluginEntry = join(import.meta.dirname, '..', 'packages', 'node-plugin', 'dist', 'index.js');
     ok(existsSync(pluginEntry), '插件 dist 随构建产出（profile.ts 装配探测点）');
-    const mod = (await import(pathToFileURL(pluginEntry).href)) as { name: string };
+    const mod = (await import(pathToFileURL(pluginEntry).href)) as {
+      name: string;
+      apply(ctx: unknown): void;
+    };
     strictEqual(mod.name, '@dsh-orchestra/node-runner');
+
+    // 激活冒烟（照 packages/node-plugin/test/apply.test.ts 的 MinimalCtx 驱动，但对象换成
+    // esbuild bundle）：断言 hello 先行落盘——覆盖 load-only 探不到的打包面：版本号自
+    // `../package.json` 解析（bundle 落在 dist/ 与 src/ 同深度，相对路径依赖这一布局）、
+    // @deepseek-ai 运行时值的解析。
+    const dir = mkdtempSync(join(tmpdir(), 'node-runner-dist-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const file = join(dir, 'events.jsonl');
+    process.env.NODE_AGENT_EVENTS_FILE = file;
+    t.after(() => {
+      delete process.env.NODE_AGENT_EVENTS_FILE;
+    });
+    let onCalls = 0;
+    mod.apply({
+      on: () => {
+        onCalls++;
+      },
+      inject: () => {},
+    });
+    const [hello] = readFileSync(file, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    strictEqual(hello.type, 'hello');
+    strictEqual(hello.proto, 1);
+    match(String(hello.impl), /^@dsh-orchestra\/node-runner@\d+\.\d+\.\d+$/);
+    ok(onCalls > 0, 'session/event 监听已挂');
 
     // 发布物白名单精确到文件：pack 清单必须含插件三件（dist/元数据/patch），
     // tsup 本地构建的 index.js.map/index.d.ts 残影不得混入（sourcemap 即源码，闭源姿态）。
