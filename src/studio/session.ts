@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadGraph } from '../graph/loader.ts';
 import { realNodeExecutable } from '../scheduler/exec.ts';
+import { escalateKill } from '../scheduler/process.ts';
 import { modelPatchPath, nodePatchPath } from '../nodespec/install.ts';
 import { packageRoot } from '../pkgroot.ts';
 import type { Registry } from '../nodespec/registry.ts';
@@ -202,7 +203,7 @@ export class StudioSession {
       });
       const timer = setTimeout(() => {
         timedOut = true;
-        child.kill('SIGTERM');
+        escalateKill(child);
       }, timeoutMs);
       child.on('error', (e: Error) => {
         clearTimeout(timer);

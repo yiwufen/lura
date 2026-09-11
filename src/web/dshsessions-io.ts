@@ -6,9 +6,9 @@
  * 只读：server 对会话档零写入；`$DSH_HOME || ~/.dsh` 与 dsh 同一约定。
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
+import { dshHome } from '../nodespec/profile.ts';
 import {
   decodeSessionLine,
   foldChatRows,
@@ -19,9 +19,9 @@ import {
   type SessionHeaderLine,
 } from './dshsessions.ts';
 
-/** dsh 会话根（与 dsh home-paths 同约定：$DSSH_HOME 显式覆盖 → env → ~/.dsh）。 */
+/** dsh 会话根（$DSH_HOME 解析单点：nodespec/profile.ts dshHome；测试可显式覆盖）。 */
 export function dshSessionsDir(explicit?: string): string {
-  return join(explicit ?? process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'sessions');
+  return join(explicit ?? dshHome(), 'sessions');
 }
 
 export interface SessionArchive {

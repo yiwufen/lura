@@ -2,6 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { git, gitOk, gitRaw } from './git.ts';
+import { slugOfPath, slugOfUrl } from '../slug.ts';
 
 export type ProjectSource =
   | { kind: 'empty' }
@@ -30,13 +31,8 @@ export function defaultHome(): string {
 
 export function slugFromSource(source: ProjectSource, explicit?: string): string {
   if (explicit) return explicit;
-  if (source.kind === 'local') {
-    return source.path.split('/').filter(Boolean).pop() ?? 'project';
-  }
-  if (source.kind === 'url') {
-    const tail = source.url.split('/').filter(Boolean).pop() ?? 'project';
-    return tail.replace(/\.git$/, '');
-  }
+  if (source.kind === 'local') return slugOfPath(source.path) || 'project';
+  if (source.kind === 'url') return slugOfUrl(source.url) || 'project';
   return 'project';
 }
 

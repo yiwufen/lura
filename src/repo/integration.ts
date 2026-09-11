@@ -18,8 +18,9 @@
  */
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { git, gitOk } from './git.ts';
+import { filePathOf } from '../pathenv.ts';
 import { assertRefComponent, mainlineBranch, refExists, revParse } from './refs.ts';
 import { syncMirror } from './project.ts';
 
@@ -276,8 +277,8 @@ export function githubSlug(url: string): string | null {
  */
 export async function chaseRemoteUrl(url: string, depth = 0): Promise<string> {
   if (url === '' || depth >= 3) return url;
-  const raw = url.startsWith('file://') ? url.slice('file://'.length) : url;
-  if (!raw.startsWith('/')) return url;
+  const raw = filePathOf(url);
+  if (!isAbsolute(raw)) return url;
   const next = await git(['config', '--get', 'remote.origin.url'], { cwd: raw }).catch(() => '');
   if (next === '' || next === url) return url;
   return chaseRemoteUrl(next, depth + 1);

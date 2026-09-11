@@ -1,5 +1,4 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { firstOnPath } from '../pathenv.ts';
 import type { NodeSpec } from '../nodespec/schema.ts';
 import type { Registry } from '../nodespec/registry.ts';
 import { rangeMatches, type GraphDoc, type GraphEdge } from './schema.ts';
@@ -19,12 +18,7 @@ export interface ValidationOutcome {
 export type EnvChecker = (exe: string) => boolean;
 
 export function pathEnvChecker(exe: string): boolean {
-  const pathVar = process.env.PATH ?? '';
-  for (const dir of pathVar.split(':')) {
-    if (dir.length === 0) continue;
-    if (existsSync(join(dir, exe))) return true;
-  }
-  return false;
+  return firstOnPath(exe) !== null;
 }
 
 function edgeLabel(e: GraphEdge): string {

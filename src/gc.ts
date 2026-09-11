@@ -9,6 +9,7 @@
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
+import { firstOnPath } from './pathenv.ts';
 import { fold } from './events/fold.ts';
 import { EventLog } from './events/log.ts';
 import { removeWorktree } from './repo/worktree.ts';
@@ -249,9 +250,7 @@ function dockerExec(args: readonly string[]): Promise<string> {
 }
 
 export function dockerOps(): DockerOps | null {
-  const path = process.env.PATH ?? '';
-  const onPath = path.split(':').some((d) => d.length > 0 && existsSync(join(d, 'docker')));
-  if (!onPath) return null;
+  if (firstOnPath('docker') === null) return null;
   return {
     // 两步法（docker images 的 --format 不支持 {{.Label}}——docker 29.x 实测模板报错，那是 ps 的特性）：
     // 先按 label 过滤列 ID（全版本支持），再逐个 inspect 读 label 值

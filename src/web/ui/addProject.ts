@@ -10,6 +10,7 @@
 import { api, type FsEntry, type FsListingResp } from './api.ts';
 import { el, errorBar } from './util.ts';
 import { readArchivedSlugs, setProjectArchived } from './projectArchive.ts';
+import { slugOfPath } from '../../slug.ts';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** 小文件夹图标（单路径近似，currentColor 染色；装饰性，标题语义由文本承担） */
@@ -29,15 +30,19 @@ function folderIcon(): SVGElement {
   return svg;
 }
 
-/** 当前目录 → 面包屑链（浏览始终从用户主目录下行；首个 = 「主目录」标签） */
+/** 当前目录 → 面包屑链（浏览始终从用户主目录下行；首个 = 「主目录」标签）。
+ *  纯字符串处理（浏览器侧无 node:path）：'/' 与 '\' 均按分隔符，回拼沿用路径原分隔符 */
 function crumbsOf(path: string, home: string): { name: string; path: string }[] {
   if (path === home) return [{ name: '主目录', path: home }];
-  const head = home.endsWith('/') ? home : `${home}/`;
-  if (!path.startsWith(head)) return [{ name: path, path }]; // 防御：home 外路径直接显示整串
-  const out: { name: string; path: string }[] = [{ name: '主目录', path: home }];
-  let cur = home;
-  for (const seg of path.slice(home.length).split('/').filter((s) => s.length > 0)) {
-    cur = `${cur}/${seg}`;
+  const base = home.replace(/[\/\\]+$/, '') || home;
+  const sep = path.length > base.length && path[base.length] === '\\' ? '\\' : '/';
+  if (!path.startsWith(base) || path.length <= base.length) {
+    return [{ name: path, path }]; // 防御：home 外路径直接显示整串
+  }
+  const out: { name: string; path: string }[] = [{ name: '主目录', path: base }];
+  let cur = base;
+  for (const seg of path.slice(base.length + 1).split(/[\/\\]/).filter((s) => s.length > 0)) {
+    cur = `${cur}${sep}${seg}`;
     out.push({ name: seg, path: cur });
   }
   return out;
@@ -56,9 +61,9 @@ export interface DupTarget {
   archived: boolean;
 }
 
-/** 本地目录路径 → 项目 slug（与 CLI init 本地源同规则：取末段目录名，见 src/repo/project.ts slugFromSource） */
+/** 本地目录路径 → 项目 slug（单一定义：src/slug.ts，与 CLI init 同源；空输入 = ''） */
 export function slugOfDir(path: string): string {
-  return path.split('/').filter(Boolean).pop() ?? '';
+  return slugOfPath(path);
 }
 
 /** 目录是否已是注册项目 + 是否归档（纯函数：注册清单与归档集合由调用方传入） */
