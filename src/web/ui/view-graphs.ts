@@ -1,8 +1,9 @@
 /**
- * `#/graphs` 图库（M21 T21.2，ADR-011 决策 4）：注册图与内置图的清单 + 预览 + 一键发起。
+ * `#/graphs` 图库（M21 T21.2，ADR-011 决策 4）：注册图与内置图的清单 + 预览。
  * 纯读面（api.graphs / api.graphById），预览复用 graph.ts 布局纯函数（无执行叠加）；
  * 预览节点可点开——契约卡（nodeinfo：preset 契约 join，回答「能做什么/产出什么」）；
- * 「用此图发起」= 打开发起弹层并预选（动作面仍是 spawn CLI）。注册图的写入口在 CLI
+ * 发起入口不设在此页（图库只回答「有哪些图、长什么样」，发起统一走工作台/侧栏的表单图下拉，
+ * 少一个与表单重复的按钮、也少一处必落空的入口）。注册图的写入口在 CLI
  * （graphs register / graphs save）——web 是呈现面不是机制层。
  * 自制图归档（同项目归档语义，graphArchive.ts）：注册图行上「归档」= 从图库列表与发起
  * 表单图下拉隐身，数据保留，组顶「已归档（N）」切换为归档视图（行上「恢复」回列）；
@@ -12,7 +13,6 @@ import { api, type GraphsResp, type PresetSpecView } from './api.ts';
 import { el, errorBar } from './util.ts';
 import { graphSVG } from './graph.ts';
 import { loadSpecs, renderNodeInfo } from './nodeinfo.ts';
-import { openLaunch } from './launch.ts';
 import { filterVisibleGraphs, readArchivedGraphIds, setGraphArchived } from './graphArchive.ts';
 import type { GraphDoc } from '../../graph/schema.ts';
 
@@ -29,7 +29,7 @@ export function renderGraphs(main: HTMLElement, preselect?: string): void {
       [
         errBox,
         el('div', { class: 'muted', style: 'margin:4px 0 10px' }, [
-          '可用的交付流程图都在这里：注册图（图工坊定稿 / run 沉淀）与内置图。点一张图预览结构，点图上的节点看它能做什么、产出什么，或直接用它发起 run。',
+          '可用的交付流程图都在这里：注册图（图工坊定稿 / run 沉淀）与内置图。点一张图预览结构，点图上的节点看它能做什么、产出什么。要用某张图发起 run，在「＋ 发起 run」表单的图下拉里选它。',
           el('details', { style: 'margin-top:4px' }, [
             el('summary', {}, ['数据与命令行']),
             el('div', { class: 'muted', style: 'margin-top:4px' }, [
@@ -203,18 +203,14 @@ export function renderGraphs(main: HTMLElement, preselect?: string): void {
         ...(doc.failureRoutes.length > 0 ? [el('span', { class: 'muted' }, [`${doc.failureRoutes.length} 路由`])] : []),
         ...(doc.interrupts.length > 0 ? [el('span', { class: 'badge b-blue' }, ['含人工门禁'])] : []),
       ]);
-      const launch = el('button', { class: 'primary' }, ['用此图发起 run']);
-      launch.addEventListener('click', () => {
-        openLaunch(undefined, g.graphId);
-      });
       drawGraph();
       drawPanel();
       previewBox.replaceChildren(
         meta,
-        el('div', { class: 'kv', style: 'margin:6px 0' }, [
-          // 归档图不出发起入口（发起表单图下拉已隐身）——如实提示恢复路径，不给点了必落空的按钮
-          archivedNow ? el('span', { class: 'muted' }, ['已归档——在「已归档」视图恢复后可发起 run']) : launch,
-        ]),
+        // 本页不设发起入口；归档图在发起表单图下拉里也已隐身——如实提示恢复路径
+        ...(archivedNow
+          ? [el('div', { class: 'kv', style: 'margin:6px 0' }, [el('span', { class: 'muted' }, ['已归档——已从发起表单的图下拉隐藏，在「已归档」视图恢复后可再选用'])])]
+          : []),
         holder,
         nodePanel,
       );

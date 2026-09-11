@@ -551,7 +551,17 @@ pre {
 
 /* ---- 图库（M21 T21.2） ---- */
 .gLib { display: flex; gap: 16px; align-items: flex-start; }
-.gLibList { width: 340px; flex: none; display: flex; flex-direction: column; gap: 4px; }
+/* 列表是滚动区、不是页面的长度来源：图越攒越多时页高不再跟着涨（否则整页一条长列表 +
+   右侧粘顶预览留出大片空白），列表自己内滚并与预览列同高同起止；图少时高度自适应，观感不变 */
+.gLibList {
+  width: 340px; flex: none; display: flex; flex-direction: column; gap: 4px;
+  position: sticky; top: 0; align-self: flex-start;
+  max-height: calc(100vh - 132px); overflow-y: auto;
+  scrollbar-gutter: stable; /* 内滚条出现/消失不挤动行宽 */
+}
+/* 内滚时「已归档（N）」切换行留在列表顶（归档恢复路径不随滚动跑掉）；
+   flex:none——列表有了 max-height 后切换行也是会被压缩的 flex 项，缺它会从 30px 缩到 22px */
+.gLibList .wbArchToggle { position: sticky; top: 0; z-index: 1; flex: none; background: var(--dsw-alias-bg-base); }
 .gLibRow {
   display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px;
   border: 1px solid transparent; cursor: pointer; color: inherit;
@@ -567,7 +577,7 @@ pre {
   position: sticky; top: 0; align-self: flex-start;
   max-height: calc(100vh - 132px);
 }
-.gLibPreview .gsvg-wrap { margin-top: 4px; }
+.gLibPreview .gsvg-wrap { margin-top: 10px; }
 
 /* ---- 图工坊（M22） ---- */
 .studioList { display: flex; flex-direction: column; gap: 4px; max-width: 720px; }
