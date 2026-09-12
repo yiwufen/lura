@@ -8,7 +8,7 @@ import { loadV2Graph } from './helpers.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
 import { resumeRun } from '../src/scheduler/resume.ts';
-import { setGroupAddressingOverride } from '../src/scheduler/process.ts';
+import { setGroupAddressingOverride, setTreeKillDialectOverride } from '../src/scheduler/process.ts';
 import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
@@ -151,8 +151,14 @@ test('resume: 孤儿收敛遇组杀能力缺席 → 落 enforcement_gap + why �
   });
   log.append({ type: 'spawned', inst: 'requirement-1', pid: 4_000_000, job_sha: 'x' });
 
-  setGroupAddressingOverride(false);
-  t.after(() => setGroupAddressingOverride(undefined));
+  // 「执法原语缺席」跨方言模拟（ADR-020）：win32 断 taskkill 缝、POSIX 断组寻址缝
+  if (process.platform === 'win32') {
+    setTreeKillDialectOverride({ taskkillAvailable: false });
+    t.after(() => setTreeKillDialectOverride(undefined));
+  } else {
+    setGroupAddressingOverride(false);
+    t.after(() => setGroupAddressingOverride(undefined));
+  }
   const result = await resumeRun({ root: p.root, repoDir: p.repoDir, runId, graph, fake: { behaviors: {} } });
   strictEqual(result.status, 'failed', '记账照旧收敛——能力缺席不悬置 run');
   ok(result.why.includes('组杀不可用'), result.why);

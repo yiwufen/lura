@@ -1,5 +1,4 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { spawnPlan } from '../pathenv.ts';
 import { sendCommand } from './budget.ts';
 
@@ -290,27 +289,6 @@ export function probePid(pid: number): boolean {
     return true;
   } catch (e) {
     return (e as NodeJS.ErrnoException).code !== 'ESRCH';
-  }
-}
-
-/**
- * 进程起始墙钟（ms epoch）：/proc/<pid>/stat 字段 22 starttime（自启动的时钟滴答，CLK_TCK 按
- * Linux 用户态惯例 100——proc_pid_stat(5)）+ /proc/stat btime 换算。读不出（进程消失/权限/格式
- * 异常）→ null。消费者（reconcile 三态探活，ADR-019）以 null 落 unknown，不猜。
- */
-export function procStartMs(pid: number): number | null {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-    const close = stat.lastIndexOf(')');
-    if (close < 0) return null;
-    const fields = stat.slice(close + 2).split(' ');
-    const starttime = Number(fields[19]); // 整体字段 22；去掉 pid/comm 后 state 为余区首项（index 0 → 22-3=19）
-    if (!Number.isFinite(starttime) || starttime <= 0) return null;
-    const btime = Number(/^btime (\d+)$/m.exec(readFileSync('/proc/stat', 'utf8'))?.[1]);
-    if (!Number.isFinite(btime) || btime <= 0) return null;
-    return btime * 1000 + (starttime * 1000) / 100;
-  } catch {
-    return null;
   }
 }
 
