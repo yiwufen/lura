@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { platform } from 'node:os';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import type { TestContext } from 'node:test';
@@ -1492,7 +1493,7 @@ test('web M24：detail 载荷透出验证结论（verdict+summary 上浮）+ rep
 
 test('web 添加项目：目录浏览（/api/fs/list）+ POST /api/projects spawn init（选择目录 → 自动注册）', async (t) => {
   const ctx = await setup(t);
-  const jl = async (path?: string): Promise<{ home: string; path: string; entries: { name: string; repo: boolean; hidden: boolean }[]; truncated: boolean }> => {
+  const jl = async (path?: string): Promise<{ home: string; drives: { name: string; path: string }[]; path: string; entries: { name: string; repo: boolean; hidden: boolean }[]; truncated: boolean }> => {
     const q = path === undefined ? '' : `?path=${encodeURIComponent(path)}`;
     const res = await j(`${ctx.api}/api/fs/list${q}`);
     assert.equal(res.status, 200);
@@ -1502,6 +1503,19 @@ test('web 添加项目：目录浏览（/api/fs/list）+ POST /api/projects spaw
   // 缺省 = 用户主目录；tmp 之下能看到 fixture src（git 仓库根，repo:true）
   const root = await jl();
   assert.ok(root.path.length > 0 && root.path.startsWith('/'), '缺省列出用户主目录');
+  // 可达盘符：Windows 上必含主目录所在卷（「位置」行据此切 C:/D: 等磁盘），POSIX 上恒空（无静态平台分支，'C:\' 非绝对路径即不探测）
+  assert.ok(Array.isArray(root.drives), 'drives 恒为数组');
+  if (platform() === 'win32') {
+    const letter = `${root.home.slice(0, 1).toUpperCase()}:`;
+    const homeDrive = root.drives.find((d) => d.name === letter);
+    assert.ok(homeDrive !== undefined, `盘符清单含主目录所在卷 ${letter}：${JSON.stringify(root.drives)}`);
+    assert.equal(homeDrive!.path, `${letter}\\`);
+    const atRoot = await jl(homeDrive!.path);
+    assert.equal(atRoot.path, homeDrive!.path, '盘符根可直接浏览（起点不限于主目录）');
+    assert.deepEqual(atRoot.drives, root.drives, '每层响应都带同一份可达盘符清单');
+  } else {
+    assert.deepEqual(root.drives, [], 'POSIX 无盘符');
+  }
   const tmpList = await jl(ctx.tmp);
   const srcEntry = tmpList.entries.find((e) => e.name === 'src' && e.repo === true);
   assert.ok(srcEntry !== undefined, `tmp 下列出 src 且标 git：${JSON.stringify(tmpList.entries.slice(0, 8))}`);

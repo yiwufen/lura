@@ -104,6 +104,8 @@ declare module 'node:os' {
   export function tmpdir(): string;
   export function homedir(): string;
   export function cpus(): unknown[];
+  /** 宿主机平台（'win32' | 'linux' | 'darwin'…）：测试面按能力分支断言用 */
+  export function platform(): string;
 }
 
 declare module 'node:crypto' {
