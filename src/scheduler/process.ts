@@ -115,9 +115,14 @@ export function launchNode(
   const child = spawn(plan.file, plan.args, {
     cwd: opts.cwd,
     env: { ...process.env, ...opts.env },
-    detached: true,
+    // win32 不用 detached：libuv detached = DETACHED_PROCESS（进程无 console）——下游 dsh
+    // 平铺 spawn 的控制台孙辈继承不到 console，各自新分配 → Windows Terminal handoff 闪窗/
+    // 常驻窗（20:05 实测抓到 WT 诞生）。detached:false + windowsHide = 子代继承隐藏 console，
+    // 整链零新 console 分配；Windows 子进程天然不随父死（孤儿收敛/taskkill /T 不依赖 detached），
+    // 代价是用户终端 Ctrl+C 广播会即刻终止节点（win32 SIGINT 本就 = TerminateProcess，§8.58）。
+    // POSIX：detached 语义承重（组长 pid==pgid、Ctrl+C 隔离），逐字节不变。
+    ...(isWin32() ? { detached: false, windowsHide: true } : { detached: true, windowsHide: true }),
     stdio: 'ignore',
-    windowsHide: true, // win32 detached 子进程默认开新控制台窗口——弹窗污染（platform-adaptation §1.2 残项）；POSIX 忽略
     ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   const t0 = Date.now();
