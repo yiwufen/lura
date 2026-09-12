@@ -32,7 +32,7 @@ import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { spawnCli, spawnRecord } from './spawn.ts';
 import { EventTail } from './tail.ts';
-import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSION } from './dshsessions.ts';
+import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSIONS } from './dshsessions.ts';
 import { ArchiveTail, dshSessionsDir, findSessionArchive, listSessionArchives, readSessionSnapshot } from './dshsessions-io.ts';
 import { StudioSession, newStudioSessionId, studioArchiveRoot, studioDir, STUDIO_ARTIFACT, readArtifact, type StudioTurnResult } from '../studio/session.ts';
 import type { ChatRow } from './dshsessions.ts';
@@ -961,9 +961,9 @@ export function startWebServer(opts: {
                 : `session-not-found：${sessionsDir} 下无该 worktree 的会话档（未产生或已被清理）`,
             );
           }
-          if (found.header.version !== KNOWN_SESSION_FORMAT_VERSION) {
+          if (!KNOWN_SESSION_FORMAT_VERSIONS.includes(found.header.version)) {
             return degrade(
-              `unsupported-version：会话格式 ${found.header.version} ≠ 已知 ${KNOWN_SESSION_FORMAT_VERSION}（dsh 升级后读面需同步）`,
+              `unsupported-version：会话格式 ${found.header.version} ∉ 已知 ${KNOWN_SESSION_FORMAT_VERSIONS.join('/')}（dsh 升级后读面需同步）`,
               { version: found.header.version },
             );
           }
