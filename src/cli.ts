@@ -25,7 +25,7 @@ import { artifactsRef } from './repo/refs.ts';
 import { runGraph, abortRun, genRunId, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
 import { acquireRunLock, readRunLock } from './scheduler/runlock.ts';
-import { awaitPidExit, probePid } from './scheduler/process.ts';
+import { awaitPidExit, probePid, requestSupervisorStop } from './scheduler/process.ts';
 import { spawnPlan } from './pathenv.ts';
 import { groupPidsOf, localLiveness, reconcile, runView } from './report/reconcile.ts';
 import { fmtTokens } from './scheduler/nodeevents.ts';
@@ -555,14 +555,7 @@ async function cmdStop(args: Args): Promise<number> {
     return 0;
   }
 
-  try {
-    process.kill(lock.pid, 'SIGINT');
-  } catch (e) {
-    if ((e as { code?: string }).code !== 'ESRCH') {
-      throw new Error(`停止信号发送失败（pid ${lock.pid}）：${(e as Error).message}`);
-    }
-    // 探活与发信号竞态窗口里 supervisor 已退出——继续走退出后报告
-  }
+  requestSupervisorStop(lock.pid);
   const exited = await awaitPidExit(lock.pid, 30_000);
   if (!exited) {
     process.stdout?.write?.(

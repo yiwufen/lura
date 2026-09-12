@@ -900,9 +900,11 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     const launched = launchNode(exe, {
       cwd: wtPath,
       env,
-      // 墙钟覆盖（ADR-016 修订三）：替换值进同一 SIGTERM→宽限→SIGKILL 序列，机制不动
+      // 墙钟覆盖（ADR-016 修订三）：替换值进同一执法序列，机制不动
       wallClockS: nodeTimes?.[node.name] ?? node.spec.budget.wall_clock_s,
-      // 能力缺席（§6.14 刀 A）：墙钟触发而组杀不可用时落审计缺口，不发无效信号
+      // 协议下行端点（ADR-020 win32 优雅收尾段：墙钟超时先 inject 收尾再树杀）
+      ctrlEndpoint: sockPath,
+      // 执法原语缺席（§6.14 刀 A）：墙钟触发而无执法可用时落审计缺口，不发无效信号
       onEnforcementGap: (gap) => {
         log.append({ type: 'enforcement_gap', inst: instName, op: gap.op, pid: gap.pid });
       },
