@@ -528,7 +528,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | R3 内存足迹未知 | T3.1/T3.5 实测后定并发默认值 |
 | R4 preset 目录容忍 sidecar | T3.2 首个验证项 |
 | R5 worktree .env 语义 | 文档已明示；T3.4 env 注入走进程环境 |
-| R6 Windows | v1 不做；v4 评估（T15.3，docs 级盘点，不做改造） |
+| R6 Windows | **2026-09-12 修订（刀 C，ADR-020）**：Windows 原生执法方言实施中（D-C 拍板立项 2026-09-11，上游阻塞解除 + 断裂面定位 implementation §8.58；刀 A 坦白化已并）——~~v1 不做；v4 评估~~（§8.21-3 论据失效已修订）；WSL2 supported 形态不变 |
 | R8 多 run 并发 | M2 命名空间实现即测 |
 
 ---

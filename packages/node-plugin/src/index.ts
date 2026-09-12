@@ -124,10 +124,14 @@ export function apply(ctx: Context | MinimalCtx): void {
         // 无该事件的宿主：agent 引用为空，inject/cancel 回 no-agent
       }
       mkdirSync(dirname(sockPath), { recursive: true });
-      try {
-        unlinkSync(sockPath);
-      } catch {
-        // 无残留
+      // 残留清理仅文件形端点（unix socket）；named pipe（\\.\pipe\，node-protocol.md 公开
+      // 地址形态）随末句柄关闭自灭，无文件残留语义
+      if (!sockPath.startsWith('\\\\.\\pipe\\')) {
+        try {
+          unlinkSync(sockPath);
+        } catch {
+          // 无残留
+        }
       }
       const server = createServer((conn: Socket) => {
         // 下行通道不得阻止宿主退出：全部句柄 unref（dsh headless 靠 io.exit 退出，不靠事件循环排空）

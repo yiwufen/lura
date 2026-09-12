@@ -1,9 +1,11 @@
 /**
- * 路径词汇收口点（docs/platform-adaptation.md P0）：PATH 解析与 file URL 转换的唯一居所。
- * 平台分隔符差异（path.delimiter）只允许出现在本文件——调用方手写 split(':') 即跑偏。
+ * 路径与 spawn 词汇收口点（docs/platform-adaptation.md P0/刀 C；ADR-020）：PATH 解析、
+ * file URL 转换、可执行解析与 spawn 方言的唯一居所。平台差异（path.delimiter、PATHEXT、
+ * .cmd/.bat 的 cmd.exe 包装）只允许出现在本文件——调用方手写 split(':') 或直接 spawn
+ * .cmd 即跑偏。解析函数纯参数化（platform/pathEnv/pathExt 可注入），双平台语义同测。
  */
-import { existsSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { delimiter, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** PATH 环境变量 → 非空目录列表（分隔符按平台取 path.delimiter） */
@@ -29,4 +31,116 @@ export function filePathOf(raw: string): string {
   } catch {
     return raw.slice('file://'.length);
   }
+}
+
+export interface ResolveOpts {
+  platform?: NodeJS.Platform;
+  pathEnv?: string;
+  /** win32 可执行扩展名序列（';' 分隔，即 PATHEXT）；缺省 '.COM;.EXE;.BAT;.CMD' */
+  pathExt?: string;
+}
+
+const WIN_SCRIPT_EXT = new Set(['.cmd', '.bat']);
+const WIN_EXEC_EXT = new Set(['.com', '.exe', '.cmd', '.bat']);
+const WIN_EXTS_DEFAULT = '.COM;.EXE;.BAT;.CMD';
+
+function hasDirComponent(name: string, platform: NodeJS.Platform): boolean {
+  return platform === 'win32' ? /[\\/]/.test(name) : name.includes('/');
+}
+
+/**
+ * 可执行名 → 绝对路径。含目录成分的名字视为显式路径自负（存在性校验后原样返回）；
+ * 裸名按 PATH 解析——POSIX 逐目录找 join(dir, name)；win32 对无后缀名按 PATHEXT 序列
+ * 展开逐目录查找（自带可执行后缀则单名查找），末位裸名兜底。分隔符按 platform 参数
+ * 取（与宿主解耦，双平台语义任意宿主同测）。解析不到 = null，调用方保持既有错误面
+ * （spawn 诚实失败），不静默换语义。
+ */
+export function resolveExecutable(name: string, opts?: ResolveOpts): string | null {
+  const platform = opts?.platform ?? process.platform;
+  if (hasDirComponent(name, platform)) return existsSync(name) ? name : null;
+  const sep = platform === 'win32' ? ';' : ':';
+  const dirs = (opts?.pathEnv ?? process.env.PATH ?? '')
+    .split(sep)
+    .filter((d) => d.length > 0);
+  const findSingle = (n: string): string | null => {
+    for (const dir of dirs) {
+      const p = join(dir, n);
+      if (existsSync(p)) return p;
+    }
+    return null;
+  };
+  if (platform !== 'win32') {
+    return findSingle(name);
+  }
+  const rawExt = extname(name).toLowerCase();
+  if (WIN_EXEC_EXT.has(rawExt)) {
+    return findSingle(name);
+  }
+  const exts = (opts?.pathExt ?? process.env.PATHEXT ?? WIN_EXTS_DEFAULT)
+    .split(';')
+    .map((e) => e.trim())
+    .filter((e) => e.length > 0);
+  for (const dir of dirs) {
+    for (const e of exts) {
+      const p = join(dir, name + e);
+      if (existsSync(p)) return p;
+    }
+  }
+  // 裸名兜底（无扩展名可执行文件；win32 上能否执行由 spawn 诚实判定）
+  return findSingle(name);
+}
+
+export interface SpawnPlan {
+  file: string;
+  args: string[];
+  /** win32 .cmd/.bat 包装时置位——spawn/execFile 调用方必须透传（命令行拼装归本函数） */
+  windowsVerbatimArguments?: boolean;
+}
+
+/**
+ * npm 生成的 .cmd shim 实质是 `node <bin.js> %*`：从 shim 文本抽出目标 .js 绝对路径，
+ * 供 spawnPlan 用 node 直启。抽取失败（非 npm 形态/目标不存在）→ null，走 cmd.exe 包装回落。
+ * 直启消除 cmd 中间层——无控制台父（detached CLI）下 cmd 链会触发 Windows Terminal 的
+ * console handoff 新窗口（CREATE_NO_WINDOW 拦不住孙辈分配，2026-09-12 实测），且白付 conhost 税。
+ */
+function tryResolveNpmShimNodeEntry(shimPath: string): string | null {
+  try {
+    const text = readFileSync(shimPath, 'utf8');
+    const m = /"([^"]+\.js)"/.exec(text);
+    if (m === null) return null;
+    // npm shim 两种引用形态（余区首段均为分隔符）：内联 `%~dp0\...` 与变量 `%dp0%\...`
+    // （CALL :find_dp0 的 SET dp0=%~dp0，值带尾反斜杠）——都归一为 shim 目录
+    const target = m[1]!.replace(/^%(?:~dp0|dp0)%?/i, dirname(shimPath));
+    return existsSync(target) ? target : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * spawn 方言：把（可执行名 + argv）解析为可直接 spawn 的形态。win32 上解析到 .cmd/.bat 时
+ * 优先 node 直启（npm shim 抽取，见上）；抽取失败回落 `cmd.exe /d /c` 包装——Node 对脚本
+ * shim 的无 shell spawn 恒 EINVAL（CVE-2024-27980 安全限制）。包装形态（实测钉死）：
+ * verbatim 单参整行，外层一对引号供 cmd /c 规则 2 剥离，内层参数含空格或 cmd 元字符
+ * （& ( ) ^ | < > ! "）时引号化——经 npm shim 型 cmd→node 转发的 argv 还原已全场景实测；
+ * 参数含 % 走 cmd 变量展开，属已知边界（npm shim 透传同风险）。其余目标（含 .exe 与
+ * POSIX 全部）原样透传。
+ */
+export function spawnPlan(file: string, args: readonly string[], opts?: ResolveOpts): SpawnPlan {
+  const platform = opts?.platform ?? process.platform;
+  if (platform !== 'win32') return { file, args: [...args] };
+  const resolved = hasDirComponent(file, platform) ? file : (resolveExecutable(file, opts) ?? file);
+  if (!WIN_SCRIPT_EXT.has(extname(resolved).toLowerCase())) {
+    return { file: resolved, args: [...args] };
+  }
+  const direct = tryResolveNpmShimNodeEntry(resolved);
+  if (direct !== null) {
+    return { file: process.execPath, args: [direct, ...args] };
+  }
+  const q = (s: string): string => (s.length > 0 && !/[\s"&()^|<>%!]/.test(s) ? s : `"${s}"`);
+  return {
+    file: 'cmd.exe',
+    args: ['/d', '/c', `"${[q(resolved), ...args.map(q)].join(' ')}"`],
+    windowsVerbatimArguments: true,
+  };
 }

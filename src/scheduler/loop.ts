@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { cpus, tmpdir, totalmem } from 'node:os';
+import { cpus, totalmem } from 'node:os';
 import { parse as parseYaml } from 'yaml';
 import type { FrozenGraph, FrozenGraphNode } from '../graph/loader.ts';
 import { loadGraph, resolveInputs } from '../graph/loader.ts';
@@ -17,6 +17,7 @@ import { materialize } from '../repo/artifacts/materialize.ts';
 import { registerArtifacts } from '../repo/artifacts/registry.ts';
 import { launchNode, type Launched, type NodeExecutable } from './process.ts';
 import type { SpawnResult } from './process.ts';
+import { agentCtrlPath } from '../ipc.ts';
 import { NodeEventTail, refineFailureKind } from './nodeevents.ts';
 import { BudgetGuard, budgetTokens } from './budget.ts';
 import {
@@ -529,7 +530,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       const pluginDetail = facts.sawHello
         ? `；插件 ${facts.impl} 最后 turn reason=${facts.lastTurn?.reason ?? '-'}`
         : '';
-      return failAttempt(f, kind, `exit=${res.code} signal=${res.signal ?? '-'}${pluginDetail}`);
+      const spawnNote = res.spawnError ? `；spawn 失败：${res.spawnError}` : '';
+      return failAttempt(f, kind, `exit=${res.code} signal=${res.signal ?? '-'}${spawnNote}${pluginDetail}`);
     }
 
     const node = g.nodes.find((n) => n.name === f.node)!;
@@ -804,15 +806,12 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         : {}),
     });
 
-    // 节点代理协议（v1.5）：上行文件与下行 socket 地址经 env 交付——插件侧零路径知识（协议公理 2）。
-    // ctrl.sock 优先随 worktree（生命周期自包含）；但 Linux unix domain socket 路径上限 108 字符，
-    // 长项目名/长 inst 名的 worktree 深路径会超限（listen EINVAL——v3 用户级实测发现，插件侧已加
-    // error 降级不杀宿主，这里再保证路径本身可用：超限回落系统临时目录短路径）
+    // 节点代理协议（v1.5）：上行文件与下行端点地址经 env 交付——插件侧零路径知识（协议公理 2）。
+    // 地址生成收口 ipc.ts（ADR-020）：win32 = named pipe；POSIX = worktree 内 ctrl.sock 优先
+    //（生命周期自包含），路径超 108 上限（sun_path）回落系统临时目录短路径
     const agentDir = join(wtPath, '.node-agent');
     const eventsFile = join(agentDir, 'events.jsonl');
-    const sockPath = join(agentDir, 'ctrl.sock').length <= 100
-      ? join(agentDir, 'ctrl.sock')
-      : join(tmpdir(), `orch-ctrl-${run}-${instName}.sock`);
+    const sockPath = agentCtrlPath(run, instName, agentDir);
 
     let exe: NodeExecutable;
     let env: Record<string, string | undefined> | undefined;
@@ -899,9 +898,11 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     const launched = launchNode(exe, {
       cwd: wtPath,
       env,
-      // 墙钟覆盖（ADR-016 修订三）：替换值进同一 SIGTERM→宽限→SIGKILL 序列，机制不动
+      // 墙钟覆盖（ADR-016 修订三）：替换值进同一执法序列，机制不动
       wallClockS: nodeTimes?.[node.name] ?? node.spec.budget.wall_clock_s,
-      // 能力缺席（§6.14 刀 A）：墙钟触发而组杀不可用时落审计缺口，不发无效信号
+      // 协议下行端点（ADR-020 win32 优雅收尾段：墙钟超时先 inject 收尾再树杀）
+      ctrlEndpoint: sockPath,
+      // 执法原语缺席（§6.14 刀 A）：墙钟触发而无执法可用时落审计缺口，不发无效信号
       onEnforcementGap: (gap) => {
         log.append({ type: 'enforcement_gap', inst: instName, op: gap.op, pid: gap.pid });
       },

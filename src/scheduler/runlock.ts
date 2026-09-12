@@ -21,6 +21,13 @@ export interface RunLock {
 interface LockContent {
   pid: number;
   acquiredAt: string;
+  /**
+   * supervisor 进程起始时刻（ms epoch，Date.now() − process.uptime()×1000；ADR-020 决策 4）。
+   * 审计事实——替代 ADR-019 的 /proc starttime 外部对账（全平台消 /proc）：pid 复用对账
+   * 退化为锁存在性 + probePid，复用窗口全平台接受（误判方向仍被写侧保守拒绝兜底）。
+   * 旧锁缺字段容忍（判读方不依赖）。
+   */
+  startMs?: number;
 }
 
 /** 同进程幂等记账（承重：resumeRun→runGraph、cmdConfirm→abortRun 库层链路不自我死锁） */
@@ -32,7 +39,11 @@ function readLock(path: string): LockContent | null {
     if (raw.length === 0) return null;
     const d = JSON.parse(raw) as Partial<LockContent>;
     if (typeof d.pid !== 'number' || !Number.isInteger(d.pid) || d.pid <= 0) return null;
-    return { pid: d.pid, acquiredAt: typeof d.acquiredAt === 'string' ? d.acquiredAt : '未知时刻' };
+    return {
+      pid: d.pid,
+      acquiredAt: typeof d.acquiredAt === 'string' ? d.acquiredAt : '未知时刻',
+      ...(typeof d.startMs === 'number' ? { startMs: d.startMs } : {}),
+    };
   } catch {
     return null;
   }
@@ -48,7 +59,14 @@ export function readRunLock(root: string, run: string): (LockContent & { path: s
 function writeLock(path: string): void {
   const fd = openSync(path, 'wx');
   try {
-    writeSync(fd, JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() }) + '\n');
+    writeSync(
+      fd,
+      JSON.stringify({
+        pid: process.pid,
+        acquiredAt: new Date().toISOString(),
+        startMs: Date.now() - process.uptime() * 1000,
+      }) + '\n',
+    );
   } finally {
     closeSync(fd);
   }

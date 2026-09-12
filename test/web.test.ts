@@ -1,16 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import type { TestContext } from 'node:test';
-import { tmpRoot, makeSrcRepo, stubDshOnPath } from './helpers.ts';
+import { tmpRoot, makeSrcRepo, makeFakeBin, stubDshOnPath } from './helpers.ts';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { readPresetMeta } from '../src/nodespec/meta.ts';
 import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
+import { probeGroup } from '../src/scheduler/process.ts';
 import { startWebServer } from '../src/web/server.ts';
 import { EventLog } from '../src/events/log.ts';
 import type { Event } from '../src/events/types.ts';
@@ -71,7 +72,9 @@ function gitIn(cwd: string, args: readonly string[]): Promise<string> {
 }
 const ID = ['-c', 'user.name=web-test', '-c', 'user.email=web@test'];
 
-async function until(cond: () => Promise<boolean> | boolean, ms = 30_000): Promise<void> {
+// 缺省 90s：web spawn CLI 子进程链在 Windows 原生实测 ~25s（web confirm 六节点 FAKE 续跑，
+// 2026-09-12 实测 23–27s；spawnRec 的 CLI 退出呈惰性不阻塞终态判定）——30s 临界偶发超时
+async function until(cond: () => Promise<boolean> | boolean, ms = 90_000): Promise<void> {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     if (await cond()) return;
@@ -145,15 +148,17 @@ test('web 读侧：projects/runs 列表与单 run 详情（fold 同源）', asyn
 
 test('web 读侧孤儿甄别：在跑实例不误报孤儿，进程组死透才亮真孤儿（resume 指引此时才安全）', async (t) => {
   const ctx = await setup(t);
-  const child = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+  // 夹具可移植（C4）：execPath 长睡替代 sleep；组死判定经 probeGroup 三态（win32 树根映射/POSIX 组寻址）
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
   t.after(() => {
     try {
-      process.kill(-child.pid!, 'SIGKILL');
+      child.kill('SIGKILL');
     } catch {
       // 已死
     }
   });
+  const groupDead = (): boolean => probeGroup(child.pid!) === 'dead';
 
   // 手写事件构造「运行中」现场：spawned 无 exited、pid 指向真实存活进程组
   const runId = 'rorphanlive01';
@@ -180,15 +185,8 @@ test('web 读侧孤儿甄别：在跑实例不误报孤儿，进程组死透才�
   assert.equal(live.summary.orphans, 0);
 
   // 进程组死透（真中断现场）：真孤儿现身，此时「resume 重放处理」指引才成立
-  process.kill(-child.pid!, 'SIGTERM');
-  await until(() => {
-    try {
-      process.kill(-child.pid!, 0);
-      return false;
-    } catch {
-      return true;
-    }
-  });
+  child.kill('SIGKILL');
+  await until(() => groupDead());
   const dead = await detailOf();
   assert.deepEqual(dead.orphans, ['dev-1'], '进程组死透后按真孤儿呈现');
   assert.equal(dead.summary.orphans, 1);
@@ -482,7 +480,7 @@ test('web 动作面：POST run 节点级覆盖（ADR-016 修订）——非法�
   await until(async () => {
     const list = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: { awaitingGate: boolean }[] };
     return list.runs.length === 1 && list.runs[0]!.awaitingGate === true;
-  }, 60_000);
+  }, 150_000); // Windows spawn CLI 全链实测 30~60s（§8.61），60s WSL 标定临界
   const gateList = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: { run: string }[] };
   const runId = gateList.runs[0]!.run;
 
@@ -497,7 +495,7 @@ test('web 动作面：POST run 节点级覆盖（ADR-016 修订）——非法�
       terminal: { status: string } | null;
     };
     return detail.terminal?.status === 'delivered';
-  }, 60_000);
+  }, 150_000); // Windows spawn CLI 全链实测 30~60s（§8.61），60s WSL 标定临界
 
   // 详情 payload 透出 run 覆盖（run 会话图示/注意力卡的覆盖事实源）
   const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
@@ -539,7 +537,7 @@ test('web 动作面：POST confirm 门禁放行续跑 delivered', async (t) => {
       terminal: { status: string } | null;
     };
     return detail.terminal?.status === 'delivered';
-  }, 30_000);
+  }, 90_000);
   // fake 身份跟随（T18.5）：confirm 不带 --fake 仍以桩续跑，不会真烧
   const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as { run: { fake?: boolean } };
   assert.equal(detail.run.fake, true);
@@ -569,36 +567,42 @@ test('web SSE：连接全量重放 + 增量尾推', async (t) => {
     }
   };
 
-  // ① 全量重放：门禁夹具 run 的既有事件
+  // ① 全量重放：门禁夹具 run 的既有事件。2s 静默 ≠ 流结束（Windows 事件间隔可超 2s）——
+  // 超时 sentinel 续轮询，真 done 才退出；pending 复用防孤儿 read 吞 chunk（同 752 用例纪律）
+  let pending: Promise<{ done: boolean; value?: Uint8Array }> | null = null;
+  const readChunk = async (): Promise<{ done: boolean; value?: Uint8Array } | null> => {
+    pending ??= reader.read();
+    const r = await Promise.race([
+      pending,
+      new Promise<null>((r2) => setTimeout(() => r2(null), 2_000)),
+    ]);
+    if (r === null) return null;
+    pending = null;
+    return r;
+  };
   const replayDeadline = Date.now() + 10_000;
   while (lines.length < 5 && Date.now() < replayDeadline) {
-    const { value } = await Promise.race([
-      reader.read(),
-      new Promise<{ value: undefined }>((r) => setTimeout(() => r({ value: undefined }), 2_000)),
-    ]);
-    if (value === undefined) break;
-    buf += dec.decode(value, { stream: true });
+    const r = await readChunk();
+    if (r === null || r.done) continue;
+    buf += dec.decode(r.value, { stream: true });
     drain();
   }
   assert.ok(lines.length >= 5, `全量重放，实得 ${lines.length} 行`);
   assert.ok(lines.some((l) => l.includes('"run_started"')));
   assert.ok(lines.some((l) => l.includes('"interrupt_fired"')));
 
-  // ② 增量：confirm 续跑追加的事件经尾推到达
+  // ② 增量：confirm 续跑追加的事件经尾推到达（同上——节点间隔 >2s 是常态）
   const confirmRes = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
     method: 'POST',
     body: '{}',
     headers: { 'Content-Type': 'application/json' },
   });
   assert.equal(confirmRes.status, 202);
-  const incDeadline = Date.now() + 30_000;
+  const incDeadline = Date.now() + 90_000; // Windows web confirm 链实测 23~40s（§8.61）
   while (!lines.some((l) => l.includes('"run_terminal"')) && Date.now() < incDeadline) {
-    const { value } = await Promise.race([
-      reader.read(),
-      new Promise<{ value: undefined }>((r) => setTimeout(() => r({ value: undefined }), 2_000)),
-    ]);
-    if (value === undefined) break;
-    buf += dec.decode(value, { stream: true });
+    const r = await readChunk();
+    if (r === null || r.done) continue;
+    buf += dec.decode(r.value, { stream: true });
     drain();
   }
   ac.abort();
@@ -699,12 +703,12 @@ test('web 会话读面：归档快照（mode/折叠行）+ cwd 精确匹配 + �
   };
   const wt = detail.insts.find((i) => i.inst === 'requirement-1')!.worktree!;
   const dshHome = join(ctx.root, 'dshhome');
-  await plantSession(dshHome, wt, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', wt) : l)));
+  await plantSession(dshHome, wt, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', JSON.stringify(wt).slice(1, -1)) : l)));
   // 同目录放一份 cwd 不匹配的档（模拟 251 截断碰撞），必须被精确匹配排除
   await plantSession(
     dshHome,
     wt,
-    SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', `${wt}-other`) : l)),
+    SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', JSON.stringify(`${wt}-other`).slice(1, -1)) : l)),
   ).then((f) => f);
   const { port, close } = await startWebServer({ home: ctx.home, presetsDir: PRESETS, dshHome, port: 0 });
   t.after(() => close());
@@ -725,7 +729,7 @@ test('web 会话读面：归档快照（mode/折叠行）+ cwd 精确匹配 + �
 
   // 版本门禁：architecture-1 的档写成 version 99 → 拒读提示
   const wt2 = detail.insts.find((i) => i.inst === 'architecture-1')!.worktree!;
-  await plantSession(dshHome, wt2, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', wt2) : l)), { version: 99 });
+  await plantSession(dshHome, wt2, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', JSON.stringify(wt2).slice(1, -1)) : l)), { version: 99 });
   const unsupported = (await (await j(`${api}/api/projects/demo/runs/${runId}/insts/architecture-1/session`)).json()) as {
     available: boolean;
     reason: string;
@@ -745,7 +749,7 @@ test('web 会话读面：归档快照（mode/折叠行）+ cwd 精确匹配 + �
 
   // 明文 .jsonl 形态（dsh 压缩关闭配置）同通路
   const wt4 = detail.insts.find((i) => i.inst.startsWith('testing-'))!.worktree!;
-  await plantSession(dshHome, wt4, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', wt4) : l)), { plain: true });
+  await plantSession(dshHome, wt4, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', JSON.stringify(wt4).slice(1, -1)) : l)), { plain: true });
   const plain = (await (await j(`${api}/api/projects/demo/runs/${runId}/insts/${detail.insts.find((i) => i.inst.startsWith('testing-'))!.inst}/session`)).json()) as {
     available: boolean;
     rows: { kind: string }[];
@@ -769,12 +773,12 @@ test('web 会话读面：dsh v3 档与 v0 旧档并存各归各位（0.1.5-rc.1 
   const wt1 = detail.insts.find((i) => i.inst === 'requirement-1')!.worktree!;
   await plantSession(
     dshHome, wt1,
-    SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', wt1) : l)),
+    SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', JSON.stringify(wt1).slice(1, -1)) : l)),
     { version: 3, versionedName: true },
   );
   // v0 旧档（session.jsonl.zstd，无版本段）：0.1.5-rc.1 前的存量格式——同 run 并存必须同样可读
   const wt2 = detail.insts.find((i) => i.inst === 'architecture-1')!.worktree!;
-  await plantSession(dshHome, wt2, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', wt2) : l)));
+  await plantSession(dshHome, wt2, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', JSON.stringify(wt2).slice(1, -1)) : l)));
 
   const snapOf = async (inst: string): Promise<{ available: boolean; reason?: string; rows?: { kind: string }[] }> =>
     (await (await j(`${api}/api/projects/demo/runs/${runId}/insts/${inst}/session`)).json());
@@ -789,7 +793,7 @@ test('web 会话读面：dsh v3 档与 v0 旧档并存各归各位（0.1.5-rc.1 
   const coding = detail.insts.find((i) => i.inst.startsWith('coding-'))!;
   await plantSession(
     dshHome, coding.worktree!,
-    SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', coding.worktree!) : l)),
+    SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', JSON.stringify(coding.worktree!).slice(1, -1)) : l)),
     { version: 9, versionedName: true },
   );
   const future = await snapOf(coding.inst);
@@ -805,7 +809,7 @@ test('web 会话读面：SSE stream 增量快照（追加帧到达新折叠行�
   };
   const inst = detail.insts.find((i) => i.inst === 'requirement-1')!;
   const dshHome = join(ctx.root, 'dshhome2');
-  const file = await plantSession(dshHome, inst.worktree!, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', inst.worktree!) : l)).slice(0, 2));
+  const file = await plantSession(dshHome, inst.worktree!, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', JSON.stringify(inst.worktree!).slice(1, -1)) : l)).slice(0, 2));
   const { port, close } = await startWebServer({ home: ctx.home, presetsDir: PRESETS, dshHome, port: 0 });
   t.after(() => close());
   const api = `http://127.0.0.1:${port}`;
@@ -1143,7 +1147,7 @@ test('web M23：branches 随源同步刷新；report 端点透传交付报告；
       terminal: { status: string } | null;
     };
     return detail.terminal?.status === 'delivered';
-  }, 30_000);
+  }, 90_000);
   const rep = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/report`)).json()) as { report: string };
   assert.ok(rep.report.includes('mainline'), `报告含 mainline 行：${rep.report.slice(0, 160)}`);
   assert.ok(rep.report.includes('制品'), '报告含制品树块');
@@ -1199,7 +1203,7 @@ test('web M25：交付出口三端点——fetch 物化同名分支（当前分�
       terminal: { status: string } | null;
     };
     return detail.terminal?.status === 'delivered';
-  }, 30_000);
+  }, 90_000);
 
   // 用户工作副本 = 从源仓库 clone 后停在功能分支 feat——merge 缺省 main 应先切 main 再合入（ADR-015 修订）。
   // clone 自带 origin remote；旧形态回归锚必须是无 origin 纯本地仓（ADR-018 探测分流），移除之
@@ -1317,7 +1321,7 @@ test('web 集成状态读面：合入/推送 git 事实推导（origin 视角 + 
       terminal: { status: string } | null;
     };
     return detail.terminal?.status === 'delivered';
-  }, 30_000);
+  }, 90_000);
 
   const integ = async (q = ''): Promise<Integ> =>
     (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/integration${q}`)).json()) as Integ;
@@ -1407,19 +1411,17 @@ test('web 集成状态读面：gh PR 优先（MERGED 覆盖 ancestry 盲区）+ 
       terminal: { status: string } | null;
     };
     return detail.terminal?.status === 'delivered';
-  }, 30_000);
+  }, 90_000);
 
   // 镜像 origin 改写为 GitHub 形 URL + insteadOf 重写到本地源——gh slug 可推导且 fetch/ls-remote 离线可达
   await gitIn(ctx.repoDir, ['config', 'remote.origin.url', 'https://github.com/fake/repo.git']);
   await gitIn(ctx.repoDir, ['config', `url.${ctx.src}.insteadOf`, 'https://github.com/fake/repo.git']);
-  const ghScript = join(ctx.tmp, 'fake-gh.sh');
-  writeFileSync(
-    ghScript,
-    '#!/bin/sh\ncat <<EOF\n[{"number":12,"state":"${FAKE_PR_STATE}","url":"https://github.com/fake/repo/pull/12"}]\nEOF\n',
+  // 跨平台假 gh（C4，makeFakeBin）：读 FAKE_PR_STATE 输出 PR JSON（gh 读面离线桩）
+  const ghScript = makeFakeBin(
+    ctx.tmp,
+    'fake-gh',
+    "process.stdout.write(JSON.stringify([{number:12,state:process.env.FAKE_PR_STATE,url:'https://github.com/fake/repo/pull/12'}]) + '\\n');",
   );
-  // 假 gh 可执行位（writeFileSync 的 mode 三参形式在本仓 tsc 环境有既有噪声，走 gitIn 同款四参 execFile）
-  await new Promise<void>((resolve, reject) =>
-    execFile('node', ['-e', `require('node:fs').chmodSync(${JSON.stringify(ghScript)}, 0o755)`], {}, (e) => (e ? reject(e) : resolve())));
   const get = async (): Promise<Integ> =>
     (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/integration`)).json()) as Integ;
 
@@ -1462,19 +1464,18 @@ test('web 集成状态读面：远程身份追链——本地路径源的 origin
       terminal: { status: string } | null;
     };
     return detail.terminal?.status === 'delivered';
-  }, 30_000);
+  }, 90_000);
 
   // 真实 dogfooding 形态：镜像 origin = 本地路径源（initProject 缺省），源工作副本的 origin = GitHub。
   // 首版 slug 停在本地路径 → PR 永不可见；ls-remote 对本地路径 → 物化分支误当推送（已推送·未开 PR 误报）
   await gitIn(ctx.src, ['config', 'remote.origin.url', 'https://github.com/fake/repo.git']);
   await gitIn(ctx.repoDir, ['config', `url.${ctx.src}.insteadOf`, 'https://github.com/fake/repo.git']);
-  const ghScript = join(ctx.tmp, 'fake-gh.sh');
-  writeFileSync(
-    ghScript,
-    '#!/bin/sh\ncat <<EOF\n[{"number":12,"state":"${FAKE_PR_STATE}","url":"https://github.com/fake/repo/pull/12"}]\nEOF\n',
+  // 跨平台假 gh（C4，makeFakeBin）：读 FAKE_PR_STATE 输出 PR JSON（gh 读面离线桩）
+  const ghScript = makeFakeBin(
+    ctx.tmp,
+    'fake-gh',
+    "process.stdout.write(JSON.stringify([{number:12,state:process.env.FAKE_PR_STATE,url:'https://github.com/fake/repo/pull/12'}]) + '\\n');",
   );
-  await new Promise<void>((resolve, reject) =>
-    execFile('node', ['-e', `require('node:fs').chmodSync(${JSON.stringify(ghScript)}, 0o755)`], {}, (e) => (e ? reject(e) : resolve())));
   const get = async (): Promise<Integ> =>
     (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/integration`)).json()) as Integ;
 
@@ -1517,7 +1518,7 @@ test('web M24：detail 载荷透出验证结论（verdict+summary 上浮）+ rep
       terminal: { status: string } | null;
     };
     return detail.terminal?.status === 'delivered';
-  }, 30_000);
+  }, 90_000);
 
   // detail 载荷：testing 是 verdict 载体（图反查），summary 全文自登记树上浮
   const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
@@ -1547,11 +1548,11 @@ test('web 添加项目：目录浏览（/api/fs/list）+ POST /api/projects spaw
 
   // 缺省 = 用户主目录；tmp 之下能看到 fixture src（git 仓库根，repo:true）
   const root = await jl();
-  assert.ok(root.path.length > 0 && root.path.startsWith('/'), '缺省列出用户主目录');
+  assert.ok(root.path.length > 0 && isAbsolute(root.path), '缺省列出用户主目录');
   const tmpList = await jl(ctx.tmp);
   const srcEntry = tmpList.entries.find((e) => e.name === 'src' && e.repo === true);
   assert.ok(srcEntry !== undefined, `tmp 下列出 src 且标 git：${JSON.stringify(tmpList.entries.slice(0, 8))}`);
-  const srcSlug = ctx.src.split('/').filter(Boolean).pop()!;
+  const srcSlug = ctx.src.split(/[\\/]/).filter(Boolean).pop()!;
 
   // 非法输入诚实 400/500：相对路径 400、不存在目录 500
   assert.equal((await j(`${ctx.api}/api/fs/list?path=relative`)).status, 400);

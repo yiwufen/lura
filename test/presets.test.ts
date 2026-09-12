@@ -84,9 +84,9 @@ test('exec: 真节点 argv——双 --patch + job 文本单元素', () => {
     '--profile',
     'headless',
     '--patch',
-    '/tmp/orch-home/dsh/model.patch.yml',
+    join('/tmp/orch-home', 'dsh/model.patch.yml'),
     '--patch',
-    '/tmp/orch-home/presets/req-analyst/node.patch.yml',
+    join('/tmp/orch-home/presets', 'req-analyst', 'node.patch.yml'),
     '你是节点。\n任务：X。',
   ]);
 
@@ -101,10 +101,10 @@ test('exec: 真节点 argv——双 --patch + job 文本单元素', () => {
   const i = vexe.args.indexOf('/wt/.node-agent/model.patch.yaml');
   ok(i > 0 && vexe.args[i - 1] === '--patch', '覆盖 patch 在 argv 中');
   ok(
-    i > vexe.args.indexOf('/tmp/orch-home/dsh/model.patch.yml'),
+    i > vexe.args.indexOf(join('/tmp/orch-home', 'dsh/model.patch.yml')),
     '覆盖 patch 在全局模型档之后',
   );
-  ok(i < vexe.args.indexOf('/tmp/orch-home/presets/ux-eval/node.patch.yml'), '覆盖 patch 在节点叠加之前');
+  ok(i < vexe.args.indexOf(join('/tmp/orch-home/presets', 'ux-eval', 'node.patch.yml')), '覆盖 patch 在节点叠加之前');
 });
 
 test('presets: spawn 期模型覆盖文件生成——复合 id + 用户 settings 透传 + patch 指针（ADR-016 修订二）', (t: TestContext) => {

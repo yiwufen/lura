@@ -10,12 +10,13 @@ import { mkdirSync, openSync, readdirSync, unlinkSync, writeFileSync, writeSync 
 import { dirname, join } from 'node:path';
 import { createServer } from 'node:net';
 import { identityArgs } from '../repo/git.ts';
+import { isPipeEndpoint } from '../ipc.ts';
 import { COMPOSE_FLOW_GRAPH, COMPOSE_INVALID_GRAPH, COMPOSE_SINGLE_GRAPH } from './graphs.ts';
 import type { FakePlan } from './plan.ts';
 
 function runGit(args: readonly string[]): Promise<void> {
   return new Promise((resolve, reject) => {
-    execFile('git', [...identityArgs(), ...args], { cwd: process.cwd() }, (err) => {
+    execFile('git', [...identityArgs(), ...args], { cwd: process.cwd(), windowsHide: true }, (err) => {
       if (err) reject(err);
       else resolve();
     });
@@ -130,10 +131,12 @@ async function runWithProtocol(plan: FakePlan): Promise<void> {
   if (sockPath && emit) {
     try {
       mkdirSync(dirname(sockPath), { recursive: true });
-      try {
-        unlinkSync(sockPath);
-      } catch {
-        // 无残留
+      if (!isPipeEndpoint(sockPath)) {
+        try {
+          unlinkSync(sockPath);
+        } catch {
+          // 无残留
+        }
       }
       const server = createServer((conn) => {
         conn.unref();
@@ -268,7 +271,7 @@ async function main(): Promise<void> {
 async function resolveConflictScene(plan: FakePlan): Promise<void> {
   const resolveNow = async (): Promise<void> => {
     const status = await new Promise<string>((resolve, reject) => {
-      execFile('git', ['status', '--porcelain'], { cwd: process.cwd() }, (err, stdout) => {
+      execFile('git', ['status', '--porcelain'], { cwd: process.cwd(), windowsHide: true }, (err, stdout) => {
         if (err) reject(err);
         else resolve(stdout as string);
       });

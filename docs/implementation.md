@@ -350,6 +350,16 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 
 - **新事件 `enforcement_gap`（observe 类，fold 无 case——纯审计，同 node_injected 先例）**：`{type:'enforcement_gap', inst, op:'wallclock-kill'|'graceful-close'|'orphan-convergence', pid}`。三条产生通道：launchNode opts 增 `onEnforcementGap` 回调（墙钟超时触发时能力缺席——kill 发生在 promise 内部无事件句柄，回调是唯一通道）；`terminate()` 返 boolean（false = 能力缺席未发信号），loop 优雅关闭路径逐 inst 落事件；resume 孤儿收敛见上。呈现面零改（审计事件，读面消费待刀 C 需要时再议）。
 - **零改动面**：probePid/runlock（正 pid signal-0 三平台可用，§6.11 平台契约不变）；cmdStop SIGINT 语义（刀 C stop 方言）；studio escalateKill（Windows 上 TerminateProcess 可用无谎报）；协议/插件（delivered 是内部事件非协议字段——node-protocol.md 零改动）；spawn/超时行为本身（能力在场路径逐字节不变）。
 
+### 6.15 Windows 执法方言与传输层词汇（2026-09-12，feat/win32-enforcement，ADR-020）
+
+**定位**：platform-adaptation §5 P2 刀 C。刀 A（§6.14）完成诚实化，本刀把执法推进到方言化——全仓第一批 `process.platform` 分支，合法居所收口三词汇表（process.ts / pathenv.ts / **ipc.ts 新立**），调用方零平台感知。断裂面实测 = §8.58；降级矩阵与 named pipe 细则 = ADR-020。
+
+- **spawn 词汇（pathenv.ts 扩展）**：`resolveExecutable(name, opts?)`——POSIX = PATH 首中（firstOnPath 语义）；win32 = PATHEXT（.COM/.EXE/.BAT/.CMD + 裸名）逐目录展开。`spawnPlan(file, args, opts?)`——.cmd/.bat 命中 → `cmd.exe /d /s /c` 数组包装（不用 shell:true 的字符串拼接，argv 边界保持）；两者纯函数参数化 `{platform, pathEnv, pathExt}`，双平台同测免注入缝。四处裸名消费点收口：exec.ts 真节点（dsh）、studio/session.ts 会话轮（dsh）、cli runBin（gh）、nodespec/profile.ts 装配（pnpm）。
+- **launchNode 诚实失败**：child 补挂 `error` 事件——spawn 失败（ENOENT 等）resolve `{code:null, signal:null, timedOut:false, spawnError}`（SpawnResult 可选字段），done 永久 pending（run 挂死）根修；handleExit 对 spawnError 复用 attempt_failed 落败（不新增事件类型）。Linux 净收益（原 ENOENT 同样挂死）。
+- **组杀方言（process.ts 内部）**：私有 `canKillTree()` 收口（POSIX = groupAddressingSupported()；win32 = taskkill 可用性探测一次缓存）——**外部 API 签名全不变**（terminate/ensureGroupDead/probeGroup），loop/resume/reconcile 零改动。win32 原语 = `execFile('taskkill', ['/PID', pid, '/T', '/F'])`（无 shell，错误吞 best-effort）；墙钟回调（§6.14 能力缺席分支的方言化）：`ctrlEndpoint` 在（增强节点）→ sendCommand inject 收尾指令（budget.ts soft 同源 wrapupText）→ 宽限 → taskkill；黑盒直接 taskkill；**POSIX 路径逐字节不变**。probeGroup win32 = probePid(组长) 三态映射。cmdStop win32 = taskkill 树杀 supervisor + awaitPidExit（SIGINT 跨进程不可达；130/stop_requested Windows 如实缺席，恢复由 resume 承接）。launchNode opts 增可选 `ctrlEndpoint`（loop.ts 传 sockPath，变量已在手）。测试缝：killTree 原语注入（internals.platform 先例）。
+- **起始时刻入锁（消 /proc，ADR-019 决策 2 修订）**：runlock writeLock 增 `startMs = Date.now() − process.uptime()×1000`（旧锁缺字段容忍）；judgeSupervisor 阶梯简化 = 无锁→dead / pid 亡→dead / 其余→alive（startMs 审计事实）；procStartMs 删除。Windows 活 run 的 stopped-unknown 误报消除；复用对账语义变化与误判方向分析见 ADR-020 决策 4。
+- **ctrl 端点地址词汇（ipc.ts 新立）**：`agentCtrlPath(run, inst, agentDir)`——win32 = `\\.\pipe\dsh-orchestra-ctrl-<run>-<inst>`（sanitizeSlug 过滤）；POSIX = worktree 内 ctrl.sock + 100 字符护栏回落 tmpdir（原逻辑迁入）；`isPipeEndpoint(path)` 判别。loop.ts 路径决策改消费；插件/FAKE 桩残留 unlink 对 pipe 端点跳过（pipe 随末句柄自灭）；协议词汇零改动（node-protocol.md 措辞同步三处：下行信道按平台双形）。**验收读数 = Windows happy run `delivered:true` + `enforcement_gap` 归零**（§8.59-4 预言兑现）。
+
 ---
 
 ---
@@ -1139,6 +1149,7 @@ platform-adaptation §5 P2 刀 A 落地（§6.14 设计事实先行）。零行�
 4. **验收实测**：WSL 侧 `npm ci` + `npm install -C packages/node-plugin` → `npm run build` 六产物齐 + banner 字节核对（yaml 许可 + createRequire 兜底在 cli/fake 双 bundle 在）→ `npm test` **356/355，与 §8.59-1 基线逐项对齐**（唯一红 = web SSE 增量尾推，9p 环境性，两跑同红）；Windows 侧 enforcement 6/6 绿、dist-smoke 2/3 绿（第 3 条 `spawn npm ENOENT` = .cmd shim 解析，platform-adaptation §1.3 已盘点的刀 C C1 面，非本刀回归）。
 5. **不采用项（最小 diff 让位）**：scripts 面零引号改造（`scripts/build.ts` + esbuild JS API——WSL/CI 的 sh 本吃得下原命令，Windows 侧 build 非目标面）；devDeps 双平台 esbuild 二进制声明——npm 平台检查拒装（`EBADPLATFORM` 实测）+ 异侧二进制被下轮 install 剪掉（extraneous 实测），npm 世界模型「node_modules 属当前平台」，双二进制不可共树。
 
+
 ### 8.61 会话读面 dsh v3 档兼容：文件名版本段 + 版本门禁双格式（2026-09-12，fix/dsh-v3-session-archive，用户实测反馈）
 
 **现象**：9/12 起 web 会话查看对 9/11 中午后的一切 run 失效——run `rmtxqw73wjzvw`（logkit）dev-1/ux-1 两节点端点均降级 `session-not-found：~/.dsh/sessions 下无该 worktree 的会话档（未产生或已被清理）`，而档实际存在且完好；9/11 12:13 前的 run 查看正常（「一些会话」而非全部的分界线）。
@@ -1147,3 +1158,15 @@ platform-adaptation §5 P2 刀 A 落地（§6.14 设计事实先行）。零行�
 2. **修复（读面宽模式 + 版本集放行，存量零迁移）**：`listSessionArchives` 改为按 `session[.vN].jsonl(.zstd)` 宽模式在会话目录内枚举候选、版本段高者在前/压缩在前排序、cwd 精确匹配语义不动——宽模式的用意：dsh 未来再升版时档以 `unsupported-version` 显式拒读而非静默失踪；`KNOWN_SESSION_FORMAT_VERSIONS = [0, 3]` 集合门禁（存量 291 个 v0 档保持可读，旧格式兼容由既有全套 v0 种档测试持续回归）；FAKE 桩会话档（`src/fake/studio.ts`）维持 v0 命名不动，恰为每条 e2e 在跑的旧格式通路。
 3. **测试**：`plantSession` 增 `versionedName` 开关（`session.vN.jsonl(.zstd)` 命名）；新用例三条断言——v3 档可读、同 run 内 v3/v0 并存各归各位、未来版本段（v9）显式 `unsupported-version` 而非 `session-not-found`；`npm test` 357/357 全绿（§8.60-4 的 9p 环境性红亦未再现）。
 4. **教训**：会话档契约的上游是 dsh 的 `session-persistence-jsonl`（版本常量与文件名），本仓读面与其对齐靠的是 T20.1 时点快照——上游升版无金丝雀即静默击穿展示层。消费外部格式的读面，文件名按宽模式枚举、版本按集合门禁，让「不识别」以显式原因降级，是本刀后维持的姿势；另案候选：真模型冒烟验收项增「节点会话读面可读」断言（现只断言交付物）。
+
+### 8.62 Windows 执法方言落地：刀 C 全量收口（2026-09-12，feat/win32-enforcement，ADR-020）
+
+C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → C2 消 /proc → C3 named pipe → C4 测试面跨平台化，七提交顺序落地；平台分支居三词汇表（process.ts/pathenv.ts/ipc.ts 新立），调用方零平台感知。全仓第一批 `process.platform` 分支随本刀合法化（ADR-020 决策 1）。
+
+1. **验收实测（双平台全绿）**：**Windows 原生串行全量 368/368**（干净 git-bash 环境；§8.58 时代基线 = 13 分钟不收敛 + 3 红 + run-stop 挂死，全部转正）；**WSL 全量 368/368**（CI 同构零回归）；插件套件双平台 7/7；build 六产物齐（WSL，§8.60 定案路径）。**真模型冒烟 = 用户本机真实使用 run（`rmtybtfpcm3j1`，task 为真实产品任务）**：Windows 原生 compose 两段式全链 **delivered** + 199 条增强 usage 读数（协议插件在线）+ `enforcement_gap=0`——§8.59-4 的验收读数预言（delivered:true + gap 归零）全部兑现。
+2. **弹窗与 conhost 税三连修（实测链条，超出 C0 盘点的部分）**：① 全部 detached/execFile 位点补 `windowsHide`（§1.2 残项）；② 实测钉死 **conhost 分配税**：无 console 父进程 spawn 控制台程序 ~10s/次（3 次 worktree 循环 30.35s vs 子进程 windowsHide 0.65s）——web spawnCli 全链 100s+ → 6.6s；③ **npm shim 直启**：spawnPlan 从 .cmd 文本抽 bin.js（`%~dp0` 内联与 `%dp0%` 变量两形态）用 node 直发，消除 cmd 中间层；④ **win32 弃用 detached**（根因终修）：libuv detached = DETACHED_PROCESS（无 console），dsh 平铺孙辈继承不到 console 各自新分配 → WT handoff 闪窗/常驻窗（OpenConsole 诞生监视实锤 20:05:45 WT 诞生；对照实验：6 宿主含 WT → 1 隐藏 conhost 零 handoff）。代价 = 用户终端 Ctrl+C 广播即刻终止节点（win32 SIGINT 本就 TerminateProcess，终态等价）；POSIX detached（组长 pid==pgid、Ctrl+C 隔离）逐字节不变。
+3. **执法语义落点**：墙钟超时 = 增强节点协议 inject 收尾指令 → 宽限 → `taskkill /T /F`（黑盒直接杀）；terminate/stop 立即树杀；probeGroup = 树根 probePid 映射；run-stop 的 stop_requested/130 在 Windows 如实缺席（测试按方言对齐）。run-stop 挂死（§8.58-3）随树杀方言消除。
+4. **C2 消 /proc（ADR-019 决策 2 修订）**：锁增 `startMs`（审计事实），judgeSupervisor 简化为锁在+pid 活 → alive——Windows 活 run 的 stopped-unknown 误报消除；复用窗口全平台接受（写侧保守拒绝兜底，误判方向闭环不破）。
+5. **测试面跨平台化（C4）**：makeFakeBin 跨平台假体（替代全部 `#!/bin/sh`+chmod）；`/tmp` 字面量为纯字面量对账如实保留；SSE 轮询修正（2s 静默 ≠ 流结束——超时 sentinel + pending 复用防孤儿 read 吞 chunk）；PLACEHOLDER 路径 JSON 转义（Windows 反斜杠直插 JSON = 非法转义 → session 读面不可见的真夹具 bug）；initProject 镜像仓 `core.autocrlf=false`（checkout 字节确定性）；gitVersion 段解析容 windows 后缀；SIGINT 130 族 win32 早退（语义如实缺席）。
+6. **已知边界（如实）**：npm shim 参数含 `%` 走 cmd 变量展开（直启形态已消除大半暴露面）；优雅段仅增强节点享有；orphan 判定树根级精度；串行全量（`--test-concurrency=1`）为 Windows 验收形态——并发全量在长 e2e 文件上有资源竞争偶发（非本刀引入）。
+

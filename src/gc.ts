@@ -242,7 +242,7 @@ export interface DockerOps {
 
 function dockerExec(args: readonly string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('docker', [...args], { timeout: 60_000 }, (err, stdout) => {
+    execFile('docker', [...args], { timeout: 60_000, windowsHide: true }, (err, stdout) => {
       if (err) reject(err instanceof Error ? err : new Error(String(err)));
       else resolve(String(stdout));
     });
