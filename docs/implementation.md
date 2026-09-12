@@ -53,7 +53,7 @@ dsh --profile headless "<job>"     # 在调用目录作为 workspace 根
 
 来源：`dsh-session-persistence-jsonl/README.zh.md`。
 
-- 每会话一个仅追加 JSONL（默认 zstd 压缩），布局 `<root>/<规范化cwd>/<会话id>/session.jsonl.zstd`；header 含 id、cwd、createdAt、parentSession、delegationDepth、agentPreset；
+- 每会话一个仅追加 JSONL（默认 zstd 压缩），布局 `<root>/<规范化cwd>/<会话id>/session[.vN].jsonl(.zstd)`——版本段命名自 dsh 0.1.5-rc.1 起（`session.v3.jsonl.zstd` + header version 3），此前无版本段（`session.jsonl.zstd` + version 0）；事件词汇两代兼容（§8.61 实测）；header 含 id、cwd、createdAt、parentSession、delegationDepth、agentPreset；
 - 仅追加、fsync、崩溃安全（保留有效尾部）；
 - **不删除会话文件**，无删除接口——累积由外部管理（正好符合我们"审计不可变"的立场，但 GC 章节要注意它只管自己的目录）。
 
@@ -447,7 +447,7 @@ M3 已收口：84 个离线测试全绿（M2 79 + M3 5），单节点真跑 deli
 2. **模板安装位置 = `~/.dsh-orchestra/presets/<id>/`**（T3.2/R4 落定，roadmap 预设回退方向的加强版）：进 `~/.dsh/.agent-presets` 无消费方且噪染用户 web UI 的 preset 列表；契约 sidecar 与组装叠加同目录，dsh 不扫描我们的命名空间——共存问题消解，无需 sidecar 拆分双目录。
 3. **模型档（D-5 残留清偿）**：flash id = `deepseek-v4-flash`（provider `deepseek-official`）。用户 settings.yaml（默认 v4-pro/high）遮蔽组装基座，`--patch` 压不过 settings 层——唯一干净通道 = `--patch` 覆盖 `settings` entry（dsh-settings-file）的 `path`，指向 orchestra 自有 settings 文档（`<home>/dsh/settings.yaml`）；凭据 entry（dsh-credentials-local）独立于 settings 路径，`~/.dsh/.credentials.yaml` 原位不动。
 4. **成功/失败契约实测确认**：成功 exit 0 + stdout=最后一条非空 assistant 文本 + stderr 空；失败 exit 1 + stdout 空 + stderr `dsh: <CODE>: <message>`——与 §6.6 判定矩阵对齐，无需新机制。
-5. **会话落盘形态**：`~/.dsh/sessions/<规范化cwd>--/<会话id>/session.jsonl.zstd`，多帧拼接 zstd（§2.1）；`request/header` 事件带 model 字段可审计实际模型；从 worktree 路径反查会话成立（§2.3 假设兑现）。
+5. **会话落盘形态**：`~/.dsh/sessions/<规范化cwd>--/<会话id>/session[.v3].jsonl.zstd`（版本段命名自 dsh 0.1.5-rc.1 起，旧档无版本段——§2.1/§8.61），多帧拼接 zstd；`request/header` 事件带 model 字段可审计实际模型；从 worktree 路径反查会话成立（§2.3 假设兑现）。
 6. **内存足迹（R3 清偿）**：单实例进程树峰值 RSS ≈ 217MB（221,916KB）；并发 2 合计峰值 ≈ 438MB（448,564KB）；trivial 任务墙钟 5–6s。**并发默认 2 维持**。
 7. **真节点接线点如 M2 预留成立**：loop exe 三元处换 `realNodeExecutable`（dsh headless + 模型 patch + 节点 patch，job 单 argv），launchNode/进程组超时/收集/契约/登记全部零改动——「换执行体不换管线」兑现。
 8. **T3.5 单节点真跑**：req-analyst 对玩具仓库（`~/toy/calculator`，scratch 形态；D-2 最终路径与形态 M4 验收时定）flash 真跑 **31s delivered**：事件链 spawned→exited→contract_checked→registered→run_terminal 完整、spec.md 入制品树、`.meta/requirement.json` 溯源、worktree 全回收分支保留、status 纯 fold 正确；产物为真实差距分析 + FR 清单（会话 183 事件，flash 模型经 request/header 审计确认）。
@@ -801,10 +801,10 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 
 1. **dsh web 源码与可克隆性**：完整可读 monorepo 在 `~/deepseek-harness`（MIT，Copyright DeepSeek；本机 npm 安装版 `@deepseek-ai/dsh` v0.1.1-rc.2 为 minified 产物，源码仓为 rc.5——存在版本差）。栈 = React 18 + Vite 6 + CSS Modules + zustand + cordis 插件壳（~35 个运行时加载的 ui-* 插件包，`packages/client` ≈4.4 万行）。克隆目标件：`ui-layout/AppFrame.tsx`（侧栏+内容网格骨架）、`ui-workspace/WorkspaceBrowser.tsx + tree.ts`（分组会话树纯函数推导：徽标 running/blank/completed/pending、相对时间分桶、Ungrouped 兜底）、`ui-sidebar/SidebarRoot.tsx`（槽位组合 + 收起动效）、`ui-conversation/`（聊天视图骨架与气泡结构）。**判定**：tree.ts 类纯函数与 CSS 可手工移植（MIT 保留版权声明）；cordis 壳/双面契约/构建链（pnpm + tsc -b + tsdown + vite）不可移植——故「一致」= 结构与交互级，非代码同源。
 2. **节点内运行会话的数据落点（dsh 自身持久化，web 只读）**：
-   - 归档态：`~/.dsh/sessions/<projectKey>--/<sessionId>/session.jsonl.zstd`。首行为 header（`{type:'session', version, id, createdAt, cwd?, parentSession?, delegationDepth, agentPreset?}`）；**projectKey 规则**（`packages/session/session-persistence-jsonl/src/format.ts`，T20.1 复刻依据）：`/ \ :` 连续分隔符折叠为单个 `-`、`[A-Za-z0-9._-]` 外字符（含 `~`）按 `~XXXX` 大写十六进制转义、前导 `-` 剥离（空 = `root`）、`--` 包裹、**251 截断（有损，可碰撞）**——因此反查必须解出首帧 header 后按 `header.cwd` 与 worktree 路径**精确匹配**，禁止目录名前缀近似。会话按规范化 cwd 分目录 ⇒ run 的 worktree 路径（事件日志 `worktree_added.path`，fold 已有、run 详情 JSON 未序列化——T20.2 补）即反查键；worktree 终态被删不影响（路径字符串留存事件历史）。
+   - 归档态：`~/.dsh/sessions/<projectKey>--/<sessionId>/session[.vN].jsonl(.zstd)`（版本段自 dsh 0.1.5-rc.1 起，§8.61）。首行为 header（`{type:'session', version, id, createdAt, cwd?, parentSession?, delegationDepth, agentPreset?}`）；**projectKey 规则**（`packages/session/session-persistence-jsonl/src/format.ts`，T20.1 复刻依据）：`/ \ :` 连续分隔符折叠为单个 `-`、`[A-Za-z0-9._-]` 外字符（含 `~`）按 `~XXXX` 大写十六进制转义、前导 `-` 剥离（空 = `root`）、`--` 包裹、**251 截断（有损，可碰撞）**——因此反查必须解出首帧 header 后按 `header.cwd` 与 worktree 路径**精确匹配**，禁止目录名前缀近似。会话按规范化 cwd 分目录 ⇒ run 的 worktree 路径（事件日志 `worktree_added.path`，fold 已有、run 详情 JSON 未序列化——T20.2 补）即反查键；worktree 终态被删不影响（路径字符串留存事件历史）。
    - 运行态与终态同一直写档案（**§8.35 实测修正：dsh JSONL 后端不写 worktree 内明文文件——rc.5 源码 session-persistence-jsonl/index.ts 直写 sessions 根，logPath 唯一落点；§8.32 初记「运行态 worktree 内明文 *-session.jsonl」有误，已并档修正**）：每次 flush 追加一个完整可独立解码的 zstd 帧 ⇒ 运行态尾读 = 追增长档案、只消费结构完整帧（ArchiveTail：帧边界记忆 + 新帧增量解压 + 明文残段拼接）。
    - **zstd 多帧**：每次 flush 追加一帧，档案 = 帧拼接；Node ≥24 `node:zlib` 的 `zstdDecompressSync` 只解首帧（**§8.34 实测修正：本机无 `node:z`，dsh 用 `node:zlib` zstd API**）——按帧结构游走切分（magic + 帧头位段 + 块头游走 + 校验和跳过，dsh 参考实现 `session-persistence-jsonl/src/zstd.ts` scanZstdFrames）逐帧解压再拼接。零依赖纪律不破（node 内置）。
-   - **事件词表（渲染子集）**：surface 事件仅三类 `user/message`、`assistant/message`、`tool/result`（携带 `surfaceOp: append | {op:'replace'…}` 与 `sourceEventSeqs`）；非 surface 事件（`request/header`、`request/context`、`session/end-seed`、chunk 行等）为 log-only。chunk 打包形态：delta 连跑可打包为 `text-chunks`/`reasoning-chunks`/`tool-call-chunks` 存储行（`packChunkRuns`），读取布局无关（一律 decode）——T20.1 折叠器需处理。事件行有 `seq` 连续性约束（gap = corrupt）；header `version` ≠ 已知格式版本 = 拒读提示（不静默）。
+   - **事件词表（渲染子集）**：surface 事件仅三类 `user/message`、`assistant/message`、`tool/result`（携带 `surfaceOp: append | {op:'replace'…}` 与 `sourceEventSeqs`）；非 surface 事件（`request/header`、`request/context`、`session/end-seed`、chunk 行等）为 log-only。chunk 打包形态：delta 连跑可打包为 `text-chunks`/`reasoning-chunks`/`tool-call-chunks` 存储行（`packChunkRuns`），读取布局无关（一律 decode）——T20.1 折叠器需处理。事件行有 `seq` 连续性约束（gap = corrupt）；header `version` ∉ 已知格式版本集（0 与 3，§8.61）= 拒读提示（不静默）。
 3. **与机制层的分工（ADR-012 决策 3 边界）**：`.node-agent/events.jsonl`（hello/turn/usage/tool，随 worktree 回收销毁）保持机制层观测流不动，**不**为 web 持久化它；web 会话查看 = 展示层只读 `~/.dsh/sessions`。FAKE 节点无 dsh 会话（诚实降级占位）；用户清理过 sessions 目录 = 诚实不可用。
 4. **遗留拍板项状态（2026-09-04 用户拍板，D-12）**：构图会话执行路径 = **A 直接调 dsh 轻路径**（design §16-10 已定稿）；§8.27-6 compose-flow 漂移 = **处置① 桩随发行版契约更新**（落地见 §8.33）。
 
@@ -1149,7 +1149,17 @@ platform-adaptation §5 P2 刀 A 落地（§6.14 设计事实先行）。零行�
 4. **验收实测**：WSL 侧 `npm ci` + `npm install -C packages/node-plugin` → `npm run build` 六产物齐 + banner 字节核对（yaml 许可 + createRequire 兜底在 cli/fake 双 bundle 在）→ `npm test` **356/355，与 §8.59-1 基线逐项对齐**（唯一红 = web SSE 增量尾推，9p 环境性，两跑同红）；Windows 侧 enforcement 6/6 绿、dist-smoke 2/3 绿（第 3 条 `spawn npm ENOENT` = .cmd shim 解析，platform-adaptation §1.3 已盘点的刀 C C1 面，非本刀回归）。
 5. **不采用项（最小 diff 让位）**：scripts 面零引号改造（`scripts/build.ts` + esbuild JS API——WSL/CI 的 sh 本吃得下原命令，Windows 侧 build 非目标面）；devDeps 双平台 esbuild 二进制声明——npm 平台检查拒装（`EBADPLATFORM` 实测）+ 异侧二进制被下轮 install 剪掉（extraneous 实测），npm 世界模型「node_modules 属当前平台」，双二进制不可共树。
 
-### 8.61 Windows 执法方言落地：刀 C 全量收口（2026-09-12，feat/win32-enforcement，ADR-020）
+
+### 8.61 会话读面 dsh v3 档兼容：文件名版本段 + 版本门禁双格式（2026-09-12，fix/dsh-v3-session-archive，用户实测反馈）
+
+**现象**：9/12 起 web 会话查看对 9/11 中午后的一切 run 失效——run `rmtxqw73wjzvw`（logkit）dev-1/ux-1 两节点端点均降级 `session-not-found：~/.dsh/sessions 下无该 worktree 的会话档（未产生或已被清理）`，而档实际存在且完好；9/11 12:13 前的 run 查看正常（「一些会话」而非全部的分界线）。
+
+1. **根因（上游契约静默演进，读面双断点）**：dsh 升至 0.1.5-rc.1 后会话档改名 `session.jsonl.zstd` → `session.v3.jsonl.zstd`、header `version` 0 → 3（磁盘实证：旧名 291 档/新名 26 档，时间分界 9/11 12:13 与升级生效时刻吻合）。读面断点一：`listSessionArchives` 枚举名字写死 `session.jsonl(.zstd)` 两形态，新名永不命中 → `session-not-found`（误导性原因：档在，只是找不到）；断点二（潜伏）：`KNOWN_SESSION_FORMAT_VERSION = 0` 严格等值门禁，修好断点一后新档将以 `unsupported-version` 拒读。两代格式事件词汇与 header 形状实测兼容：以本仓解码器全量解码真实 v3 档（run `rmtxqw73wjzvw` dev-1，189 帧/331 事件/0 坏行/折叠 132 聊天行），`parseSessionHeader` 对 v3 头行照常通过。
+2. **修复（读面宽模式 + 版本集放行，存量零迁移）**：`listSessionArchives` 改为按 `session[.vN].jsonl(.zstd)` 宽模式在会话目录内枚举候选、版本段高者在前/压缩在前排序、cwd 精确匹配语义不动——宽模式的用意：dsh 未来再升版时档以 `unsupported-version` 显式拒读而非静默失踪；`KNOWN_SESSION_FORMAT_VERSIONS = [0, 3]` 集合门禁（存量 291 个 v0 档保持可读，旧格式兼容由既有全套 v0 种档测试持续回归）；FAKE 桩会话档（`src/fake/studio.ts`）维持 v0 命名不动，恰为每条 e2e 在跑的旧格式通路。
+3. **测试**：`plantSession` 增 `versionedName` 开关（`session.vN.jsonl(.zstd)` 命名）；新用例三条断言——v3 档可读、同 run 内 v3/v0 并存各归各位、未来版本段（v9）显式 `unsupported-version` 而非 `session-not-found`；`npm test` 357/357 全绿（§8.60-4 的 9p 环境性红亦未再现）。
+4. **教训**：会话档契约的上游是 dsh 的 `session-persistence-jsonl`（版本常量与文件名），本仓读面与其对齐靠的是 T20.1 时点快照——上游升版无金丝雀即静默击穿展示层。消费外部格式的读面，文件名按宽模式枚举、版本按集合门禁，让「不识别」以显式原因降级，是本刀后维持的姿势；另案候选：真模型冒烟验收项增「节点会话读面可读」断言（现只断言交付物）。
+
+### 8.62 Windows 执法方言落地：刀 C 全量收口（2026-09-12，feat/win32-enforcement，ADR-020）
 
 C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → C2 消 /proc → C3 named pipe → C4 测试面跨平台化，七提交顺序落地；平台分支居三词汇表（process.ts/pathenv.ts/ipc.ts 新立），调用方零平台感知。全仓第一批 `process.platform` 分支随本刀合法化（ADR-020 决策 1）。
 
@@ -1159,3 +1169,4 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
 4. **C2 消 /proc（ADR-019 决策 2 修订）**：锁增 `startMs`（审计事实），judgeSupervisor 简化为锁在+pid 活 → alive——Windows 活 run 的 stopped-unknown 误报消除；复用窗口全平台接受（写侧保守拒绝兜底，误判方向闭环不破）。
 5. **测试面跨平台化（C4）**：makeFakeBin 跨平台假体（替代全部 `#!/bin/sh`+chmod）；`/tmp` 字面量为纯字面量对账如实保留；SSE 轮询修正（2s 静默 ≠ 流结束——超时 sentinel + pending 复用防孤儿 read 吞 chunk）；PLACEHOLDER 路径 JSON 转义（Windows 反斜杠直插 JSON = 非法转义 → session 读面不可见的真夹具 bug）；initProject 镜像仓 `core.autocrlf=false`（checkout 字节确定性）；gitVersion 段解析容 windows 后缀；SIGINT 130 族 win32 早退（语义如实缺席）。
 6. **已知边界（如实）**：npm shim 参数含 `%` 走 cmd 变量展开（直启形态已消除大半暴露面）；优雅段仅增强节点享有；orphan 判定树根级精度；串行全量（`--test-concurrency=1`）为 Windows 验收形态——并发全量在长 e2e 文件上有资源竞争偶发（非本刀引入）。
+

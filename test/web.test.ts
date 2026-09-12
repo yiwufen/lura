@@ -642,20 +642,23 @@ test('web 参数校验：非法 slug/runId 404、POST 缺 task 400', async (t) =
 // ---------------------------------------------------------------------------------
 // 节点会话只读读面（M20 T20.2，ADR-012 决策 3）：详情 worktree 透出 + 端点三态诚实降级 + 归档/SSE
 
-/** 在假 dsh home 里造一份会话档（多帧 zstd 或明文），header.cwd = 指定 worktree；每次种植独立会话目录 */
+/** 在假 dsh home 里造一份会话档（多帧 zstd 或明文），header.cwd = 指定 worktree；每次种植独立会话目录。
+ * versionedName: 文件名带版本段 `session.vN.jsonl(.zstd)`（dsh 0.1.5-rc.1 起命名），缺省旧名 `session.jsonl(.zstd)`。 */
 let plantSeq = 0;
 async function plantSession(
   dshHome: string,
   worktree: string,
   lines: string[],
-  opts: { version?: number; plain?: boolean } = {},
+  opts: { version?: number; plain?: boolean; versionedName?: boolean } = {},
 ): Promise<string> {
   const { mkdirSync, writeFileSync, appendFileSync } = await import('node:fs');
   const { projectKey } = await import('../src/web/dshsessions.ts');
   const dir = join(dshHome, 'sessions', projectKey(worktree), `session-${String(plantSeq++).padStart(6, '0')}-test`);
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, opts.plain === true ? 'session.jsonl' : 'session.jsonl.zstd');
-  const header = lines[0]!.replace('"version":0', `"version":${opts.version ?? 0}`);
+  const version = opts.version ?? 0;
+  const seg = opts.versionedName === true ? `.v${version}` : '';
+  const file = join(dir, opts.plain === true ? `session${seg}.jsonl` : `session${seg}.jsonl.zstd`);
+  const header = lines[0]!.replace('"version":0', `"version":${version}`);
   if (opts.plain === true) {
     writeFileSync(file, `${header}\n${lines.slice(1).join('\n')}\n`);
     return file;
@@ -753,6 +756,49 @@ test('web 会话读面：归档快照（mode/折叠行）+ cwd 精确匹配 + �
   };
   assert.equal(plain.available, true);
   assert.equal(plain.rows.length, 2);
+});
+
+test('web 会话读面：dsh v3 档与 v0 旧档并存各归各位（0.1.5-rc.1 双格式兼容），未来版本段显式拒读', async (t) => {
+  const ctx = await setup(t);
+  const runId = await gatedRun(ctx);
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    insts: { inst: string; worktree?: string }[];
+  };
+  const dshHome = join(ctx.root, 'dshhome3');
+  const { port, close } = await startWebServer({ home: ctx.home, presetsDir: PRESETS, dshHome, port: 0 });
+  t.after(() => close());
+  const api = `http://127.0.0.1:${port}`;
+
+  // v3 档（session.v3.jsonl.zstd + header version 3）：dsh 0.1.5-rc.1 起的现役格式
+  const wt1 = detail.insts.find((i) => i.inst === 'requirement-1')!.worktree!;
+  await plantSession(
+    dshHome, wt1,
+    SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', JSON.stringify(wt1).slice(1, -1)) : l)),
+    { version: 3, versionedName: true },
+  );
+  // v0 旧档（session.jsonl.zstd，无版本段）：0.1.5-rc.1 前的存量格式——同 run 并存必须同样可读
+  const wt2 = detail.insts.find((i) => i.inst === 'architecture-1')!.worktree!;
+  await plantSession(dshHome, wt2, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', JSON.stringify(wt2).slice(1, -1)) : l)));
+
+  const snapOf = async (inst: string): Promise<{ available: boolean; reason?: string; rows?: { kind: string }[] }> =>
+    (await (await j(`${api}/api/projects/demo/runs/${runId}/insts/${inst}/session`)).json());
+  for (const inst of ['requirement-1', 'architecture-1']) {
+    const s = await snapOf(inst);
+    assert.equal(s.available, true, `${inst}（${inst === 'requirement-1' ? 'v3' : 'v0'} 档）可读${s.reason ?? ''}`);
+    assert.deepEqual(s.rows!.map((r) => r.kind), ['user', 'assistant']);
+  }
+
+  // 未来版本段名（session.v9.jsonl.zstd + header version 9）：档存在但门禁显式拒读——
+  // 宽模式命名的意义所在：拒读为 unsupported-version 而非静默 session-not-found
+  const coding = detail.insts.find((i) => i.inst.startsWith('coding-'))!;
+  await plantSession(
+    dshHome, coding.worktree!,
+    SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', JSON.stringify(coding.worktree!).slice(1, -1)) : l)),
+    { version: 9, versionedName: true },
+  );
+  const future = await snapOf(coding.inst);
+  assert.equal(future.available, false);
+  assert.match(future.reason!, /unsupported-version/);
 });
 
 test('web 会话读面：SSE stream 增量快照（追加帧到达新折叠行）', async (t) => {
