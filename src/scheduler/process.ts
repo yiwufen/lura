@@ -117,6 +117,7 @@ export function launchNode(
     env: { ...process.env, ...opts.env },
     detached: true,
     stdio: 'ignore',
+    windowsHide: true, // win32 detached 子进程默认开新控制台窗口——弹窗污染（platform-adaptation §1.2 残项）；POSIX 忽略
     ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   const t0 = Date.now();
@@ -239,6 +240,7 @@ function probeGroupAddressing(): boolean {
   const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], {
     detached: true,
     stdio: 'ignore',
+    windowsHide: true,
   });
   try {
     if (child.pid === undefined) return true; // 牺牲品起不出：保守按有能力，不因探测失败改行为

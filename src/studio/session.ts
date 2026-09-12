@@ -193,6 +193,7 @@ export class StudioSession {
         cwd: this.dir,
         env: exe.env as NodeJS.ProcessEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
         ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       });
       let out = '';

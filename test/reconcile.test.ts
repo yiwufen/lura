@@ -235,7 +235,7 @@ test('生产探针 localLiveness：无锁 dead、活锁 alive、pid 亡 dead（A
 
 test('生产探针组探活三态：活 alive、确死 dead、非法 pid 保守 alive（吸收原 orphans.test）', async (t) => {
   // 夹具可移植：execPath 长睡子进程替代 sleep（C4 前的定向修复——本测试是刀 A 核心断言面）
-  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore' });
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore', windowsHide: true });
   (child as unknown as { unref(): void }).unref();
   const pid = child.pid!;
   t.after(() => {

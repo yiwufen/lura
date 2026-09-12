@@ -36,6 +36,7 @@ export function spawnCli(args: readonly string[]): number {
   const child = spawn(process.execPath, [cliEntry(), ...args], {
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
   });
   const rec: SpawnRecord = { exited: false, code: null, signal: null, output: '' };
   if (child.pid !== undefined) {

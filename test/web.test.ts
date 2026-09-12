@@ -1,16 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import type { TestContext } from 'node:test';
-import { tmpRoot, makeSrcRepo, stubDshOnPath } from './helpers.ts';
+import { tmpRoot, makeSrcRepo, makeFakeBin, stubDshOnPath } from './helpers.ts';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { readPresetMeta } from '../src/nodespec/meta.ts';
 import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
+import { probeGroup } from '../src/scheduler/process.ts';
 import { startWebServer } from '../src/web/server.ts';
 import { EventLog } from '../src/events/log.ts';
 import type { Event } from '../src/events/types.ts';
@@ -71,7 +72,9 @@ function gitIn(cwd: string, args: readonly string[]): Promise<string> {
 }
 const ID = ['-c', 'user.name=web-test', '-c', 'user.email=web@test'];
 
-async function until(cond: () => Promise<boolean> | boolean, ms = 30_000): Promise<void> {
+// 缺省 90s：web spawn CLI 子进程链在 Windows 原生实测 ~25s（web confirm 六节点 FAKE 续跑，
+// 2026-09-12 实测 23–27s；spawnRec 的 CLI 退出呈惰性不阻塞终态判定）——30s 临界偶发超时
+async function until(cond: () => Promise<boolean> | boolean, ms = 90_000): Promise<void> {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     if (await cond()) return;
@@ -145,15 +148,17 @@ test('web 读侧：projects/runs 列表与单 run 详情（fold 同源）', asyn
 
 test('web 读侧孤儿甄别：在跑实例不误报孤儿，进程组死透才亮真孤儿（resume 指引此时才安全）', async (t) => {
   const ctx = await setup(t);
-  const child = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+  // 夹具可移植（C4）：execPath 长睡替代 sleep；组死判定经 probeGroup 三态（win32 树根映射/POSIX 组寻址）
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
   t.after(() => {
     try {
-      process.kill(-child.pid!, 'SIGKILL');
+      child.kill('SIGKILL');
     } catch {
       // 已死
     }
   });
+  const groupDead = (): boolean => probeGroup(child.pid!) === 'dead';
 
   // 手写事件构造「运行中」现场：spawned 无 exited、pid 指向真实存活进程组
   const runId = 'rorphanlive01';
@@ -180,15 +185,8 @@ test('web 读侧孤儿甄别：在跑实例不误报孤儿，进程组死透才�
   assert.equal(live.summary.orphans, 0);
 
   // 进程组死透（真中断现场）：真孤儿现身，此时「resume 重放处理」指引才成立
-  process.kill(-child.pid!, 'SIGTERM');
-  await until(() => {
-    try {
-      process.kill(-child.pid!, 0);
-      return false;
-    } catch {
-      return true;
-    }
-  });
+  child.kill('SIGKILL');
+  await until(() => groupDead());
   const dead = await detailOf();
   assert.deepEqual(dead.orphans, ['dev-1'], '进程组死透后按真孤儿呈现');
   assert.equal(dead.summary.orphans, 1);
@@ -1366,14 +1364,12 @@ test('web 集成状态读面：gh PR 优先（MERGED 覆盖 ancestry 盲区）+ 
   // 镜像 origin 改写为 GitHub 形 URL + insteadOf 重写到本地源——gh slug 可推导且 fetch/ls-remote 离线可达
   await gitIn(ctx.repoDir, ['config', 'remote.origin.url', 'https://github.com/fake/repo.git']);
   await gitIn(ctx.repoDir, ['config', `url.${ctx.src}.insteadOf`, 'https://github.com/fake/repo.git']);
-  const ghScript = join(ctx.tmp, 'fake-gh.sh');
-  writeFileSync(
-    ghScript,
-    '#!/bin/sh\ncat <<EOF\n[{"number":12,"state":"${FAKE_PR_STATE}","url":"https://github.com/fake/repo/pull/12"}]\nEOF\n',
+  // 跨平台假 gh（C4，makeFakeBin）：读 FAKE_PR_STATE 输出 PR JSON（gh 读面离线桩）
+  const ghScript = makeFakeBin(
+    ctx.tmp,
+    'fake-gh',
+    "process.stdout.write(JSON.stringify([{number:12,state:process.env.FAKE_PR_STATE,url:'https://github.com/fake/repo/pull/12'}]) + '\\n');",
   );
-  // 假 gh 可执行位（writeFileSync 的 mode 三参形式在本仓 tsc 环境有既有噪声，走 gitIn 同款四参 execFile）
-  await new Promise<void>((resolve, reject) =>
-    execFile('node', ['-e', `require('node:fs').chmodSync(${JSON.stringify(ghScript)}, 0o755)`], {}, (e) => (e ? reject(e) : resolve())));
   const get = async (): Promise<Integ> =>
     (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/integration`)).json()) as Integ;
 
@@ -1422,13 +1418,12 @@ test('web 集成状态读面：远程身份追链——本地路径源的 origin
   // 首版 slug 停在本地路径 → PR 永不可见；ls-remote 对本地路径 → 物化分支误当推送（已推送·未开 PR 误报）
   await gitIn(ctx.src, ['config', 'remote.origin.url', 'https://github.com/fake/repo.git']);
   await gitIn(ctx.repoDir, ['config', `url.${ctx.src}.insteadOf`, 'https://github.com/fake/repo.git']);
-  const ghScript = join(ctx.tmp, 'fake-gh.sh');
-  writeFileSync(
-    ghScript,
-    '#!/bin/sh\ncat <<EOF\n[{"number":12,"state":"${FAKE_PR_STATE}","url":"https://github.com/fake/repo/pull/12"}]\nEOF\n',
+  // 跨平台假 gh（C4，makeFakeBin）：读 FAKE_PR_STATE 输出 PR JSON（gh 读面离线桩）
+  const ghScript = makeFakeBin(
+    ctx.tmp,
+    'fake-gh',
+    "process.stdout.write(JSON.stringify([{number:12,state:process.env.FAKE_PR_STATE,url:'https://github.com/fake/repo/pull/12'}]) + '\\n');",
   );
-  await new Promise<void>((resolve, reject) =>
-    execFile('node', ['-e', `require('node:fs').chmodSync(${JSON.stringify(ghScript)}, 0o755)`], {}, (e) => (e ? reject(e) : resolve())));
   const get = async (): Promise<Integ> =>
     (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/integration`)).json()) as Integ;
 
@@ -1501,11 +1496,11 @@ test('web 添加项目：目录浏览（/api/fs/list）+ POST /api/projects spaw
 
   // 缺省 = 用户主目录；tmp 之下能看到 fixture src（git 仓库根，repo:true）
   const root = await jl();
-  assert.ok(root.path.length > 0 && root.path.startsWith('/'), '缺省列出用户主目录');
+  assert.ok(root.path.length > 0 && isAbsolute(root.path), '缺省列出用户主目录');
   const tmpList = await jl(ctx.tmp);
   const srcEntry = tmpList.entries.find((e) => e.name === 'src' && e.repo === true);
   assert.ok(srcEntry !== undefined, `tmp 下列出 src 且标 git：${JSON.stringify(tmpList.entries.slice(0, 8))}`);
-  const srcSlug = ctx.src.split('/').filter(Boolean).pop()!;
+  const srcSlug = ctx.src.split(/[\\/]/).filter(Boolean).pop()!;
 
   // 非法输入诚实 400/500：相对路径 400、不存在目录 500
   assert.equal((await j(`${ctx.api}/api/fs/list?path=relative`)).status, 400);
