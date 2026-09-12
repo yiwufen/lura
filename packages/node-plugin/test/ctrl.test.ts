@@ -107,7 +107,11 @@ test('下行通道：inject → followup（UserMessage 文本）、cancel → ca
   const dir = mkdtempSync(join(tmpdir(), 'node-runner-ctrl-'));
   try {
     const eventsFile = join(dir, 'events.jsonl');
-    const sockPath = join(dir, 'ctrl.sock');
+    // 下行端点按平台取形（win32 named pipe / POSIX unix socket，ADR-020 双形）
+    const sockPath =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\node-runner-ctrl-test-${process.pid}`
+        : join(dir, 'ctrl.sock');
     process.env.NODE_AGENT_EVENTS_FILE = eventsFile;
     process.env.NODE_AGENT_CTRL_SOCKET = sockPath;
 
