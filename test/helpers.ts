@@ -70,6 +70,8 @@ export async function makeSrcRepo(
 ): Promise<SrcRepo> {
   mkdirSync(path, { recursive: true });
   await git(['init', '--initial-branch=main'], { cwd: path });
+  // 字节确定性：Windows 全局 autocrlf 会在 checkout 时 smudge CRLF，污染制品字节对账
+  await git(['config', 'core.autocrlf', 'false'], { cwd: path });
   for (const [rel, content] of Object.entries(files)) {
     const target = join(path, rel);
     mkdirSync(join(target, '..'), { recursive: true });

@@ -80,6 +80,9 @@ export async function initProject(opts: {
   // repo 级提交身份：真节点在 worktree 里自行 commit，不依赖机器全局 git 配置
   await git(['config', 'user.name', 'dsh-orchestra'], { gitDir: repoDir });
   await git(['config', 'user.email', 'orchestra@local'], { gitDir: repoDir });
+  // 字节确定性（ADR-020 实测）：制品登记 = git 对象字节；Windows 全局 autocrlf 会在 worktree
+  // checkout 时 smudge CRLF，令物化字节 ≠ 登记字节。镜像仓本地关掉，worktree 全继承。
+  await git(['config', 'core.autocrlf', 'false'], { gitDir: repoDir });
   return { root, repoDir, base, dirty };
 }
 
