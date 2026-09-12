@@ -72,7 +72,7 @@ function taskkillAvailable(): boolean {
   if (treeKillOverride?.taskkillAvailable !== undefined) return treeKillOverride.taskkillAvailable;
   if (taskkillCache === undefined) {
     try {
-      execFileSync('taskkill', ['/?'], { stdio: 'ignore', timeout: 10_000 });
+      execFileSync('taskkill', ['/?'], { stdio: 'ignore', timeout: 10_000, windowsHide: true });
       taskkillCache = true;
     } catch {
       taskkillCache = false;
@@ -88,7 +88,7 @@ function killTree(pid: number): void {
     treeKillOverride.killTree(pid);
     return;
   }
-  execFile('taskkill', ['/PID', String(pid), '/T', '/F'], () => {});
+  execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
 }
 
 /** 墙钟超时的收尾指令（win32 优雅段，ADR-020 拍板形态；协议 cmd:'inject' 同词汇零改动） */
@@ -348,7 +348,7 @@ export async function awaitPidExit(pid: number, budgetMs: number, intervalMs = 2
 export function requestSupervisorStop(pid: number): void {
   if (isWin32()) {
     try {
-      execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
+      execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
     } catch {
       // 进程已消失竞态（探活后、杀前窗口）；权限异常由等待超时的停摆指引兜底
     }

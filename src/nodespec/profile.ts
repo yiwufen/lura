@@ -83,6 +83,7 @@ export function setupOrchestraProfile(): ProfileSetupResult {
     execFileSync(plan.file, plan.args, {
       stdio: 'pipe',
       timeout: 180_000,
+      windowsHide: true,
       ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
   } catch (e) {

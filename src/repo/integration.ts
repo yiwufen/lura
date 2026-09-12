@@ -20,7 +20,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { git, gitOk } from './git.ts';
-import { filePathOf } from '../pathenv.ts';
+import { filePathOf, spawnPlan } from '../pathenv.ts';
 import { assertRefComponent, mainlineBranch, refExists, revParse } from './refs.ts';
 import { syncMirror } from './project.ts';
 
@@ -225,17 +225,24 @@ async function readLocal(into: string, targetName: string, sha: string, runId: s
   return out;
 }
 
-/** 外部可执行只读调用：execFile 无 shell，失败抛带 stderr 尾部的 Error（cli runBin 同型 + 超时缝） */
+/** 外部可执行只读调用：execFile 无 shell，失败抛带 stderr 尾部的 Error（cli runBin 同型 + 超时缝）。
+ *  经 spawnPlan 收口（§6.15）：gh 缝可指向 .cmd shim（Windows 无 shell spawn .cmd 恒 EINVAL） */
 function runBin(file: string, binArgs: readonly string[]): Promise<string> {
+  const plan = spawnPlan(file, binArgs);
   return new Promise((resolve, reject) => {
-    execFile(file, [...binArgs], { timeout: REMOTE_TIMEOUT_MS, encoding: 'utf8' }, (err, stdout, stderr) => {
-      if (err) {
-        const t = String(stderr).trim();
-        reject(new Error(`${file} 失败：${t.length > 0 ? t.slice(-400) : String(err.message)}`));
-      } else {
-        resolve(String(stdout));
-      }
-    });
+    execFile(
+      plan.file,
+      plan.args,
+      { timeout: REMOTE_TIMEOUT_MS, encoding: 'utf8', windowsHide: true, ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) },
+      (err, stdout, stderr) => {
+        if (err) {
+          const t = String(stderr).trim();
+          reject(new Error(`${file} 失败：${t.length > 0 ? t.slice(-400) : String(err.message)}`));
+        } else {
+          resolve(String(stdout));
+        }
+      },
+    );
   });
 }
 

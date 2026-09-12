@@ -1018,7 +1018,7 @@ function runBin(file: string, binArgs: readonly string[], cwd: string): Promise<
     execFile(
       plan.file,
       plan.args,
-      { cwd, timeout: 120_000, encoding: 'utf8', ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) },
+      { cwd, timeout: 120_000, encoding: 'utf8', windowsHide: true, ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) },
       (err, stdout, stderr) => {
         if (err) {
           const tail = String(stderr).trim();

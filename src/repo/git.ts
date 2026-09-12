@@ -68,6 +68,9 @@ export function gitRaw(
     env: opts.env ? { ...process.env, ...opts.env } : undefined,
     maxBuffer: 16 * 1024 * 1024,
     encoding: opts.encoding ?? 'utf8',
+    // git.exe 是控制台程序：无控制台父（detached CLI / FAKE 节点）spawn 它时 conhost
+    // 分配税实测 ~10s/次（§8.61）；windowsHide = CREATE_NO_WINDOW 消除，POSIX 忽略
+    windowsHide: true,
     ...(opts.timeoutMs !== undefined ? { timeout: opts.timeoutMs, killedSignal: 'SIGTERM' as const } : {}),
   };
   return new Promise((resolve, reject) => {

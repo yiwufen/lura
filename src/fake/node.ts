@@ -16,7 +16,7 @@ import type { FakePlan } from './plan.ts';
 
 function runGit(args: readonly string[]): Promise<void> {
   return new Promise((resolve, reject) => {
-    execFile('git', [...identityArgs(), ...args], { cwd: process.cwd() }, (err) => {
+    execFile('git', [...identityArgs(), ...args], { cwd: process.cwd(), windowsHide: true }, (err) => {
       if (err) reject(err);
       else resolve();
     });
@@ -271,7 +271,7 @@ async function main(): Promise<void> {
 async function resolveConflictScene(plan: FakePlan): Promise<void> {
   const resolveNow = async (): Promise<void> => {
     const status = await new Promise<string>((resolve, reject) => {
-      execFile('git', ['status', '--porcelain'], { cwd: process.cwd() }, (err, stdout) => {
+      execFile('git', ['status', '--porcelain'], { cwd: process.cwd(), windowsHide: true }, (err, stdout) => {
         if (err) reject(err);
         else resolve(stdout as string);
       });
