@@ -81,18 +81,22 @@ export class BudgetGuard {
     return this.cancelled;
   }
 
-  /** usage 读数到达；返回应落日志的 observe 事件（无动作返回 null） */
+  /** usage 读数到达；返回应落日志的 observe 事件（无动作返回 null）。delivered = 协议下行
+   *  投递事实（§6.14 刀 A）——false 时事件仍落（超限事实不变）但不伪称命令已送达 */
   async onUsage(total: number): Promise<Event | null> {
     if (this.cancelled) return null;
     if (total >= this.maxTokens) {
       this.cancelled = true;
-      await sendCommand(this.sockPath, '{"cmd":"cancel"}');
-      return { type: 'node_injected', inst: this.inst, level: 'hard', used: total, max: this.maxTokens };
+      const delivered = await sendCommand(this.sockPath, '{"cmd":"cancel"}');
+      return { type: 'node_injected', inst: this.inst, level: 'hard', used: total, max: this.maxTokens, delivered };
     }
     if (!this.injected && total >= this.maxTokens * SOFT_LIMIT_RATIO) {
       this.injected = true;
-      await sendCommand(this.sockPath, JSON.stringify({ cmd: 'inject', text: wrapupText(total, this.maxTokens) }));
-      return { type: 'node_injected', inst: this.inst, level: 'soft', used: total, max: this.maxTokens };
+      const delivered = await sendCommand(
+        this.sockPath,
+        JSON.stringify({ cmd: 'inject', text: wrapupText(total, this.maxTokens) }),
+      );
+      return { type: 'node_injected', inst: this.inst, level: 'soft', used: total, max: this.maxTokens, delivered };
     }
     return null;
   }

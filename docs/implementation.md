@@ -286,7 +286,7 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 
 - **时序事实**：hello 到达即增强（无窗口）；usage 经 500ms 轮询实时落事件；进程退出时 `tail.flush()` 终读补落（短命节点可能在首个轮询周期前退出，M5 实测修正）后折叠归因；resume 孤儿收敛同样读残留尾部。
 - **双模式切换**：`orchestra-node` 专有 profile（bundles = dsh-base + dsh-headless + node-runner，`presets install` 顺带 pnpm link 装配，失败仅警告）；spawn 探测该 profile 即切换，`--no-plugin` 强制黑盒。
 - **安装资产**：`src/nodespec/profile.ts`——DSH_HOME 解析（$DSH_HOME > ~/.dsh）、profile 目录/探测/装配。
-- **预算执行（M6 增补）**：`src/scheduler/budget.ts` BudgetGuard——node-spec `budget.max_tokens`（design §13.1）声明时启用；软线 80% 经协议 `inject` 收尾（幂等一次）、硬限 `cancel`；guard 驱动挂在 tail 回调与 handleExit flush 终读（审计兜底）；supervisor 主动 cancel 的退出归因 budget-exhausted。时序语义与实测见 §8.7。
+- **预算执行（M6 增补）**：`src/scheduler/budget.ts` BudgetGuard——node-spec `budget.max_tokens`（design §13.1）声明时启用；软线 80% 经协议 `inject` 收尾（幂等一次）、硬限 `cancel`；guard 驱动挂在 tail 回调与 handleExit flush 终读（审计兜底）；supervisor 主动 cancel 的退出归因 budget-exhausted。时序语义与实测见 §8.7。（2026-09-11 增补：`node_injected` 增可选 `delivered` 字段记录协议下行投递事实，见 §6.14。）
 
 ### 6.11 run 级单写者锁（2026-09-10）
 
@@ -336,6 +336,19 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 
 - **消费面接线**：web `summarize`/detail insts、CLI status 列表与单 run——全部从 RunView 取状态与相位；`stopped-unknown` 与 stopped 同视觉（词自述）；view-run 动作区/notes 对 stopped-unknown 同 stopped 给 resume 指引。**机制侧不接入**：scheduler/resume/gc/verdicts 与 server 内部判定继续直接 fold。**cmdStop 豁免**：动作命令即时反馈非呈现面，内联探活+终态优先复读本就是顺序契约正确实践，保留。
 
 **边界纪律（ADR-019 决策 4/5）**：①机制侧禁消费 reconcile（CQRS 读模型不回流写侧）——import 断言钉；②前端不复制推导，只渲染 RunView；③api/cli JSON 载荷 status/phase ∈ 词表闭集——载荷边界断言（不扫源码：词表词在 reconcile 自身与测试合法出现）；④reconcile 纯读零写。**误判方向闭环**：读侧假 stopped（实活）→ 用户 resume → 写侧 runlock O_EXCL + 探活保守拒绝——读侧假态无写路径放大。
+
+**组探活三态增补（2026-09-11，刀 A）**：`Liveness.groupsAlive`/`LivenessSnapshot.groups` 升三态（`'alive'|'dead'|'unknown'`），orphan 判定收紧为 `=== 'dead'`——「证不出死不标 orphan」（与 judgeSupervisor「证不出活不显示 running」同哲学）；unknown 实例相位保持 fold 原始 running（fold 相位是事件事实非探活断言，无新词位）。设计事实见 §6.14。
+
+### 6.14 执法坦白化：能力探测与降级如实上报（2026-09-11，fix/honest-degrade）
+
+**定位**：platform-adaptation §5 P2 刀 A。原则 = **零行为变更的诚实化**——不加任何新执法动作（taskkill / 直杀等是刀 C C0 降级矩阵条目），只把"静默空转的执法"变成"可见的降级事实"。动机与断裂面实测见 §8.58；上游做法参照 platform-adaptation §3 #2（fail-closed + 诚实分级）。
+
+- **组寻址能力探测**（process.ts；platform-adaptation §4.3"能力探测采事实"形态，零 `process.platform` 分支）：`groupAddressingSupported()` 模块级缓存一次性探测——spawn 牺牲品 detached 子进程，正 pid 探活成功后试负 pid signal 0；**判别式 = 正 pid 活 ∧ 负 pid ESRCH → 能力缺席**（区分牺牲品竞态退出，杜绝 POSIX 假阴性）。Linux/macOS 恒 true、Windows 恒 false（§8.58-2 实测）。`setGroupAddressingOverride(v?)` 测试缝（dsh `internals.platform` 注入先例——Linux CI 离线覆盖能力缺席分支）。
+- **probeGroup 三态**：`GroupVerdict = 'alive' | 'dead' | 'unknown'`，能力缺席 → unknown（不猜）；非法 pid 保守 alive（原语义）。消费面涟漪：`Liveness.groupsAlive` 三态 + reconcile orphan 判定（见 §6.13 增补）。
+- **ensureGroupDead 返回 `'dead' | 'incapable'`**：能力缺席立即返 incapable（不发无效信号、不空等）；resume 孤儿收敛收 incapable 时**记账照旧收敛**（exited code -1 + attempt_failed——run 不悬置），exited detail 注记「组杀不可用，进程可能仍在」并落 enforcement_gap。
+- **`node_injected` 增 `delivered?: boolean`**（可选字段，旧日志容忍同 `exited.detail` 先例；fold 无 case、零呈现涟漪）：BudgetGuard 捕获 `sendCommand` 投递布尔入事件（soft/hard 均带）。修复平台无关现行 bug——Linux 插件 listen 降级时（socket EINVAL 静默关闭）同样投递失败谎报 hard（§8.58-2 第四项）。
+- **新事件 `enforcement_gap`（observe 类，fold 无 case——纯审计，同 node_injected 先例）**：`{type:'enforcement_gap', inst, op:'wallclock-kill'|'graceful-close'|'orphan-convergence', pid}`。三条产生通道：launchNode opts 增 `onEnforcementGap` 回调（墙钟超时触发时能力缺席——kill 发生在 promise 内部无事件句柄，回调是唯一通道）；`terminate()` 返 boolean（false = 能力缺席未发信号），loop 优雅关闭路径逐 inst 落事件；resume 孤儿收敛见上。呈现面零改（审计事件，读面消费待刀 C 需要时再议）。
+- **零改动面**：probePid/runlock（正 pid signal-0 三平台可用，§6.11 平台契约不变）；cmdStop SIGINT 语义（刀 C stop 方言）；studio escalateKill（Windows 上 TerminateProcess 可用无谎报）；协议/插件（delivered 是内部事件非协议字段——node-protocol.md 零改动）；spawn/超时行为本身（能力在场路径逐字节不变）。
 
 ---
 
@@ -1102,3 +1115,26 @@ platform-adaptation.md P1 文档刀（docs/r6-revision）的实测底账。环�
    - **windows-acl 沙箱：在装复证**。实装树含 `dsh-sandbox-windows-acl@0.1.5-rc.2` + `dsh-pwsh-sandbox@0.1.5-rc.2`——§8.21-3 论据⑤在更新版本上确认失效。版本对账：历史记载 0.1.1-rc.2（T3.1 时代）/ 0.1.0-rc.7（platform-adaptation 调研时）均为当时事实，现行实装 0.1.5-rc.1（2026-09-11），后续以实装为准。
 5. **拍板记录（platform-adaptation §6 同步）**：**D-C = 直接 Windows**（信号已变化：本机即 Windows 原生开发、FAKE 已通、断裂面收敛已定位——"挂起等真实用户信号"条件事实上已出现）；**D-D = stdio JSON-RPC 否决**（穿宿主：信道存活性依赖"dsh headless 不读 stdin / EOF 即关机"宿主内部知识，违反 node-protocol 组合公理"互不内嵌对方内部知识"；且 `stdio:'ignore'`→`'pipe'` 夹带生命周期语义改写——supervisor 崩溃 = 管道 EOF = 按宿主惯例等于给节点发关机信号，动 resume/孤儿收敛已定稿设计，单此一条即出局）。**named pipe 为定向候选**：与 unix domain socket 是同一抽象的两个平台实现（内核中介 + 名字会合点 + 可靠有序全双工字节流；名字居所/长度上限/残留清理不同），Node net 同一套 `createServer`/`listen`/`connect` API 承载两者，协议词汇零改动——细则随刀 C ADR。
 6. **任务分刀**（阶段 0 先行，与平台无关）：**刀 A `fix/honest-degrade` 坦白化降级**（组寻址能力探测 + probeGroup 三态——缺席返 unknown、"证不出死不标 orphan"；BudgetGuard 投递结果进事件载荷；kill/terminate/ensureGroupDead 能力缺席落事件——Linux 侧同 bug 净收益）→ **刀 C `feat/win32-enforcement`**（C0 立项 ADR：全仓第一个 `process.platform` 分支合法性 + 降级矩阵[组杀 taskkill /T best-effort 起步、Job Object 硬保证为后续方言；windows-acl partial 影响正式评估] + named pipe 细节；C1 dsh spawn 解析 `.cmd`/PATHEXT 收口 pathenv.ts；C2 `procStartMs` 可移植化——supervisor 起始时刻入锁[`Date.now()−uptime×1000`]，全平台消 /proc；C3 named pipe 下行；C4 测试面跨平台化）。R6 风险行与 §8.21-3 已随本刀修订。
+
+### 8.59 执法坦白化刀（fix/honest-degrade，2026-09-11）
+
+platform-adaptation §5 P2 刀 A 落地（§6.14 设计事实先行）。零行为变更的诚实化——不加任何新执法动作，四提交：docs 先行（§6.14 新增 + §6.10/§6.13 增补 + read-reconcile §5.2/§11 加注）→ probeGroup 三态（能力探测 + override 缝）→ delivered + enforcement_gap 事件（loop/resume/budget/process 五处接线）→ 本收口。
+
+1. **验收实测**：**WSL（pnpm 布局，CI 同款）全量 356/355 绿**（main 基线 348 + 新增 8：enforcement.test 6 + reconcile 矩阵 unknown 行 1 + resume 能力缺席收敛 1）；唯一红 = web SSE 增量尾推，**pristine main 同环境同红定案为环境性**（/mnt/d 9p 文件系统 fsync 慢、SSE 等待预算不够——与 PR #56 时代记录的环境性失败同款，非本刀回归）。**Windows 原生定向**：enforcement 6/6 全绿（含 named pipe 应答 delivered:true）、reconcile 矩阵与真实组探活绿（**真实能力缺席路径首获离线覆盖**：probeGroup unknown / terminate false / 墙钟缺口回调 / resume 收敛缺口）；既有三红维持不冒充修复（graceful/cli SIGINT/run-stop = 刀 C 领域；reconcile supervisorAlive 真实 /proc 用例红 = C2 预期）。
+2. **设计落点实证**：能力探测判别式（牺牲品正 pid 活 ∧ 负 pid ESRCH）双向成立——Windows 实测恒 false、WSL 恒 true，零 `process.platform` 分支（全仓仍无平台分支，C0 将开第一例）；`terminate()` 幂等语义 = 结果缓存（首次 false 永 false，不因重调翻 true）；墙钟能力缺席时 `timedOut` 保持置位——子进程自然退出后归因 timeout 仍诚实（墙钟确实已超）；enforcement_gap 为 observe 纯审计（fold 无 case、呈现面零改），三条通道（墙钟回调 / 优雅关闭 terminate false / resume 孤儿收敛 incapable）齐备；能力在场路径逐字节不变由 graceful 零缺口负锚 + budget e2e delivered:true 双钉。
+3. **测量环境两笔（备忘）**：① `git worktree remove --force` 会**穿过 node_modules junction 把目标树依赖连带删光**（Windows junction 陷阱，本刀基线对照时实测踩中）——基线对照 worktree 勿挂 junction，恢复走下条；② 本仓构建正规路径 = `pnpm install --frozen-lockfile` + `npm run build`（插件 bundle 依赖 `@deepseek-ai/dsh-llm` 只在 pnpm workspace lock，npm lock 无此项——CI 同款，§13 既有事实的本地复认）。
+4. **与刀 C 的接口**：C1 真节点能起后，Windows 实跑现场将自然产出 enforcement_gap/delivered:false 事件流（本刀测试断言的"预言"变现场记录）；C3 named pipe 落地后 delivered 转 true、enforcement_gap 消灭——两者即刀 C 的验收读数。
+5. **端到端实测补（2026-09-11 同日，CLI 级 FAKE 双环境）**：
+   - **Linux（WSL src 态）**：happy（compose 默认路径）delivered 且 gap 事件 0（正常路径零污染）；timeout 场景（`--inject requirement=timeout --node-time requirement=2`）7s 真组杀收敛——归因 `exit=null signal=SIGTERM`、attempt_failed(timeout, retry=false)、gap 事件 0（能力在场行为不变）。
+   - **Windows 原生（src 态）**：happy delivered、gap 0；**墙钟缺口自了局**——gap(wallclock-kill) 紧跟 spawned 落日志（实战首现），挂起窗口读面 `stopped-unknown` + 实例 `running` 不误标 orphan（/proc 缺席与组探活 unknown 两处诚实呈现），FAKE 桩 60s 自然退出后归因 timeout（exit=0 但 timedOut 置位——墙钟确实已超，归因仍诚实）终态 failed；**恢复剧本**——杀 supervisor → 读面 `stopped` + 实例 `running` 不误标（probePid 判死在 Windows 可用）→ resume 孤儿收敛落 gap(orphan-convergence) + attempt_failed(crash, retry) → 健康重试全链推进 → 门禁暂停 → confirm 放行 → **dev-flow@1.3.0 全 6 节点 delivered（Windows 原生首次全链交付）**。
+   - **环境备忘（双环境共享一仓的布局漂移）**：node_modules 布局在本日两次易手（WSL pnpm 布局 ↔ Windows npm 布局）——win32 布局下 WSL 构建不可用（esbuild 平台二进制）、pnpm 布局下 Windows src 态不可用（符号链接）而 **dist 形态两側恒可用**（bundle 自包含）；跨环境协作的固定动作 = 用前按目标侧 `pnpm install`/`npm ci`，或一律走 dist。（**2026-09-12 收敛：pnpm 禁入 D: 树**——WSL 侧 pnpm 产 LX symlink 永久毒死 Windows 侧读取，固定动作简化为「按目标侧 `npm install`/`npm ci`，或一律走 dist」，定案见 §8.60。）
+
+### 8.60 Windows 原生构建断点与 WSL 编译定案（2026-09-12，docs/wsl-build-discipline）
+
+接 §8.59-5 环境备忘。动机：Windows 开发测试流程是否必须依赖 WSL 编译的疑问——实测钉死两个断点后定案：**编译全程 WSL（与 CI 同构），Windows 侧 src 态开发测试 + dist 态消费，零代码改动**。
+
+1. **断点一 · build 脚本引号面**：Windows 原生 `npm run build` 首次实测即炸——npm 在 Windows 经 cmd.exe 跑 scripts，cmd 不认单引号；banner 参数（`'--banner:js=/*! … */ import{createRequire}from"node:module";…'`，单引号包参 + 内嵌双引号）被 esbuild 拒收（"Unexpected single quote character before flag"）。P0-7 只修了 `rm` 前缀与 test 引号，此参数漏网（Windows 从未跑过 build，无暴露机会）。Windows 原生 build 由此确证从未打通，与 §8.59-5 实测口径一致。
+2. **断点二 · 依赖布局互操作**（D: 盘 DrvFS 实机三形态实验矩阵，重解析点 tag 实测）：WSL 侧 pnpm install 产 **LX symlink**（tag `0xA000001D`）——只有 WSL 进程能解析，Win32 程序（node / esbuild.exe / Windows pnpm）穿越一律报错 1920，**pnpm 布局永久毒死 Windows 侧读取（src 态 `import yaml` 即断）**；Windows 侧 pnpm 产 NTFS junction（tag `0xA0000003`）两侧可读；**npm 实文件布局两侧可读**。当日树内 dsh-llm/picomatch 死链 = 三代混合残骸（22:45 WSL pnpm store + 22:48 Windows pnpm 链接 + 23:15 Windows npm 根布局）的直接现场。
+3. **定案（D-E 后工程面定案，零代码改动）**：编译归 WSL——与 CI（ubuntu）同构，Linux 全链从未缺席（§8.59-3 正规路径即 WSL 侧）；D: 树 **npm-only**（pnpm 禁入）；装依赖两侧皆可、秒级自愈（npm 实文件布局无永久毒化；唯一平台相关物 = esbuild 二进制随最后安装侧，WSL build 前在 WSL 侧 `npm ci` 即自愈；npm 12 拦 esbuild postinstall 无碍——平台二进制经 optionalDep 落位，实测 0.28.2 可跑）；Windows 侧开发测试不依赖编译——src 态 node 24 strip-types 直跑、测试全程 `process.execPath` + 夹具不碰 esbuild 与 .bin、dist 平台无关。插件 npm 锁文件（`packages/node-plugin/package-lock.json`）入库为 npm 布局复现凭据，与 CI 的 pnpm-lock 双锁并存（历史形态，单锁收敛另开 chore 刀）。
+4. **验收实测**：WSL 侧 `npm ci` + `npm install -C packages/node-plugin` → `npm run build` 六产物齐 + banner 字节核对（yaml 许可 + createRequire 兜底在 cli/fake 双 bundle 在）→ `npm test` **356/355，与 §8.59-1 基线逐项对齐**（唯一红 = web SSE 增量尾推，9p 环境性，两跑同红）；Windows 侧 enforcement 6/6 绿、dist-smoke 2/3 绿（第 3 条 `spawn npm ENOENT` = .cmd shim 解析，platform-adaptation §1.3 已盘点的刀 C C1 面，非本刀回归）。
+5. **不采用项（最小 diff 让位）**：scripts 面零引号改造（`scripts/build.ts` + esbuild JS API——WSL/CI 的 sh 本吃得下原命令，Windows 侧 build 非目标面）；devDeps 双平台 esbuild 二进制声明——npm 平台检查拒装（`EBADPLATFORM` 实测）+ 异侧二进制被下轮 install 剪掉（extraneous 实测），npm 世界模型「node_modules 属当前平台」，双二进制不可共树。

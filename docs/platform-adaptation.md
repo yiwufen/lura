@@ -3,6 +3,7 @@
 > 定位：多 OS 适配的前期调研与方案稿。基于 2026-09-11 的全库耦合扫描（src + packages，122 个 TS 文件）与上游 dsh 源码调研（D:\dev-place\deepseek-harness，版本 0.1.0-rc.5 源码 + 本机实装 0.1.0-rc.7）。
 > 状态：**方案稿（未定稿）**。本文修订 implementation.md §8.21-3（R6 Windows 评估）的一处事实认定，见 §2；落地动作与决策项见 §5、§6。设计与机制真理仍在 design.md，本文是准备材料，正式立项按 ADR 纪律走。
 > 2026-09-11 增补：Windows 原生实测入库 + D-C 拍板（直接 Windows 立项）+ D-D stdio 否决（named pipe 定向），实测底账 = implementation.md §8.58；正式立项 ADR 随刀 C。
+> 2026-09-12 增补：Windows 原生 build 断点实测 + 链接形态实验矩阵 + **WSL 编译定案**（编译全程 WSL、D: 树 npm-only、零代码改动，P0-7 补完标记），底账 = implementation.md §8.60。
 
 ---
 
@@ -69,7 +70,7 @@
 
 ### 1.4 工程面（构建/测试/CI/技能文档，POSIX-only）
 
-- package.json scripts：build 前缀 `rm -rf dist`（Windows cmd 无 rm）；test 为 `node --test 'test/*.test.ts'`（单引号 glob 在 cmd.exe 不剥离引号）；
+- package.json scripts：build 前缀已改 `node -e fs.rmSync`、test 引号形态已调（P0-7）；**残余**：`--banner:js` 单引号包参（Windows 原生 `npm run build` 实测炸于此，cmd 不认单引号）——由 WSL 编译定案覆盖不修（implementation §8.60）；
 - 测试夹具：6 处 `#!/bin/sh` + `chmod 0o755` 可执行假体（假 dsh/假 gh，test/helpers.ts:29-34 等）、PATH 用 `':'` 前插、14 处 `/tmp/...` 绝对路径断言、`spawn('sleep')`、`process.kill(-pid, 0)` 组死断言——**测试套件整体 POSIX-only**；
 - CI：两个 workflow 全 `ubuntu-latest`（作为 CI 环境自洽，无碍）；
 - .dsh/skills/start-web-ui.md：运维验收手法全 Unix（pkill/pgrep/ss/ln -s/zstdgrep）。
@@ -141,7 +142,7 @@ dsh（deepseek-harness，本项目的节点执行体上游）对多平台已有�
 | 4 | `$DSH_HOME` 解析合一 | 三处重复 → 单函数 |
 | 5 | slug 提取合一 | project.ts / addProject.ts 两处重复 → 单函数（并滤 Windows 非法字符，行为变化仅限当前报错的路径形态） |
 | 6 | studio 超时对齐序列纪律 | session.ts 单发 SIGTERM → 补 SIGKILL 升级（修现存不一致） |
-| 7 | 构建脚本跨平台 | `rm -rf` → `node -e fs.rmSync`；test 脚本引号形态调整 |
+| 7 | 构建脚本跨平台 | `rm -rf` → `node -e fs.rmSync`；test 脚本引号形态调整（2026-09-12 补完标记：banner 引号残项经 WSL 编译定案免修，§8.60） |
 
 ### P1 · 文档与事实修正（docs-first）——已落地（2026-09-11，分支 `docs/r6-revision`：§8.21-3 修订标记 + R6 行更新 + §8.58 实测底账 + 本文件同步增补；任务 4 移入刀 C C0——ADR 框架内容取决于 D-C 选向，现已定 Windows）
 
@@ -154,7 +155,7 @@ dsh（deepseek-harness，本项目的节点执行体上游）对多平台已有�
 
 ### P2 · 平台立项（D-C 已拍板：Windows，2026-09-11）
 
-- **刀 A `fix/honest-degrade` 坦白化降级（先行，平台无关净收益）**：组寻址能力探测（牺牲品子进程一发 + 运行期缓存——§4.3 能力探测形态，零静态分支）+ probeGroup 三态（能力缺席返 unknown，"证不出死不标 orphan"，消费面对齐 ADR-019 三态词表）+ BudgetGuard 投递结果进事件载荷（Linux 插件 listen 降级时同 bug）+ kill/terminate/ensureGroupDead 能力缺席落事件（区分竞态 ESRCH 与能力缺席）。验收 = Linux 全量回归零变化 + Windows FAKE 读面诚实（stopped-unknown / delivered:false / 超时不可执法有事件）。
+- **刀 A `fix/honest-degrade` 坦白化降级（先行，平台无关净收益）——已落地（2026-09-11，分支 `fix/honest-degrade`：能力探测判别式双向实证 + probeGroup 三态 + delivered + enforcement_gap 三通道；WSL 356/355 绿[唯一红 = 环境性，pristine main 同红] + Windows 定向 enforcement 6/6；实测结论 implementation §8.59）**：组寻址能力探测（牺牲品子进程一发 + 运行期缓存——§4.3 能力探测形态，零静态分支）+ probeGroup 三态（能力缺席返 unknown，"证不出死不标 orphan"，消费面对齐 ADR-019 三态词表）+ BudgetGuard 投递结果进事件载荷（Linux 插件 listen 降级时同 bug）+ kill/terminate/ensureGroupDead 能力缺席落事件（区分竞态 ESRCH 与能力缺席）。验收 = Linux 全量回归零变化 + Windows FAKE 读面诚实（stopped-unknown / delivered:false / 超时不可执法有事件）。
 - **刀 C `feat/win32-enforcement` Windows 执法方言**：C0 立项 ADR——全仓第一个 `process.platform` 分支合法性（居所收口词汇表模块）+ 降级矩阵（组杀 taskkill /T best-effort 起步、Job Object 硬保证为后续方言；windows-acl partial 影响正式评估）+ named pipe 细节（pipe 名生成、跳过 unlink 残留清理、108 护栏 POSIX-only 化）；C1 dsh spawn 解析（.cmd/PATHEXT，收口 pathenv.ts）；C2 procStartMs 可移植化（supervisor 起始时刻入锁，全平台消 /proc）；C3 named pipe 下行；C4 测试面跨平台化（夹具 sh→node 脚本、`/tmp` 清零、组断言按能力对齐/skipIf、run-stop 挂死修复，干净 cmd 矩阵验收）。gate = Windows 原生 FAKE 全链 + 离线矩阵绿；真模型冒烟按 roadmap 授权纪律（真跑前置 = C1）。
 - **macOS 刀**：挂起（D-C 拍板 Windows 优先）；测试桩跨平台化（C4）与事件词汇语义归一等件随刀 C 共享沉淀，macOS 重启时复用。
 

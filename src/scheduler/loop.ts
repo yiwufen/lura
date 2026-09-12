@@ -901,6 +901,10 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       env,
       // 墙钟覆盖（ADR-016 修订三）：替换值进同一 SIGTERM→宽限→SIGKILL 序列，机制不动
       wallClockS: nodeTimes?.[node.name] ?? node.spec.budget.wall_clock_s,
+      // 能力缺席（§6.14 刀 A）：墙钟触发而组杀不可用时落审计缺口，不发无效信号
+      onEnforcementGap: (gap) => {
+        log.append({ type: 'enforcement_gap', inst: instName, op: gap.op, pid: gap.pid });
+      },
     });
     // token 上限（ADR-016）：run 覆盖替换 spec 声明——执法机制（80% 软着陆/100% cancel）不变
     const maxTokens = nodeBudgets?.[node.name] ?? node.spec.budget.max_tokens;
@@ -1204,8 +1208,11 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
           type: 'stop_requested',
           ...(opts.stopSignalName ? { signal: opts.stopSignalName() ?? undefined } : {}),
         });
-        for (const f of inflight.values()) {
-          f.launched.terminate();
+        for (const [inst, f] of inflight.entries()) {
+          if (!f.launched.terminate()) {
+            // 能力缺席（§6.14 刀 A）：组信号未发出——落审计缺口；记账不变（attempt 仍为孤儿，resume 收敛）
+            log.append({ type: 'enforcement_gap', inst, op: 'graceful-close', pid: f.launched.pid });
+          }
           f.tail.stop();
         }
         await Promise.race([

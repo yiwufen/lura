@@ -116,7 +116,7 @@ function runView(input: { eventsFile: string; root?: string; live: Liveness }): 
 | failed | attempt_failed | 吸收 |
 | cancelled | （预留，M2+ run 级取消事件） | 词表占位 |
 
-图聚合优先级沿用现行（graph.ts）：failed > running > orphan > ready > succeeded；崩溃遗留分层态（run stopped + 节点 running）保留——「没人管了但机器还在转」是准确陈述，不是要消灭的中间态。组探活 v1 二态：不可读 / spawnPid 复用按存活处理（不误标 orphan，与「无 pid 旧日志按存活」同纪律），必要时以 spawned 事件时刻同 §5.1 法升级三态（§11）。
+图聚合优先级沿用现行（graph.ts）：failed > running > orphan > ready > succeeded；崩溃遗留分层态（run stopped + 节点 running）保留——「没人管了但机器还在转」是准确陈述，不是要消灭的中间态。组探活 v1 二态：不可读 / spawnPid 复用按存活处理（不误标 orphan，与「无 pid 旧日志按存活」同纪律），必要时以 spawned 事件时刻同 §5.1 法升级三态（§11）。（2026-09-11 增注：刀 A 已先行落地三态的**平台能力维度**——无负 pid 组寻址能力的平台（Windows 原生）groupsAlive 返 unknown、不标 orphan；下述 spawned-时刻升级钩子保留，覆盖 pid 复用维度，两者正交。见 implementation §6.14。）
 
 ### 5.3 采样顺序契约（时序家族分析）
 
@@ -209,7 +209,7 @@ function runView(input: { eventsFile: string; root?: string; live: Liveness }): 
 - 「全部消费面走 reconcile」仍是约定非构造——靠 §8-③ 载荷闭集断言钉住，残余风险 = 断言覆盖外的裸用；
 - 二期推送节奏与既有 SSE events 流 / 5s 轮询的合并策略待设计；
 - 三态判定依赖 `/proc/<pid>/stat` 可读（单用户本机同 uid，失败面极小；失败即落 unknown，方向安全——证不出活不显示 running）；acquiredAt 为锁内容墙钟、starttime 经 btime 换算，秒级容差取值立项时定；
-- 组探活 v1 保持二态：spawnPid 复用时按存活处理（漏报 orphan，自纠于 resume/gc，与「无 pid 旧日志按存活」同纪律）；实测若见此漏报，以 spawned 事件时刻同 §5.1 法升级三态（需 fold 增派生 spawnT——纯加法推导字段，非持久状态）；
+- 组探活 v1 保持二态：spawnPid 复用时按存活处理（漏报 orphan，自纠于 resume/gc，与「无 pid 旧日志按存活」同纪律）；实测若见此漏报，以 spawned 事件时刻同 §5.1 法升级三态（需 fold 增派生 spawnT——纯加法推导字段，非持久状态）。（2026-09-11 增注：刀 A 已先行落地平台能力维度的三态——能力缺席返 unknown 不标 orphan；本条 spawned-时刻钩子保留，覆盖 pid 复用维度，正交不冲突。）；
 - stopped-unknown 的用户面呈现文案（出现频率极低，立项时定）；
 - cancelled 词表占位与 M2+ 取消事件的衔接；
 - gc/resume 归类机制侧已明确；report/run.ts 维持 fold 直读（终态叙事无探活需求），若未来报告需要非终态状态再议。
