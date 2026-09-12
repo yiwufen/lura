@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, appendFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, normalize } from 'node:path';
 import { git, gitOk, identityArgs } from './git.ts';
 
 export interface WorktreeInfo {
@@ -66,7 +66,8 @@ export async function listWorktrees(repoDir: string): Promise<WorktreeInfo[]> {
       continue;
     }
     if (line.startsWith('worktree ')) {
-      cur = { path: line.slice('worktree '.length), branch: null, head: '', bare: false };
+      // git porcelain 恒输出正斜杠路径——归一为 OS 形态（与 worktree_added 事件、join 产物对账一致）
+      cur = { path: normalize(line.slice('worktree '.length)), branch: null, head: '', bare: false };
     } else if (cur) {
       if (line.startsWith('HEAD ')) cur.head = line.slice(5);
       else if (line.startsWith('branch ')) cur.branch = line.slice(7);
