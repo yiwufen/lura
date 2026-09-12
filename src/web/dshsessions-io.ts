@@ -1,7 +1,8 @@
 /**
  * dsh 会话档只读 IO（M20 T20.2，ADR-012 决策 3）：定位、快照、增长尾读——dshsessions.ts 纯函数的 fs 侧消费。
  * 事实修正（§8.35）：dsh JSONL 后端不写 worktree 内明文文件，运行态也直写
- * `~/.dsh/sessions/<projectKey>/<sessionId>/session.jsonl.zstd`（每次 flush 追加一个完整可独立解码的帧）——
+ * `~/.dsh/sessions/<projectKey>/<sessionId>/session[.v3].jsonl.zstd`（每次 flush 追加一个完整可独立解码的帧；
+ * 版本段命名自 dsh 0.1.5-rc.1 起，旧档无版本段，读面双格式兼容）——
  * 运行态尾读 = 追增长中的多帧档案，只消费结构完整帧。
  * 只读：server 对会话档零写入；`$DSH_HOME || ~/.dsh` 与 dsh 同一约定。
  */
@@ -31,7 +32,7 @@ export interface SessionArchive {
 
 /**
  * 按 worktree 路径反查全部会话档（M22 构图会话每轮一档 → 按序拼接呈现）：
- * 扫 `<sessions>/<projectKey(wt)>/<session-*>/session.jsonl(.zstd)`，只解首帧读 header、
+ * 扫 `<sessions>/<projectKey(wt)>/<session-*>/session[.vN].jsonl(.zstd)`，只解首帧读 header、
  * `header.cwd` 与 worktree 路径精确匹配（projectKey 251 截断可碰撞，禁止目录名近似），
  * 命中按 createdAt 升序返回（同时刻按会话目录名稳定排序）。无命中 = 空数组。
  */
@@ -40,17 +41,42 @@ export function listSessionArchives(sessionsDir: string, worktreePath: string): 
   if (!existsSync(projectDir)) return [];
   const hits: SessionArchive[] = [];
   for (const name of readdirSync(projectDir).sort()) {
-    for (const suffix of ['.jsonl.zstd', '.jsonl']) {
-      const file = join(projectDir, name, `session${suffix}`);
-      if (!existsSync(file)) continue;
+    for (const file of archiveCandidates(projectDir, name)) {
       const header = readHeader(file);
       if (header === null || header.cwd !== worktreePath) continue;
       hits.push({ file, header });
-      break; // 同目录双后缀并存（迁移残留）只取 zstd，防双计
+      break; // 同目录多档并存（迁移残留）只取一份，防双计
     }
   }
   hits.sort((a, b) => a.header.createdAt - b.header.createdAt || (a.file < b.file ? -1 : 1));
   return hits;
+}
+
+/** 会话档文件名：版本段可选——dsh 0.1.5-rc.1 起写 `session.v3.jsonl.zstd`，此前写 `session.jsonl.zstd`。 */
+const SESSION_ARCHIVE_RE = /^session(?:\.v\d+)?\.jsonl(?:\.zstd)?$/;
+
+/** 文件名版本段：`session.v3.jsonl.zstd` → 3，无版本段（旧命名）→ 0。 */
+function archiveVersionOf(name: string): number {
+  const m = /^session\.v(\d+)\.jsonl/.exec(name);
+  return m === null ? 0 : Number(m[1]);
+}
+
+/**
+ * 单会话目录内的档候选按优先序排列：版本段高者在前（新格式为真身）、同版本压缩在前（明文是迁移残留）。
+ * 宽模式而非枚举具体名：dsh 未来再升版时档以 unsupported-version 显式拒读，不静默失踪为 session-not-found。
+ */
+function archiveCandidates(projectDir: string, name: string): string[] {
+  let entries: string[];
+  try {
+    entries = readdirSync(join(projectDir, name));
+  } catch {
+    return []; // 扫描间隙目录被回收（gc 竞态）
+  }
+  return entries
+    .filter((n) => SESSION_ARCHIVE_RE.test(n))
+    .sort((a, b) => archiveVersionOf(b) - archiveVersionOf(a)
+      || Number(b.endsWith('.zstd')) - Number(a.endsWith('.zstd')))
+    .map((n) => join(projectDir, name, n));
 }
 
 /** 取最新一档（M20 节点会话语义：一 inst 一档）；多档场景（构图会话）用 listSessionArchives。 */

@@ -122,8 +122,12 @@ export function decodeZstdFrames(buffer: Buffer): Buffer {
 // --------------------------------------------------------------------------------------
 // 会话 JSONL：首行 header，其后每行一个事件或 chunk 打包行
 
-/** dsh 当前会话格式版本（types.ts SESSION_FORMAT_VERSION）；不识别版本 = 拒读提示，不静默。 */
-export const KNOWN_SESSION_FORMAT_VERSION = 0;
+/**
+ * 可读会话格式版本（dsh types.ts SESSION_FORMAT_VERSION）：0 = 0.1.5-rc.1 之前（`session.jsonl.zstd`），
+ * 3 = 0.1.5-rc.1 起（`session.v3.jsonl.zstd`；事件词汇与 0 兼容——2026-09-12 以真实 v3 档全量解码实测）。
+ * 不识别版本 = 拒读提示，不静默。
+ */
+export const KNOWN_SESSION_FORMAT_VERSIONS: readonly number[] = [0, 3];
 
 /** 会话档首行（`type: 'session'`）；展示层只消费这几个字段。 */
 export interface SessionHeaderLine {
