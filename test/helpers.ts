@@ -25,12 +25,37 @@ export function tmpRoot(t: TestContext): string {
  * 发包 preset 声明 requires:[dsh]，loader 静态验证只查 PATH 存在性（pathEnvChecker，
  * design §6.2 第五条）；FAKE e2e 从不真调 dsh，而 CI runner 无 dsh——存在性桩进 PATH。
  * 测试文件顶部调用（node --test 每文件独立进程，PATH 突变不跨文件泄漏）。
+ * 平台感知（C4）：win32 写 dsh.cmd（PATHEXT 解析与 pathEnvChecker 的命中形态），POSIX
+ * 写 shebang 假体；PATH 前插分隔符按平台取。
  */
 export function stubDshOnPath(): void {
   const dir = join(tmpdir(), 'dsh-orchestra-fake-bin');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'dsh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  process.env.PATH = `${dir}:${process.env.PATH ?? ''}`;
+  if (process.platform === 'win32') {
+    writeFileSync(join(dir, 'dsh.cmd'), '@echo off\r\nexit /b 0\r\n');
+  } else {
+    writeFileSync(join(dir, 'dsh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  }
+  process.env.PATH = `${dir}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? ''}`;
+}
+
+/**
+ * 跨平台可执行假体（C4，替代 #!/bin/sh + chmod 夹具）：写 node 脚本 + 启动 shim——
+ * win32 生成同名 .cmd（`node <script> %*`），POSIX 写 shebang 直跑。返回可执行文件路径
+ * （PATH 前插或直接传 --gh 等显式参数消费）。body 为完整 node 脚本文本（cjs 语义）。
+ */
+export function makeFakeBin(dir: string, name: string, body: string): string {
+  mkdirSync(dir, { recursive: true });
+  const script = join(dir, `${name}.cjs`);
+  writeFileSync(script, body);
+  if (process.platform === 'win32') {
+    const shim = join(dir, `${name}.cmd`);
+    writeFileSync(shim, `@echo off\r\nnode "%~dp0${name}.cjs" %*\r\n`);
+    return shim;
+  }
+  const shim = join(dir, name);
+  writeFileSync(shim, `#!/bin/sh\nexec node ${JSON.stringify(script)} "$@"\n`, { mode: 0o755 });
+  return shim;
 }
 
 export interface SrcRepo {

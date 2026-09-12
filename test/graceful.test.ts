@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { test } from 'node:test';
-import { deepStrictEqual, ok, strictEqual, throws } from 'node:assert';
+import { deepStrictEqual, ok, strictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadV2Graph } from './helpers.ts';
@@ -10,6 +10,7 @@ import { runGraph } from '../src/scheduler/loop.ts';
 import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
+import { probeGroup } from '../src/scheduler/process.ts';
 import type { TestContext } from 'node:test';
 
 /**
@@ -58,13 +59,16 @@ test('优雅关闭：abort → interrupted、无终态、attempt 留孤儿、进
   strictEqual(state.run?.status, 'running');
 
   const pid = events.find((e) => e.type === 'spawned')!.pid;
-  throws(() => process.kill(-pid, 0), '进程组应已死透');
-  ok(!events.some((e) => e.type === 'enforcement_gap'), '能力在场（Linux）：优雅关闭零执法缺口（§6.14 负锚）');
+  // 组死透断言经 probeGroup 三态（C4）：win32 = 树根 probePid（taskkill 树杀后确证亡）、
+  // POSIX = 负 pid 组寻址——两方言同一「死透」语义
+  strictEqual(probeGroup(pid), 'dead', '进程组应已死透');
+  ok(!events.some((e) => e.type === 'enforcement_gap'), '执法在场：优雅关闭零执法缺口（§6.14 负锚）');
 
   ok(readdirSync(join(proj.root, 'worktrees')).length > 0, 'worktree 留存（resume 收敛时回收）');
 });
 
 test('cli: SIGINT 子进程级——退出码 130、事件日志无终态、attempt 孤儿', async (t: TestContext) => {
+  if (process.platform === 'win32') return; // SIGINT 跨进程不可达（TerminateProcess）——130 语义 Windows 如实缺席（ADR-020 降级矩阵），竞态档由 Linux CI 锚
   const root = tmpRoot(t);
   const src = join(root, 'src');
   await makeSrcRepo(src, { 'README.md': '# toy\n' });
