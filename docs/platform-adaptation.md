@@ -156,7 +156,7 @@ dsh（deepseek-harness，本项目的节点执行体上游）对多平台已有�
 ### P2 · 平台立项（D-C 已拍板：Windows，2026-09-11）
 
 - **刀 A `fix/honest-degrade` 坦白化降级（先行，平台无关净收益）——已落地（2026-09-11，分支 `fix/honest-degrade`：能力探测判别式双向实证 + probeGroup 三态 + delivered + enforcement_gap 三通道；WSL 356/355 绿[唯一红 = 环境性，pristine main 同红] + Windows 定向 enforcement 6/6；实测结论 implementation §8.59）**：组寻址能力探测（牺牲品子进程一发 + 运行期缓存——§4.3 能力探测形态，零静态分支）+ probeGroup 三态（能力缺席返 unknown，"证不出死不标 orphan"，消费面对齐 ADR-019 三态词表）+ BudgetGuard 投递结果进事件载荷（Linux 插件 listen 降级时同 bug）+ kill/terminate/ensureGroupDead 能力缺席落事件（区分竞态 ESRCH 与能力缺席）。验收 = Linux 全量回归零变化 + Windows FAKE 读面诚实（stopped-unknown / delivered:false / 超时不可执法有事件）。
-- **刀 C `feat/win32-enforcement` Windows 执法方言**：C0 立项 ADR——全仓第一个 `process.platform` 分支合法性（居所收口词汇表模块）+ 降级矩阵（组杀 taskkill /T best-effort 起步、Job Object 硬保证为后续方言；windows-acl partial 影响正式评估）+ named pipe 细节（pipe 名生成、跳过 unlink 残留清理、108 护栏 POSIX-only 化）；C1 dsh spawn 解析（.cmd/PATHEXT，收口 pathenv.ts）；C2 procStartMs 可移植化（supervisor 起始时刻入锁，全平台消 /proc）；C3 named pipe 下行；C4 测试面跨平台化（夹具 sh→node 脚本、`/tmp` 清零、组断言按能力对齐/skipIf、run-stop 挂死修复，干净 cmd 矩阵验收）。gate = Windows 原生 FAKE 全链 + 离线矩阵绿；真模型冒烟按 roadmap 授权纪律（真跑前置 = C1）。
+- **刀 C `feat/win32-enforcement` Windows 执法方言——C0 已定稿（2026-09-12，ADR-020 入 design.md + implementation §6.15：三词汇表居所[process.ts/pathenv.ts/ipc.ts 新立] + 降级矩阵[墙钟收尾段拍板 = 增强节点先协议 inject 收尾再 taskkill；windows-acl 评估不敏感] + named pipe 细则 + 消 /proc 定案[supervisor 起始时刻入锁]；实施随本分支推进）**：C0 立项 ADR——全仓第一个 `process.platform` 分支合法性（居所收口词汇表模块）+ 降级矩阵（组杀 taskkill /T best-effort 起步、Job Object 硬保证为后续方言；windows-acl partial 影响正式评估）+ named pipe 细节（pipe 名生成、跳过 unlink 残留清理、108 护栏 POSIX-only 化）；C1 dsh spawn 解析（.cmd/PATHEXT，收口 pathenv.ts）；C2 procStartMs 可移植化（supervisor 起始时刻入锁，全平台消 /proc）；C3 named pipe 下行；C4 测试面跨平台化（夹具 sh→node 脚本、`/tmp` 清零、组断言按能力对齐/skipIf、run-stop 挂死修复，干净 cmd 矩阵验收）。gate = Windows 原生 FAKE 全链 + 离线矩阵绿 + 真模型冒烟（2026-09-12 拍板纳入，真跑前置 = C1）。
 - **macOS 刀**：挂起（D-C 拍板 Windows 优先）；测试桩跨平台化（C4）与事件词汇语义归一等件随刀 C 共享沉淀，macOS 重启时复用。
 
 ---
@@ -182,4 +182,4 @@ dsh（deepseek-harness，本项目的节点执行体上游）对多平台已有�
 
 ---
 
-*文档版本：v0.3（2026-09-11——P0/P1 落地；Windows 原生实测入库（implementation §8.58）；D-C 拍板直接 Windows、D-D stdio 否决（named pipe 定向）；任务分刀刀 A/刀 C 见 §5 P2。v0.2：盘点与上游事实核查完成 + P0 落地 [PR #56](https://github.com/yiwufen/dsh-orchestra/pull/56)）。*
+*文档版本：v0.4（2026-09-12——刀 C C0 定稿：ADR-020 入库 + 墙钟收尾段/真模型冒烟拍板 + roadmap R6 行同步；v0.3：P0/P1 落地；Windows 原生实测入库（implementation §8.58）；D-C 拍板直接 Windows、D-D stdio 否决（named pipe 定向）；任务分刀刀 A/刀 C 见 §5 P2。v0.2：盘点与上游事实核查完成 + P0 落地 [PR #56](https://github.com/yiwufen/dsh-orchestra/pull/56)）。*

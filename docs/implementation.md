@@ -350,6 +350,16 @@ fold 规则即 design §10.2 状态机；`status` 命令 = 纯 fold 展示。v4 
 - **新事件 `enforcement_gap`（observe 类，fold 无 case——纯审计，同 node_injected 先例）**：`{type:'enforcement_gap', inst, op:'wallclock-kill'|'graceful-close'|'orphan-convergence', pid}`。三条产生通道：launchNode opts 增 `onEnforcementGap` 回调（墙钟超时触发时能力缺席——kill 发生在 promise 内部无事件句柄，回调是唯一通道）；`terminate()` 返 boolean（false = 能力缺席未发信号），loop 优雅关闭路径逐 inst 落事件；resume 孤儿收敛见上。呈现面零改（审计事件，读面消费待刀 C 需要时再议）。
 - **零改动面**：probePid/runlock（正 pid signal-0 三平台可用，§6.11 平台契约不变）；cmdStop SIGINT 语义（刀 C stop 方言）；studio escalateKill（Windows 上 TerminateProcess 可用无谎报）；协议/插件（delivered 是内部事件非协议字段——node-protocol.md 零改动）；spawn/超时行为本身（能力在场路径逐字节不变）。
 
+### 6.15 Windows 执法方言与传输层词汇（2026-09-12，feat/win32-enforcement，ADR-020）
+
+**定位**：platform-adaptation §5 P2 刀 C。刀 A（§6.14）完成诚实化，本刀把执法推进到方言化——全仓第一批 `process.platform` 分支，合法居所收口三词汇表（process.ts / pathenv.ts / **ipc.ts 新立**），调用方零平台感知。断裂面实测 = §8.58；降级矩阵与 named pipe 细则 = ADR-020。
+
+- **spawn 词汇（pathenv.ts 扩展）**：`resolveExecutable(name, opts?)`——POSIX = PATH 首中（firstOnPath 语义）；win32 = PATHEXT（.COM/.EXE/.BAT/.CMD + 裸名）逐目录展开。`spawnPlan(file, args, opts?)`——.cmd/.bat 命中 → `cmd.exe /d /s /c` 数组包装（不用 shell:true 的字符串拼接，argv 边界保持）；两者纯函数参数化 `{platform, pathEnv, pathExt}`，双平台同测免注入缝。四处裸名消费点收口：exec.ts 真节点（dsh）、studio/session.ts 会话轮（dsh）、cli runBin（gh）、nodespec/profile.ts 装配（pnpm）。
+- **launchNode 诚实失败**：child 补挂 `error` 事件——spawn 失败（ENOENT 等）resolve `{code:null, signal:null, timedOut:false, spawnError}`（SpawnResult 可选字段），done 永久 pending（run 挂死）根修；handleExit 对 spawnError 复用 attempt_failed 落败（不新增事件类型）。Linux 净收益（原 ENOENT 同样挂死）。
+- **组杀方言（process.ts 内部）**：私有 `canKillTree()` 收口（POSIX = groupAddressingSupported()；win32 = taskkill 可用性探测一次缓存）——**外部 API 签名全不变**（terminate/ensureGroupDead/probeGroup），loop/resume/reconcile 零改动。win32 原语 = `execFile('taskkill', ['/PID', pid, '/T', '/F'])`（无 shell，错误吞 best-effort）；墙钟回调（§6.14 能力缺席分支的方言化）：`ctrlEndpoint` 在（增强节点）→ sendCommand inject 收尾指令（budget.ts soft 同源 wrapupText）→ 宽限 → taskkill；黑盒直接 taskkill；**POSIX 路径逐字节不变**。probeGroup win32 = probePid(组长) 三态映射。cmdStop win32 = taskkill 树杀 supervisor + awaitPidExit（SIGINT 跨进程不可达；130/stop_requested Windows 如实缺席，恢复由 resume 承接）。launchNode opts 增可选 `ctrlEndpoint`（loop.ts 传 sockPath，变量已在手）。测试缝：killTree 原语注入（internals.platform 先例）。
+- **起始时刻入锁（消 /proc，ADR-019 决策 2 修订）**：runlock writeLock 增 `startMs = Date.now() − process.uptime()×1000`（旧锁缺字段容忍）；judgeSupervisor 阶梯简化 = 无锁→dead / pid 亡→dead / 其余→alive（startMs 审计事实）；procStartMs 删除。Windows 活 run 的 stopped-unknown 误报消除；复用对账语义变化与误判方向分析见 ADR-020 决策 4。
+- **ctrl 端点地址词汇（ipc.ts 新立）**：`agentCtrlPath(run, inst, agentDir)`——win32 = `\\.\pipe\dsh-orchestra-ctrl-<run>-<inst>`（sanitizeSlug 过滤）；POSIX = worktree 内 ctrl.sock + 100 字符护栏回落 tmpdir（原逻辑迁入）；`isPipeEndpoint(path)` 判别。loop.ts 路径决策改消费；插件/FAKE 桩残留 unlink 对 pipe 端点跳过（pipe 随末句柄自灭）；协议词汇零改动（node-protocol.md 措辞同步三处：下行信道按平台双形）。**验收读数 = Windows happy run `delivered:true` + `enforcement_gap` 归零**（§8.59-4 预言兑现）。
+
 ---
 
 ---
