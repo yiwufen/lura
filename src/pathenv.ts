@@ -4,8 +4,8 @@
  * .cmd/.bat 的 cmd.exe 包装）只允许出现在本文件——调用方手写 split(':') 或直接 spawn
  * .cmd 即跑偏。解析函数纯参数化（platform/pathEnv/pathExt 可注入），双平台语义同测。
  */
-import { existsSync } from 'node:fs';
-import { delimiter, extname, join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { delimiter, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** PATH 环境变量 → 非空目录列表（分隔符按平台取 path.delimiter） */
@@ -98,12 +98,33 @@ export interface SpawnPlan {
 }
 
 /**
- * spawn 方言：把（可执行名 + argv）解析为可直接 spawn 的形态。win32 上解析到 .cmd/.bat
- * 时经 `cmd.exe /d /c` 包装——Node 对脚本 shim 的无 shell spawn 恒 EINVAL
- * （CVE-2024-27980 安全限制）。包装形态（实测钉死）：verbatim 单参整行，外层一对引号
- * 供 cmd /c 规则 2 剥离，内层参数含空格或 cmd 元字符（& ( ) ^ | < > ! "）时引号化——
- * 经 npm shim 型 cmd→node 转发的 argv 还原已全场景实测；参数含 % 走 cmd 变量展开，
- * 属已知边界（npm shim 透传同风险）。其余目标（含 .exe 与 POSIX 全部）原样透传。
+ * npm 生成的 .cmd shim 实质是 `node <bin.js> %*`：从 shim 文本抽出目标 .js 绝对路径，
+ * 供 spawnPlan 用 node 直启。抽取失败（非 npm 形态/目标不存在）→ null，走 cmd.exe 包装回落。
+ * 直启消除 cmd 中间层——无控制台父（detached CLI）下 cmd 链会触发 Windows Terminal 的
+ * console handoff 新窗口（CREATE_NO_WINDOW 拦不住孙辈分配，2026-09-12 实测），且白付 conhost 税。
+ */
+function tryResolveNpmShimNodeEntry(shimPath: string): string | null {
+  try {
+    const text = readFileSync(shimPath, 'utf8');
+    const m = /"([^"]+\.js)"/.exec(text);
+    if (m === null) return null;
+    // npm shim 两种引用形态（余区首段均为分隔符）：内联 `%~dp0\...` 与变量 `%dp0%\...`
+    // （CALL :find_dp0 的 SET dp0=%~dp0，值带尾反斜杠）——都归一为 shim 目录
+    const target = m[1]!.replace(/^%(?:~dp0|dp0)%?/i, dirname(shimPath));
+    return existsSync(target) ? target : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * spawn 方言：把（可执行名 + argv）解析为可直接 spawn 的形态。win32 上解析到 .cmd/.bat 时
+ * 优先 node 直启（npm shim 抽取，见上）；抽取失败回落 `cmd.exe /d /c` 包装——Node 对脚本
+ * shim 的无 shell spawn 恒 EINVAL（CVE-2024-27980 安全限制）。包装形态（实测钉死）：
+ * verbatim 单参整行，外层一对引号供 cmd /c 规则 2 剥离，内层参数含空格或 cmd 元字符
+ * （& ( ) ^ | < > ! "）时引号化——经 npm shim 型 cmd→node 转发的 argv 还原已全场景实测；
+ * 参数含 % 走 cmd 变量展开，属已知边界（npm shim 透传同风险）。其余目标（含 .exe 与
+ * POSIX 全部）原样透传。
  */
 export function spawnPlan(file: string, args: readonly string[], opts?: ResolveOpts): SpawnPlan {
   const platform = opts?.platform ?? process.platform;
@@ -111,6 +132,10 @@ export function spawnPlan(file: string, args: readonly string[], opts?: ResolveO
   const resolved = hasDirComponent(file, platform) ? file : (resolveExecutable(file, opts) ?? file);
   if (!WIN_SCRIPT_EXT.has(extname(resolved).toLowerCase())) {
     return { file: resolved, args: [...args] };
+  }
+  const direct = tryResolveNpmShimNodeEntry(resolved);
+  if (direct !== null) {
+    return { file: process.execPath, args: [direct, ...args] };
   }
   const q = (s: string): string => (s.length > 0 && !/[\s"&()^|<>%!]/.test(s) ? s : `"${s}"`);
   return {

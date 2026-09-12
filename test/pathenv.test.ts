@@ -108,3 +108,24 @@ test('launchNode 经 spawnPlan 消费 shim：真 cmd→node 转发 argv 还原�
     `argv 还原：${JSON.stringify(got)}`,
   );
 });
+
+test('spawnPlan npm shim 直启：.cmd 文本抽出 bin.js → node 直启（零 cmd 中间层）；非 npm 形态回落 cmd 包装', (t: TestContext) => {
+  if (process.platform !== 'win32') return;
+  const root = tmpRoot(t);
+  const bin = join(root, 'bin');
+  mkdirSync(bin, { recursive: true });
+  const target = join(bin, 'lib', 'bin.js');
+  mkdirSync(join(bin, 'lib'), { recursive: true });
+  writeFileSync(target, '// entry\n');
+  // npm 同构 shim：%~dp0 引用目标 js
+  writeFileSync(join(bin, 'pkgshim.cmd'), `@ECHO off\r\n"%~dp0\\node.exe" "%~dp0\\lib\\bin.js" %*\r\n`);
+  const direct = spawnPlan('pkgshim', ['--profile', 'headless', 'x y'], { platform: 'win32', pathEnv: bin });
+  strictEqual(direct.file, process.execPath, 'node 直启（消除 cmd 中间层——WT handoff 弹窗残余面）');
+  deepStrictEqual(direct.args, [target, '--profile', 'headless', 'x y']);
+  strictEqual(direct.windowsVerbatimArguments, undefined, '直启无 verbatim 语义');
+  // 非 npm 形态（无 .js 引用）→ cmd 包装回落
+  writeFileSync(join(bin, 'plain.cmd'), `@echo off\r\necho hello %*\r\n`);
+  const fallback = spawnPlan('plain', ['a'], { platform: 'win32', pathEnv: bin });
+  strictEqual(fallback.file, 'cmd.exe');
+  strictEqual(fallback.windowsVerbatimArguments, true);
+});
