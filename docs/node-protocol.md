@@ -22,10 +22,10 @@
 | env | 含义 | 方向 |
 |---|---|---|
 | `NODE_AGENT_EVENTS_FILE` | 上行 NDJSON 文件的绝对路径（append + fsync） | 节点 → 编排器 |
-| `NODE_AGENT_CTRL_SOCKET` | 下行 unix socket 路径（M6 已实现：inject/cancel） | 编排器 → 节点 |
+| `NODE_AGENT_CTRL_SOCKET` | 下行端点地址（M6 已实现：inject/cancel）。POSIX = unix socket 路径；Windows = named pipe `\\.\pipe\...`（ADR-020，Node net 同 API） | 编排器 → 节点 |
 
 - 缺 `NODE_AGENT_EVENTS_FILE` → 节点侧协议实现完全静默（不写、不听，对宿主零干扰）；
-- 路径与布局归编排器所有（当前约定 `<worktree>/.node-agent/events.jsonl` 与 `<worktree>/.node-agent/ctrl.sock`，进 git exclude），节点侧只知道 env 说了什么。
+- 路径与布局归编排器所有（当前约定 `<worktree>/.node-agent/events.jsonl` 与下行端点：POSIX `<worktree>/.node-agent/ctrl.sock`（超长回落临时目录）/ Windows named pipe `\\.\pipe\dsh-orchestra-ctrl-<run>-<inst>`，socket 文件路径进 git exclude），节点侧只知道 env 说了什么。
 
 ---
 
@@ -49,7 +49,7 @@
 
 ---
 
-## 4. 下行（unix socket，M6 已实现）
+## 4. 下行（端点寻址：POSIX unix socket / Windows named pipe，M6 已实现；ADR-020 双形）
 
 每行一个 JSON 命令；节点侧实现监听 `NODE_AGENT_CTRL_SOCKET`（存在时）：
 

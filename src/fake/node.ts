@@ -10,6 +10,7 @@ import { mkdirSync, openSync, readdirSync, unlinkSync, writeFileSync, writeSync 
 import { dirname, join } from 'node:path';
 import { createServer } from 'node:net';
 import { identityArgs } from '../repo/git.ts';
+import { isPipeEndpoint } from '../ipc.ts';
 import { COMPOSE_FLOW_GRAPH, COMPOSE_INVALID_GRAPH, COMPOSE_SINGLE_GRAPH } from './graphs.ts';
 import type { FakePlan } from './plan.ts';
 
@@ -130,10 +131,12 @@ async function runWithProtocol(plan: FakePlan): Promise<void> {
   if (sockPath && emit) {
     try {
       mkdirSync(dirname(sockPath), { recursive: true });
-      try {
-        unlinkSync(sockPath);
-      } catch {
-        // 无残留
+      if (!isPipeEndpoint(sockPath)) {
+        try {
+          unlinkSync(sockPath);
+        } catch {
+          // 无残留
+        }
       }
       const server = createServer((conn) => {
         conn.unref();
