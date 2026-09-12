@@ -529,7 +529,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       const pluginDetail = facts.sawHello
         ? `；插件 ${facts.impl} 最后 turn reason=${facts.lastTurn?.reason ?? '-'}`
         : '';
-      return failAttempt(f, kind, `exit=${res.code} signal=${res.signal ?? '-'}${pluginDetail}`);
+      const spawnNote = res.spawnError ? `；spawn 失败：${res.spawnError}` : '';
+      return failAttempt(f, kind, `exit=${res.code} signal=${res.signal ?? '-'}${spawnNote}${pluginDetail}`);
     }
 
     const node = g.nodes.find((n) => n.name === f.node)!;

@@ -26,6 +26,7 @@ import { runGraph, abortRun, genRunId, type RunResult } from './scheduler/loop.t
 import { resumeRun } from './scheduler/resume.ts';
 import { acquireRunLock, readRunLock } from './scheduler/runlock.ts';
 import { awaitPidExit, probePid } from './scheduler/process.ts';
+import { spawnPlan } from './pathenv.ts';
 import { groupPidsOf, localLiveness, reconcile, runView } from './report/reconcile.ts';
 import { fmtTokens } from './scheduler/nodeevents.ts';
 import { EventLog } from './events/log.ts';
@@ -1019,15 +1020,21 @@ function prManual(into: string, runId: string, prBase: string): string {
 
 /** 外部可执行（gh）：execFile 无 shell，失败抛带 stderr 尾部的 Error */
 function runBin(file: string, binArgs: readonly string[], cwd: string): Promise<string> {
+  const plan = spawnPlan(file, binArgs);
   return new Promise((resolve, reject) => {
-    execFile(file, [...binArgs], { cwd, timeout: 120_000, encoding: 'utf8' }, (err, stdout, stderr) => {
-      if (err) {
-        const tail = String(stderr).trim();
-        reject(new Error(`${file} ${binArgs.join(' ')} 失败：${tail.length > 0 ? tail.slice(-400) : String(err.message)}`));
-      } else {
-        resolve(String(stdout));
-      }
-    });
+    execFile(
+      plan.file,
+      plan.args,
+      { cwd, timeout: 120_000, encoding: 'utf8', ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) },
+      (err, stdout, stderr) => {
+        if (err) {
+          const tail = String(stderr).trim();
+          reject(new Error(`${file} ${binArgs.join(' ')} 失败：${tail.length > 0 ? tail.slice(-400) : String(err.message)}`));
+        } else {
+          resolve(String(stdout));
+        }
+      },
+    );
   });
 }
 

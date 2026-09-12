@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { spawnPlan } from '../pathenv.ts';
 
 /**
- * 进程词汇表（POSIX 契约收口点）：组创建（detached spawn）、组信号（SIGTERM→宽限→SIGKILL）、
- * 组探测（负 pid）、进程探测（signal 0）。本模块承诺 POSIX 进程语义——负 pid 组寻址与
- * 优雅信号序列是承重结构（带走 dsh 的 bash 子孙、预算软着陆）；Windows 原生无对应原语，
- * 非 v1–v6 目标（跨平台是 Node 实现的意外事实，不是设计承诺）。平台面变更只动这个文件。
+ * 进程词汇表（进程执法收口点，ADR-020）：组创建（detached spawn）、组信号（SIGTERM→宽限→
+ * SIGKILL）、组探测（负 pid）、进程探测（signal 0）。平台执法方言（Windows taskkill 树杀、
+ * spawn 解析）收口在本文件与 pathenv.ts——平台分支不出词汇表。
  * FAKE_NODE 桩与真 dsh headless 走同一接口——T3.4 换真节点只换 NodeExecutable，不换这里。
  */
 
@@ -19,6 +19,8 @@ export interface SpawnResult {
   signal: string | null;
   wallS: number;
   timedOut: boolean;
+  /** spawn 本身失败（ENOENT 等）——done 诚实收敛而非悬挂；消费者按失败落账 */
+  spawnError?: string;
 }
 
 export interface Launched {
@@ -44,11 +46,14 @@ export function launchNode(
     onEnforcementGap?: (gap: { op: 'wallclock-kill'; pid: number }) => void;
   },
 ): Launched {
-  const child = spawn(exe.file, [...exe.args], {
+  // 解析用子进程视角的 PATH（opts.env 覆盖优先，缺省继承当前进程）——与 spawn 的 env 合并语义一致
+  const plan = spawnPlan(exe.file, [...exe.args], { pathEnv: opts.env?.PATH ?? process.env.PATH });
+  const child = spawn(plan.file, plan.args, {
     cwd: opts.cwd,
     env: { ...process.env, ...opts.env },
     detached: true,
     stdio: 'ignore',
+    ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   const t0 = Date.now();
 
@@ -58,7 +63,7 @@ export function launchNode(
     let graceTimer: object | undefined;
     const killGroup = (sig: 'SIGTERM' | 'SIGKILL'): void => {
       try {
-        process.kill(-child.pid, sig);
+        process.kill(-child.pid!, sig);
       } catch {
         // 进程组已消失（正常退出与 kill 竞态），无事可做
       }
@@ -74,6 +79,15 @@ export function launchNode(
       killGroup('SIGTERM');
       graceTimer = setTimeout(() => killGroup('SIGKILL'), opts.graceS ?? 2000);
     }, opts.wallClockS * 1000);
+
+    // spawn 本身失败（ENOENT/EINVAL 等）：Node 只发 error 不发 exit——不挂 done 即 run 挂死
+    child.on('error', (e: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (graceTimer) clearTimeout(graceTimer);
+      resolve({ code: null, signal: null, wallS: (Date.now() - t0) / 1000, timedOut, spawnError: e.message });
+    });
 
     child.on('exit', (code, signal) => {
       if (settled) return;
