@@ -98,7 +98,8 @@ export function buildLaunchForm(opts: {
     chip('起点分支', baseSel),
   ]);
 
-  // 图配置面板（M26）：选图后可视化 + 节点覆盖；紧凑形态折叠为 details（首屏高度），选图自动展开
+  // 图配置面板（M26）：选图后可视化 + 节点覆盖；紧凑形态折叠为 details（首屏高度），选图自动展开。
+  // 未选图（缺省 = agent 现场构图）时整块隐藏——「节点配置」入口只在显式选图后有意义
   const graphCfg = buildGraphConfig();
   const graphArea = compact
     ? el('details', { class: 'launchGraphFold' }, [el('summary', {}, ['节点配置（选图后可配模型档 / token 上限）']), graphCfg.node])
@@ -106,8 +107,13 @@ export function buildLaunchForm(opts: {
   const openGraphFold = (): void => {
     if (compact) (graphArea as HTMLDetailsElement).open = true;
   };
+  const syncGraphFold = (): void => {
+    if (compact) (graphArea as HTMLDetailsElement).hidden = graphSel.value === '';
+  };
+  syncGraphFold();
   graphSel.addEventListener('change', () => {
     graphCfg.setGraph(graphSel.value);
+    syncGraphFold();
     if (graphSel.value !== '') openGraphFold();
   });
 
@@ -213,6 +219,7 @@ export function buildLaunchForm(opts: {
       // 归档广播后下拉纹丝不动，视觉验收 P2 实锤）
       const { graphs } = await api.graphs();
       fillGraphs(filterVisibleGraphs(graphs, readArchivedGraphIds()), prev);
+      syncGraphFold();
       if (prev !== '' && graphSel.value === '') graphCfg.setGraph(null);
     } catch {
       // 拉取失败保留现选项（既有表单不打断）
@@ -230,6 +237,7 @@ export function buildLaunchForm(opts: {
       const visibleGraphs = filterVisibleGraphs(graphs.graphs, readArchivedGraphIds());
       const keepGraph = prefillGraphId ?? (draft !== null && visibleGraphs.some((g) => g.id === draft.graph) ? draft.graph : undefined);
       fillGraphs(visibleGraphs, keepGraph);
+      syncGraphFold();
       if (slugSel.value !== '') loadBranches(slugSel.value);
       // 预选图（prefillGraphId 调用方）：直接进配置面板；草稿图静默回填（不自动展开折叠）
       if (prefillGraphId !== undefined && graphSel.value === prefillGraphId) {
