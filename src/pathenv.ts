@@ -4,7 +4,7 @@
  * .cmd/.bat 的 cmd.exe 包装）只允许出现在本文件——调用方手写 split(':') 或直接 spawn
  * .cmd 即跑偏。解析函数纯参数化（platform/pathEnv/pathExt 可注入），双平台语义同测。
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { delimiter, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -143,4 +143,32 @@ export function spawnPlan(file: string, args: readonly string[], opts?: ResolveO
     args: ['/d', '/c', `"${[q(resolved), ...args.map(q)].join(' ')}"`],
     windowsVerbatimArguments: true,
   };
+}
+
+/**
+ * PATH 上的可执行名 → 真实入口候选（PATH 优先序）：win32 解析到 .cmd/.bat 时 npm shim
+ * 抽出的目标 .js 排在 shim 本体 realpath 之前——shim 是全局 bin 目录里的脚本副本，
+ * 从它上溯不到所属包（POSIX npm bin 是符号链接，realpath 已落包内，两者天然互恰）。
+ * 与 resolveExecutable 的首中即返不同：逐目录不短路，允许后续目录补命中——供
+ * 「入口 → 所属包根」类消费（dshmodels.findDshPackageRoot）；解析不到 = 空数组。
+ */
+export function commandEntryCandidates(name: string, opts?: ResolveOpts): string[] {
+  const platform = opts?.platform ?? process.platform;
+  const sep = platform === 'win32' ? ';' : ':';
+  const dirs = (opts?.pathEnv ?? process.env.PATH ?? '').split(sep).filter((d) => d.length > 0);
+  const out: string[] = [];
+  for (const dir of dirs) {
+    const entry = resolveExecutable(name, { platform, pathEnv: dir, pathExt: opts?.pathExt });
+    if (entry === null) continue;
+    if (WIN_SCRIPT_EXT.has(extname(entry).toLowerCase())) {
+      const direct = tryResolveNpmShimNodeEntry(entry);
+      if (direct !== null) out.push(direct);
+    }
+    try {
+      out.push(realpathSync(entry));
+    } catch {
+      // 竞态消失：跳过该候选
+    }
+  }
+  return out;
 }

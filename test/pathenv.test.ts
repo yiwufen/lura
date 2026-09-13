@@ -1,9 +1,9 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert';
-import { resolveExecutable, spawnPlan } from '../src/pathenv.ts';
+import { commandEntryCandidates, resolveExecutable, spawnPlan } from '../src/pathenv.ts';
 import { launchNode } from '../src/scheduler/process.ts';
 import { tmpRoot } from './helpers.ts';
 
@@ -128,4 +128,30 @@ test('spawnPlan npm shim 直启：.cmd 文本抽出 bin.js → node 直启（零
   const fallback = spawnPlan('plain', ['a'], { platform: 'win32', pathEnv: bin });
   strictEqual(fallback.file, 'cmd.exe');
   strictEqual(fallback.windowsVerbatimArguments, true);
+});
+
+test('commandEntryCandidates：win32 npm shim 真身优先 + realpath 回落 + 逐目录不短路（platform 注入，任意宿主）', (t: TestContext) => {
+  const root = tmpRoot(t);
+  const empty = join(root, 'empty-bin');
+  const bin = join(root, 'bin');
+  mkdirSync(empty, { recursive: true });
+  mkdirSync(join(bin, 'lib'), { recursive: true });
+  writeFileSync(join(bin, 'lib', 'bin.js'), '// entry\n');
+  // npm 同构 shim：%dp0% 变量形态（与实机 C:\Program Files\nodejs\dsh.cmd 同款）
+  writeFileSync(join(bin, 'pkgshim.cmd'), `@ECHO off\r\nSET dp0=%~dp0\r\n"%dp0%\\node.exe"  "%dp0%\\lib\\bin.js" %*\r\n`);
+  const pathEnv = [empty, bin].join(';');
+  const ci = (s: string): string => s.toLowerCase();
+  const got = commandEntryCandidates('pkgshim', { platform: 'win32', pathEnv, pathExt: '.CMD' });
+  strictEqual(got[0], join(bin, 'lib', 'bin.js'), 'npm shim 真身候选在前（shim 本体在全局 bin 目录，上溯不到所属包）');
+  strictEqual(ci(got[1]!), ci(realpathSync(join(bin, 'pkgshim.cmd'))), 'shim 本体 realpath 回落在后（win32 realpath 不归一大小写）');
+  deepStrictEqual(
+    commandEntryCandidates('nope', { platform: 'win32', pathEnv, pathExt: '.CMD' }),
+    [],
+    '全 PATH 未命中 = 空数组（诚实面，不造假候选）',
+  );
+  // 非 npm 形态 .cmd（无 .js 引用）：仅 realpath 回落候选
+  writeFileSync(join(bin, 'plain.cmd'), `@echo off\r\necho hello %*\r\n`);
+  const plain = commandEntryCandidates('plain', { platform: 'win32', pathEnv: bin, pathExt: '.CMD' });
+  strictEqual(plain.length, 1);
+  strictEqual(ci(plain[0]!), ci(realpathSync(join(bin, 'plain.cmd'))));
 });
