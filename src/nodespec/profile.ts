@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { packageRoot } from '../pkgroot.ts';
+import { spawnPlan } from '../pathenv.ts';
 
 export const ORCHESTRA_PROFILE = 'orchestra-node';
 
@@ -78,9 +79,12 @@ export function setupOrchestraProfile(): ProfileSetupResult {
   const patch = join(dir, 'cordis.patch.yml');
   if (!existsSync(patch)) writeFileSync(patch, '[]\n');
   try {
-    execFileSync('pnpm', ['install', '--dir', dir, '--reporter', 'silent'], {
+    const plan = spawnPlan('pnpm', ['install', '--dir', dir, '--reporter', 'silent']);
+    execFileSync(plan.file, plan.args, {
       stdio: 'pipe',
       timeout: 180_000,
+      windowsHide: true,
+      ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
   } catch (e) {
     return {

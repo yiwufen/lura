@@ -13,6 +13,7 @@ import {
   type Liveness,
   type SupervisorVerdict,
 } from '../src/report/reconcile.ts';
+import { groupAddressingSupported, type GroupVerdict } from '../src/scheduler/process.ts';
 import { INST_WORDS, RUN_WORDS, aggregatePhase, type InstPhaseWord, type RunStatusWord } from '../src/report/vocabulary.ts';
 import { tmpRoot } from './helpers.ts';
 
@@ -43,7 +44,7 @@ interface Row {
   name: string;
   events: Event[];
   supervisor: SupervisorVerdict;
-  groups: Record<number, boolean>;
+  groups: Record<number, GroupVerdict>;
   status: RunStatusWord;
   phases: [string, InstPhaseWord][];
   orphans?: string[];
@@ -55,7 +56,7 @@ const MATRIX: Row[] = [
     name: '在跑：锁活组活 → running / running',
     events: BASE,
     supervisor: 'alive',
-    groups: { 111: true },
+    groups: { 111: 'alive' },
     status: 'running',
     phases: [['dev-1', 'running']],
   },
@@ -63,7 +64,7 @@ const MATRIX: Row[] = [
     name: 'stop 收尾中：stop_requested 已落盘但 supervisor 仍活 → running（真过渡态，轮询纠正）',
     events: [...BASE, STOPPED_EV],
     supervisor: 'alive',
-    groups: { 111: true },
+    groups: { 111: 'alive' },
     status: 'running',
     phases: [['dev-1', 'running']],
   },
@@ -71,7 +72,7 @@ const MATRIX: Row[] = [
     name: '优雅 stop 后：无锁组死 → stopped / orphan（真孤儿）',
     events: [...BASE, STOPPED_EV],
     supervisor: 'dead',
-    groups: { 111: false },
+    groups: { 111: 'dead' },
     status: 'stopped',
     phases: [['dev-1', 'orphan']],
     orphans: ['dev-1'],
@@ -80,7 +81,15 @@ const MATRIX: Row[] = [
     name: '崩溃遗留：死锁但组活 → stopped / running（分层准确：没人管了但机器还在转）',
     events: BASE,
     supervisor: 'dead',
-    groups: { 111: true },
+    groups: { 111: 'alive' },
+    status: 'stopped',
+    phases: [['dev-1', 'running']],
+  },
+  {
+    name: '组探活 unknown（平台能力缺席，Windows 原生形态）→ 不标 orphan，保持 running（证不出死）',
+    events: BASE,
+    supervisor: 'dead',
+    groups: { 111: 'unknown' },
     status: 'stopped',
     phases: [['dev-1', 'running']],
   },
@@ -135,35 +144,16 @@ for (const row of MATRIX) {
   });
 }
 
-test('判定阶梯 judgeSupervisor：五档纯函数（可测核，ADR-019 决策 2）', () => {
-  const T = Date.parse('2026-09-11T12:00:00Z');
-  strictEqual(judgeSupervisor(null, { exists: true, startMs: T }), 'dead', '① 无锁 → dead');
-  strictEqual(judgeSupervisor({ pid: 5, acquiredAt: 'x' }, { exists: false, startMs: T }), 'dead', '② pid 亡 → dead');
+test('判定阶梯 judgeSupervisor：三档纯函数（可测核，ADR-020 决策 4 修订——消 /proc）', () => {
+  strictEqual(judgeSupervisor(null, { exists: true }), 'dead', '① 无锁 → dead');
+  strictEqual(judgeSupervisor({ pid: 5, acquiredAt: 'x' }, { exists: false }), 'dead', '② pid 亡 → dead');
   strictEqual(
-    judgeSupervisor({ pid: 5, acquiredAt: new Date(T).toISOString() }, { exists: true, startMs: T - 60_000 }),
+    judgeSupervisor({ pid: 5, acquiredAt: 'x', startMs: Date.now() }, { exists: true }),
     'alive',
-    '③ 起始 ≤ acquiredAt → alive（先启动后拿锁）',
+    '③ 锁在 + pid 活 → alive（/proc 外部对账撤销：pid 复用窗口接受，误判方向被写侧保守拒绝兜底）',
   );
-  strictEqual(
-    judgeSupervisor({ pid: 5, acquiredAt: new Date(T).toISOString() }, { exists: true, startMs: T + 60_000 }),
-    'dead',
-    '④ 起始 > acquiredAt → dead（pid 复用可判死：复用前提是原占用者已退出）',
-  );
-  strictEqual(
-    judgeSupervisor({ pid: 5, acquiredAt: new Date(T).toISOString() }, { exists: true, startMs: T + 1000 }),
-    'alive',
-    '容差吸收换算误差（秒级内不误判复用）',
-  );
-  strictEqual(
-    judgeSupervisor({ pid: 5, acquiredAt: new Date(T).toISOString() }, { exists: true, startMs: null }),
-    'unknown',
-    '⑤ proc 不可读 → unknown',
-  );
-  strictEqual(
-    judgeSupervisor({ pid: 5, acquiredAt: '未知时刻' }, { exists: true, startMs: T }),
-    'unknown',
-    '⑤ 旧锁无 acquiredAt → unknown',
-  );
+  // 旧锁（无 startMs）同判——startMs 是审计事实不参与判定
+  strictEqual(judgeSupervisor({ pid: 5, acquiredAt: '未知时刻' }, { exists: true }), 'alive', '旧锁缺字段容忍');
 });
 
 /** 顺序契约注入测试：探针在探活时刻改写世界（模拟 t0 与 t1 之间的变化） */
@@ -215,7 +205,7 @@ async function until(cond: () => boolean, ms = 5000): Promise<void> {
   }
 }
 
-test('生产探针 localLiveness：无锁 dead、活锁 alive、复用档 dead、证据不可读 unknown、pid 亡 dead（真实 /proc 路径）', async (t) => {
+test('生产探针 localLiveness：无锁 dead、活锁 alive、pid 亡 dead（ADR-020 决策 4——消 /proc，锁内 startMs 为审计事实）', async (t) => {
   const dir = tmpRoot(t);
   mkdirSync(join(dir, 'locks'), { recursive: true });
   strictEqual(localLiveness.supervisorAlive(dir, 'nolock'), 'dead', '无锁');
@@ -223,14 +213,18 @@ test('生产探针 localLiveness：无锁 dead、活锁 alive、复用档 dead�
   const lockOf = (runId: string, content: unknown): void => {
     writeFileSync(join(dir, 'locks', `${runId}.lock`), JSON.stringify(content) + '\n');
   };
-  lockOf('live', { pid: myPid(), acquiredAt: new Date().toISOString() });
-  strictEqual(localLiveness.supervisorAlive(dir, 'live'), 'alive', '本进程持有锁（先启动后拿锁）');
+  lockOf('live', { pid: myPid(), acquiredAt: new Date().toISOString(), startMs: Date.now() });
+  strictEqual(localLiveness.supervisorAlive(dir, 'live'), 'alive', '本进程持有锁（pid 活即 alive）');
 
   lockOf('reused', { pid: myPid(), acquiredAt: '2020-01-01T00:00:00Z' });
-  strictEqual(localLiveness.supervisorAlive(dir, 'reused'), 'dead', 'pid 活但起始远晚于 acquiredAt → 复用可判死');
+  strictEqual(
+    localLiveness.supervisorAlive(dir, 'reused'),
+    'alive',
+    '旧 acquiredAt 不再判复用（/proc 外部对账撤销，ADR-020 决策 4）——误判方向被写侧保守拒绝兜底',
+  );
 
-  lockOf('unreadable', { pid: myPid(), acquiredAt: 12345 });
-  strictEqual(localLiveness.supervisorAlive(dir, 'unreadable'), 'unknown', 'acquiredAt 非法 → 证据不可读');
+  lockOf('legacy', { pid: myPid(), acquiredAt: 12345 });
+  strictEqual(localLiveness.supervisorAlive(dir, 'legacy'), 'alive', '旧锁坏 acquiredAt 容忍（不参与判定）');
 
   const dead = spawn(process.execPath, ['-e', 'process.exit(0)']);
   const deadPid = dead.pid!;
@@ -239,25 +233,47 @@ test('生产探针 localLiveness：无锁 dead、活锁 alive、复用档 dead�
   strictEqual(localLiveness.supervisorAlive(dir, 'gone'), 'dead', 'pid 亡 → 崩溃遗留');
 });
 
-test('生产探针组探活：活组 true、死透 false、非法 pid 保守按存活（吸收原 orphans.test）', async (t) => {
-  const child = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+test('生产探针组探活三态：活 alive、确死 dead、非法 pid 保守 alive（吸收原 orphans.test）', async (t) => {
+  // 夹具可移植：execPath 长睡子进程替代 sleep（C4 前的定向修复——本测试是刀 A 核心断言面）
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore', windowsHide: true });
   (child as unknown as { unref(): void }).unref();
   const pid = child.pid!;
   t.after(() => {
     try {
       process.kill(-pid, 'SIGKILL');
     } catch {
-      // 组已死
+      // 组已死或平台无组寻址能力
+    }
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // 已退出
     }
   });
-  strictEqual(localLiveness.groupsAlive([pid])[pid], true, '存活组');
-
-  process.kill(-pid, 'SIGKILL');
-  await until(() => localLiveness.groupsAlive([pid])[pid] === false);
-  strictEqual(localLiveness.groupsAlive([pid])[pid], false, 'SIGKILL 后组死透');
 
   const bad = localLiveness.groupsAlive([0, -1, Number.NaN]);
-  for (const p of [0, -1, Number.NaN]) strictEqual(bad[p], true, `非法 pid ${p} 保守按存活（不误标）`);
+  for (const p of [0, -1, Number.NaN]) strictEqual(bad[p], 'alive', `非法 pid ${p} 保守按存活（不误标）`);
+
+  if (process.platform === 'win32') {
+    // win32 方言（ADR-020）：树根存活映射——probePid 可用，无 unknown 档；
+    // unknown 语义留在 POSIX 能力缺席分支（该分支 Linux CI 锚）
+    strictEqual(localLiveness.groupsAlive([pid])[pid], 'alive', '树根活 → alive');
+    child.kill();
+    await until(() => localLiveness.groupsAlive([pid])[pid] === 'dead');
+    strictEqual(localLiveness.groupsAlive([pid])[pid], 'dead', '树根确证亡 → dead');
+    return;
+  }
+
+  if (!groupAddressingSupported()) {
+    strictEqual(localLiveness.groupsAlive([pid])[pid], 'unknown', '平台无负 pid 组寻址能力 → unknown 不猜（§6.14）');
+    child.kill();
+    return;
+  }
+
+  strictEqual(localLiveness.groupsAlive([pid])[pid], 'alive', '存活组');
+  process.kill(-pid, 'SIGKILL');
+  await until(() => localLiveness.groupsAlive([pid])[pid] === 'dead');
+  strictEqual(localLiveness.groupsAlive([pid])[pid], 'dead', 'SIGKILL 后组死透');
 });
 
 test('词表：闭集唯一无重复；聚合按优先序取词，词表外词不参与', () => {

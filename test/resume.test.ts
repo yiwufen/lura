@@ -8,6 +8,7 @@ import { loadV2Graph } from './helpers.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
 import { resumeRun } from '../src/scheduler/resume.ts';
+import { setGroupAddressingOverride, setTreeKillDialectOverride } from '../src/scheduler/process.ts';
 import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
@@ -129,6 +130,45 @@ test('resume: 无 retry 图的孤儿 → 收敛即 failRun（诚实地板），r
   strictEqual(state.terminal?.status, 'failed', '收敛落终态，事件日志自洽');
   ok(events.some((e) => e.type === 'exited' && e.inst === 'requirement-1' && e.code === -1));
   ok(events.some((e) => e.type === 'attempt_failed' && e.inst === 'requirement-1' && !e.retry));
+});
+
+test('resume: 孤儿收敛遇组杀能力缺席 → 落 enforcement_gap + why 注记，收敛记账照旧（§6.14 刀 A）', async (t: TestContext) => {
+  const p = await setup(t);
+  const graph = loadGraph(
+    'graph: orph@1.0.0\nnodes:\n  requirement: { preset: req-analyst@1.x, produces: [spec] }\nedges: []\n',
+    registry,
+  );
+
+  const runId = 'rmanual2';
+  mkdirSync(join(p.root, 'events'), { recursive: true });
+  const log = new EventLog(join(p.root, 'events', `${runId}.jsonl`));
+  log.append({ type: 'run_started', run: runId, graph: graph.id, base: p.base, task: '手写孤儿（能力缺席）' });
+  log.append({ type: 'node_ready', node: 'requirement', inst: 'requirement-1', attempt: 1 });
+  log.append({
+    type: 'worktree_added', inst: 'requirement-1',
+    path: join(p.root, 'worktrees', `${runId}-requirement-1`),
+    branch: `run/${runId}/requirement-1`,
+  });
+  log.append({ type: 'spawned', inst: 'requirement-1', pid: 4_000_000, job_sha: 'x' });
+
+  // 「执法原语缺席」跨方言模拟（ADR-020）：win32 断 taskkill 缝、POSIX 断组寻址缝
+  if (process.platform === 'win32') {
+    setTreeKillDialectOverride({ taskkillAvailable: false });
+    t.after(() => setTreeKillDialectOverride(undefined));
+  } else {
+    setGroupAddressingOverride(false);
+    t.after(() => setGroupAddressingOverride(undefined));
+  }
+  const result = await resumeRun({ root: p.root, repoDir: p.repoDir, runId, graph, fake: { behaviors: {} } });
+  strictEqual(result.status, 'failed', '记账照旧收敛——能力缺席不悬置 run');
+  ok(result.why.includes('组杀不可用'), result.why);
+
+  const events = log.readAll();
+  ok(
+    events.some((e) => e.type === 'enforcement_gap' && e.inst === 'requirement-1' && e.op === 'orphan-convergence'),
+    '审计缺口落日志',
+  );
+  ok(events.some((e) => e.type === 'attempt_failed' && e.inst === 'requirement-1' && !e.retry), '收敛语义与能力在场同形');
 });
 
 test('resume: run_started 记 fake 身份，resume 幂等不重发（T18.5）', async (t: TestContext) => {

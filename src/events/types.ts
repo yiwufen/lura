@@ -136,6 +136,17 @@ export interface NodeInjectedEvent {
   level: 'soft' | 'hard';
   used: number;
   max: number;
+  /** 协议下行投递事实（§6.14 刀 A）：false = sendCommand 未送达（下行缺席/超时/黑盒降级）。
+   *  旧日志无此字段按未知容忍——不伪称已投递也不武断判失败 */
+  delivered?: boolean;
+}
+/** 执法缺口（§6.14 刀 A）：执法动作因平台能力缺席而未发生的审计事实（observe 纯审计，fold 无 case） */
+export interface EnforcementGapEvent {
+  type: 'enforcement_gap';
+  inst: string;
+  /** wallclock-kill = 墙钟超时组杀；graceful-close = 优雅关闭 terminate；orphan-convergence = resume 孤儿歼灭 */
+  op: 'wallclock-kill' | 'graceful-close' | 'orphan-convergence';
+  pid: number;
 }
 /** fan-in 试合并（v3，ADR-008）：消费者派发时依序合并 git 信道生产分支的观测事实 */
 export interface MergeCheckedEvent {
@@ -165,6 +176,7 @@ export type Event =
   | NodeHelloEvent
   | NodeUsageEvent
   | NodeInjectedEvent
+  | EnforcementGapEvent
   | MergeCheckedEvent;
 
 /**
@@ -190,6 +202,7 @@ export const EVENT_KIND: Record<Event['type'], EventKind> = {
   node_hello: 'observe',
   node_usage: 'observe',
   node_injected: 'observe',
+  enforcement_gap: 'observe',
   merge_checked: 'observe',
 };
 

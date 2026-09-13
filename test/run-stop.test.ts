@@ -109,8 +109,14 @@ test('cli e2e: stop 活 supervisor——优雅关闭、stop_requested 落盘、r
 
   const events = readEvents(p.root, runId);
   const stopEv = events.filter((l) => l.includes('"stop_requested"'));
-  strictEqual(stopEv.length, 1, `恰好一条 stop_requested：${events.join(' | ')}`);
-  ok(stopEv[0]!.includes('"SIGINT"'), `信号名记录（stop 命令 = SIGINT）：${stopEv[0]}`);
+  if (process.platform === 'win32') {
+    // win32 方言（ADR-020）：taskkill 树杀——supervisor 被强杀无法自记 stop_requested，
+    // 优雅关闭语义如实缺席；orphan 呈现与 resume 承接不变
+    strictEqual(stopEv.length, 0, `强杀无 stop_requested（supervisor 无法自记）：${events.join(' | ')}`);
+  } else {
+    strictEqual(stopEv.length, 1, `恰好一条 stop_requested：${events.join(' | ')}`);
+    ok(stopEv[0]!.includes('"SIGINT"'), `信号名记录（stop 命令 = SIGINT）：${stopEv[0]}`);
+  }
   ok(!events.some((l) => l.includes('"run_terminal"')), '停止后 run 驻留非终态（无 run_terminal）');
 
   // CLI status 单 run 实例行同源对账：被杀实例显示 orphan（与 web detail 同法）
@@ -135,6 +141,7 @@ test('cli e2e: stop 活 supervisor——优雅关闭、stop_requested 落盘、r
 });
 
 test('cli e2e: Ctrl+C 直发信号同路径——stop_requested(signal=SIGINT) 落盘', async (t: TestContext) => {
+  if (process.platform === 'win32') return; // SIGINT 跨进程不可达（TerminateProcess）——语义如实缺席（ADR-020），树杀路径由 stop 命令用例覆盖
   const p = await bgHangingRun(t, 'stopsigint');
   const runId = await p.runId();
 

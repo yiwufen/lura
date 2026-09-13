@@ -408,7 +408,7 @@ export type DaemonProber = (exe: string) => Promise<boolean>;
 async function probeInfo(exe: string): Promise<boolean> {
   const { execFile } = await import('node:child_process');
   return new Promise((resolve) => {
-    execFile(exe, ['info'], { timeout: 5000 }, (err) => resolve(!err));
+    execFile(exe, ['info'], { timeout: 5000, windowsHide: true }, (err) => resolve(!err));
   });
 }
 

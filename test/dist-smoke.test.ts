@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { ok, strictEqual, match } from 'node:assert/strict';
 import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
+import { spawnPlan } from '../src/pathenv.ts';
 import type { TestContext } from 'node:test';
 
 stubDshOnPath();
@@ -119,11 +120,13 @@ test(
 
     // 发布物白名单精确到文件：pack 清单必须含插件三件（dist/元数据/patch），
     // tsup 本地构建的 index.js.map/index.d.ts 残影不得混入（sourcemap 即源码，闭源姿态）。
+    // npm 经 spawnPlan 收口：win32 裸名 npm 是 .cmd shim，无 shell spawn 恒 ENOENT
+    const packPlan = spawnPlan('npm', ['pack', '--dry-run', '--json']);
     const packJson = await new Promise<string>((resolve, reject) =>
       execFile(
-        'npm',
-        ['pack', '--dry-run', '--json'],
-        { cwd: join(import.meta.dirname, '..'), timeout: 60_000 },
+        packPlan.file,
+        packPlan.args,
+        { cwd: join(import.meta.dirname, '..'), timeout: 60_000, ...(packPlan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) },
         (err, stdout) => (err ? reject(err) : resolve(String(stdout))),
       ),
     );

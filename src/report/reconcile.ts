@@ -8,21 +8,21 @@ import { basename } from 'node:path';
 import { fold, type FoldState, type InstState } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import { readRunLock } from '../scheduler/runlock.ts';
-import { probeGroup, probePid, procStartMs } from '../scheduler/process.ts';
+import { probeGroup, probePid, type GroupVerdict } from '../scheduler/process.ts';
 import { type InstPhaseWord, type RunStatusWord } from './vocabulary.ts';
 
 export type SupervisorVerdict = 'alive' | 'dead' | 'unknown';
 
-/** 探针接口（注入点：生产 localLiveness / 测试桩各接线）；组探活 v1 二态——不可读按存活不误标 */
+/** 探针接口（注入点：生产 localLiveness / 测试桩各接线）；组探活三态——能力缺席/证不出按 unknown 不误标 */
 export interface Liveness {
   supervisorAlive(root: string, runId: string): SupervisorVerdict;
-  groupsAlive(pids: number[]): Record<number, boolean>;
+  groupsAlive(pids: number[]): Record<number, GroupVerdict>;
 }
 
 /** 存活事实快照：编排层一次采样所得；reconcile 只收快照不碰探针 */
 export interface LivenessSnapshot {
   supervisor: SupervisorVerdict;
-  groups: Record<number, boolean>;
+  groups: Record<number, GroupVerdict>;
 }
 
 export interface InstView {
@@ -54,27 +54,20 @@ export interface RunView {
   updatedAt?: number;
 }
 
-/** 起始时刻与 acquiredAt 比对的容差：吸收 btime 秒粒度与 ISO 毫秒的换算误差（ADR-019：秒级） */
-const PROBE_TOL_MS = 2000;
-
 /**
- * 三态判定阶梯纯核（ADR-019 决策 2，可测）：
- * 1. 无锁 → dead（不在执行）；2. pid 亡 → dead（崩溃遗留）；
- * 3. 起始 ≤ acquiredAt → alive（合法 supervisor 必先启动后拿锁）；
- * 4. 起始 > acquiredAt → dead（pid 复用可判死——复用前提是原占用者已退出，非 unknown）；
- * 5. 证据不可读（旧锁无 acquiredAt / proc 读失败）→ unknown（呈现 stopped-unknown）。
- * 与 runlock 获取侧「pid 复用只会把死判活 → 保守拒绝」哲学同向：证不出活就不显示 running。
+ * 三态判定阶梯纯核（ADR-019 决策 2，ADR-020 决策 4 修订；可测）：
+ * 1. 无锁 → dead（不在执行）；2. pid 亡 → dead（崩溃遗留）；3. 其余 → alive。
+ * ADR-019 的「/proc starttime vs acquiredAt 外部对账」随刀 C 消 /proc 撤销——锁内
+ * startMs（supervisor 起始时刻，runlock 写入）为审计事实；pid 复用窗口全平台接受，
+ * 误判方向仍是被写侧 runlock 保守拒绝兜底的「假 running」（ADR-019 误判方向闭环不破）。
  */
 export function judgeSupervisor(
-  lock: { pid: number; acquiredAt: string } | null,
-  probe: { exists: boolean; startMs: number | null },
+  lock: { pid: number; acquiredAt: string; startMs?: number } | null,
+  probe: { exists: boolean },
 ): SupervisorVerdict {
   if (lock === null) return 'dead';
   if (!probe.exists) return 'dead';
-  if (probe.startMs === null) return 'unknown';
-  const acquired = Date.parse(lock.acquiredAt);
-  if (Number.isNaN(acquired)) return 'unknown';
-  return probe.startMs > acquired + PROBE_TOL_MS ? 'dead' : 'alive';
+  return 'alive';
 }
 
 /** 生产探针：依赖仅 scheduler（process/runlock）——零 web 依赖，无 report→web 层次倒置 */
@@ -82,10 +75,10 @@ export const localLiveness: Liveness = {
   supervisorAlive(root, runId) {
     const lock = readRunLock(root, runId);
     if (lock === null) return 'dead';
-    return judgeSupervisor(lock, { exists: probePid(lock.pid), startMs: procStartMs(lock.pid) });
+    return judgeSupervisor(lock, { exists: probePid(lock.pid) });
   },
   groupsAlive(pids) {
-    const out: Record<number, boolean> = {};
+    const out: Record<number, GroupVerdict> = {};
     for (const p of pids) out[p] = probeGroup(p);
     return out;
   },
@@ -99,7 +92,8 @@ export function groupPidsOf(state: FoldState): number[] {
 }
 
 /**
- * 纯函数推导：终态 > 门禁驻留 interrupted > 探活三态；实例相位对账（running ∧ 组确死 → orphan）。
+ * 纯函数推导：终态 > 门禁驻留 interrupted > 探活三态；实例相位对账（running ∧ 组确死 → orphan；
+ * unknown 不标——「证不出死不标 orphan」，§6.14，fold 相位是事件事实非探活断言）。
  * 吸收态（succeeded/failed/终态）不因探活改写——持久事实优先（顺序契约的合并侧）。
  */
 export function reconcile(state: FoldState, facts: LivenessSnapshot): RunView {
@@ -116,7 +110,7 @@ export function reconcile(state: FoldState, facts: LivenessSnapshot): RunView {
 
   const insts: InstView[] = [...state.insts.entries()].map(([inst, s]) => {
     let phase: InstPhaseWord = s.phase; // fold InstPhase ⊆ INST_WORDS（除 orphan 由下面对账产生）
-    if (phase === 'running' && s.spawnPid !== undefined && facts.groups[s.spawnPid] === false) {
+    if (phase === 'running' && s.spawnPid !== undefined && facts.groups[s.spawnPid] === 'dead') {
       phase = 'orphan';
     }
     return {

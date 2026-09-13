@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { loadGraph } from '../graph/loader.ts';
 import { realNodeExecutable } from '../scheduler/exec.ts';
 import { escalateKill } from '../scheduler/process.ts';
+import { spawnPlan } from '../pathenv.ts';
 import { modelPatchPath, nodePatchPath } from '../nodespec/install.ts';
 import { packageRoot } from '../pkgroot.ts';
 import type { Registry } from '../nodespec/registry.ts';
@@ -187,10 +188,13 @@ export class StudioSession {
         return { file: e.file, args: e.args, env: baseEnv };
       })();
     return new Promise((resolve) => {
-      const child: ChildProcess = spawn(exe.file, exe.args, {
+      const plan = spawnPlan(exe.file, exe.args);
+      const child: ChildProcess = spawn(plan.file, plan.args, {
         cwd: this.dir,
         env: exe.env as NodeJS.ProcessEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       });
       let out = '';
       let err = '';

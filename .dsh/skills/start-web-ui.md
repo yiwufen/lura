@@ -208,6 +208,11 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - **发起表单契约**（工作台内嵌与「＋ 发起 run」弹层共用 buildLaunchForm，两处同验）：
   - run 级 token 预算藏在收起态的 `高级` `<details>` 里（label「run 级 token 预算（默认 0.8M）」+
     `800000` number 输入）——**要点开「高级」看，别只截首屏**。
+  - **节点配置面板按图显隐**（内嵌 = `details.launchGraphFold`，弹层 = 同内容直出 div）：图下拉为空
+    （缺省「agent 现场构图」）时面板整体不渲染/`display:none`（内嵌折叠 summary 也不可见，弹层无该 details）；
+    选中图后出现——含图预览 SVG（`g.gnode[data-node]`，点节点出模型档/思考深度/token 上限/时限控件，
+    点击是委托在容器的 toggle 语义）与说明行 `.launchGraphTitle`。验显隐别只查文本存在（节点在 DOM 但
+    `display:none` 会误判），要看 `getComputedStyle` 的 display 与 offsetWidth/Height。
   - 「起点分支」：label「起点分支（缺省 = 源仓库默认分支）」的 select，选项随所选项目加载
     （`GET /api/projects/<slug>/branches`，端点先做源同步）；缺省项空 value = 不传 base，
     CLI 缺省解析 main（镜像无 main 诚实拒绝）；显式选分支 = POST body 带 `base`。

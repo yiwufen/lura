@@ -3,7 +3,7 @@ import { execFile, spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { ok, strictEqual, deepStrictEqual } from 'node:assert';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { makeSrcRepo, stubDshOnPath, tmpRoot, IDENTITY } from './helpers.ts';
+import { makeFakeBin, makeSrcRepo, stubDshOnPath, tmpRoot, IDENTITY } from './helpers.ts';
 import type { TestContext } from 'node:test';
 
 stubDshOnPath();
@@ -274,6 +274,7 @@ test('cli: 未知命令与缺参给出用法提示（退出码 2）', async () =
 });
 
 test('cli: SIGINT 中断 → resume 命令续跑 delivered（T4.2 端到端）', async (t: TestContext) => {
+  if (process.platform === 'win32') return; // SIGINT 跨进程不可达（TerminateProcess）——语义如实缺席（ADR-020），resume 收敛由孤儿用例覆盖
   const root = tmpRoot(t);
   const src = join(root, 'src');
   await makeSrcRepo(src, { 'README.md': '# resume smoke\n' });
@@ -537,10 +538,14 @@ test('cli M25: pr 托管出口——gh 前置检查先于推送（缺件不悬�
   ok(noGh.stdout.includes('gh 不可用') && noGh.stdout.includes('手工等价命令'), noGh.stdout);
   strictEqual(await originHas(), false, 'gh 前置检查先于推送——origin 未收到分支');
 
-  // ② 假 gh（记录 argv、打印 PR URL）全链：物化 → push origin → gh pr create
+  // ② 假 gh（记录 argv、打印 PR URL）全链：物化 → push origin → gh pr create（跨平台假体 C4）
   const ghLog = join(root, 'gh-args.txt');
-  const fakeGh = join(root, 'gh');
-  writeFileSync(fakeGh, `#!/bin/sh\necho "$@" >> ${ghLog}\necho https://example.test/pr/7\n`, { mode: 0o755 });
+  const fakeGh = makeFakeBin(
+    root,
+    'gh',
+    `require('node:fs').appendFileSync(${JSON.stringify(ghLog)}, process.argv.slice(2).join(' ') + '\\n');\n` +
+      "process.stdout.write('https://example.test/pr/7\\n');",
+  );
   const prRes = await sh(process.execPath, [
     CLI, 'pr', '--project', 'pr-mat', '--into', into, '--home', home, '--gh', fakeGh,
   ]);
@@ -858,10 +863,7 @@ test('cli M27: merge 有 origin 分流正形——方向反转检出 run 分支�
   strictEqual(await q(src, ['rev-parse', 'refs/heads/main']), mainBefore, '幂等二轮 main 仍零写入');
 
   // 闭环第二程：merge 之后 pr 可推送（物化护栏「含交付即放行」不再误拒），origin 收到含测试合并提交的分支
-  const fakeGh = join(root, 'gh');
-  writeFileSync(fakeGh, '#!/bin/sh\necho https://example.test/pr/9\n');
-  await new Promise<void>((resolve, reject) =>
-    execFile('node', ['-e', `require('node:fs').chmodSync(${JSON.stringify(fakeGh)}, 0o755)`], {}, (e) => (e ? reject(e) : resolve())));
+  const fakeGh = makeFakeBin(root, 'gh', "process.stdout.write('https://example.test/pr/9\\n');");
   const prRes = await sh(process.execPath, [
     CLI, 'pr', '--project', 'm27-split', '--into', src, '--home', home, '--gh', fakeGh,
   ]);

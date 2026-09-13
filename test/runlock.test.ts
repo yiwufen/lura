@@ -80,6 +80,14 @@ test('runlock: 首登创建 + 同进程幂等 + 释放可重取', async (t: Test
   ok(existsSync(lock.path));
   strictEqual(readPid(root, 'rlock-a1'), process.pid);
 
+  // 起始时刻入锁（ADR-020 决策 4）：startMs ≈ Date.now() − uptime×1000，秒级内自洽
+  const content = JSON.parse(readFileSync(join(root, 'locks', 'rlock-a1.lock'), 'utf8')) as { startMs?: number };
+  const now = Date.now();
+  ok(
+    typeof content.startMs === 'number' && content.startMs > now - 60_000 && content.startMs <= now,
+    `startMs 入锁且自洽：${content.startMs}`,
+  );
+
   // 同进程重复 acquire 放行（库层链路不自我死锁——承重语义）
   const again = await acquireRunLock(root, 'rlock-a1');
   strictEqual(again.path, lock.path);

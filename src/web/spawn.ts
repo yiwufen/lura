@@ -34,8 +34,11 @@ export function cliEntry(): string {
 
 export function spawnCli(args: readonly string[]): number {
   const child = spawn(process.execPath, [cliEntry(), ...args], {
-    detached: true,
+    // win32 detached:false：DETACHED_PROCESS 令进程无 console，CLI 再 spawn 的节点/dsh 孙辈
+    // 会各自新分配 console → WT handoff 窗口；继承隐藏 console 则整链零窗口（同 launchNode）
+    detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
   });
   const rec: SpawnRecord = { exited: false, code: null, signal: null, output: '' };
   if (child.pid !== undefined) {

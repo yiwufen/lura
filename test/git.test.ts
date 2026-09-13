@@ -7,7 +7,8 @@ import type { TestContext } from 'node:test';
 
 test('gitVersion returns a dotted version at or above 2.34', async () => {
   const v = await gitVersion();
-  const parts = v.split('.').map((n) => Number.parseInt(n, 10));
+  // git for windows 版本形如 2.46.0.windows.1——非数字段（windows）不入对账
+  const parts = v.split('.').map((n) => Number.parseInt(n, 10)).filter((n) => Number.isFinite(n));
   ok(parts.length >= 2 && parts.every((n) => Number.isFinite(n)), `unexpected: ${v}`);
   ok(parts[0] > 2 || (parts[0] === 2 && parts[1] >= 34), `git too old: ${v}`);
 });
