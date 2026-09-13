@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>dsh-orchestra — 把任务交出去，把经过验证的交付收回来</title>
-  <meta name="description" content="一句话任务，dsh-orchestra 自组织一条「需求 → 架构 → 并行编码 → 独立验证」的 AI 节点图流水线：测试不过自动打回重修，交付以 git 提交快进回你的仓库。">
+  <meta name="description" content="一句话任务，dsh-orchestra 自组织一条「需求 → 架构 → 并行编码 → 独立验证」的 AI 节点图流水线：测试不过自动打回重修，交付以 git 提交收回到你的仓库。">
   <meta property="og:title" content="dsh-orchestra — 把任务交出去，把经过验证的交付收回来">
   <meta property="og:description" content="AI 端到端交付运行时，跑在你自己的机器上。">
   <meta property="og:type" content="website">
@@ -38,7 +38,7 @@
   <div class="hero-inner">
     <p class="kicker">AI 端到端交付运行时 · 跑在你自己的机器上</p>
     <h1>把任务交出去，<br>把经过验证的交付收回来。</h1>
-    <p class="sub">一句话任务，dsh-orchestra 自组织一条「需求 → 架构 → 并行编码 → 独立验证」的节点图流水线——测试不过自动打回重修，交付以 git 提交快进回你的仓库。</p>
+    <p class="sub">一句话任务，dsh-orchestra 自组织一条「需求 → 架构 → 并行编码 → 独立验证」的节点图流水线——测试不过自动打回重修，交付以 git 提交收回到你的仓库。</p>
     <div class="cta-row">
       <a class="btn primary lg" href="#demo">看一次真实交付</a>
       <a class="btn ghost lg" href="docs/usage.html">阅读使用手册</a>
@@ -119,13 +119,13 @@
       </article>
       <article class="card reveal">
         <h3>「一条线串到底，快不起来」</h3>
-        <p>单个 agent 串行干活；想并行、分工、合并，全靠你在多个会话之间手工复制粘贴搬运上下文。</p>
-        <p class="answer">▸ 分工是图的<b>原生形态</b>：fanout 并行轨独立分支，fan-in 合并与冲突路由由流水线负责。</p>
+        <p>想并行、分工，你就得开隔离 worktree、管住多个会话、引导各自的流程，成果再靠 PR 收拢——协调成本全压在你身上。</p>
+        <p class="answer">▸ 分工是图的<b>原生形态</b>：并行轨自动各自物化隔离 worktree、独立分支提交，fan-in 合并与冲突路由由流水线负责——收拢不用你动手，PR 只是你最后可选的出口。</p>
       </article>
       <article class="card reveal">
-        <h3>「关掉会话，一切蒸发」</h3>
-        <p>过程困在对话里：断电即失忆；想复盘「当时它为什么这么改」，只能翻聊天记录。</p>
-        <p class="answer">▸ <b>事件溯源</b>：状态由事件日志推导，断电 resume、全程回放可审计。</p>
+        <h3>「它做到哪了，你只能猜」</h3>
+        <p>任务状态活在对话里，没有事实面：做到哪一步、卡在哪儿、还差什么，只能等它自己汇报，或者往下翻聊天记录。</p>
+        <p class="answer">▸ <b>事件溯源</b>：状态是推导的不是存的——每个节点什么状态、哪条路由为什么触发，图上实时可见，全程可回放。</p>
       </article>
     </div>
     <p class="hook reveal">三种结局都是结构问题——结构问题，要用结构回答 ↓</p>
@@ -151,7 +151,7 @@
       </article>
       <article class="card reveal">
         <h3>git mainline 交付</h3>
-        <p>每个 run 产出一条集成线；<code>fetch</code> 用 <code>--ff-only</code> 快进回你的仓库，分叉时不代决、给手工指引——合并策略永远是你的 git 语义。</p>
+        <p>每个 run 产出一条集成线；交付出口三选一——物化本地分支、合并进你的分支、推送开 PR——分叉时不代决、给手工指引，合并策略永远是你的 git 语义。</p>
       </article>
     </div>
     <div class="graph-data reveal">
@@ -188,7 +188,7 @@ interrupts:
 <section id="demo" class="section">
   <div class="section-inner">
     <h2 class="reveal">一次交付，长这样</h2>
-    <p class="lead reveal">真模型真跑的 dev-flow：并行编码撞上合并冲突直送解决、验证不过打回重修、部署前停下等你放行——最后 mainline 快进回你的仓库。</p>
+    <p class="lead reveal">真模型真跑的 dev-flow：并行编码撞上合并冲突直送解决、验证不过打回重修、部署前停下等你放行——最后 mainline 收回到你的仓库。</p>
 
     <div class="term reveal">
       <div class="term-head"><i></i><i></i><i></i><span>dev-flow@1.3.0 · 部署前停下等你放行</span></div>
@@ -289,7 +289,7 @@ web: http://127.0.0.1:8787</code></pre>
       </details>
       <details class="reveal">
         <summary>它不代决你的 git 语义</summary>
-        <p><code>fetch</code> 是 <code>--ff-only</code> 快进；你的仓库已分叉或有未提交变更时，把 mainline 留在 <code>FETCH_HEAD</code> 并打印手工处理指引。合并、rebase 还是 cherry-pick，永远由你决定。</p>
+        <p>「同步到本地」只物化 <code>run/&lt;id&gt;/mainline</code> 同名分支，不碰你的当前分支与工作区；「合并进本地」走 <code>--no-ff</code>（可整体 revert），冲突即停摆并给手工指引。合并、rebase 还是 cherry-pick，永远由你决定。</p>
       </details>
       <details class="reveal">
         <summary>web 界面只在本机</summary>
