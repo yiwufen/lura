@@ -30,10 +30,14 @@
 }
 .md .table-wrap { margin: 0 0 18px; }
 .md .table-wrap td { font-size: 14px; }
+/* 长报错串首列不沿用首页的 nowrap——表格最小宽度被撑爆、右列被裁不可读；
+   只放空格折行，code 片不断词（参数名保持完整） */
+.md .table-wrap td:first-child { white-space: normal; }
 .md .md-pre {
   margin: 0 0 18px; padding: 16px 18px; overflow-x: auto;
   background: #0b0f16; border: 1px solid var(--line); border-radius: 10px;
   font-family: var(--mono); font-size: 13px; line-height: 1.75; color: var(--text);
+  white-space: pre-wrap; word-break: break-word;
 }
 .md .md-nolink { color: var(--text); border-bottom: 1px dotted var(--line-2); }
 .md code { font-size: 0.9em; }

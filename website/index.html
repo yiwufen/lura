@@ -44,6 +44,7 @@
       <a class="btn ghost lg" href="docs/usage.html">阅读使用手册</a>
     </div>
     <p class="install-chip"><code>npm install -g @lihangcz/dsh-orchestra</code></p>
+    <p class="ver-note">当前 v0.3.1 · 推荐在 WSL2 中运行</p>
 
     <figure class="graph-fig reveal">
       <div class="graph-frame">
@@ -221,7 +222,7 @@ run: rmtmggnvcv1r8
 <section id="start" class="section alt">
   <div class="section-inner">
     <h2 class="reveal">上手：三条命令，然后进浏览器</h2>
-    <p class="lead reveal">终端只做引导与取回，交付过程在浏览器里完成——发起、图监督、门禁放行、制品审阅。第一次就见完整形态。</p>
+    <p class="lead reveal">终端只负责安装与启动，此后一切——注册项目、发起、图监督、门禁放行、制品审阅、交付取回——都在浏览器里完成。第一次就见完整形态。</p>
 
     <div class="prereq reveal">
       <h3>开始前（如实）</h3>
@@ -229,6 +230,7 @@ run: rmtmggnvcv1r8
         <table>
           <thead><tr><th>需要</th><th>说明</th></tr></thead>
           <tbody>
+            <tr><td class="mono">推荐 WSL2</td><td>全程开发与实测的主形态。Windows 原生 0.3 起可跑（全量离线测试绿、真跑冒烟通过），但超时终止等进程执法是方言级实现、异常场景的保证弱于 WSL2——暂不推荐。</td></tr>
             <tr><td class="mono">Node.js ≥ 24 · git</td><td>运行时基线</td></tr>
             <tr><td class="mono">dsh 在 PATH + 模型凭据</td><td>凭据沿用 <code>~/.dsh</code> 原位，orchestra 不复制、不代管任何密钥</td></tr>
             <tr><td>真实 token 成本</td><td><code>presets install</code> 默认写入冒烟档模型；一次 dev-flow 全流程的真实量级：数百 k token（见<a href="#demo">示例区</a>）</td></tr>
@@ -245,29 +247,26 @@ run: rmtmggnvcv1r8
 <span class="c"># 2. 装入内置 preset 与模型配置（幂等；凭据沿用 ~/.dsh 原位）</span>
 <span class="p">$</span> dsh-orchestra presets install
 
-<span class="c"># 3. 注册项目：把你的 git 仓库作为交付基座（工作副本不被直接触碰）</span>
-<span class="p">$</span> dsh-orchestra init /path/to/your-repo --name demo
-
-<span class="c"># 4. 打开操作面</span>
+<span class="c"># 3. 打开操作面</span>
 <span class="p">$</span> dsh-orchestra web
 web: http://127.0.0.1:8787</code></pre>
     </div>
 
     <ol class="web-steps reveal">
-      <li><b>发起</b>：工作台页首表单——任务描述 + 图下拉选 <code>dev-flow</code>（完整形态：并行编码、独立验证、部署前人工门禁）；</li>
-      <li><b>取消勾选「演示模式」</b>：默认勾选是防烧护栏（离线桩、零 token）；首次体验建议真跑——耗真实 token，量级见<a href="#demo">示例区</a>；</li>
+      <li><b>添加项目</b>：侧栏「＋ 添加项目」→ 目录浏览器选中你的 git 仓库（标「git」的是仓库根）→ 确认即自动注册为交付基座——等价 CLI <code>init</code>，项目名取目录名，你的工作副本不被直接触碰；</li>
+      <li><b>发起</b>：工作台页首表单——任务描述 + 图下拉选 <code>dev-flow</code>（完整形态：并行编码、独立验证、部署前人工门禁），提交即真跑，耗真实 token，量级见<a href="#demo">示例区</a>；</li>
       <li><b>监督</b>：提交后自动跳转 run 会话——实时图监督，点开节点看实例明细与智能体工作过程回放；</li>
       <li><b>放行</b>：部署前停在人工门禁，「等待确认」区行内放行或放弃；</li>
-      <li><b>取回</b>：run 页审阅制品树（逐件溯源），然后回终端 <code>fetch --project demo --into /path/to/your-repo</code>——交付快进落进你的仓库。</li>
+      <li><b>取回</b>：run 页审阅制品树（逐件溯源），delivered 页三选一——同步到本地 / 合并进本地 / 推送并开 PR，交付落回你的仓库。</li>
     </ol>
-    <p class="cli-note reveal">习惯命令行？<code>dsh-orchestra run --project demo --task "…" --graph dev-flow</code> 直跑同一条流水线——见<a href="docs/usage.html">使用手册 · 命令行模式</a>。</p>
+    <p class="cli-note reveal">习惯命令行？CLI 同样全程可用：<code>init</code> 注册项目，<code>dsh-orchestra run --project demo --task "…" --graph dev-flow</code> 直跑同一条流水线——见<a href="docs/usage.html">使用手册 · 命令行模式</a>。</p>
 
     <div class="callout reveal">
       <b>首任务建议：</b>给「一个功能 + 附带测试」量级的任务（如给 CLI 加一个带参数校验的子命令、给页面加一个带校验的表单），让并行轨、独立验证、人工门禁都有登场机会；过小的任务在缺省「现场构图」下会被收敛为单节点一杆到底。
     </div>
 
     <div class="callout payoff reveal">
-      <b>最后一步不是命令，是打开你的仓库：</b>一串不是你写的、每个都过了独立验证的 commit，已经快进落在你的分支上。<code>fetch</code> 走 CLI——web 不代决你的合并语义；<code>report</code> 可逐件核对制品与溯源。
+      <b>最后一步不是命令，是打开你的仓库：</b>一串不是你写的、每个都过了独立验证的 commit，已经交付到你的集成分支。取回三出口就在 delivered run 页——同步到本地 / 合并进本地 / 推送并开 PR，与 CLI <code>fetch</code> / <code>merge</code> / <code>pr</code> 同语义；合并方式永远由你决定，<code>report</code> 可逐件核对制品与溯源。
     </div>
   </div>
 </section>
@@ -283,6 +282,10 @@ web: http://127.0.0.1:8787</code></pre>
       <details class="reveal">
         <summary>成本与凭据怎么算？</summary>
         <p>模型凭据沿用 <code>~/.dsh</code> 原位配置，orchestra 不复制、不代管任何密钥；token 消耗真实发生、由你的模型账号结算。<code>presets install</code> 默认写入冒烟档模型，控制首次体验成本。</p>
+      </details>
+      <details class="reveal">
+        <summary>为什么推荐 WSL2，不推荐 Windows 原生？</summary>
+        <p>WSL2 是本项目全程开发与实测的主形态，交付保证的语义（进程执法、信号、真实工具链验证）以它为准。Windows 原生自 0.3 起可运行——全量离线测试绿、真跑冒烟通过——但超时终止、孤儿收敛等进程执法是平台方言级实现，异常场景的保证弱于 WSL2，暂不推荐日常使用。</p>
       </details>
       <details class="reveal">
         <summary>它不代决你的 git 语义</summary>
@@ -312,9 +315,9 @@ web: http://127.0.0.1:8787</code></pre>
       <p>把不可靠的智能单元，组装成可保证交付质量的图系统。</p>
     </div>
     <div class="facts">
-      <span class="fact">231 项离线测试全绿</span>
+      <span class="fact">375 项离线测试</span>
       <span class="fact">Apache-2.0 许可</span>
-      <span class="fact">npm 公开分发</span>
+      <span class="fact">npm 公开分发 · v0.3.1</span>
     </div>
     <div class="footer-links">
       <a href="docs/usage.html">使用手册</a>
