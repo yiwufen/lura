@@ -1,11 +1,12 @@
 import { test, type TestContext } from 'node:test';
 import { strictEqual, deepStrictEqual, ok } from 'node:assert';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpRoot } from './helpers.ts';
 import {
   catalogIds,
   checkVisionRequirement,
+  findDshPackageRoot,
   findPiAiDataDir,
   readModelCatalog,
   renderOverrideSettingsDoc,
@@ -164,6 +165,46 @@ test('dshmodels: 生成 settings 文档 = 用户 settings 全量透传 + agent-d
 
 test('dshmodels: findPiAiDataDir 无 dsh 环境 = null（桩/裸环境诚实降级）', () => {
   strictEqual(findPiAiDataDir('/nonexistent-path-dir'), null);
+});
+
+test('dshmodels: findDshPackageRoot——PATH 入口在包树内上溯命中包根（跨宿主）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const pkg = join(root, 'pkg');
+  mkdirSync(join(pkg, 'bin'), { recursive: true });
+  writeFileSync(join(pkg, 'bin', 'dsh'), '#!/bin/sh\n');
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh' }));
+  strictEqual(
+    findDshPackageRoot(join(pkg, 'bin')),
+    realpathSync(pkg),
+    'win32 靠裸名兜底、POSIX 靠单名解析，realpath 归一后命中包根',
+  );
+});
+
+test('dshmodels: win32 npm shim 环境——shim 副本抽真身后定位包根，目录聚合恢复（win32 宿主实锚）', async (t: TestContext) => {
+  if (process.platform !== 'win32') return; // win32 方言实形态（.cmd shim 副本）；跨宿主 shim 语义由 pathenv.commandEntryCandidates 参数化用例锚
+  const root = tmpRoot(t);
+  const bin = join(root, 'npm-bin');
+  const pkg = join(bin, 'node_modules', '@deepseek-ai', 'dsh');
+  const dataDir = join(pkg, 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data');
+  mkdirSync(join(pkg, 'lib'), { recursive: true });
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(dataDir, 'zai-coding-cn.json'), JSON.stringify({
+    'openai-completions': { 'glm-5.3': { id: 'glm-5.3', name: 'GLM-5.3', input: ['text'] } },
+  }));
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh' }));
+  writeFileSync(join(pkg, 'lib', 'bin.js'), '// entry\n');
+  // npm 全局装形态：shim 副本在 bin 目录，%dp0% 变量引用包内真身（与实机 dsh.cmd 同款）
+  writeFileSync(join(bin, 'dsh.cmd'), `@ECHO off\r\nSET dp0=%~dp0\r\n"%dp0%\\node.exe"  "%dp0%\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js" %*\r\n`);
+  strictEqual(findDshPackageRoot(bin), realpathSync(pkg), 'shim 真身上溯命中包根（修复前 realpath 停在 shim 恒 null）');
+  strictEqual(findPiAiDataDir(bin), realpathSync(dataDir));
+  const settingsFile = join(root, 'settings.yaml');
+  writeFileSync(settingsFile, 'llm-pi-ai:\n  providers:\n    zai-coding-cn:\n      apiKeyEnv: ZAI_CODING_CN_API_KEY\n');
+  const cat = readModelCatalog({ settingsFile, pathEnv: bin });
+  deepStrictEqual(
+    cat.groups.find((g) => g.provider === 'zai-coding-cn')?.models,
+    [{ id: 'glm-5.3', name: 'GLM-5.3', inputModalities: ['text'] }],
+    'web /api/models 同链路：settings 声明的 provider 组不再被静默丢弃',
+  );
 });
 
 test('dshmodels: 裸 id 解析——目录命中（优先基线组 → 唯一命中）；目录外回落基线 provider', () => {
