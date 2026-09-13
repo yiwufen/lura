@@ -14,7 +14,7 @@ import { RUN_PAGE_SIZE, parseArchivedRunKeys, filterArchivedRuns, pageSlice, pag
 import { filterVisibleGraphs, GRAPH_ARCHIVE_STORAGE_KEY, GRAPH_ARCHIVE_CHANGED_EVENT } from '../src/web/ui/graphArchive.ts';
 import { parseLaunchDraft } from '../src/web/ui/launchDraft.ts';
 import { ARCHIVE_STORAGE_KEY } from '../src/web/ui/projectArchive.ts';
-import { slugOfDir, dupStateOf } from '../src/web/ui/addProject.ts';
+import { slugOfDir, dupStateOf, crumbsOf, volumeRootOf } from '../src/web/ui/addProject.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
 import { integrationChips, exitLabels } from '../src/web/ui/integration.ts';
 import type { ChatRow } from '../src/web/dshsessions.ts';
@@ -797,6 +797,50 @@ test('web-ui 添加项目：dupStateOf——已注册同名目录判「已添加
   assert.deepEqual(dupStateOf(reg, new Set(['bkit']), '/w/proj/bkit'), { slug: 'bkit', archived: true });
   assert.equal(dupStateOf(reg, new Set(), '/w/proj/other'), null, '未注册 = 非已添加');
   assert.equal(dupStateOf(new Set(), new Set(), '/w/proj/demo'), null, '空注册清单 = 非已添加');
+});
+
+test('web-ui 添加项目：面包屑在盘符内走「主目录」锚点，主目录外从卷根起链（Windows 另一盘符可回跳）', () => {
+  const home = 'C:\\Users\\u';
+  // 主目录内：沿用浏览起点锚点（逐级回跳）
+  assert.deepEqual(crumbsOf(home, home), [{ name: '主目录', path: home }]);
+  assert.deepEqual(crumbsOf('C:\\Users\\u\\work\\proj', home), [
+    { name: '主目录', path: home },
+    { name: 'work', path: 'C:\\Users\\u\\work' },
+    { name: 'proj', path: 'C:\\Users\\u\\work\\proj' },
+  ]);
+  // 另一盘符：不可点的「此电脑」标签 + 盘符根（可点回卷根）+ 逐级
+  assert.deepEqual(crumbsOf('D:\\', home), [
+    { name: '此电脑', path: '', nav: false },
+    { name: 'D:', path: 'D:\\' },
+  ]);
+  assert.deepEqual(crumbsOf('D:\\work\\proj', home), [
+    { name: '此电脑', path: '', nav: false },
+    { name: 'D:', path: 'D:\\' },
+    { name: 'work', path: 'D:\\work' },
+    { name: 'proj', path: 'D:\\work\\proj' },
+  ]);
+  // 同盘但主目录外（如 C:\ 根）：不再假装在主目录内
+  assert.deepEqual(crumbsOf('C:\\', home), [
+    { name: '此电脑', path: '', nav: false },
+    { name: 'C:', path: 'C:\\' },
+  ]);
+  // POSIX：主目录外从 '/' 起链（无「此电脑」词）
+  assert.deepEqual(crumbsOf('/tmp/x', '/home/u'), [
+    { name: '/', path: '/' },
+    { name: 'tmp', path: '/tmp' },
+    { name: 'x', path: '/tmp/x' },
+  ]);
+  // 边界：'C:\Users\u2' 不是主目录内（按分隔符判定，非前缀）
+  assert.deepEqual(crumbsOf('C:\\Users\\u2', home), [
+    { name: '此电脑', path: '', nav: false },
+    { name: 'C:', path: 'C:\\' },
+    { name: 'Users', path: 'C:\\Users' },
+    { name: 'u2', path: 'C:\\Users\\u2' },
+  ]);
+  // 不可解析形态（UNC）诚实降级为整串
+  assert.deepEqual(crumbsOf('\\\\srv\\share\\w', home), [{ name: '\\\\srv\\share\\w', path: '\\\\srv\\share\\w' }]);
+  assert.deepEqual(volumeRootOf('c:/x'), { kind: 'drive', name: 'C:', path: 'C:\\' }, '小写盘符归一');
+  assert.equal(volumeRootOf('relative/x'), null);
 });
 
 test('web-ui 集成状态行：合入/推送/PR/本地徽章推导（色类语义 + 降级走 title）', () => {

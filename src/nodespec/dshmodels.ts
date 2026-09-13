@@ -6,10 +6,10 @@
  * 值表示 = `<provider>/<型号>` 复合 id（agent-default-model 需要 provider+model 两元）。
  * dsh 包定位失败（未装/桩环境）= 诚实降级为 deepseek 缺省目录，不造 zda 假数据。
  */
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { pathEntries } from '../pathenv.ts';
+import { commandEntryCandidates } from '../pathenv.ts';
 import { dshHome } from './profile.ts';
 
 /** deepseek-official 缺省目录（llm-deepseek DEFAULT_MODELS；settings llm-deepseek.models 可覆盖）。
@@ -37,20 +37,13 @@ export function userDshSettingsFile(): string {
 
 /**
  * 沿 PATH 定位 dsh 包根（真实执行体的包，即 orchestra spawn 的同一信任链）：
- * realpath(bin) 逐级上溯找 name === '@deepseek-ai/dsh' 的 package.json。
- * 找不到（未安装/桩脚本）= null。
+ * PATH 入口候选（pathenv.commandEntryCandidates：win32 npm shim 真身优先 / realpath
+ * 回落——shim 脚本副本上溯不到包，须先抽真身）逐级上溯找 name === '@deepseek-ai/dsh'
+ * 的 package.json。找不到（未安装/桩脚本）= null。
  */
 export function findDshPackageRoot(pathEnv?: string): string | null {
-  for (const dir of pathEntries(pathEnv)) {
-    const bin = join(dir, 'dsh');
-    if (!existsSync(bin)) continue;
-    let resolved: string;
-    try {
-      resolved = realpathSync(bin);
-    } catch {
-      continue;
-    }
-    let cur = dirname(resolved);
+  for (const entry of commandEntryCandidates('dsh', { pathEnv })) {
+    let cur = dirname(entry);
     for (let guard = 0; guard < 12 && cur.length > 1; guard += 1) {
       const pkgFile = join(cur, 'package.json');
       if (existsSync(pkgFile)) {

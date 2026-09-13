@@ -212,11 +212,21 @@ export interface FsEntry {
   repo: boolean;
 }
 
+/** 可达卷根（盘符）：只有名称与路径，无 hidden/repo 语义 */
+export interface FsVolume {
+  /** 展示名（如 `C:`） */
+  name: string;
+  /** 卷根绝对路径（如 `C:\`） */
+  path: string;
+}
+
 export interface FsListingResp {
   /** 本次列出的目录 */
   path: string;
   /** 浏览起点（用户主目录，弹层渲染为首个面包屑） */
   home: string;
+  /** 可达卷根（Windows 盘符 C:/D: 等；POSIX 空表）——弹层「位置」行据此切换磁盘 */
+  drives: FsVolume[];
   entries: FsEntry[];
   /** 超大目录被截断（界面层诚实标注） */
   truncated?: boolean;

@@ -187,6 +187,21 @@ function listDirLevel(root: string): {
   return { path: root, entries, truncated };
 }
 
+/** 可达卷根（盘符）清单——添加项目弹层的「位置」行据此让用户切到 C:/D: 等其它磁盘。
+ *  能力探测即事实、无静态平台分支：Windows 上 A:–Z: 逐个探测（不存在的盘符 existsSync 立即 false，
+ *  26 次 stat 代价可忽略），POSIX 上 `C:\` 不是绝对路径、直接跳过 → 空表，界面层据此不渲染该行。
+ *  每次请求重算（U 盘/网络盘可随时增减，不做缓存）。 */
+function listVolumes(): { name: string; path: string }[] {
+  const out: { name: string; path: string }[] = [];
+  for (let c = 65; c <= 90; c++) {
+    const letter = String.fromCharCode(c);
+    const root = `${letter}:\\`;
+    if (!isAbsolute(root)) continue;
+    if (existsSync(root)) out.push({ name: `${letter}:`, path: root });
+  }
+  return out;
+}
+
 function listRuns(home: string, slug: string, limit: number): RunSummary[] {
   const dir = eventsDirOf(home, slug);
   if (!existsSync(dir)) return [];
@@ -408,6 +423,7 @@ export function startWebServer(opts: {
     }
 
     // /api/fs/list —— 目录浏览（添加项目弹层选目录；缺省用户主目录；界面层只读面）
+    // drives = 可达盘符根（Windows 多盘符；POSIX 空表）——浏览起点不限于用户主目录所在卷
     if (req.method === 'GET' && parts.length === 3 && parts[1] === 'fs' && parts[2] === 'list') {
       const start = (url.searchParams.get('path') ?? '').trim();
       if (start !== '' && !isAbsolute(start)) {
@@ -415,7 +431,7 @@ export function startWebServer(opts: {
       }
       const root = start === '' ? homedir() : start;
       try {
-        return jsonResponse(res, 200, { home: homedir(), ...listDirLevel(root) });
+        return jsonResponse(res, 200, { home: homedir(), drives: listVolumes(), ...listDirLevel(root) });
       } catch (e) {
         return jsonResponse(res, 500, { error: (e as Error).message });
       }
