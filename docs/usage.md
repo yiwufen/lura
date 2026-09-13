@@ -45,6 +45,7 @@
 
 | 依赖 | 要求 | 说明 |
 |---|---|---|
+| 运行环境 | 推荐 WSL2 | 全程开发与实测的主形态。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险，暂不推荐 |
 | Node.js | ≥ 24 | 运行时基线 |
 | git | 在 PATH | 基座仓、代码制品信道、fetch/gc 全部依赖 |
 | dsh | 在 PATH | 仅真实运行需要；`--fake` 离线模式不检查 |
@@ -59,7 +60,7 @@ npm install -g @lihangcz/dsh-orchestra
 
 ## 快速上手（Web 模式）
 
-多数操作在浏览器里完成；终端负责三步引导（安装、装 preset、注册项目）与最后取回交付。以下输出为实测。
+多数操作在浏览器里完成；终端只负责两条引导命令与启动操作面，项目注册、发起、监督、门禁放行、交付取回全在浏览器里完成。以下输出为实测。
 
 ```bash
 # 1. 安装
@@ -72,26 +73,20 @@ dsh-orchestra presets install
 # model patch: ~/.dsh-orchestra/dsh/model.patch.yml
 # node profile: 增强模式就绪（profile orchestra-node）
 
-# 3. 注册项目：把一个本地 git 仓库作为交付基座（工作副本不被直接触碰）
-dsh-orchestra init /path/to/your-repo --name demo
-# project: ~/.dsh-orchestra/projects/demo
-# repo: ~/.dsh-orchestra/projects/demo/repo.git
-# base: 5ee2dae059effde7b5724bebe08be1520a9bac3e
-
-# 4. 打开操作面（本机图形界面）
+# 3. 打开操作面（本机图形界面）
 dsh-orchestra web
 # web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
 ```
 
-源仓库有未提交变更时，`init` 会打警告清单——未提交内容默认不参与交付，只有已提交的基线进入基座仓。
+添加项目时（界面「＋ 添加项目」，等价 CLI `init`）源仓库有未提交变更会打警告清单——未提交内容默认不参与交付，只有已提交的基线进入基座仓。
 
 浏览器里的第一次任务（真跑，耗真实 token）：
 
-1. 工作台页首**发起表单**：填任务描述，图下拉选 `dev-flow`——完整形态：需求 → 架构 → 并行编码 → 独立验证 → 部署，带红回路由与部署前人工门禁；
-2. **取消勾选「演示模式」**：默认勾选是防烧护栏（= CLI `--fake`，离线假节点不耗 token）；首次建议真跑，模型凭据沿用 `~/.dsh` 原位；
+1. 侧栏「＋ **添加项目**」：目录浏览器选中本地 git 仓库（标「git」的是仓库根），确认即自动注册为交付基座——项目名取目录名，工作副本不被直接触碰；
+2. 工作台页首**发起表单**：填任务描述，图下拉选 `dev-flow`——完整形态：需求 → 架构 → 并行编码 → 独立验证 → 部署，带红回路由与部署前人工门禁；提交即真跑（耗真实 token，模型凭据沿用 `~/.dsh` 原位；web 表单不提供演示模式，离线试跑走 CLI `--fake`）；
 3. 提交后自动跳转 run 会话：实时图监督（节点着色、fanout 轨数、token 用量），点击节点看实例明细，可点开**节点会话**只读回放智能体的工作过程；
 4. 部署前停在人工门禁：工作台「等待确认」区行内**放行**（或放弃），run 页头部也有常驻按钮；
-5. run 会话页审阅**制品树**（逐件 `.meta` 溯源、内容就地展开），然后取回交付——起点是缺省 main，产出分支合入 main 是完整主干闭环（ADR-015）：
+5. run 会话页审阅**制品树**（逐件 `.meta` 溯源、内容就地展开），然后取回交付——delivered 页三动作「同步到本地 / 合并进本地 / 推送并开 PR」（语义与 `fetch` / `merge` / `pr` 一致，ADR-015），起点是缺省 main，产出分支合入 main 是完整主干闭环：
 
 ```bash
 dsh-orchestra fetch --project demo --into /path/to/your-repo
@@ -100,7 +95,7 @@ dsh-orchestra fetch --project demo --into /path/to/your-repo
 dsh-orchestra merge --project demo --into /path/to/your-repo   # 本地出口：--no-ff 合入当前检出分支
 ```
 
-`init` / `presets install` / `gc` 走 CLI；`fetch` / `merge` / `pr` 是交付出口便捷命令（web delivered run 页有同语义三按钮）；`pr` 需要副本有 origin 与 `gh`。首任务建议「一个功能 + 附带测试」量级；过小的任务在缺省「现场构图」（compose 两段式）下会被收敛为单节点一杆到底。界面全景与各视图细节见[Web 界面](#web-界面)。
+`presets install` / `gc` 走 CLI（项目注册走界面「＋ 添加项目」，CLI `init` 同样可用）；`fetch` / `merge` / `pr` 是交付出口便捷命令（web delivered run 页有同语义三按钮）；`pr` 需要副本有 origin 与 `gh`。首任务建议「一个功能 + 附带测试」量级；过小的任务在缺省「现场构图」（compose 两段式）下会被收敛为单节点一杆到底。界面全景与各视图细节见[Web 界面](#web-界面)。
 
 ## 命令行模式
 
@@ -157,7 +152,7 @@ dsh-orchestra web
 # web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
 ```
 
-前置与 CLI 一致：项目先 `init`（或首个 run 带 `--source`），真跑/自建图前先 `presets install`——**注册表缺 preset 时从 web 发起的 run 会立即失败且不出现在列表**（CLI 子进程起不来、无事件日志；表单 15s 未发现新 run 会查询子进程退出态并如实给根因——如「preset 缺失，先 presets install」，不再只有泛泛提示）。
+前置与 CLI 一致：项目已在册（侧栏「＋ 添加项目」图形化注册，等价 `init`；或首个 run 带 `--source`），真跑/自建图前先 `presets install`——**注册表缺 preset 时从 web 发起的 run 会立即失败且不出现在列表**（CLI 子进程起不来、无事件日志；表单 15s 未发现新 run 会查询子进程退出态并如实给根因——如「preset 缺失，先 presets install」，不再只有泛泛提示）。
 
 界面 = 左侧**工作区栏** + 右侧内容区（hash 路由，可直达、刷新、回退；侧栏可收起为窄条，收起态保留「发起 run」「图工坊」「图库」图标入口）：
 
@@ -195,7 +190,7 @@ dsh-orchestra web
 
 **实时性**：run 会话与节点会话均 SSE 驱动自动刷新（防抖合并），5s 保险轮询兜底断连；run 终态即停订阅；图工坊会话视图 SSE 快照流（每轮一帧）。
 
-**边界**：web 是呈现面不是机制层——图不可拖拽编辑（构图走图工坊的构图会话），不能干预执行中的节点；**交付出口已界面化**（delivered run 页三动作：同步到本地 / 合并进本地 / 推送并开 PR，语义与 `fetch` / `merge` / `pr` 完全一致，ADR-014/015）；`init` / `presets install` / `gc` 仍走 CLI。
+**边界**：web 是呈现面不是机制层——图不可拖拽编辑（构图走图工坊的构图会话），不能干预执行中的节点；**交付出口已界面化**（delivered run 页三动作：同步到本地 / 合并进本地 / 推送并开 PR，语义与 `fetch` / `merge` / `pr` 完全一致，ADR-014/015）；**项目注册已界面化**（侧栏「＋ 添加项目」，服务端代为执行 CLI `init`）；`presets install` / `gc` 仍走 CLI。
 
 ## 命令参考
 

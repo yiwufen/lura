@@ -110,6 +110,7 @@ h1 {
 .cta-row { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
 .install-chip { margin: 22px 0 0; }
 .install-chip code { font-size: 13.5px; color: var(--text); padding: 7px 14px; }
+.ver-note { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
 
 /* ---------- 图动画框 ---------- */
 .graph-fig { margin: 56px 0 0; text-align: left; }
@@ -221,6 +222,7 @@ h2 { margin: 0 0 14px; font-size: clamp(26px, 3.4vw, 36px); line-height: 1.3; fo
 .term-code {
   margin: 0; padding: 18px 20px; overflow-x: auto;
   font-family: var(--mono); font-size: 13px; line-height: 1.8; color: var(--text);
+  white-space: pre-wrap; word-break: break-word;
 }
 .term-code .p { color: var(--muted); user-select: none; }
 .term-code .c { color: #6e7f97; }
