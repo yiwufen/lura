@@ -4,6 +4,7 @@
 > 状态：**方案稿（未定稿）**。本文修订 implementation.md §8.21-3（R6 Windows 评估）的一处事实认定，见 §2；落地动作与决策项见 §5、§6。设计与机制真理仍在 design.md，本文是准备材料，正式立项按 ADR 纪律走。
 > 2026-09-11 增补：Windows 原生实测入库 + D-C 拍板（直接 Windows 立项）+ D-D stdio 否决（named pipe 定向），实测底账 = implementation.md §8.58；正式立项 ADR 随刀 C。
 > 2026-09-12 增补：Windows 原生 build 断点实测 + 链接形态实验矩阵 + **WSL 编译定案**（编译全程 WSL、D: 树 npm-only、零代码改动，P0-7 补完标记），底账 = implementation.md §8.60。
+> 2026-09-13 增补：§1.3「realpath 上溯找包根」断裂面修复（dshmodels 包根定位收口 pathenv npm shim 真身抽取，win32 模型目录聚合恢复），底账 = implementation.md §8.63。
 
 ---
 
@@ -62,7 +63,7 @@
 | `startsWith('/')` 判绝对/本地路径 | web/server.ts:410,433（API 校验）、repo/integration.ts:280（remote 追链）、nodespec/dshmodels.ts:53、web/ui/addProject.ts:35 | Windows 盘符路径被 400 拒绝 → web 添加项目全断 |
 | `split('/').pop()` 提取项目 slug | repo/project.ts:34、web/ui/addProject.ts:61（两处重复实现） | Windows 路径得到整串含 `':'` 作目录名，创建失败 |
 | 手工 `slice('file://'.length)` 剥 file URL | repo/integration.ts:279、web/server.ts:666 | 应换 `fileURLToPath` |
-| realpath 后按 `/` 逐级上溯找包根 | nodespec/dshmodels.ts:53-64 | Windows 反斜杠路径上溯恒失败 → 模型目录聚合静默降级 |
+| realpath 后按 `/` 逐级上溯找包根 | nodespec/dshmodels.ts:53-64 | Windows 反斜杠路径上溯恒失败 → 模型目录聚合静默降级（2026-09-13 已修，§8.63：实测真因是 npm shim 脚本副本非符号链接、realpath 停在 shim 本体；定位收口 pathenv.commandEntryCandidates 后聚合恢复） |
 | `$DSH_HOME ?? ~/.dsh` 三处重复实现 | nodespec/dshmodels.ts:33-35、nodespec/profile.ts:15-17、web/dshsessions-io.ts:23-25 | 改动需三处同步 |
 | 字符串拼 `/`（src 内唯一非 join 拼接） | web/modelenv.ts:30 | 混合分隔符，字符串对账失真 |
 | slug 未滤 Windows 非法字符/保留名 | repo/project.ts:31-41 | 源目录名含空格/`:`/CON 等时 home 目录创建失败 |
@@ -182,4 +183,4 @@ dsh（deepseek-harness，本项目的节点执行体上游）对多平台已有�
 
 ---
 
-*文档版本：v0.5（2026-09-12——刀 C 全量落地收口（§8.62）；v0.4：C0 定稿：ADR-020 入库 + 墙钟收尾段/真模型冒烟拍板 + roadmap R6 行同步；v0.3：P0/P1 落地；Windows 原生实测入库（implementation §8.58）；D-C 拍板直接 Windows、D-D stdio 否决（named pipe 定向）；任务分刀刀 A/刀 C 见 §5 P2。v0.2：盘点与上游事实核查完成 + P0 落地 [PR #56](https://github.com/yiwufen/dsh-orchestra/pull/56)）。*
+*文档版本：v0.6（2026-09-13——§1.3 包根上溯断裂面修复（§8.63，win32 模型目录聚合恢复）；v0.5：刀 C 全量落地收口（§8.62）；v0.4：C0 定稿：ADR-020 入库 + 墙钟收尾段/真模型冒烟拍板 + roadmap R6 行同步；v0.3：P0/P1 落地；Windows 原生实测入库（implementation §8.58）；D-C 拍板直接 Windows、D-D stdio 否决（named pipe 定向）；任务分刀刀 A/刀 C 见 §5 P2。v0.2：盘点与上游事实核查完成 + P0 落地 [PR #56](https://github.com/yiwufen/dsh-orchestra/pull/56)）。*
