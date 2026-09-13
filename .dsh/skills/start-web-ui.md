@@ -1,6 +1,6 @@
 ---
 name: start-web-ui
-description: Use when you need to build, serve, or visually inspect/test this repository's web UI (dsh-orchestra). Covers install/build/serve and the stale-artifact pitfalls, verified hash routes with API-level fallbacks, per-view acceptance hooks (workbench incl. launch-form input draft persistence, run detail & delivery exits, node session, studio, graphs/contract card, theme, sidebar, token usage), and browser-verification techniques.
+description: Use when you need to build, serve, or visually inspect/test this repository's web UI (dsh-orchestra), on Windows or POSIX. Covers install/build/serve (incl. the Windows build/ detached-server/browser-install workarounds) and the stale-artifact pitfalls, verified hash routes with API-level fallbacks, per-view acceptance hooks (workbench incl. launch-form input draft persistence, run detail & delivery exits, node session, studio, graphs/contract card, theme, sidebar incl. the add-project directory browser with cross-drive switching, token usage), and browser-verification techniques.
 invocation:
   modelInvocable: true
   userInvocable: true
@@ -44,6 +44,55 @@ invocation:
    验收完 `kill` 服务 + `rm -rf $H`。合成图 yml 的坑：`/api/graphs` 按文件内容取 `graph:` 作 id、
    解析失败的条目**静默跳过**（清单少条目、无报错）——单节点/空图必须显式写 `edges: []`，
    写裸 `edges:`（YAML null）会被 parseGraph 拒掉，白造一批图还看不出来。
+
+## Windows 宿主（本仓库常在 Windows 上被验收）
+
+上面 1–5 的主体逻辑通用，但 shell 与进程模型不同，逐条替换：
+
+- **`npm run build` 在 Windows 上必失败**（不是代码问题）：build script 用单引号包 `--banner:js=…`，
+  cmd.exe 不剥单引号 → esbuild 报 `Unexpected single quote character before flag`（该报错被
+  `esbuild/bin/esbuild` 的 execFileSync 吞掉，外层只看到 `Command failed: …\esbuild.exe` 与一个空
+  stderr，别去猜是源码坏）。绕法 = 用 esbuild **JS API** 脚本重建，与 npm script 逐参数等价：
+
+      // 放 <worktree>/.dsh-outputs/uxbuild.mjs（.dsh-outputs 不入分支；放 %TEMP% 会 ERR_MODULE_NOT_FOUND: esbuild）
+      import { build } from 'esbuild';
+      const banner = '/*! 内联依赖：yaml — ISC License, Copyright (c) 2018 Eemeli Aro, https://github.com/eemeli/yaml */ import{createRequire}from"node:module";const require=createRequire(import.meta.url);';
+      await build({ entryPoints:['src/cli.ts','src/fake/node.ts','src/fake/studio.ts'], bundle:true,
+        platform:'node', format:'esm', target:'node24', minify:true, legalComments:'inline',
+        banner:{js:banner}, outdir:'dist' });
+      await build({ entryPoints:['src/web/ui/main.ts','src/web/ui/index.html'], bundle:true,
+        platform:'browser', format:'esm', target:'es2022', minify:true,
+        loader:{'.html':'copy'}, outdir:'dist/web' });
+
+  npm script 的第三段（`packages/node-plugin`）本机装不上——它 import `@deepseek-ai/dsh-llm`，
+  该依赖不在 devDependencies 里，esbuild 报 `Could not resolve`。**web 验收不需要它**，
+  dist/cli.js + dist/web/ 齐了就够，别为此卡住。
+- **起的服务必须脱离 pwsh 调用**：`Start-Process -PassThru` 起的孩子进程在本次 pwsh 调用结束（job 对象回收）
+  即被杀，下一轮 curl 就 ECONNREFUSED；本 agent 也没有 `run_in_background`（无 job controller）。用 WMI
+  脱离父 job，**CommandLine 首词必须给 node.exe 全路径**（写裸 `node` 返回 `returnValue=9`＝路径找不到）：
+
+      $node = (Get-Command node).Source
+      $r = ([wmiclass]'Win32_Process').Create("`"$node`" dist/cli.js web --port 8792", (Get-Location).Path)
+      # returnValue=0 成功；下线：Stop-Process -Id <pid> -Force（或 Get-Process node 里认自己的那个）
+
+  日志别指望抓：WMI 起法没有 stdout/stderr 可重定向，**判断服务是否起来只认
+  `curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8792/`**（`000` = 没起来，配 `Get-Process -Id <pid>` 看是不是秒死）；
+  要读启动报错就单独用 `Start-Process -RedirectStandardError dsh-web-err.log`（该调用内进程尚存活，能落日志），
+  验完把日志文件删掉，别混进分支。
+- **浏览器（Playwright）也要装**：缺 chrome-for-testing 时 `browser_navigate` 报
+  `expected executable at %LOCALAPPDATA%\ms-playwright\chromium-1243\chrome-win64\chrome.exe`。
+  `npx @playwright/mcp install-browser chrome-for-testing` 直连 cdn.playwright.dev 会 ECONNRESET（205MB 半途断）；
+  换镜像即可（playwright 三个下载 host 同布局，npmmirror 实测通）：
+
+      $env:CI='1'; $env:PLAYWRIGHT_DOWNLOAD_HOST='https://cdn.npmmirror.com/binaries/playwright'
+      npx --yes @playwright/mcp@latest install-browser chrome-for-testing
+
+- **隔离数据手法在 Windows 上换成「只读验收 + 动作后回滚」**：`ln -s` + 临时 home 那套是 POSIX 手法，Windows 上
+  别折腾；实测可行的是 `--home` 指真实 home 做只读面验收（开弹层、浏览目录、切视图都不写盘），只有**必然写盘**
+  的动作（添加项目）才落真，做完逐项回滚（源目录 + `~/.dsh-orchestra/projects/<slug>`），并以
+  `curl /api/projects` 回读确认已还原。
+- 探活/清环境用 `curl.exe`（PowerShell 里 `curl` 是 `Invoke-WebRequest` 别名，`-o NUL -w "%{http_code}"`
+  这类 GNU 参数得走 `curl.exe`）；查占用 `Get-NetTCPConnection -LocalPort 8792 -State Listen`。
 
 ## 陈旧产物三坑（「页面不对」先查这里）
 
@@ -471,15 +520,28 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 `button.wbAddProj` 选择器点**（随 5s `/api/projects` 轮询重绘，ref 过期）。
 
 弹层结构（`.apMask` 遮罩 + `.apCard` dialog `aria-label="添加项目"`；对齐 dsh web 添加工作区 = WorkspacePicker +
-DirectoryBrowser）：`h2`「添加项目」+ `.apSub` 说明 → `.apCrumb` 路径面包屑 → `.apPanes`（左 `.apPane` = 当前层
-行，右 `.apPane` = 选中行子目录预览）→ `.apStatus`（错误任务条/在途提示）→ `.apFoot`（`.apOpt` 隐藏切换 |
-`.apCancel` | `button.primary`「添加」）。
+DirectoryBrowser）：`h2`「添加项目」+ `.apSub` 说明 → `.apDrives` 位置行（主目录 + 可达盘符 chip）→
+`.apCrumb` 路径面包屑 → `.apPanes`（左 `.apPane` = 当前层行，右 `.apPane` = 选中行子目录预览，无选中时右列
+不渲染）→ `.apStatus`（错误任务条/在途提示）→ `.apFoot`（`.apOpt` 隐藏切换 | `.apCancel` | `button.primary`「添加」）。
 
-- 数据面：`GET /api/fs/list[?path=绝对路径]` → `{home, path, entries[{name,path,hidden,repo}], truncated}`；
-  `path` 缺省 = 用户主目录（`homedir()`）；相对路径 400、目录不存在 500、超大目录（>2000 子目录）诚实截断
+- 数据面：`GET /api/fs/list[?path=绝对路径]` → `{home, drives[{name,path}], path, entries[{name,path,hidden,repo}], truncated}`；
+  `path` 缺省 = 用户主目录（`homedir()`）；相对路径 400、目录不存在 500（如 `?path=E:\` 在不存在的盘上 → 500，
+  UI 不会产出该请求）、超大目录（>2000 子目录）诚实截断
   `truncated:true`（界面标注「（目录过大，仅显示开头部分）」）；点开头目录 `hidden:true`（缺省隐藏）。
+- **跨盘可达（Windows 多盘符）**：`drives` = 服务端 A:–Z: **能力探测**结果（`isAbsolute('C:\\')` 在 POSIX 为假
+  → 空表，故无静态平台分支），每次请求重算（U 盘/网络盘随插随见）。界面侧：
+  - `.apDrives` 行 = `button.apDrive` chips：`主目录` + 每个盘符（`title` = 卷根路径）；当前所在卷的盘符带 `.cur`
+    （`aria-current="true"`）。`drives` 为空（POSIX）时整行加 `.apDrivesEmpty` 隐藏、`.apSub` 里的
+    `.apDrivesHint` 留空——POSIX 行为与从前逐字一致，别当回归。
+  - 点 chip = `load(该卷根)`：浏览起点不再限于用户主目录所在卷（原缺陷：只能从 home 下行，C:/D: 等其它盘进不去）。
+    实测「主目录 → D: → D:\<某仓库> → 点 主目录 chip 回 home」四步闭合，chip 是回 home 的唯一近路。
+  - 面包屑随之出卷根形态：home 内仍是「主目录 › 逐级」；**home 外**（另一盘符）是「`此电脑`（不可点定位标签
+    `button.apCrumbTag`，`disabled`）› 盘符根 › 逐级」；UNC 等不可解析形态整段显示（`volumeRootOf` 返回 null）。
+    `within()` 按分隔符边界判定，`C:\a` 不再误配 `C:\ab`。
+  - 不用 `showDirectoryPicker` 是既定取舍（File System Access 的 DirectoryHandle 不给绝对路径，而注册项目必须
+    spawn `init <绝对路径>`）——别按「没用浏览器原生选择框」报缺陷。
 - 交互：点左列行 = 选中并在右列预览其子目录；点右列行 = 下钻（该行成新左列并选中）；双击左列行 =
-  直接 `load(entry.path)` 进入；点面包屑 = 回跳；`.apOpt` 切换「显示隐藏文件夹」（`aria-pressed`，勾选后文案
+  直接 `load(entry.path)` 进入；点面包屑 / 盘符 chip = 回跳；`.apOpt` 切换「显示隐藏文件夹」（`aria-pressed`，勾选后文案
   变「✓ 显示隐藏文件夹」）。repo 标 = 目录含 `.git`（`existsSync(join(p,'.git'))`，**git worktree 的 `.git`
   是文件也命中**）→ `span.apRepo`「git」。
 - 确认 = `selected.path ?? level.path`。在途 `busy`：按钮变「添加中…」、`取消`/遮罩/行全禁用（防止「看似取消
@@ -502,11 +564,20 @@ DirectoryBrowser）：`h2`「添加项目」+ `.apSub` 说明 → `.apCrumb` 路
 - **验收法**：造一个干净 git 仓库（`git init`+commit）与一个非 git 目录，从主目录浏览到仓库目录 → 选它 →
   点「添加」→ 等轮询 → 项目 slug 出现在侧栏项目组；`curl /api/projects` 验证新 slug；非 git 目录点添加 →
   观察错误条 + 弹层仍在。选中非 git 目录时右列显示「（空文件夹）」。
+  验跨盘要点：`curl /api/fs/list` 的 `drives` 与本机实际盘符一致（`Get-PSDrive -PSProvider FileSystem` 对照）；
+  点另一个盘符 chip 后左列 `button.apRow` 的 `title` 换成该盘根下的绝对路径、面包屑首个可点项变成盘符根；
+  从**非 home 盘**选仓库登记成功才算走通（只验「能切过去列目录」不够——登记走 `init <绝对路径>`，
+  路径拼错会在这一步才暴露）。
+- **已知小疵（P3，不阻断）**：位置行「当前所在」高亮语义重叠——浏览路径在 home 内且 home 在某盘上时，
+  `主目录` 与 `C:` 两个 chip **同时**带 `.cur`（computed color/border 完全相同），用户看到两个并列的「当前位置」；
+  切到另一盘时只有一个高亮。非阻断，仅视觉歧义。
 - 坑：`.apCrumb` **同名**用于面包屑条容器 div 与每个面包屑 button——`document.querySelectorAll('.apCrumb')`
   会把容器也算进去（曾误读成「双份面包屑」），精确数面包屑要 `filter(b => b.tagName==='BUTTON')` 或只在
   容器内查。
 - 收尾：添加成功会**真实注册项目**（`~/.dsh-orchestra/projects/<slug>`，bare 镜像）。验完删除测试源目录 +
-  `rm -rf ~/.dsh-orchestra/projects/<slug>` 清环境，避免把测试项目留在运行时。
+  删注册目录（`rm -rf ~/.dsh-orchestra/projects/<slug>`；Windows：`Remove-Item -Recurse -Force
+  "$env:USERPROFILE\.dsh-orchestra\projects\<slug>"`），再用 `curl /api/projects` 确认该 slug 已消失，
+  避免把测试项目留在运行时。
 
 ---
 

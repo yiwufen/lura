@@ -757,6 +757,22 @@ pre {
 }
 .apCard h2 { font-size: 15px; font-weight: 600; margin: 18px 24px 2px; }
 .apSub { margin: 0 24px 12px; font-size: 12.5px; line-height: 19px; color: var(--dsw-alias-label-tertiary); }
+/* 「位置」行：主目录 + 可达盘符（Windows 多盘符才占位；POSIX 无盘符 → apDrivesEmpty 整行隐藏） */
+.apDrives {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  padding: 0 24px 10px;
+}
+.apDrives.apDrivesEmpty { display: none; }
+/* 副标题里的盘符提示：单独一行（空 = 无盘符平台，不占行） */
+.apDrivesHint:not(:empty) { display: block; margin-top: 2px; }
+.apDrivesLabel { color: var(--dsw-alias-label-tertiary); font-size: 12px; margin-right: 2px; }
+button.apDrive {
+  height: 24px; padding: 0 9px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 7px;
+  background: transparent; color: var(--dsw-alias-label-secondary); font-size: 12.5px;
+}
+button.apDrive:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+button.apDrive.cur { border-color: var(--dsw-static-deepseek-450); color: var(--dsw-static-deepseek-450); background: rgba(103, 158, 254, 0.12); }
+button.apDrive:disabled { opacity: 0.55; cursor: default; }
 /* 路径面包屑：当前目录链（点击回跳；末位禁点只是定位） */
 .apCrumb {
   display: flex; align-items: center; flex-wrap: wrap; gap: 2px;
@@ -769,6 +785,7 @@ button.apCrumb {
 }
 button.apCrumb:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 button.apCrumb.cur { color: var(--dsw-alias-label-tertiary); }
+button.apCrumb.apCrumbTag { color: var(--dsw-alias-label-tertiary); }
 button.apCrumb:disabled { opacity: 1; }
 .apCrumbSep { color: var(--dsw-alias-label-tertiary); padding: 0 2px; }
 /* Miller 双栏：选中目录右列出子目录；hairline 分隔 */

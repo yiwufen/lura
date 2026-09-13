@@ -1,13 +1,14 @@
 /**
  * 添加项目（工作区浏览器项目接入；结构与 dsh web 添加工作区同构——WorkspacePicker +
- * DirectoryBrowser：标题 + 路径面包屑 + 目录行（选中出右列子目录预览）+ 底部确认）：
+ * DirectoryBrowser：标题 + 位置行（盘符）+ 路径面包屑 + 目录行（选中出右列子目录预览）+ 底部确认）：
  * 「＋ 添加项目」→ 目录浏览器 → 选中 git 仓库目录后确认 → server spawn CLI init
  * （动作面纪律）自动初始化 → 项目出现在侧栏项目组。
  * 交互：点左侧行 = 选中（右列列出其子目录）；点右侧行 = 下钻一层；双击左侧行 = 直接进入；
- * 点面包屑 = 回跳；「显示隐藏文件夹」切换点开头目录；「添加」取选中目录、无选中取当前层。
+ * 点面包屑 = 回跳；点「位置」行的盘符 = 切到该磁盘根（Windows 多盘符，同原生选择目录框）；
+ * 「显示隐藏文件夹」切换点开头目录；「添加」取选中目录、无选中取当前层。
  * 纯视图代码，零新机制：读面 /api/fs/list、动作面 POST /api/projects 均为 server 既有形态。
  */
-import { api, type FsEntry, type FsListingResp } from './api.ts';
+import { api, type FsEntry, type FsListingResp, type FsVolume } from './api.ts';
 import { el, errorBar } from './util.ts';
 import { readArchivedSlugs, setProjectArchived } from './projectArchive.ts';
 import { slugOfPath } from '../../slug.ts';
@@ -30,19 +31,63 @@ function folderIcon(): SVGElement {
   return svg;
 }
 
-/** 当前目录 → 面包屑链（浏览始终从用户主目录下行；首个 = 「主目录」标签）。
- *  纯字符串处理（浏览器侧无 node:path）：'/' 与 '\' 均按分隔符，回拼沿用路径原分隔符 */
-function crumbsOf(path: string, home: string): { name: string; path: string }[] {
+/** 面包屑一员：`nav:false` = 纯定位标签（无对应可列目录，如 Windows「此电脑」） */
+export interface Crumb {
+  name: string;
+  path: string;
+  nav?: boolean;
+}
+
+/** 路径卷根：Windows 盘符（`D:\`）或 POSIX `/`；UNC/相对等不可解析形态 = null（调用方诚实降级为整串显示）。
+ *  纯字符串处理（浏览器侧无 node:path），'/' 与 '\' 均按分隔符。 */
+export function volumeRootOf(path: string): { kind: 'drive' | 'posix'; name: string; path: string } | null {
+  const m = /^([A-Za-z]):[\\/]/.exec(path);
+  if (m !== null) {
+    const letter = m[1]!.toUpperCase();
+    return { kind: 'drive', name: `${letter}:`, path: `${letter}:\\` };
+  }
+  if (path.startsWith('/')) return { kind: 'posix', name: '/', path: '/' };
+  return null;
+}
+
+/** path 是否位于 base 之下（含 base 自身）——按分隔符边界判定，避免 `C:\a` 误配 `C:\ab` */
+function within(base: string, path: string): boolean {
+  if (base.length === 0) return false;
+  if (path === base) return true;
+  const b = base.replace(/[\/\\]+$/, '') || base;
+  return path.length > b.length && path.startsWith(b) && (path[b.length] === '/' || path[b.length] === '\\');
+}
+
+/** 当前目录 → 面包屑链。两条来源：
+ *  - 用户主目录内：沿用「主目录」锚点（浏览起点语义）；
+ *  - 主目录外（另一盘符等）：从卷根起链——Windows 前置不可点的「此电脑」标签 + 盘符根，
+ *    POSIX 从 `/` 起；卷根不可解析（UNC）防御性显示整串。 */
+export function crumbsOf(path: string, home: string): Crumb[] {
   if (path === home) return [{ name: '主目录', path: home }];
   const base = home.replace(/[\/\\]+$/, '') || home;
-  const sep = path.length > base.length && path[base.length] === '\\' ? '\\' : '/';
-  if (!path.startsWith(base) || path.length <= base.length) {
-    return [{ name: path, path }]; // 防御：home 外路径直接显示整串
+  const vol = volumeRootOf(path);
+  if (within(home, path) && vol !== null) {
+    const sep = path[base.length] === '\\' ? '\\' : '/';
+    const out: Crumb[] = [{ name: '主目录', path: base }];
+    let cur = base;
+    for (const seg of path.slice(base.length + 1).split(/[\/\\]/).filter((s) => s.length > 0)) {
+      cur = `${cur}${sep}${seg}`;
+      out.push({ name: seg, path: cur });
+    }
+    return out;
   }
-  const out: { name: string; path: string }[] = [{ name: '主目录', path: base }];
-  let cur = base;
-  for (const seg of path.slice(base.length + 1).split(/[\/\\]/).filter((s) => s.length > 0)) {
-    cur = `${cur}${sep}${seg}`;
+  if (vol === null) return [{ name: path, path }]; // 防御：UNC 等不可解析路径直接显示整串
+  const out: Crumb[] =
+    vol.kind === 'drive'
+      ? [
+          { name: '此电脑', path: '', nav: false },
+          { name: vol.name, path: vol.path },
+        ]
+      : [{ name: '/', path: '/' }];
+  const sep = vol.kind === 'drive' ? '\\' : '/';
+  let cur = vol.path;
+  for (const seg of path.slice(vol.path.length).split(/[\/\\]/).filter((s) => s.length > 0)) {
+    cur = cur.endsWith(sep) ? `${cur}${seg}` : `${cur}${sep}${seg}`;
     out.push({ name: seg, path: cur });
   }
   return out;
@@ -97,6 +142,9 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
   let registeredLoading: Promise<void> | null = null;
 
   const crumbBar = el('div', { class: 'apCrumb', role: 'navigation', 'aria-label': '目录路径' }, []);
+  const drivesBar = el('div', { class: 'apDrives apDrivesEmpty', role: 'group', 'aria-label': '位置' }, []);
+  /** 副标题里的盘符提示（无盘符平台留空——不承诺不存在的入口） */
+  const subHint = el('span', { class: 'apDrivesHint' }, []);
   const panes = el('div', { class: 'apPanes' });
   const status = el('div', { class: 'apStatus' });
   const hiddenBtn = el('button', { type: 'button', class: 'apOpt', 'aria-pressed': 'false' }, ['显示隐藏文件夹']) as HTMLButtonElement;
@@ -199,6 +247,36 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
     return b;
   }
 
+  /** 「位置」行：主目录 + 可达盘符（Windows 多盘符；POSIX 无盘符 → 整行隐藏，行为与从前一致）。
+   *  当前所在卷标 `.cur`，点其它盘符 = 切到该卷根（原生选择目录框的盘符行为）。 */
+  function drawDrives(): void {
+    drivesBar.replaceChildren();
+    const drives: FsVolume[] = level?.drives ?? [];
+    drivesBar.classList.toggle('apDrivesEmpty', drives.length === 0);
+    subHint.textContent = drives.length === 0 ? '' : '「位置」行可切到其它磁盘（C:/D: 等），或直接回用户主目录。';
+    if (drives.length === 0) return;
+    const cur = level !== null ? volumeRootOf(level.path) : null;
+    const home = level?.home ?? '';
+    drivesBar.append(el('span', { class: 'apDrivesLabel' }, ['位置']));
+    const chip = (name: string, path: string, active: boolean, title: string): void => {
+      const b = el(
+        'button',
+        { type: 'button', class: `apDrive${active ? ' cur' : ''}`, title, 'aria-current': active ? 'true' : 'false' },
+        [name],
+      ) as HTMLButtonElement;
+      b.disabled = busy;
+      b.addEventListener('click', () => void load(path));
+      drivesBar.append(b);
+    };
+    if (home.length > 0) {
+      chip('主目录', home, within(home, level?.path ?? ''), home);
+    }
+    for (const d of drives) {
+      const active = cur !== null && cur.kind === 'drive' && cur.path.toUpperCase() === d.path.toUpperCase();
+      chip(d.name, d.path, active, d.path);
+    }
+  }
+
   function drawCrumb(): void {
     crumbBar.replaceChildren();
     if (level === null) return;
@@ -207,10 +285,13 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
       if (i > 0) crumbBar.append(el('span', { class: 'apCrumbSep' }, ['›']));
       const c = crumbs[i]!;
       const isLast = i === crumbs.length - 1;
-      const btn = el('button', { type: 'button', class: `apCrumb${isLast ? ' cur' : ''}` }, [c.name]) as HTMLButtonElement;
-      if (busy || isLast) btn.disabled = true;
-      btn.title = c.path;
-      if (!isLast) btn.addEventListener('click', () => void load(c.path));
+      const isTag = c.nav === false; // 纯定位标签（如「此电脑」）：无对应目录，不可点
+      const btn = el('button', { type: 'button', class: `apCrumb${isLast ? ' cur' : ''}${isTag ? ' apCrumbTag' : ''}` }, [
+        c.name,
+      ]) as HTMLButtonElement;
+      if (busy || isLast || isTag) btn.disabled = true;
+      btn.title = c.path.length > 0 ? c.path : c.name;
+      if (!isLast && !isTag) btn.addEventListener('click', () => void load(c.path));
       crumbBar.append(btn);
     }
   }
@@ -281,6 +362,7 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
   function draw(): void {
     const target = selected !== null ? selected.path : level?.path;
     const dup = !busy && !loading && target !== undefined ? dupTargetOf(target) : null;
+    drawDrives();
     drawCrumb();
     drawPanes();
     drawStatus(dup);
@@ -388,7 +470,9 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
       el('h2', {}, ['添加项目']),
       el('p', { class: 'apSub' }, [
         '选择本地 git 仓库目录——确认后自动初始化并注册为项目（名称取目录名，等价 CLI dsh-orchestra init <路径>）；标「git」的是仓库根。',
+        subHint,
       ]),
+      drivesBar,
       crumbBar,
       panes,
       status,
