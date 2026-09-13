@@ -67,7 +67,8 @@ invocation:
   npm script 的第三段（`packages/node-plugin`）本机装不上——它 import `@deepseek-ai/dsh-llm`，
   该依赖不在 devDependencies 里，esbuild 报 `Could not resolve`。**web 验收不需要它**，
   dist/cli.js + dist/web/ 齐了就够，别为此卡住。
-- **起的服务必须脱离 pwsh 调用**：`Start-Process -PassThru` 起的孩子进程在本次 pwsh 调用结束（job 对象回收）
+- **起的服务必须脱离 pwsh 调用**（09-12 实测口径；2026-09-13 同机对照实验未复现，语境绑定——见本条末裁决）：
+  `Start-Process -PassThru` 起的孩子进程在本次 pwsh 调用结束（job 对象回收）
   即被杀，下一轮 curl 就 ECONNREFUSED；本 agent 也没有 `run_in_background`（无 job controller）。用 WMI
   脱离父 job，**CommandLine 首词必须给 node.exe 全路径**（写裸 `node` 返回 `returnValue=9`＝路径找不到）：
 
@@ -79,6 +80,18 @@ invocation:
   `curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8792/`**（`000` = 没起来，配 `Get-Process -Id <pid>` 看是不是秒死）；
   要读启动报错就单独用 `Start-Process -RedirectStandardError dsh-web-err.log`（该调用内进程尚存活，能落日志），
   验完把日志文件删掉，别混进分支。
+
+  **2026-09-13 对照实验裁决**（同机，当前 agent 工具调用语境 = bash → 瞬态 Windows PowerShell 5.1，本机无
+  pwsh）：上段 09-12「调用结束即被杀」**未复现**——`Start-Process` + redirect + `-NoNewWindow` 三试、
+  `-WindowStyle Hidden`（独立 console）两试，隔一轮工具调用探活 5/5 全 200，且父 pwsh 已死（父死子活，
+  job 回收与 console 收摊两机制都未现身）；WMI 上法对照 3/3 存活。凶手身份无工具直接观测，只钉了生死事实。
+  **结论**：当前语境 `Start-Process` 即可（还白拿 stdout/stderr 落盘）：
+
+      Start-Process node -ArgumentList 'dist/cli.js','web','--port','8795' -PassThru `
+        -RedirectStandardOutput web.out.log -RedirectStandardError web.err.log -NoNewWindow
+
+  09-12 的被杀语境（dsh 节点内调用链，无法从会话外重建）若再遇——判据就是探活 `000`——按本条 WMI 形态
+  重起即可；两法零冲突，**探活先行、死则换 WMI**。
 - **浏览器（Playwright）也要装**：缺 chrome-for-testing 时 `browser_navigate` 报
   `expected executable at %LOCALAPPDATA%\ms-playwright\chromium-1243\chrome-win64\chrome.exe`。
   `npx @playwright/mcp install-browser chrome-for-testing` 直连 cdn.playwright.dev 会 ECONNRESET（205MB 半途断）；
