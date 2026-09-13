@@ -546,6 +546,25 @@ pre {
 .msg .mbody pre code { font: 12px ui-monospace, Consolas, monospace; background: none; padding: 0; border: none; }
 .msg .mbody code { font: 12px ui-monospace, Consolas, monospace; background: var(--dsw-alias-bg-layer-2); border-radius: 4px; padding: 1px 5px; }
 .msg .mbody ul, .msg .mbody ol { margin: 4px 0 6px; padding-left: 22px; }
+.msg .mbody ul ul, .msg .mbody ul ol, .msg .mbody ol ul, .msg .mbody ol ol { margin: 2px 0; }
+.msg .mbody li { margin: 1px 0; }
+/* 块级构造（标题/表格/引用/分隔线）：字号收在气泡内，标题只作分段不喧宾夺主 */
+.msg .mbody h1, .msg .mbody h2, .msg .mbody h3, .msg .mbody h4, .msg .mbody h5, .msg .mbody h6 { margin: 10px 0 5px; font-weight: 600; line-height: 1.45; color: var(--dsw-alias-label-primary); }
+.msg .mbody h1 { font-size: 15.5px; }
+.msg .mbody h2 { font-size: 14.5px; }
+.msg .mbody h3 { font-size: 13.5px; }
+.msg .mbody h4, .msg .mbody h5, .msg .mbody h6 { font-size: 13px; }
+.msg .mbody > :first-child { margin-top: 0; }
+.msg .mbody > :last-child { margin-bottom: 0; }
+/* 表格宽度由列内容决定，宽过气泡时容器内滚（页宽不随表格变宽） */
+.msg .mbody .mdTable { margin: 6px 0; overflow-x: auto; }
+.msg .mbody table { border-collapse: collapse; font-size: 12.5px; }
+.msg .mbody th, .msg .mbody td { border: 1px solid var(--dsw-alias-border-l2); padding: 4px 9px; text-align: left; vertical-align: top; }
+.msg .mbody th { background: var(--dsw-alias-bg-layer-2); font-weight: 600; color: var(--dsw-alias-label-primary); }
+.msg .mbody th.ta-r, .msg .mbody td.ta-r { text-align: right; }
+.msg .mbody th.ta-c, .msg .mbody td.ta-c { text-align: center; }
+.msg .mbody blockquote { margin: 6px 0; border-left: 2px solid var(--dsw-alias-border-l3); padding: 1px 0 1px 10px; color: var(--dsw-alias-label-secondary); }
+.msg .mbody hr { margin: 10px 0; border: none; border-top: 1px solid var(--dsw-alias-border-l2); }
 .msg .mbody strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .msg.assistant .usage { margin-top: 6px; font-size: 11px; }
 .msg.tool { display: flex; gap: 10px; align-items: baseline; background: none; border: none; border-left: 2px solid var(--dsw-alias-border-l3); border-radius: 0; padding: 2px 0 2px 10px; font-size: 12px; }

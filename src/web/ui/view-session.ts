@@ -2,8 +2,8 @@
  * `#/p/:slug/r/:id/n/:inst` 节点会话视图（M20 T20.5 刀 2c）：inst 内 dsh 会话档的只读呈现。
  * 行模型 = server 折叠好的 ChatRow（user/assistant/tool/error 四形态，折叠只在 server 一份）；
  * 记录按用户注意力收敛（convergeRows）：只呈现正文对话——user 任务 + 有正文的 assistant 回复，
- * 工具调用与纯工具调用回合（无正文的过程行）不显示；assistant 文本走最小 markdown 子集
- * （markdown.ts，先转义后替换）；user/reasoning 纯文本 pre-wrap（不走 markdown）。
+ * 工具调用与纯工具调用回合（无正文的过程行）不显示；assistant 文本走 markdown 子集
+ * （markdown.ts：标题/表格/代码块/列表/行内标记，先转义后替换）；user/reasoning 纯文本 pre-wrap（不走 markdown）。
  * 两形态由 server 判 mode：live = SSE 增量快照流（原生重连，rows 全量替换）、
  * archived = 归档全量单次拉取。降级（FAKE/档缺失/版本不识别/档坏）= 诚实面板只述原因。
  * 离开视图关订阅。

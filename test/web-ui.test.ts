@@ -280,6 +280,64 @@ test('web-ui markdown：围栏代码块（语言行剥除/未闭合容忍）+ �
   assert.equal(renderMarkdown(''), '', '空文本零输出');
 });
 
+test('web-ui markdown：块级构造——标题/表格/引用/分隔线（真实会话档高频形态）', () => {
+  const html = renderMarkdown([
+    '已交付。',
+    '',
+    '## 问题与改法',
+    '',
+    '| 位置 | 改动 |',
+    '|---|---|',
+    '| `src/web/server.ts` | 新增 listVolumes() |',
+    '| 弹层 | 位置行 chip |',
+    '',
+    '### 明细',
+    '',
+    '> 引用一行',
+    '> 引用二行',
+    '',
+    '---',
+  ].join('\n'));
+  assert.ok(html.includes('<h2>问题与改法</h2>'), '## 出标题而非字面井号');
+  assert.ok(html.includes('<h3>明细</h3>'), '三级标题');
+  assert.ok(html.includes('<table><thead><tr><th>位置</th><th>改动</th></tr></thead>'), '管道表格出表头，分隔行不呈现');
+  assert.ok(html.includes('<tr><td><code>src/web/server.ts</code></td><td>新增 listVolumes()</td></tr>'), '单元格内行内代码照常渲染');
+  assert.equal((html.match(/<td>/g) ?? []).length, 4, '两行两列 = 4 个单元格');
+  assert.ok(html.includes('<blockquote>引用一行<br>引用二行</blockquote>'), '引用聚组');
+  assert.ok(html.includes('<hr>'), '分隔线');
+  assert.ok(!/^\|/m.test(html.replace(/<\/?t[rdh]+>/g, '')), '表格分隔行 `|---|` 不得残留在文本里');
+
+  // 列对齐（分隔行冒号）落到 CSS 类
+  const aligned = renderMarkdown('| 名称 | 量 |\n|:---|---:|\n| a | 12 |');
+  assert.ok(aligned.includes('<th class="ta-r">量</th>') && aligned.includes('<td class="ta-r">12</td>'), '右对齐列');
+  // 正文里出现单个竖线不应被当成表格（下一行不是分隔行）
+  const notTable = renderMarkdown('用 A | B 表示\n\n普通段落');
+  assert.equal((notTable.match(/<table>/g) ?? []).length, 0, '无分隔行不成表');
+  assert.ok(notTable.includes('<p>用 A | B 表示</p>'), '含竖线的正文原样成段');
+});
+
+test('web-ui markdown：列表缩进嵌套 + 项内续行折叠进同一项', () => {
+  const html = renderMarkdown([
+    '- 顶层 A',
+    '  续行文字',
+    '  - 子项 A1',
+    '  - 子项 A2',
+    '- 顶层 B',
+  ].join('\n'));
+  assert.ok(
+    html.includes('<ul><li>顶层 A<br>续行文字<ul><li>子项 A1</li><li>子项 A2</li></ul></li><li>顶层 B</li></ul>'),
+    '缩进子列表挂回父项、续行并入同项（不另起段落）',
+  );
+  assert.equal((html.match(/<p>/g) ?? []).length, 0, '整段列表不产生游离段落');
+
+  const mixed = renderMarkdown('- 无序项\n1. 有序项');
+  assert.ok(mixed.includes('<ul><li>无序项</li></ul><ol><li>有序项</li></ol>'), '同层换序标另起列表');
+
+  const cellInjection = renderMarkdown('| a | b |\n|---|---|\n| <img src=x> | **粗** |');
+  assert.ok(!cellInjection.includes('<img'), '单元格内容同样先转义');
+  assert.ok(cellInjection.includes('<td>&lt;img src=x&gt;</td><td><strong>粗</strong></td>'), '单元格内粗体作用于已转义文本');
+});
+
 test('web-ui 路由：会话式壳路由（run/节点会话/studio）+ 未知回退 + 解码', () => {
   assert.deepEqual(parseHash(''), { view: 'dashboard' });
   assert.deepEqual(parseHash('#/'), { view: 'dashboard' });
