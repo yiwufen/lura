@@ -1,6 +1,6 @@
 ---
 name: start-web-ui
-description: Use when you need to build, serve, or visually inspect/test this repository's web UI (dsh-orchestra). Covers install/build/serve and the stale-artifact pitfalls, verified hash routes with API-level fallbacks, per-view acceptance hooks (workbench incl. launch-form input draft persistence, run detail & delivery exits, node session, studio, graphs/contract card, theme, sidebar, token usage), and browser-verification techniques.
+description: Use when you need to build, serve, or visually inspect/test this repository's web UI (dsh-orchestra). Covers install/build/serve and the stale-artifact pitfalls, verified hash routes with API-level fallbacks, per-view acceptance hooks (workbench incl. launch-form input draft persistence, run detail & delivery exits, node session incl. session markdown block rendering, studio, graphs/contract card, theme, sidebar, token usage), and browser-verification techniques.
 invocation:
   modelInvocable: true
   userInvocable: true
@@ -21,18 +21,47 @@ invocation:
 
 2. 构建（esbuild 产出 dist/web/）：
 
-       npm run build
+       npm run build          # POSIX shell
+
+   **Windows 宿主上 `npm run build` 必失败**——package.json 里 `--banner:js=…` 用单引号包着，Windows 的
+   npm 脚本 shell 是 cmd.exe、不剥单引号，esbuild 报
+   `✘ [ERROR] Unexpected single quote character before flag: '--banner:js=…`；npm 只回显
+   `Error: Command failed` + `status: 1`（stdout/stderr 皆 null），**真因在 stderr 前几行，先看 stderr 再猜**。
+   等价构建 = 用 esbuild 的 **JS API** 跑一个临时脚本（放 `.dsh-outputs/`，属流水线内部目录，不落分支；验完删）：
+
+       // .dsh-outputs/build.mjs  →  node .dsh-outputs/build.mjs
+       import { rmSync } from 'node:fs';
+       import { build } from 'esbuild';
+       rmSync('dist', { recursive: true, force: true });
+       const banner = '/*! 内联依赖：yaml — ISC License, Copyright (c) 2018 Eemeli Aro, https://github.com/eemeli/yaml */ import{createRequire}from"node:module";const require=createRequire(import.meta.url);';
+       await build({ entryPoints: ['src/cli.ts','src/fake/node.ts','src/fake/studio.ts'], bundle: true, platform: 'node',
+         format: 'esm', target: 'node24', minify: true, legalComments: 'inline', banner: { js: banner }, outdir: 'dist' });
+       await build({ entryPoints: ['src/web/ui/main.ts','src/web/ui/index.html'], bundle: true, platform: 'browser',
+         format: 'esm', target: 'es2022', minify: true, loader: { '.html': 'copy' }, outdir: 'dist/web' });
+
+   **别在 PowerShell 里把 banner 拼成参数传给 esbuild**：pwsh 会吃掉内层 `"`，`from"node:module"` 变成
+   `fromnode:module`，构建「成功」但起服务第一行就 `SyntaxError: Unexpected identifier 'fromnode'`。
+
+   构建第三步（`packages/node-plugin` bundle）在干净 worktree 必失败：`Could not resolve "@deepseek-ai/dsh-llm"`
+   （宿主提供的依赖，不在 package.json）。**只做 web 验收不需要它**：前两步产出 dist/ + dist/web/ 即可起服务。
 
 3. 起服务（CLI 自带 web 命令，默认 8787，仅本机回环）：
 
-       node dist/cli.js web --port 8788
+       node dist/cli.js web --port 8788                      # POSIX
 
-   verify：`curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8788/` 应返回 200。
+   Windows 用（实测服务跨后续多次工具调用存活，探活始终 200；把 stdout/stderr 落文件，起失败的真因就在里面）：
+
+       Start-Process node -ArgumentList 'dist/cli.js','web','--port','8791' -PassThru `
+         -RedirectStandardOutput out.log -RedirectStandardError err.log -NoNewWindow    # 记下 PID
+
+   verify：`curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8788/` 应返回 200
+   （Windows：`(Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8791/).StatusCode`）。
    页面入口：http://127.0.0.1:8788/。`web` 无 `--help`（传了会直接按缺省 8787 起、撞端口 EADDRINUSE）；
    支持 `--port <n>` `--home <dir>` `--presets <dir>`（缺省 home = `~/.dsh-orchestra`）。
 
 4. 验收完停掉自己起的服务（记录 pid 后 kill）。**别用 `pkill -f "cli.js web --port <P>"`**——`-f` 会匹配到
    你自己这条 bash 命令行，把自己一起 SIGTERM 掉；先 `pgrep -af "dist/cli.js web"` 看清 pid 再 `kill <pid>`。
+   Windows：`Get-Process -Id <pid>` 查活、`Stop-Process -Id <pid>` 收尾。
 
 5. **造大量数据验收（不污染真实环境）**：`--home` 可指到临时 home，把不造的目录 symlink 到真实 home：
 
@@ -50,12 +79,14 @@ invocation:
 同族根因：你看到的不是你刚构建的 dist。验收前按序排查：
 
 - **端口被残留进程占用**：同 worktree 先前轮次可能残留 `node dist/cli.js web --port <P>` 仍占着
-  8787/8788（`ss -ltnp | grep :8788` 有 LISTEN 即占用），重起服务 EADDRINUSE 秒死。别去 kill 其他
+  8787/8788（POSIX `ss -ltnp | grep :8788`、Windows `Get-NetTCPConnection -State Listen -LocalPort 8788`
+  有 LISTEN 即占用），重起服务 EADDRINUSE 秒死。别去 kill 其他
   会话的 server——换个空闲端口（如 --port 8789）重起；验收只认**自己新起**的这个进程，别复用旧端口进程。
 - **旧进程读别的包根**：`packageRoot()` 从 dist/cli.js 所在目录向上找首个含 package.json 的目录作包根。
   若占端口的进程来自其它 worktree/安装态，它服务的是**别的包根的 dist/web**——
-  `curl -s http://127.0.0.1:8788/main.js | sha256sum` 与本地 `dist/web/main.js` 比对，不一致就
-  kill 后从本工作树重起。
+  `curl -s http://127.0.0.1:8788/main.js | sha256sum` 与本地 `dist/web/main.js` 比对（Windows 快速判据：
+  `(Invoke-WebRequest -UseBasicParsing <host>/main.js).RawContentLength` == `(Get-Item dist/web/main.js).Length`），
+  不一致就 kill 后从本工作树重起。
 - **缓存旧 bundle**：静态响应已带 `Cache-Control: no-cache`，但 (a) 该头在 server 进程内存——
   改 server 代码后旧 web 进程必须重启才发新头/新端点；(b) 浏览器已缓存的旧 index.html/main.js 要
   最后一次硬刷新（Ctrl+Shift+R）才换掉，此后每次重建 dist 即时生效。确认法：
@@ -293,6 +324,32 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - 验证：`document.querySelector('.chat').children.length` = 收敛行数；逐行 className 只应是
   `msg user`/`msg assistant`/`msg err`（无 tool）。live SSE 增量帧与归档全量同规则。
 - 图工坊聊天列**另行**走「按轮分组」（见下节）——两处纪律不同，别混用判据。
+
+### 会话正文的 markdown 呈现（assistant `.mbody`）
+
+- **支持面**（markdown.ts，纯手写零依赖、整文先 escapeHtml）：块级 = ATX 标题/围栏代码/**GFM 管道表格**
+  （要求下一行是同列数分隔行，正文里单个 `|` 不成表）/引用/分隔线/有序·无序列表（含缩进嵌套与项内续行）；
+  行内 = 行内代码/粗体。**既定不渲染**：user 气泡与 reasoning 仍纯文本 pre-wrap、子集外语法原样呈现
+  （诚实策略，不吞不猜）——别把这些当缺陷报。
+- **挑样例：真实 home 里块级构造稀疏，扫全量才挑得出**（逐 run `GET /runs/<id>` 取 `insts[]`，逐 inst
+  `GET /insts/<inst>/session`，对 `rows[].kind==='assistant'` 的 `text` 正则统计 `(?m)^ {0,3}#{1,6} `、
+  管道行、缩进列表项；命中最多的那条当样例）。**归档（`mode:archived`）与 live（`mode:live`，页面走
+  `…/session/stream` SSE）两种都要看**——同一条 markdown 在两态走不同取数路径。真实档里 `##` 是绝对
+  主力的标题级、`hr`/引用/围栏代码常为 0（没有样例就先不定性，别把「没渲染」当缺陷）。
+- **判据**：`.mbody h1..h6`/`.mbody table`/`.mbody li ul`/`.mbody ol` 计数与原文构造一致；
+  **字面语法零残留**（`mbody.textContent` 里不应再出现 `^#{1,6} ` 或 `|---`）；窄视口与宽视口都要
+  `documentElement.scrollWidth == clientWidth`（宽表不撑页宽）。
+- **已知缺陷一：`##` 标题被全站大写**。`style.ts` 的 `.contentScroll h2` 章节标题规则声明了
+  `text-transform:uppercase` + `letter-spacing:0.5px`，而 `.msg .mbody h2` 只覆盖 font/margin/color，
+  这两个属性从上层泄漏 → 消息内 h2 的拉丁词全大写（`## 实测过程（Windows 宿主…）` 显示成
+  「WINDOWS 宿主」）。h1/h3–h6 干净（规则只写 h2），而真实会话标题几乎全是 `##`，故命中率接近 100%。
+  复现判据：`getComputedStyle(document.querySelector('.mbody h2')).textTransform === 'uppercase'`（期望 none）。
+  textContent 无损，属观感缺陷。
+- **已知缺陷二：宽表静默裁切、无横滚提示**。`.mdTable{overflow-x:auto}` 容器内滚**内容可达**
+  （`scrollLeft = scrollWidth - clientWidth` 时末列完整可见、页面宽度不变），但全局
+  `* { scrollbar-width: none }` + `*::-webkit-scrollbar { display:none; width:0; height:0 }`（style.ts 顶部）
+  让滚动条厚度实测 0 → 超宽表的右侧列被截断半个字却零提示，只能靠触控板/Shift+滚轮猜到。
+  判据：`d.scrollWidth > d.clientWidth && d.offsetHeight - d.clientHeight === 0`。属全局策略与新面叠加，报 P3。
 
 ## 图工坊新建会话面板（#/studio 空态）
 
