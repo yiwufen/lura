@@ -230,7 +230,7 @@ run: rmtmggnvcv1r8
         <table>
           <thead><tr><th>需要</th><th>说明</th></tr></thead>
           <tbody>
-            <tr><td class="mono">推荐 WSL2</td><td>全程开发与实测的主形态。Windows 原生 0.3 起可跑（全量离线测试绿、真跑冒烟通过），但超时终止等进程执法是方言级实现、异常场景的保证弱于 WSL2——暂不推荐。</td></tr>
+            <tr><td class="mono">推荐 WSL2</td><td>全程开发与实测的主形态。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险——暂不推荐。</td></tr>
             <tr><td class="mono">Node.js ≥ 24 · git</td><td>运行时基线</td></tr>
             <tr><td class="mono">dsh 在 PATH + 模型凭据</td><td>凭据沿用 <code>~/.dsh</code> 原位，orchestra 不复制、不代管任何密钥</td></tr>
             <tr><td>真实 token 成本</td><td><code>presets install</code> 默认写入冒烟档模型；一次 dev-flow 全流程的真实量级：数百 k token（见<a href="#demo">示例区</a>）</td></tr>
@@ -285,7 +285,7 @@ web: http://127.0.0.1:8787</code></pre>
       </details>
       <details class="reveal">
         <summary>为什么推荐 WSL2，不推荐 Windows 原生？</summary>
-        <p>WSL2 是本项目全程开发与实测的主形态，交付保证的语义（进程执法、信号、真实工具链验证）以它为准。Windows 原生自 0.3 起可运行——全量离线测试绿、真跑冒烟通过——但超时终止、孤儿收敛等进程执法是平台方言级实现，异常场景的保证弱于 WSL2，暂不推荐日常使用。</p>
+        <p>WSL2 是本项目全程开发与实测的主形态，交付保证的语义以它为准。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险——暂不推荐。</p>
       </details>
       <details class="reveal">
         <summary>它不代决你的 git 语义</summary>
