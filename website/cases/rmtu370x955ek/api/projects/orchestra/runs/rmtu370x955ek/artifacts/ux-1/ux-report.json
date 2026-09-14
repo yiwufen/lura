@@ -1,0 +1,14 @@
+{
+  "verdict": "red",
+  "summary": "图库归档主流程（注册图行「归档」→ 列表隐身 + 「已归档（N）」视图「恢复」、深链落在归档图、刷新持久、发起表单下拉初始隐身）视觉与交互均正确，但发起表单承诺的「归档变化即时重拉图选项」因解构错误被静默吞掉，归档图仍留在下拉里且保持选中，故验收不通过。",
+  "defects": [
+    {
+      "severity": "P2",
+      "description": "预期：图库归档变化广播后，已打开的发起表单图下拉即时重拉——被归档的图从下拉消失；若原选中图被归档，则回落「（agent 现场构图——缺省）」并收起图配置面板（commit 自述契约）。实际：下拉纹丝不动——归档图仍在选项中且仍为选中值，图配置面板保持展开，用户可照常用刚被归档的图发起 run；反向（弹层开着时恢复某图）新选项也不会出现，全程无任何报错提示。根因可定位：src/web/ui/launchForm.ts 的 reloadGraphs 先 `const { graphs } = await api.graphs();`（此时 graphs 已是数组），随后却写 `filterVisibleGraphs(graphs.graphs, readArchivedGraphIds())`，`graphs.graphs` 为 undefined，`.filter` 抛 TypeError 被同函数末尾 `catch {}` 静默吞掉，fillGraphs 永不执行；dist/web/main.js 对应片段为 `K=async()=>{try{let d=v.value,{graphs:M}=await A.graphs();k(qe(M.graphs,$e()),d),...}catch{}}`。复现（两标签页或直接广播，实测均已复现）：① 图库点 single@1.0.0 预览的「用此图发起 run」→ 弹层图下拉 = single@1.0.0（1 节点），节点配置面板展开；② 另一标签页把该图归档（localStorage['dsh-orchestra:archivedGraphs']=['single@1.0.0'] + dispatchEvent('dsh-orchestra:archived-graphs-changed')）；③ 等 2.5s 后弹层下拉选项仍含 single@1.0.0、value 仍为 single@1.0.0、.launchGraphPanel display 仍为 block。对照：同一广播下侧栏项目下拉的 reloadProjects 解构写法正确（`const { projects }` 后直接用 projects），故项目归档的即时重拉正常，仅图下拉这条路径失效。"
+    },
+    {
+      "severity": "P3",
+      "description": "预期：全归档空态文案「（无可见图——已全部归档，上方「已归档」可恢复）」承诺可恢复。实际：归档视图的行动作只对 source==='registered' 渲染（view-graphs.ts rowAct 条件），内置图行在归档视图里没有「恢复」按钮，若它们出现在归档集合中则无法从 UI 回列。可达性说明：产品路径无法归档内置图（内置图行本就不出「归档」），该状态只能手工写 localStorage 复现（实测把四个图 id 全写入后刷新：列表出空态文案 + 「已归档（4）」，进归档视图 4 行里仅 single@1.0.0 有「恢复」）。属防御性空态的自洽性瑕疵，不阻断主流程。"
+    }
+  ]
+}

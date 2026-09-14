@@ -8,7 +8,9 @@
 website/
   index.html            # 单页七屏：Hero / 为什么 / 机制 / 示例 / 上手 / 边界 / Footer
   docs/                 # 使用手册产物目录（生成物不入 git，镜像构建期自动渲染）
+  cases/                # 案例回放（生成物入 git，采集器产物；真 UI + API 快照，见下文）
   scripts/render-docs.mjs # 零依赖 md→html 渲染器（只覆盖本项目文档 markdown 子集）
+  scripts/snapshot-case.mjs # 案例回放采集器（真跑 run → 静态快照 + shim 注入）
   assets/style.css      # 深色工程风，零框架
   assets/docs.css       # 文档页内容样式（复用主站变量）
   assets/main.js        # 滚动显现 + 导航态 + dev-flow 图动画时序（零依赖）
@@ -37,6 +39,23 @@ node website/scripts/render-docs.mjs   # 产物 website/docs/usage.html（已 gi
 4. **没有的数据不冒充**：star 数、用户数、录屏未就绪时不放占位假图，用文字实录顶位。
 5. **无「证据区」**（用户拍板）：访客不对声明逐条开庭，挂「证据」招牌的专区是防御性排版。可信度织进全页——机制讲透（看懂即信一半）、文案嵌具体数字、npm 分发面可验证；真跑素材以「一次交付，长这样」示例区呈现，叙事是产品展示，不是法庭抗辩。
 6. **闭源策略**（用户拍板）：代码不公开、无公开仓库——官网**零 GitHub 链接**；使用手册住官网 `/docs/`（`design.md`/`implementation.md` 不发布）；事实徽标只说真话（不放「文档全公开」「源码可通读」类假话）。
+7. **案例回放只放真跑终态**（用户拍板，2026-09-14）：回放页 = 产品原 UI bundle + 只读 API 快照，只收**非 fake、已终态**的真跑（采集器强制断言）；写操作一律只读拒绝、不冒充可操作；快照内本地路径/用户名脱敏为占位符；回放里的 UI bundle 与 npm 发行版同一构建出片（生成物与 `dist/web` 同 commit 原子再生成），避免「官网演示与装到的不一致」。
+
+## 案例回放（生成物）
+
+`cases/<runId>/` 是「真 UI 静态回放」：`index.html`（`dist/web/index.html` 注入只读 shim）+ `main.js`（产品 bundle 副本）+ `api/`（server 只读 GET 快照，镜像 URL 路径）。访客看到的就是产品界面本身——图监督、节点会话实录、制品审阅、交付报告全部可点；fetch/EventSource/DOM 三处被 shim 接管为只读，写操作返回诚实提示。
+
+再生成（UI 或数据更新后必须整体重跑，bundle 与快照同 commit 原子更新）：
+
+```bash
+npm run build                                   # ① 产物 dist/web（bundle 源）
+node dist/cli.js web --port 8799 &              # ② 起读面（真数据 home；仅 127.0.0.1）
+node website/scripts/snapshot-case.mjs <slug> <runId> --base http://127.0.0.1:8799   # ③ 每案例一条
+(cd website && python3 -m http.server 8123) &   # ④ 起静态预览
+node website/scripts/verify-case-replay.mjs     # ⑤ shim 端到端校验（52 项断言，退出码即结果）
+```
+
+采集器红线落地：非 fake 断言（演示模式拒收）、非终态拒收、`/api/projects` 与 `/api/graphs` 过滤成本案例世界观、用户名/家目录路径脱敏、敏感串扫描（命中即退出码 1，人工复核后再发布）。案例页入口在示例区「案例回放」卡。
 
 ## 本地预览
 
@@ -73,6 +92,6 @@ docker run -d -p 80:80 ghcr.io/yiwufen/dsh-orchestra-web:latest
 
 ## 待办资产
 
-- [ ] dev-flow 真跑完整录屏（示例区已留「制作中」标注；建议压缩为短循环 MP4/WebM，总量 <10MB，长片走 release 资产外链，避免 git 仓库膨胀）
+- [ ] dev-flow 真跑完整录屏（可选：示例区已上线两个 ux-loop 交互回放（2026-09-14），录屏降为锦上添花；建议压缩为短循环 MP4/WebM，总量 <10MB，长片走 release 资产外链，避免 git 仓库膨胀）
 - [ ] 域名定后：根 `README.md` 的文档链接从仓库相对路径改为官网 `/docs/` 绝对地址（闭源后仓库路径外网不可达），website 补 canonical / og:url
 - [ ] i18n（中文首发；出现真实英文受众需求时再引入，不为可能性付复杂度）

@@ -1,0 +1,26 @@
+{
+  "generatedAt": "2026-09-14T05:21:09.973Z",
+  "package": {
+    "name": "@lihangcz/dsh-orchestra",
+    "version": "0.3.1",
+    "gitHead": "ref: refs/heads/feat/website-case-replay"
+  },
+  "source": {
+    "base": "http://127.0.0.1:8799",
+    "slug": "orchestra",
+    "run": "rmtu370x955ek"
+  },
+  "run": {
+    "graph": "ux-loop@1.0.0",
+    "status": "delivered",
+    "task": "当前的图库管理，缺少归档功能，无法归档自制图",
+    "durationS": 3157,
+    "tokens": "1.7M tok（in 281.4k / out 108.5k / cacheR 13.1M×0.1 / cacheW 0）",
+    "insts": 4,
+    "artifacts": 6
+  },
+  "stats": {
+    "files": 20,
+    "bytes": 680187
+  }
+}

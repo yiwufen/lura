@@ -1,0 +1,26 @@
+{
+  "generatedAt": "2026-09-14T05:21:08.542Z",
+  "package": {
+    "name": "@lihangcz/dsh-orchestra",
+    "version": "0.3.1",
+    "gitHead": "ref: refs/heads/feat/website-case-replay"
+  },
+  "source": {
+    "base": "http://127.0.0.1:8799",
+    "slug": "orchestra",
+    "run": "rmtwfb7m5au64"
+  },
+  "run": {
+    "graph": "ux-loop@1.0.0",
+    "status": "delivered",
+    "task": "当前run 中 来自节点的错误未暴露到web 页面，比如模型实际上无法访问时，web页面的反馈是进程崩溃。",
+    "durationS": 1464,
+    "tokens": "2.4M tok（in 212.6k / out 91.8k / cacheR 21.1M×0.1 / cacheW 0）",
+    "insts": 2,
+    "artifacts": 3
+  },
+  "stats": {
+    "files": 16,
+    "bytes": 576485
+  }
+}

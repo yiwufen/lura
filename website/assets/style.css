@@ -312,3 +312,10 @@ details p { margin: 0; padding: 14px 20px 18px; color: var(--muted); font-size: 
   .term-code { font-size: 12px; padding: 14px; }
   th, td { padding: 10px 12px; }
 }
+
+/* 示例区 · 案例回放卡 */
+.cases h3 { margin: 36px 0 14px; font-size: 18px; }
+a.case-card { display: block; color: inherit; text-decoration: none; cursor: pointer; }
+.case-card .case-meta { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+.case-card .case-cta { display: inline-block; margin-top: 8px; font-size: 14px; color: var(--blue); font-weight: 600; }
+.case-card:hover .case-cta { text-decoration: underline; }

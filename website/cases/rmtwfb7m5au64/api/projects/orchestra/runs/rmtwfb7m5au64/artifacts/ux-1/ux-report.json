@@ -1,0 +1,10 @@
+{
+  "verdict": "green",
+  "summary": "节点自报错误已真正透出到页面：实测失败 run rmtw9tg5cj2y1（dev 两次尝试均 AUTH 401 令牌过期）在 run 页死因块与图节点实例卡都显示「节点自报错误：AUTH 401: ...令牌已过期或验证不正确」并带会话入口，节点会话页出现红边错误行且头部亮「节点错误 1 条」——页面不再只反馈「进程崩溃」，全站 console 无 error、/api/* 全 200、布局无错乱无横向溢出。",
+  "defects": [
+    {
+      "severity": "P3",
+      "description": "预期：run 页上任何失败实例的节点侧错误都能看到原文入口。实际：delivered run 的「实例时间线」表对失败 attempt 仍只写「进程崩溃 (crash)」且该表无会话链接；若该 run 用显式路径图（图内容未入 run 存档、页面显示「图不可回看」占位）就没有图节点抽屉，节点自报错误在 run 页完全不可达（只能手敲 #/p/<slug>/r/<run>/n/<inst> 到会话页看红条）。实测 unitkit run rmtk26jd1vone（delivered）：coding-i2a1/i3a1/i4a1/i2a2/i3a2 五个实例 TRANSPORT 失败后重试成功，会话档原文为「DeepSeek API request to https://api.deepseek.com failed」，而该 run 页正文不含该原文、无 .nodeErr 行、无「会话 →」链接；对照组失败终态 run rmtw9tg5cj2y1 的同类呈现完整（.outcomeFailed 内 2 条 .nodeErr + 2 个会话链接，抽屉实例卡各 1 条）。web 发起的 run（图来自图库/内置、内容入存档）不受影响——节点抽屉里可达。"
+    }
+  ]
+}

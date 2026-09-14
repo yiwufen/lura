@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><script>
+(function () {
+  var RUN_ID = "rmtwfb7m5au64";
+  var READ_ONLY = JSON.stringify({ error: '案例回放（静态快照 · 只读）：此操作在回放中不可用' });
+  function ro() {
+    return new Response(READ_ONLY, { status: 501, headers: { 'Content-Type': 'application/json' } });
+  }
+  function decodeSeg(s) {
+    try { return decodeURIComponent(s); } catch (e) { return s; }
+  }
+  // fetch('/api/…') → 案例目录内 './api/…'：端点补 .json 后缀，制品保持原名；
+  // query 一律丢弃（静态回放的探测结果是既定事实，文件名不携带参数，也避免参数里的本地路径外泄）
+  function toFile(url) {
+    var a = document.createElement('a');
+    a.href = url;
+    var p = a.pathname;
+    var i = p.indexOf('/api/');
+    if (i < 0) return null;
+    var segs = p.slice(i + 1).split('/').map(decodeSeg);
+    var isArtifact = /(^|\/)artifacts\//.test(p);
+    return segs.join('/') + (isArtifact ? '' : '.json');
+  }
+  var _fetch = window.fetch;
+  window.fetch = function (input, init) {
+    var url = typeof input === 'string' ? input : (input && input.url) || String(input);
+    var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+    var file = toFile(url);
+    if (file === null) return _fetch.call(window, input, init);
+    if (method !== 'GET') return Promise.resolve(ro());
+    return _fetch.call(window, file).then(
+      function (res) { return res.ok ? res : ro(); },
+      function () { return ro(); },
+    );
+  };
+  function StubES() { this.onmessage = null; this.onerror = null; }
+  StubES.prototype.close = function () {};
+  StubES.prototype.addEventListener = function () {};
+  window.EventSource = StubES;
+  // 图片等资源走 <img src="/api/…">，不经 fetch —— MutationObserver 把 DOM 里的绝对 /api/ 前缀改写为相对
+  function fixEl(el) {
+    ['src', 'href'].forEach(function (attr) {
+      var v = el.getAttribute && el.getAttribute(attr);
+      if (typeof v === 'string' && v.indexOf('/api/') === 0) el.setAttribute(attr, '.' + v);
+    });
+  }
+  var mo = new MutationObserver(function (muts) {
+    for (var k = 0; k < muts.length; k++) {
+      var m = muts[k];
+      if (m.type === 'attributes') fixEl(m.target);
+      for (var j = 0; j < m.addedNodes.length; j++) {
+        var n = m.addedNodes[j];
+        if (n.nodeType !== 1) continue;
+        fixEl(n);
+        if (n.querySelectorAll) n.querySelectorAll('[src^="/api/"],[href^="/api/"]').forEach(fixEl);
+      }
+    }
+  });
+  function start() {
+    document.querySelectorAll('[src^="/api/"],[href^="/api/"]').forEach(fixEl);
+    mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href'] });
+    var bar = document.createElement('div');
+    bar.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:99999;background:#161b22;color:#9fb0c3; border:1px solid #2c3442;border-radius:8px;padding:6px 12px;font:12px/1.8 ui-monospace,SFMono-Regular,Menlo,monospace;box-shadow:0 4px 16px rgba(0,0,0,.35)';
+    bar.innerHTML = '静态回放 · 真实交付记录 <b style="color:#cdd6e4">' + RUN_ID + '</b> · 只读 ' +
+      '<a href="../../" style="color:#7ab7ff;margin-left:6px">← 返回官网</a>';
+    (document.body || document.documentElement).appendChild(bar);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();
+</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>案例回放 rmtwfb7m5au64 · dsh-orchestra</title>
+<script>
+/* 主题首帧预置（防闪）：main.js 加载前落 html[data-theme]；键与 ui/theme.ts THEME_KEY 保持一致；缺省亮色（仅存暗色偏好时暗色） */
+try {
+  document.documentElement.setAttribute('data-theme', localStorage.getItem('dsh-theme') === 'dark' ? 'dark' : 'light');
+} catch (e) {
+  document.documentElement.setAttribute('data-theme', 'light');
+}
+</script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

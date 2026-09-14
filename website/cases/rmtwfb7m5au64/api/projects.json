@@ -1,0 +1,1 @@
+{"home":"/home/<user>/.dsh-orchestra","projects":[{"slug":"orchestra","runs":[{"run":"rmtwfb7m5au64","graph":"ux-loop@1.0.0","status":"delivered","done":2,"total":2,"awaitingGate":false,"orphans":0,"task":"当前run 中 来自节点的错误未暴露到web 页面，比如模型实际上无法访问时，web页面的反馈是进程崩溃。","updatedAt":1789100397088}]}]}
