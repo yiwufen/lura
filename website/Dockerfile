@@ -12,6 +12,7 @@ FROM nginx:1.27-alpine
 COPY website/nginx.conf /etc/nginx/conf.d/default.conf
 COPY website/index.html /usr/share/nginx/html/
 COPY website/assets/ /usr/share/nginx/html/assets/
+COPY website/cases/ /usr/share/nginx/html/cases/
 COPY --from=docs /build/website/docs/ /usr/share/nginx/html/docs/
 
 EXPOSE 80
