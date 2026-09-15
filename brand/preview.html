@@ -108,16 +108,21 @@
   </div>
 
   <h2>变体</h2>
-  <div class="grid3">
+  <div class="grid2">
     <div class="card">
       <div class="stage" style="background:#0d121b"><img src="svg/mark.svg" width="104" height="104" alt=""></div>
       <div class="hex" style="margin-top:12px">svg/mark.svg</div>
-      <div class="cap">透明底 · 用于深色面（站点、终端、README 深色主题）</div>
+      <div class="cap">深色面裸标 · 站点、终端、README 深色主题</div>
     </div>
     <div class="card">
-      <div class="stage" style="background:#f5f7fa"><img src="svg/mark-badge.svg" width="104" height="104" alt=""></div>
+      <div class="stage" style="background:#f9fafb"><img src="svg/mark-light.svg" width="104" height="104" alt=""></div>
+      <div class="hex" style="margin-top:12px">svg/mark-light.svg</div>
+      <div class="cap">浅色面裸标 · 同一几何换「浅底深一档」的取色（web 面亮色主题即此档）</div>
+    </div>
+    <div class="card">
+      <div class="stage" style="background:#f9fafb"><img src="svg/mark-badge.svg" width="104" height="104" alt=""></div>
       <div class="hex" style="margin-top:12px">svg/mark-badge.svg</div>
-      <div class="cap">自带暗底 · 深色面浅色面通吃，favicon / 应用图标 / 头像</div>
+      <div class="cap">自成一块的徽标 · 底色自己带着，深浅面通吃；favicon / 应用图标 / 头像</div>
     </div>
     <div class="card">
       <div class="stage" style="background:#0d121b">
@@ -130,9 +135,10 @@
         </svg>
       </div>
       <div class="hex" style="margin-top:12px">svg/mark-mono.svg</div>
-      <div class="cap">currentColor · 单色场景（水印、印刷、嵌入第三方 UI）</div>
+      <div class="cap">currentColor 单色 · 水印、单色印刷、嵌入第三方 UI</div>
     </div>
   </div>
+  <p>裸标与徽标的取舍：<b>跟字标并排时用裸标</b>（底由所在界面给，随主题换色）；<b>需要自成一块时用徽标</b>（浏览器标签页、桌面图标、头像——底色不可控）。</p>
 
   <h2>单色在浅色面</h2>
   <div class="lightstrip">
@@ -153,12 +159,25 @@
 
   <h2>色板</h2>
   <div class="card">
-    <div class="swatch"><span class="chip" style="background:#3fb950"></span><span class="role">交付制品（方形结点）</span><span class="hex" style="margin-left:auto">#3fb950</span></div>
-    <div class="swatch"><span class="chip" style="background:#58a6ff"></span><span class="role">智能单元（圆形结点）</span><span class="hex" style="margin-left:auto">#58a6ff</span></div>
-    <div class="swatch"><span class="chip" style="background:#4a6ba8"></span><span class="role">汇入轨（连接边）</span><span class="hex" style="margin-left:auto">#4a6ba8</span></div>
-    <div class="swatch"><span class="chip" style="background:#101724"></span><span class="role">徽标底</span><span class="hex" style="margin-left:auto">#101724</span></div>
+    <div class="swatch">
+      <span class="chip" style="background:#3fb950"></span>
+      <span class="role">交付制品（方形结点）</span>
+      <span class="hex" style="margin-left:auto">深色面 #3fb950 &nbsp;·&nbsp; 浅色面 #16a34a</span>
+    </div>
+    <div class="swatch">
+      <span class="chip" style="background:#58a6ff"></span>
+      <span class="role">智能单元（圆形结点）</span>
+      <span class="hex" style="margin-left:auto">深色面 #58a6ff &nbsp;·&nbsp; 浅色面 #2563eb</span>
+    </div>
+    <div class="swatch">
+      <span class="chip" style="background:#4a6ba8"></span>
+      <span class="role">汇入轨（连接边）</span>
+      <span class="hex" style="margin-left:auto">深色面 #4a6ba8 &nbsp;·&nbsp; 浅色面 #3b568c</span>
+    </div>
+    <div class="swatch"><span class="chip" style="background:#101724"></span><span class="role">徽标底（仅徽标版）</span><span class="hex" style="margin-left:auto">#101724</span></div>
   </div>
-  <p>三色即语义：绿=已交付，蓝=运行中的单元，钢蓝=结构。与站点既有的状态色同源，不引入新色。</p>
+  <p>三色即语义：绿=已交付，蓝=运行中的单元，钢蓝=结构；色相不变，只按底色明暗换档——站点既有状态色也是这条原则（浅底一律深一档）。</p>
+  <p>浅色档不是审美偏好：原色在 <code>#f9fafb</code> 侧栏底上蓝/绿只有约 <b>2.4:1</b>，深档蓝 <b>4.9:1</b>、绿 <b>3.2:1</b>——22 px 的字标并排元素按可读性取深档。</p>
 
   <h2>几何</h2>
   <div class="grid2">
@@ -190,7 +209,7 @@
     </div>
     <div class="card">
       <div class="role">底色</div>
-      <p>深色面用裸标或徽标；<b>浅色面一律用徽标版或单色版</b>——彩色裸标在浅底上对比不足。</p>
+      <p>按底色选档：深色面 <code>mark.svg</code>，浅色面 <code>mark-light.svg</code>；底色不可控时（标签页、头像）用徽标版。<b>不要把深色档放到浅底上</b>。</p>
     </div>
     <div class="card">
       <div class="role">尺寸阶梯</div>
