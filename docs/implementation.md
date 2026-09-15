@@ -1191,3 +1191,13 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
 3. **浏览器验收（dist 形态，真实 home 只读面，1440/1024 双视口）**：`rmtybtfpcm3j1` dev-1 归档会话 `headings=3 / tables=1 / 字面语法零残留`（`## `、`|---|`、`**` 三项 false），ux-1 会话 `headings=2 / tables=1 / 嵌套列表=1`；宽表（2097px）落在 852px 容器内滚、`documentElement.scrollWidth == clientWidth`（1440 与 1024 皆成立）、窄视口滚到底后末列完整可见；明暗两档 th 底色与 td 描边均非透明（暗 rgb(44,44,46)/rgba(255,255,255,0.12)，亮 rgb(249,250,251)/rgba(27,27,28,0.2)）；live 形态（运行中 run）SSE 快照照常全量替换、行类仍只 user/assistant、零控制台报错。
 4. **既定不动项（如实）**：user 气泡与 reasoning 仍是纯文本 pre-wrap（用户自己的话照原样呈现，是 T20.5 的既定取舍）；会话列宽 `.chat{max-width:880px}` 与收敛规则不动——宽表靠容器内滚而非撑宽页面。
 
+### 8.65 ux-dev 计划先行提示词试点（2026-09-15，feat/ux-dev-plan-first，run/rmu2bv7fxr9qn 实测）
+
+**背景**：研究结论（2026-09-15，本机 dsh rc.7 发行版核查）——dsh-base 已内置 `@deepseek-ai/dsh-plan-mode`（plan:policy 提示段 + 常驻 `exit_plan_mode` 工具），但 headless 下结构性不可用：无激活通路（`/plan` 命令靠 UI 分发，headless 启动器把任务文本直投 followup；`planMode.set()` 无调用方）且审批闭环断裂（`exit_plan_mode` 硬性经 `ctx.userQuestions` 人审，headless 只有服务定义无 provider，`ask()` 抛 `NO_PROVIDER`，设计语义令模型留在计划态）。故不激活 plan-mode 本身，改走提示词纪律：借 plan:policy 话术骨架写进 preset 文本，计划落 todo 列表。
+
+1. **改动（零机制，纯 preset 数据，ux-dev 1.0.0 → 1.1.0 仍匹配 `ux-dev@1.x`）**：persona 增「先计划后实现」工作方式段（动码前只读探索→todo 列表按文件分组落改动计划、每条注明验证方式→实现跟随计划、冲突先修计划→交付前逐条核对收口）；completion 增固定开工次序（技能→探索+计划→实现→自验收口→提交）；node.patch.yml 下线 plan-mode 插件（`- id: plan-mode` + `disabled: true`，防 `exit_plan_mode` 把模型引向不可用人审路径——dsh `--dump-config --patch` 实证组装后该行 disabled 落地）。
+2. **冒烟实测（run/rmu2bv7fxr9qn，project orchestra，任务「图库卡片加相对更新时间」，经 `run --presets <仓库模板目录>` 直指未合入分支的 preset——不经 presets install，未合入 preset 可冒烟的操作性发现）**：delivered，2 spawn 零重烧零重试，ux-1 首验 green（defects 空，报告含 42px 行高/控制台/网络三项复核）。**行为证据（dev-1 会话档 90 次工具调用）**：step 1–15 纯只读探索（skill 先行→git 状态→图库/API/既有时间工具/测试面 grep）→ step 21 todo/write 落计划（按文件分解 7 条、每条含改法与验证，随后共 3 次进展更新）→ step 22 起改码 → 构建/测试/浏览器截图自验（含临时 home 造 mtime 分桶夹具、验后按 skill 规程清理，真实 home 零污染）→ scoped commit 恰为计划内 6 文件（server/api/util/view-graphs + 两测试文件，+54/−9）；`exit_plan_mode` 零误调。
+3. **用量对账（i+o 口径，基线 = project orchestra 全部 45 轮 ux-loop）**：dev-1 4.53M vs 基线 dev 中位 4.19M/均值 4.93M——计划开销约 +8%（对中位），在历史波动内；ux-1 5.98M vs 基线 ux 中位 3.15M——系 eval 自加分桶夹具的彻底验证，单样本不归因试点；整轮 10.5M（run 预算 15M 内）。基线质量面：有验收结论的 29 轮首验绿 27（首验红率已低，红率收益需更多轮次才可辨）。
+4. **待拍板**：单轮行为实证成立（探索→计划→实现纪律真实发生且交付绿）；推广 conflict-resolver / generalist、多轮红率对照、以及是否定稿发 PR，留用户决策。
+
+
