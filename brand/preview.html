@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dsh-orchestra · 微 logo</title>
+<link rel="icon" href="svg/mark-badge.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #0a0e14; --bg-soft: #0d121b; --panel: #111826; --panel-2: #151d2e;
+    --line: #1f2a3d; --line-2: #2a3a55; --text: #dbe4f0; --muted: #8494ab;
+    --green: #3fb950; --blue: #58a6ff; --steel: #4a6ba8; --ink: #101724;
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.75; font-size: 15px; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 48px 24px 96px; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font-size: 15px; margin: 56px 0 14px; color: var(--muted); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+  p { color: var(--muted); margin: 6px 0; }
+  b { color: #f0f6fc; }
+  code { font-family: var(--mono); font-size: .88em; background: rgba(88,166,255,.08); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 22px; }
+  .hero { display: flex; align-items: center; gap: 26px; flex-wrap: wrap; }
+  .hero .words { font-size: 15px; color: var(--muted); max-width: 520px; }
+  .ladder { display: flex; align-items: flex-end; gap: 28px; flex-wrap: wrap; }
+  .ladder figure { margin: 0; text-align: center; }
+  .ladder figcaption { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 10px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  @media (max-width: 720px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+  .swatch { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .swatch:last-child { border-bottom: 0; }
+  .chip { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line-2); flex: none; }
+  .role { font-size: 13px; color: var(--text); }
+  .hex { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; }
+  td.mono, th.mono { font-family: var(--mono); }
+  .tabs { display: flex; gap: 4px; background: #0f141d; border: 1px solid var(--line); border-radius: 10px 10px 0 0; padding: 8px 8px 0; }
+  .tab { display: flex; align-items: center; gap: 8px; background: var(--panel-2); border: 1px solid var(--line); border-bottom: 0; border-radius: 8px 8px 0 0; padding: 7px 14px; font-size: 12.5px; color: var(--muted); }
+  .tab.active { background: var(--panel); color: var(--text); }
+  .tabbar-bottom { height: 6px; background: var(--panel); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 10px 10px; }
+  .navlock { display: inline-flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; color: var(--text); }
+  .navlock svg { border-radius: 6px; }
+  .lightstrip { background: #f5f7fa; border-radius: 10px; padding: 26px; display: flex; align-items: center; gap: 30px; flex-wrap: wrap; }
+  .lightstrip .lbl { color: #57606a; font-family: var(--mono); font-size: 11px; }
+  .donot { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+  .donot figure { margin: 0; text-align: center; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 10px 10px; }
+  .donot figcaption { font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .bad { display: inline-block; line-height: 0; }
+  .bad::after { content: ""; position: absolute; inset: -5px; border-radius: 13px; border: 1.5px solid rgba(248,81,73,.65); }
+  .stage { border-radius: 10px; padding: 18px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); }
+  .cap { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+  .foot { margin-top: 64px; border-top: 1px solid var(--line); padding-top: 18px; font-size: 12.5px; color: var(--muted); }
+  .kbd { font-family: var(--mono); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>dsh-orchestra · 微 logo</h1>
+  <p>节点图上的一条交付主线：<b>两条并行轨上的智能单元（圆），汇入一件经过验证的交付制品（方）</b>。</p>
+
+  <h2>主标</h2>
+  <div class="card hero">
+    <img src="svg/mark-badge.svg" width="128" height="128" alt="dsh-orchestra">
+    <div>
+      <div class="navlock" style="font-size:20px">
+        <img src="svg/mark-badge.svg" width="30" height="30" alt="">
+        <span>dsh-orchestra</span>
+      </div>
+      <div class="words" style="margin-top:10px">
+        圆=智能单元（dsh preset 节点），方=制品。两条轨并行、各自可重试，在交付结点上收敛为一件可整体回退的制品——
+        形状区分而非仅靠颜色，单色下语义不丢。
+      </div>
+    </div>
+  </div>
+
+  <h2>尺寸阶梯</h2>
+  <div class="card ladder">
+    <figure><img src="svg/mark-badge.svg" width="16" height="16" alt=""><figcaption>16</figcaption></figure>
+    <figure><img src="svg/mark-badge.svg" width="20" height="20" alt=""><figcaption>20</figcaption></figure>
+    <figure><img src="svg/mark-badge.svg" width="24" height="24" alt=""><figcaption>24</figcaption></figure>
+    <figure><img src="svg/mark-badge.svg" width="32" height="32" alt=""><figcaption>32</figcaption></figure>
+    <figure><img src="svg/mark-badge.svg" width="48" height="48" alt=""><figcaption>48</figcaption></figure>
+    <figure><img src="svg/mark-badge.svg" width="64" height="64" alt=""><figcaption>64</figcaption></figure>
+    <figure><img src="svg/mark-badge.svg" width="96" height="96" alt=""><figcaption>96</figcaption></figure>
+  </div>
+  <p>16 px 是设计下限：两条轨仍可辨、绿色交付结点仍是最亮的落点。</p>
+
+  <h2>真实语境</h2>
+  <div class="card">
+    <div class="tabs">
+      <div class="tab active"><img src="svg/mark-badge.svg" width="16" height="16" alt="">dsh-orchestra · 端到端交付运行时</div>
+      <div class="tab">别的标签页</div>
+    </div>
+    <div class="tabbar-bottom"></div>
+    <div style="margin-top:26px; display:flex; align-items:center; gap:20px; flex-wrap:wrap">
+      <span class="navlock">
+        <img src="svg/mark-badge.svg" width="22" height="22" alt="">
+        <span>dsh-orchestra</span>
+      </span>
+      <span class="hex">站点导航锁定 = 22 px 徽标 + 9 px 间距 + 15 px/700 字标</span>
+    </div>
+  </div>
+
+  <h2>变体</h2>
+  <div class="grid2">
+    <div class="card">
+      <div class="stage" style="background:#0d121b"><img src="svg/mark.svg" width="104" height="104" alt=""></div>
+      <div class="hex" style="margin-top:12px">svg/mark.svg</div>
+      <div class="cap">深色面裸标 · 站点、终端、README 深色主题</div>
+    </div>
+    <div class="card">
+      <div class="stage" style="background:#f9fafb"><img src="svg/mark-light.svg" width="104" height="104" alt=""></div>
+      <div class="hex" style="margin-top:12px">svg/mark-light.svg</div>
+      <div class="cap">浅色面裸标 · 同一几何换「浅底深一档」的取色（web 面亮色主题即此档）</div>
+    </div>
+    <div class="card">
+      <div class="stage" style="background:#f9fafb"><img src="svg/mark-badge.svg" width="104" height="104" alt=""></div>
+      <div class="hex" style="margin-top:12px">svg/mark-badge.svg</div>
+      <div class="cap">自成一块的徽标 · 底色自己带着，深浅面通吃；favicon / 应用图标 / 头像</div>
+    </div>
+    <div class="card">
+      <div class="stage" style="background:#0d121b">
+        <svg viewBox="0 0 64 64" width="104" height="104" style="color:#dbe4f0" aria-label="mono">
+          <path d="M 14 17 L 48 32" fill="none" stroke="currentColor" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M 14 47 L 48 32" fill="none" stroke="currentColor" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="14" cy="17" r="5.2" fill="currentColor"/>
+          <circle cx="14" cy="47" r="5.2" fill="currentColor"/>
+          <rect x="41.1" y="25.1" width="13.8" height="13.8" rx="3.9" fill="currentColor"/>
+        </svg>
+      </div>
+      <div class="hex" style="margin-top:12px">svg/mark-mono.svg</div>
+      <div class="cap">currentColor 单色 · 水印、单色印刷、嵌入第三方 UI</div>
+    </div>
+  </div>
+  <p>裸标与徽标的取舍：<b>跟字标并排时用裸标</b>（底由所在界面给，随主题换色）；<b>需要自成一块时用徽标</b>（浏览器标签页、桌面图标、头像——底色不可控）。</p>
+
+  <h2>单色在浅色面</h2>
+  <div class="lightstrip">
+    <svg viewBox="0 0 64 64" width="64" height="64" style="color:#101724" aria-label="mono dark">
+      <path d="M 14 17 L 48 32" fill="none" stroke="currentColor" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 14 47 L 48 32" fill="none" stroke="currentColor" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="14" cy="17" r="5.2" fill="currentColor"/><circle cx="14" cy="47" r="5.2" fill="currentColor"/>
+      <rect x="41.1" y="25.1" width="13.8" height="13.8" rx="3.9" fill="currentColor"/>
+    </svg>
+    <svg viewBox="0 0 64 64" width="32" height="32" style="color:#101724" aria-label="mono dark 32">
+      <path d="M 14 17 L 48 32" fill="none" stroke="currentColor" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 14 47 L 48 32" fill="none" stroke="currentColor" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="14" cy="17" r="5.2" fill="currentColor"/><circle cx="14" cy="47" r="5.2" fill="currentColor"/>
+      <rect x="41.1" y="25.1" width="13.8" height="13.8" rx="3.9" fill="currentColor"/>
+    </svg>
+    <span class="lbl">单色版用于传真/水印/单色印刷/嵌入第三方 UI</span>
+  </div>
+
+  <h2>色板</h2>
+  <div class="card">
+    <div class="swatch">
+      <span class="chip" style="background:#3fb950"></span>
+      <span class="role">交付制品（方形结点）</span>
+      <span class="hex" style="margin-left:auto">深色面 #3fb950 &nbsp;·&nbsp; 浅色面 #16a34a</span>
+    </div>
+    <div class="swatch">
+      <span class="chip" style="background:#58a6ff"></span>
+      <span class="role">智能单元（圆形结点）</span>
+      <span class="hex" style="margin-left:auto">深色面 #58a6ff &nbsp;·&nbsp; 浅色面 #2563eb</span>
+    </div>
+    <div class="swatch">
+      <span class="chip" style="background:#4a6ba8"></span>
+      <span class="role">汇入轨（连接边）</span>
+      <span class="hex" style="margin-left:auto">深色面 #4a6ba8 &nbsp;·&nbsp; 浅色面 #3b568c</span>
+    </div>
+    <div class="swatch"><span class="chip" style="background:#101724"></span><span class="role">徽标底（仅徽标版）</span><span class="hex" style="margin-left:auto">#101724</span></div>
+  </div>
+  <p>三色即语义：绿=已交付，蓝=运行中的单元，钢蓝=结构；色相不变，只按底色明暗换档——站点既有状态色也是这条原则（浅底一律深一档）。</p>
+  <p>浅色档不是审美偏好：原色在 <code>#f9fafb</code> 侧栏底上蓝/绿只有约 <b>2.4:1</b>，深档蓝 <b>4.9:1</b>、绿 <b>3.2:1</b>——22 px 的字标并排元素按可读性取深档。</p>
+
+  <h2>几何</h2>
+  <div class="grid2">
+    <div class="card" style="display:flex; align-items:center; justify-content:center">
+      <img src="svg/mark.svg" width="256" height="256" alt="">
+    </div>
+    <div class="card">
+      <table>
+        <tr><th>元素</th><th class="mono">几何（viewBox 64）</th></tr>
+        <tr><td>交付结点</td><td class="mono">rect 13.8×13.8 · rx 3.9 · c(48,32)</td></tr>
+        <tr><td>单元结点 ×2</td><td class="mono">circle r 5.2 · (14,17) (14,47)</td></tr>
+        <tr><td>汇入轨 ×2</td><td class="mono">stroke 6.2 · round cap/join</td></tr>
+        <tr><td>轨道夹角</td><td class="mono">±23.8°</td></tr>
+        <tr><td>徽标底</td><td class="mono">rect 64×64 · rx 14</td></tr>
+      </table>
+      <p style="margin-top:14px">全部几何可用 5 个 primitive 表达，无路径布尔、无渐变、无滤镜——放大缩小形状不变。</p>
+    </div>
+  </div>
+
+  <h2>用法规则</h2>
+  <div class="grid2">
+    <div class="card">
+      <div class="role">最小尺寸</div>
+      <p>徽标版 <code>16 px</code>；裸标版 <code>24 px</code>（低于此连接轨会与结点糊在一起）。</p>
+    </div>
+    <div class="card">
+      <div class="role">留白</div>
+      <p>四边留白 ≥ 结点直径（<code>10.4/64</code> ≈ 图标宽的 16%）。SVG 的 viewBox 已含该留白，直接使用即可。</p>
+    </div>
+    <div class="card">
+      <div class="role">底色</div>
+      <p>按底色选档：深色面 <code>mark.svg</code>，浅色面 <code>mark-light.svg</code>；底色不可控时（标签页、头像）用徽标版。<b>不要把深色档放到浅底上</b>。</p>
+    </div>
+    <div class="card">
+      <div class="role">尺寸阶梯</div>
+      <p>整倍缩放，不做小尺寸重绘：16/20/24/32/48/64/128/180/512 已随包导出。</p>
+    </div>
+  </div>
+
+  <h2>禁止</h2>
+  <div class="donot">
+    <figure><span class="bad"><img src="svg/mark-badge.svg" width="64" height="64" style="transform:scaleX(1.55)" alt=""></span><figcaption>拉伸变形</figcaption></figure>
+    <figure><span class="bad"><img src="svg/mark-badge.svg" width="64" height="64" style="transform:rotate(-22deg)" alt=""></span><figcaption>旋转</figcaption></figure>
+    <figure><span class="bad"><img src="svg/mark-badge.svg" width="64" height="64" style="filter:blur(1.5px) drop-shadow(0 0 6px #58a6ff)" alt=""></span><figcaption>模糊 / 阴影 / 发光</figcaption></figure>
+    <figure><span class="bad"><img src="svg/mark.svg" width="64" height="64" style="background:#3fb950" alt=""></span><figcaption>低对比底上放裸标</figcaption></figure>
+  </div>
+
+  <div class="foot">
+    <span class="kbd">brand/</span> · svg/ 三变体 + png/ 九种尺寸 · 本页零依赖、无构建链，直接双击打开。
+  </div>
+</div>
+</body>
+</html>

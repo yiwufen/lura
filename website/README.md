@@ -14,7 +14,9 @@ website/
   assets/style.css      # 深色工程风，零框架
   assets/docs.css       # 文档页内容样式（复用主站变量）
   assets/main.js        # 滚动显现 + 导航态 + dev-flow 图动画时序（零依赖）
-  assets/img/favicon.svg
+  assets/img/mark.svg        # 品牌微 logo 裸标，导航用（源 brand/svg/mark.svg）
+  assets/img/mark-badge.svg  # 品牌微 logo 徽标版，favicon 用（源 brand/svg/mark-badge.svg）
+  assets/img/icon-180.png    # apple-touch-icon（源 brand/png/icon-180.png）
   Dockerfile            # nginx:alpine 多阶段：builder（node）渲染 docs，nginx 层交付
   nginx.conf            # utf-8 + gzip + 静态资产缓存
 ```

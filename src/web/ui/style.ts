@@ -36,6 +36,12 @@ export const CSS = `
   --dsw-static-neutral-bluish-900: rgb(27, 27, 28);
   --dsw-static-neutral-bluish-950: rgb(21, 21, 23);
   --dsw-static-neutral-bluish-1000: rgb(15, 17, 21);
+  /* 品牌微 logo 取色（三色语义：绿=已交付 · 蓝=运行中的单元 · 钢蓝=结构边）。
+     硬编码而非引用别名 token：商标配色不应随界面按钮色漂移；
+     此处暗色档与 brand/svg/mark.svg、亮色档与 brand/svg/mark-light.svg 同值，由 test/brand.test.ts 守。 */
+  --brand-track: #4a6ba8;
+  --brand-node: #58a6ff;
+  --brand-deliver: #3fb950;
 }
 
 /* ---- dsw 暗色别名层（body[data-ds-dark-theme] 取值内联；:root 基座 = 无 data-theme 时的兜底，运行期恒被下方 data-theme 层覆盖） ---- */
@@ -102,6 +108,10 @@ export const CSS = `
   --dsw-specific-input-major: var(--dsw-static-neutral-bluish-00);
   --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-50);
   --dsw-specific-sidebar-nav-item-active: var(--dsw-static-neutral-bluish-100);
+  /* 品牌微 logo 浅色档：浅底深一档（与状态色同一条取色原则） */
+  --brand-track: #3b568c;
+  --brand-node: #2563eb;
+  --brand-deliver: #16a34a;
 }
 
 /* ---- 基座 ---- */
@@ -178,7 +188,8 @@ a:hover { color: var(--dsw-alias-label-primary); }
   overflow: hidden; border: none; padding: 0; background: transparent;
   color: inherit; cursor: pointer; font-weight: 600; letter-spacing: 0.2px;
 }
-.sbBrandMark { color: var(--dsw-alias-brand-text); font-size: 16px; line-height: 1; }
+.sbBrandMark { flex: none; display: inline-flex; width: 22px; height: 22px; }
+.sbBrandMark svg { display: block; width: 100%; height: 100%; }
 .sbIconButton {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; border: none; border-radius: 50%; padding: 0;
@@ -851,7 +862,8 @@ button.apCrumb:disabled { opacity: 1; }
 
 /* ---- 欢迎页 / 图工坊占位 ---- */
 .welcome { max-width: 620px; margin: 8vh auto 0; text-align: center; color: var(--dsw-alias-label-secondary); }
-.welcome .glyph { font-size: 40px; color: var(--dsw-alias-brand-text); }
+.welcome .glyph { display: block; width: 48px; height: 48px; margin: 0 auto; }
+.welcome .glyph svg { display: block; width: 100%; height: 100%; }
 .welcome h1 { font-size: 20px; font-weight: 600; color: var(--dsw-alias-label-primary); margin: 12px 0 6px; }
 .welcome p { margin: 4px 0; }
 .welcome code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); border-radius: 5px; padding: 1px 6px; }
