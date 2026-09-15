@@ -8,6 +8,7 @@
  */
 import { api, type ProjectsResp, type RunSummary } from './api.ts';
 import { el, dotClass, errorBar, relativeTimeLabel, truncate } from './util.ts';
+import { brandMarkElement } from './brand.ts';
 import { hrefGraphs, hrefRun, hrefStudio } from './router.ts';
 import { buildLaunchForm } from './launchForm.ts';
 import { filterVisible, onArchivedChanged, readArchivedSlugs } from './projectArchive.ts';
@@ -132,7 +133,7 @@ export function renderDashboard(main: HTMLElement): () => void {
     if (data.projects.length === 0) {
       listBox.replaceChildren(
         el('div', { class: 'welcome' }, [
-          el('div', { class: 'glyph' }, ['◈']),
+          brandMarkElement('glyph'),
           el('h1', {}, ['dsh-orchestra']),
           el('p', {}, ['把一个交付任务交给一张 AI 图执行：过程、产物、失败原因，全程在这里可见。']),
           el('p', {}, ['在上方写下任务即可发起第一个 run。']),

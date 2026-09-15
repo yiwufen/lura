@@ -36,11 +36,13 @@
 
 | 元素 | 几何 |
 |---|---|
-| 交付结点 | `rect 13.8×13.8, rx 3.86, 中心 (48,32)` |
+| 交付结点 | `rect 13.8×13.8, rx 3.9, 中心 (48,32)` |
 | 单元结点 ×2 | `circle r 5.2, 圆心 (14,17) (14,47)` |
 | 汇入轨 ×2 | `stroke-width 6.2`, `round` cap/join，自结点圆心连到交付结点中心 |
 | 轨道夹角 | ±23.8° |
-| 徽标底 | `rect 64×64, rx 14, fill #101724`（徽标版另按 1.06 缩放主标） |
+| 徽标底 | `rect 64×64, rx 14, fill #101724` |
+
+**徽标版**是同一形态按 1.06 收紧、再取等效整数（亚像素差）：结点 `(13,16) (13,48) r 5.5`、轨 `stroke 6.6`、交付方 `14.6 / rx 4.1 @ (49,32)`。取整数是为了让资产本身可手改——`12.92 / 6.572` 这种缩放残数是给人读的负担。
 
 无渐变、无滤镜、无路径布尔：任意尺寸下形状不变。
 
@@ -67,16 +69,24 @@
 
 同时保住了与既有 favicon 的延续性：同样是「深色圆角方 + 结点链」，只是把「三点直线链」改成「两轨汇入」。
 
-## 尚未接线
+## 接线地图（副本必须与主文件同步）
 
-站点当前仍用 `website/assets/img/favicon.svg`（原三点链）与 `website/index.html` 导航里的内联 SVG。切换为微 logo 是两处替换：
+微 logo 的几何只有 **`brand/svg/` 一份主文件**，各处是必要的副本（构建上下文与部署路径不同）：
 
-```html
-<!-- website/index.html：<head> 内 -->
-<link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+| 消费方 | 形态 | 同步方式 |
+|---|---|---|
+| 官网 `website/assets/img/` | `mark.svg`（导航裸标）· `mark-badge.svg`（favicon）· `icon-180.png`（apple-touch-icon） | 手工 `cp`；漂移由 `test/brand.test.ts` 守 |
+| 产品 web 面 `src/web/ui/brand.ts` | 内联 SVG 常量 `BRAND_MARK_SVG`（侧栏徽标、欢迎页空态） | 手工；同一测试守漂移 |
+| 产品 web 面 `dist/web/favicon.svg` | 徽标版副本（浏览器标签页图标） | `npm run build` 从 `brand/svg/mark-badge.svg` 自动拷贝 |
 
-<!-- 导航 .brand 内的内联 SVG 换成 -->
-<img src="assets/img/mark-badge.svg" width="22" height="22" alt="">
+web 面为什么内联而不是 `<img src>`：案例回放（`website/cases/<id>/`）把 `dist/web/main.js` 挂在子路径下运行，
+相对路径资产在那里会 404——内联与部署路径无关。
+
+`website/cases/` 是 run 回放快照（采集器产物），其 `main.js` 冻结在采集时刻的 UI。**改 web 面后未随本提交再生成**：
+采集器会重新拉活数据（不止换 bundle），属发布决策，见 `website/README.md`；再生成命令：
+
+```bash
+npm run build && node dist/cli.js web --port 8799 &
+node website/scripts/snapshot-case.mjs orchestra <runId> --base http://127.0.0.1:8799
 ```
 
-`.brand svg { border-radius: 6px }` 需相应改为 `.brand img { border-radius: 6px }`。是否替换属品牌决策，未自行执行。

@@ -3,5 +3,5 @@
   <path d="M 14 47 L 48 32" fill="none" stroke="currentColor" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
   <circle cx="14" cy="17" r="5.2" fill="currentColor"/>
   <circle cx="14" cy="47" r="5.2" fill="currentColor"/>
-  <rect x="41.1" y="25.1" width="13.8" height="13.8" rx="3.86" fill="currentColor"/>
+  <rect x="41.1" y="25.1" width="13.8" height="13.8" rx="3.9" fill="currentColor"/>
 </svg>

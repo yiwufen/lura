@@ -3,6 +3,7 @@
  * 侧栏列（收起 = 56px rail，网格轨过渡）+ 内容列。侧栏常驻，路由只换内容区（main.ts 编排）。
  */
 import { el } from './util.ts';
+import { brandMarkElement } from './brand.ts';
 import { renderSidebar, type SidebarHandle } from './sidebar.ts';
 import { openLaunch } from './launch.ts';
 import { hrefGraphs, hrefStudio } from './router.ts';
@@ -45,7 +46,7 @@ export function buildShell(root: HTMLElement): Shell {
   const brand = el(
     'button',
     { class: 'sbBrand', title: '回到欢迎页' },
-    [el('span', { class: 'sbBrandMark' }, ['◈']), 'orchestra'],
+    [brandMarkElement('sbBrandMark'), 'orchestra'],
   );
   brand.addEventListener('click', () => {
     location.hash = '#/';
