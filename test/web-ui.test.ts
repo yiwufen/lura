@@ -13,6 +13,7 @@ import { parseArchivedList, filterVisible } from '../src/web/ui/projectArchive.t
 import { RUN_PAGE_SIZE, parseArchivedRunKeys, filterArchivedRuns, pageSlice, paginateRuns, runArchiveKey } from '../src/web/ui/runArchive.ts';
 import { filterVisibleGraphs, GRAPH_ARCHIVE_STORAGE_KEY, GRAPH_ARCHIVE_CHANGED_EVENT } from '../src/web/ui/graphArchive.ts';
 import { parseLaunchDraft } from '../src/web/ui/launchDraft.ts';
+import { clearStudioDraft, readStudioDraft, saveStudioDraft, studioDraftKey } from '../src/web/ui/studioDraft.ts';
 import { ARCHIVE_STORAGE_KEY } from '../src/web/ui/projectArchive.ts';
 import { slugOfDir, dupStateOf, crumbsOf, volumeRootOf } from '../src/web/ui/addProject.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
@@ -988,4 +989,37 @@ test('web-ui 交付出口文案（ADR-018 分流）：有 origin = 短标签「�
   assert.deepEqual(local.pending, { fetch: '同步中…', merge: '合并中…', pr: '推送开 PR 中…' });
   // 未探测（null）：按无 origin 形态呈现（探测失败同此降级）
   assert.deepEqual(exitLabels(null), local, '未探测/探测失败 = 纯本地形态');
+});
+
+test('web-ui 图工坊草稿：studioDraftKey 每会话一份，read/save/clear 往返与无 storage 降级', () => {
+  assert.equal(studioDraftKey('s1'), 'dsh-orchestra:studioDraft:s1');
+  assert.notEqual(studioDraftKey('s1'), studioDraftKey('s2'), '不同会话草稿互不串稿');
+  // node:test 环境裸 localStorage 操作即抛（Node 24）——挂 Map 存根验读写往返，收尾还原
+  const sg = globalThis as { localStorage?: unknown };
+  const sgPrev = sg.localStorage;
+  const backing = new Map<string, string>();
+  sg.localStorage = {
+    getItem: (k: string) => backing.get(k) ?? null,
+    setItem: (k: string, v: string) => { backing.set(k, v); },
+    removeItem: (k: string) => { backing.delete(k); },
+  };
+  try {
+    assert.equal(readStudioDraft(studioDraftKey('s1')), '', '无草稿 = 空串（真空白）');
+    saveStudioDraft(studioDraftKey('s1'), '带测试节点的线性流');
+    assert.equal(readStudioDraft(studioDraftKey('s1')), '带测试节点的线性流');
+    assert.equal(readStudioDraft(studioDraftKey('s2')), '', '其他会话不受影响');
+    clearStudioDraft(studioDraftKey('s1'));
+    assert.equal(readStudioDraft(studioDraftKey('s1')), '', '清空后回真空白');
+  } finally {
+    sg.localStorage = sgPrev;
+  }
+  // 存储不可写（setItem 抛）：静默降级不炸
+  sg.localStorage = { getItem: () => null, setItem: () => { throw new Error('quota'); }, removeItem: () => {} };
+  try {
+    saveStudioDraft(studioDraftKey('s1'), 'x');
+    clearStudioDraft(studioDraftKey('s1'));
+    assert.equal(readStudioDraft(studioDraftKey('s1')), '');
+  } finally {
+    sg.localStorage = sgPrev;
+  }
 });

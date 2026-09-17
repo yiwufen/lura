@@ -18,6 +18,7 @@ import { graphSVG } from './graph.ts';
 import { loadSpecs, renderNodeInfo } from './nodeinfo.ts';
 import { hrefStudio, hrefStudioSession } from './router.ts';
 import type { ChatRow } from '../dshsessions.ts';
+import { clearStudioDraft, readStudioDraft, saveStudioDraft, studioDraftKey, STUDIO_DRAFT_KEY } from './studioDraft.ts';
 import type { GraphDoc } from '../../graph/schema.ts';
 
 export function renderStudio(main: HTMLElement, id?: string): (() => void) | undefined {
@@ -28,6 +29,9 @@ function renderStudioHome(main: HTMLElement): undefined {
   const errBox = el('div', {});
   const listBox = el('div', { class: 'studioList' });
   const message = el('textarea', { placeholder: '想要一张什么样的图？描述任务形态与节点分工（首条消息）' }) as HTMLTextAreaElement;
+  // 首条消息草稿（浏览器缓存）：随填随存，切走/刷新/重开回填；确认创建会话后清空
+  message.value = readStudioDraft(STUDIO_DRAFT_KEY);
+  message.addEventListener('input', () => saveStudioDraft(STUDIO_DRAFT_KEY, message.value));
   const create = el('button', { class: 'primary' }, ['开始构图会话']);
   // 新建会话面板：与发起 run 面板同一设计语法（layer-2 面板 + 底部动作行），输入框是首要创作面
   const card = el('div', { class: 'studioCreate' }, [
@@ -45,6 +49,7 @@ function renderStudioHome(main: HTMLElement): undefined {
     void api
       .studioCreate({ message: text })
       .then((r) => {
+        clearStudioDraft(STUDIO_DRAFT_KEY);
         location.hash = hrefStudioSession(r.id);
       })
       .catch((e: Error) => {
@@ -230,6 +235,10 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
 
   const headTitle = el('h1', { class: 'mono', title: id }, [id]);
   const input = el('textarea', { placeholder: '下一轮消息（如：改成带测试节点的线性流 / preset 引用写错了，修回来）' }) as HTMLTextAreaElement;
+  // 下一轮消息草稿（浏览器缓存，按会话各存一份）：随填随存，切走/刷新/重开回填；确认发出后清空
+  const draftKey = studioDraftKey(id);
+  input.value = readStudioDraft(draftKey);
+  input.addEventListener('input', () => saveStudioDraft(draftKey, input.value));
   const send = el('button', { class: 'primary' }, ['发送']);
   chatCol.querySelector('.composerBar')?.append(input, send);
   let busy = false;
@@ -244,6 +253,7 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
       .studioSend(id, text)
       .then(() => {
         input.value = '';
+        clearStudioDraft(draftKey);
       })
       .catch((e: Error) => {
         errBox.replaceChildren(errorBar(e.message));

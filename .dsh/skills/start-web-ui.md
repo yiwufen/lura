@@ -431,6 +431,13 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   `var(--dsw-alias-label-tertiary)`（暗 rgb(173,178,184)·亮 rgb(101,103,107)）。
 - 空输入校验：点「开始构图会话」且 textarea 为空 → `.contentScroll .error` 出红条「先写下首条消息」
   （注意 **不是** `.studioErrors`——那是会话视图的错误盒类名）。
+- **输入草稿缓存（浏览器，studioDraft）**：新建首条消息存 `localStorage['dsh-orchestra:studioDraft']`；
+  会话内下一轮消息（`.studioChat .composerBar textarea`）按会话各存一份 `dsh-orchestra:studioDraft:<sessionId>`
+  （逐会话隔离，互不串扰）。随填随存（input 事件），切视图/hash 往返、真刷新都回填；**发出成功后清空**
+  （textarea 复位 + 对应键删除，防重复发送），与发起表单 launchDraft 的「创建成功清空」同语义。
+  验收手法：evaluate 内设 value + 派发 input 事件后读 localStorage 键；切走（`location.hash='#/graphs'`）
+  再切回、以及 `page.reload()` 后断言 textarea 回填；隔离性用两个会话各填一条再互查对方键；发送后清空
+  在 FAKE 会话上验（见下节），不污染真实会话。
 
 ## 图工坊会话（#/studio/<id>）
 
