@@ -130,28 +130,30 @@ test('spawnPlan npm shim 直启：.cmd 文本抽出 bin.js → node 直启（零
   strictEqual(fallback.windowsVerbatimArguments, true);
 });
 
-test('commandEntryCandidates：win32 npm shim 真身优先 + realpath 回落 + 逐目录不短路（platform 注入，任意宿主）', (t: TestContext) => {
+test('commandEntryCandidates：候选列表契约——真身优先 + 脚本本体回落 + 逐目录不短路（platform 注入）', (t: TestContext) => {
   const root = tmpRoot(t);
-  const empty = join(root, 'empty-bin');
-  const bin = join(root, 'bin');
-  mkdirSync(empty, { recursive: true });
-  mkdirSync(join(bin, 'lib'), { recursive: true });
-  writeFileSync(join(bin, 'lib', 'bin.js'), '// entry\n');
-  // npm 同构 shim：%dp0% 变量形态（与实机 C:\Program Files\nodejs\dsh.cmd 同款）
-  writeFileSync(join(bin, 'pkgshim.cmd'), `@ECHO off\r\nSET dp0=%~dp0\r\n"%dp0%\\node.exe"  "%dp0%\\lib\\bin.js" %*\r\n`);
-  const pathEnv = [empty, bin].join(';');
+  const d1 = join(root, 'd1');
+  const d2 = join(root, 'd2');
+  mkdirSync(d1, { recursive: true });
+  mkdirSync(join(d2, 'lib'), { recursive: true });
+  writeFileSync(join(d2, 'lib', 'bin.js'), '// entry\n');
+  // 夹具文件名大小写须与注入的 pathExt 同形（此处均大写）：existsSync 问的是真实文件系统，
+  // 而宿主大小写敏感（win32 不敏感——文件名大小写在该平台不是语义轴）。「小写名 + 大写 PATHEXT」
+  // 的组合在大小写敏感宿主上不可复现，该组合锚在真 win32 实测（implementation §8.63-3）。
+  writeFileSync(join(d1, 'pkgshim.CMD'), '@echo off\r\necho hello %*\r\n');
+  // npm 同构 shim：%dp0% 变量形态 + 反斜杠目标（与实机 C:\Program Files\nodejs\dsh.cmd 同款）
+  writeFileSync(join(d2, 'pkgshim.CMD'), `@ECHO off\r\nSET dp0=%~dp0\r\n"%dp0%\\node.exe"  "%dp0%\\lib\\bin.js" %*\r\n`);
+  const pathEnv = [d1, d2].join(';');
   const ci = (s: string): string => s.toLowerCase();
   const got = commandEntryCandidates('pkgshim', { platform: 'win32', pathEnv, pathExt: '.CMD' });
-  strictEqual(got[0], join(bin, 'lib', 'bin.js'), 'npm shim 真身候选在前（shim 本体在全局 bin 目录，上溯不到所属包）');
-  strictEqual(ci(got[1]!), ci(realpathSync(join(bin, 'pkgshim.cmd'))), 'shim 本体 realpath 回落在后（win32 realpath 不归一大小写）');
+  // 真身抽取与非 npm 回落本身由上文 spawnPlan 用例锚；此处锚候选列表契约（顺序 + 逐目录不短路）
+  strictEqual(got.length, 3, '两个目录各贡献候选——短路实现只给 1 个（后续目录须能补命中包根）');
+  strictEqual(ci(got[0]!), ci(realpathSync(join(d1, 'pkgshim.CMD'))), '非 npm 形态：仅脚本本体回落');
+  strictEqual(got[1], join(d2, 'lib', 'bin.js'), 'npm shim 真身排在同目录本体之前（本体是全局 bin 里的副本，上溯不到所属包）');
+  strictEqual(ci(got[2]!), ci(realpathSync(join(d2, 'pkgshim.CMD'))), '本体 realpath 回落在后（win32 realpath 不归一大小写）');
   deepStrictEqual(
     commandEntryCandidates('nope', { platform: 'win32', pathEnv, pathExt: '.CMD' }),
     [],
     '全 PATH 未命中 = 空数组（诚实面，不造假候选）',
   );
-  // 非 npm 形态 .cmd（无 .js 引用）：仅 realpath 回落候选
-  writeFileSync(join(bin, 'plain.cmd'), `@echo off\r\necho hello %*\r\n`);
-  const plain = commandEntryCandidates('plain', { platform: 'win32', pathEnv: bin, pathExt: '.CMD' });
-  strictEqual(plain.length, 1);
-  strictEqual(ci(plain[0]!), ci(realpathSync(join(bin, 'plain.cmd'))));
 });
