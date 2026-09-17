@@ -111,7 +111,11 @@ function tryResolveNpmShimNodeEntry(shimPath: string): string | null {
     // npm shim 两种引用形态（余区首段均为分隔符）：内联 `%~dp0\...` 与变量 `%dp0%\...`
     // （CALL :find_dp0 的 SET dp0=%~dp0，值带尾反斜杠）——都归一为 shim 目录
     const target = m[1]!.replace(/^%(?:~dp0|dp0)%?/i, dirname(shimPath));
-    return existsSync(target) ? target : null;
+    if (existsSync(target)) return target;
+    // existsSync 问的是真实文件系统、不随 platform 参数走：shim 文本按 win32 反斜杠书写，
+    // 分隔符不认的宿主（platform 注入跑在 POSIX）看不到字面路径。win32 上原样必命中，此路空操作。
+    const normalized = target.replace(/\\/g, '/');
+    return existsSync(normalized) ? normalized : null;
   } catch {
     return null;
   }

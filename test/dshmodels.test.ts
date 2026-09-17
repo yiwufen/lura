@@ -181,7 +181,12 @@ test('dshmodels: findDshPackageRoot——PATH 入口在包树内上溯命中包�
 });
 
 test('dshmodels: win32 npm shim 环境——shim 副本抽真身后定位包根，目录聚合恢复（win32 宿主实锚）', async (t: TestContext) => {
-  if (process.platform !== 'win32') return; // win32 方言实形态（.cmd shim 副本）；跨宿主 shim 语义由 pathenv.commandEntryCandidates 参数化用例锚
+  if (process.platform !== 'win32') {
+    // win32 方言实形态（.cmd shim 副本 + 宿主 realpath/PATHEXT）；跨宿主 shim 语义由
+    // pathenv.commandEntryCandidates 参数化用例锚。以 skip 如实呈现——早退的绿勾是零验证。
+    t.skip('win32 宿主实锚');
+    return;
+  }
   const root = tmpRoot(t);
   const bin = join(root, 'npm-bin');
   const pkg = join(bin, 'node_modules', '@deepseek-ai', 'dsh');
