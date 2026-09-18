@@ -62,9 +62,12 @@ function git(repoDir: string, args: readonly string[]): Promise<string> {
 test('ux-loop: 红回环收敛——verdict red 回带报告与截图，dev 修复后绿交付', async (t: TestContext) => {
   const p = await setup(t);
   const seen: Record<string, string[]> = {};
+  const shots: Record<string, string[]> = {};
   const result = await run(p, { ux: 'red-first@1' }, (info) => {
     const dir = join(info.worktree, 'inputs');
     seen[info.inst] = existsSync(dir) ? readdirSync(dir) : [];
+    const sdir = join(dir, 'ux-1', 'screenshots');
+    shots[info.inst] = existsSync(sdir) ? readdirSync(sdir).sort() : [];
   });
   strictEqual(result.status, 'delivered', result.why);
 
@@ -78,6 +81,17 @@ test('ux-loop: 红回环收敛——verdict red 回带报告与截图，dev 修�
   strictEqual(state.nodeFacts.get('ux')?.attempts, 2);
   // 证据回带：修复轮 inputs/ 含上一轮 ux-1 的报告与截图
   ok(seen['dev-2']?.includes('ux-1'), `dev-2 应物化 ux-1 的证据: ${seen['dev-2']}`);
+  // 多文件截图（ux-eval@1.1.0，design §8.3 2026-09-18 修订）：登记树 ux-1/screenshots/ 下 ≥2 blob，
+  // with 回带按集解析——修复轮 inputs/ 物化全部截图，一张不落
+  const uxReg = events.find((e) => e.type === 'registered' && (e as { inst?: string }).inst === 'ux-1') as
+    | { blobs: { p: string }[] }
+    | undefined;
+  const regShots = uxReg?.blobs.filter((b) => b.p.startsWith('ux-1/screenshots/')) ?? [];
+  ok(regShots.length >= 2, `登记树应含 ux-1/screenshots/ 下至少 2 个截图 blob: ${regShots.map((b) => b.p).join(', ')}`);
+  ok(
+    shots['dev-2']?.includes('1.png') && shots['dev-2']?.includes('2.png'),
+    `dev-2 应物化全部截图（实得 ${shots['dev-2']}）`,
+  );
 });
 
 test('ux-loop: 反馈预算耗尽——max=3 诚实地板终态失败', async (t: TestContext) => {

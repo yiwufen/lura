@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { test } from 'node:test';
 import { ok, strictEqual } from 'node:assert';
@@ -79,6 +79,42 @@ test('contract: verdict 载体非 JSON / 缺 verdict 字段被拒，green/red �
   const red = await validateContract(s.repoDir, { spec: coderSpec, worktree: s.wt, branch: s.branch, baseCommit: s.base, verdictOutput: 'test-report' });
   ok(red.ok, red.problems.join('; '));
   strictEqual(red.verdict, 'red');
+});
+
+test('contract: multiple 目录输出——缺失/空/含子目录被拒，≥1 文件通过；verdict 载体 multiple 被拒', async (t: TestContext) => {
+  const s = await setup(t);
+  const spec = parseNodeSpec(
+    'id: m\nversion: 1.0.0\nproduces: [report, shot]\n' +
+      'outputs:\n' +
+      '  report: { channel: file, path: .dsh-outputs/r.json }\n' +
+      '  shot: { channel: file, path: .dsh-outputs/screenshots, multiple: true }\n' +
+      'evidence: { report: { requires: shot } }\n' +
+      'completion: c\nbudget: { wall_clock_s: 10 }\n',
+  );
+  const shotsDir = join(s.wt, '.dsh-outputs', 'screenshots');
+  const check = (verdictOutput: string | null) =>
+    validateContract(s.repoDir, { spec, worktree: s.wt, branch: s.branch, baseCommit: s.base, verdictOutput });
+
+  const missing = await check(null);
+  ok(!missing.ok && missing.problems.some((p) => p.includes('expected directory missing')), missing.problems.join('; '));
+  ok(missing.problems.some((p) => p.includes("companion 'shot'")), '证据伴随同判');
+
+  mkdirSync(shotsDir, { recursive: true });
+  const empty = await check(null);
+  ok(!empty.ok && empty.problems.some((p) => p.includes('is empty')), empty.problems.join('; '));
+
+  mkdirSync(join(shotsDir, 'nested'), { recursive: true });
+  const sub = await check(null);
+  ok(!sub.ok && sub.problems.some((p) => p.includes('must contain only regular files')), sub.problems.join('; '));
+  rmSync(join(shotsDir, 'nested'), { recursive: true });
+
+  writeFileSync(join(shotsDir, 'home.png'), 'png1');
+  writeFileSync(join(shotsDir, 'detail.png'), 'png2');
+  writeFileSync(join(s.wt, '.dsh-outputs', 'r.json'), '{"verdict":"green"}\n');
+  const good = await check(null);
+  ok(good.ok, good.problems.join('; '));
+  const badVerdict = await check('shot');
+  ok(!badVerdict.ok && badVerdict.problems.some((p) => p.includes('must be a single-file output')), badVerdict.problems.join('; '));
 });
 
 /** 在 worktree 里做一次提交（git 信道产出存在） */
