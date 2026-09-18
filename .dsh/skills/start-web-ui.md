@@ -164,9 +164,10 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - **截图落盘位置**：`browser_take_screenshot` 的相对 `filename` 落在 Playwright 服务进程的 cwd（= 本工作树根）
   （如 `filename:"a.png"` → `<worktree>/a.png`，**不是** `.playwright-mcp/a.png`）；不传 filename 时默认写
   `.playwright-mcp/page-<ts>.png`（那里只有 snapshot yml）。找不到截图文件先 `ls <worktree 根>`，别满盘 find。
-  给显式相对路径可直接落到交付位（`filename:".dsh-outputs/screenshot.png"`），但**目标目录必须先存在**，
-  否则报 `ENOENT: no such file or directory`（先 `mkdir -p .dsh-outputs`）。自定义 filename 会往工作树根留垃圾，
-  验收收尾把临时 png 删掉，别混进工作树。
+  交付位 = `.dsh-outputs/screenshots/` 目录（ux-eval@1.1.0 起）：可多张，每张按视图语义命名
+  （如 `home.png`、`detail-cart.png`），结论涉及的关键视图都应有图；**目标目录必须先存在**，否则报
+  `ENOENT: no such file or directory`（先 `mkdir -p .dsh-outputs/screenshots`）。交付目录只放交付截图；
+  散落在别处的临时 png（工作树根等）验收收尾删掉，别混进工作树。
 - **snapshot ref 会过期**：工作台每 5s 轮询 `/api/projects` 全量重绘（`replaceChildren`），此前拿到的
   元素 ref 在下一轮询后失效（click 报 "Ref not found"）。交互测试用 DOM 选择器点
   （如 `a.dashRowMain[href*="/r/"]` 的 `element.click()`），不依赖旧 snapshot 的 ref。
@@ -223,7 +224,7 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   `agent-default-model`）；run 图节点 `.gmodel` 行接它标注实际工作模型（default=未声明变体、variants[变体]=声明者）。
 - 交付出口：`GET /api/projects/<slug>/source`（local 源返回 `intoDefault`）、
   `GET /api/projects/<slug>/branches`、`.../runs/<id>/report`、
-  `.../runs/<id>/artifacts/<inst>/screenshot.png -o /dev/null -w '%{content_type}'`（应 `image/png`）。
+  `.../runs/<id>/artifacts/<inst>/screenshots/<文件名>.png -o /dev/null -w '%{content_type}'`（应 `image/png`）。
 - 动作端点：POST `.../runs/<id>/fetch` / `/merge` / `/pr`（body 可带 `{"into":"<路径>"}`）→
   202 `{pid}`，轮询 `/api/spawns/<pid>` 看 exited/code/output。
 

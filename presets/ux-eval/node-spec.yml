@@ -1,11 +1,11 @@
 id: ux-eval
-version: 1.0.0
+version: 1.1.0
 consumes: [page]
 produces: [page, ux-report, screenshot]
 outputs:
   page: { channel: git }
   ux-report: { channel: file, path: .dsh-outputs/ux-report.json }
-  screenshot: { channel: file, path: .dsh-outputs/screenshot.png }
+  screenshot: { channel: file, path: .dsh-outputs/screenshots, multiple: true }
 evidence:
   ux-report: { requires: screenshot }
 model: deepseek-v4-flash-vision-exp
@@ -22,7 +22,8 @@ completion: |-
         {"verdict": "green" 或 "red", "summary": "一句话结论",
          "defects": [{"severity": "P1|P2|P3", "description": "预期 vs 实际，写得可定位"}]}
         verdict=red 表示验收未通过——这是有效交付（路由事实），不是节点失败；仍必须如实写报告。
-        截图存 .dsh-outputs/screenshot.png。
+        截图存 .dsh-outputs/screenshots/ 目录：至少一张，多张按视图语义命名
+        （如 home.png、detail-cart.png）；结论涉及的关键视图都应有图，目录内不要放截图外的文件。
      b. 经验沉淀（你是 .dsh/skills/ 的唯一执笔者）：技能是写给未来会话的可复用知识，
         不是轮次工作日志——沉淀 = 归纳，不是记账。把本轮实测中「下次做同类事依然成立」
         的知识（构建/启动/访问命令、端口、坑、验收判据与手法）归纳进 .dsh/skills/：
