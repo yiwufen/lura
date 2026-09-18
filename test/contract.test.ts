@@ -51,8 +51,8 @@ test('contract: 文件输出缺失被拒', async (t: TestContext) => {
   const r = await validateContract(s.repoDir, { spec: coderSpec, worktree: s.wt, branch: s.branch, baseCommit: s.base, verdictOutput: null });
   ok(!r.ok);
   ok(r.problems.some((p) => p.includes('test-report') && p.includes('missing')), r.problems.join('; '));
-  // 证据伴随同时命中：patch 的证据 test-report 缺失
-  ok(r.problems.some((p) => p.includes("companion 'test-report' missing")), r.problems.join('; '));
+  // 证据伴随同时命中：patch 的证据 test-report 缺失（2026-09-18 起 file 输出满足性统一判定，文案随之统一）
+  ok(r.problems.some((p) => p.includes("companion 'test-report' expected file missing")), r.problems.join('; '));
 });
 
 test('contract: git 信道空 diff 被拒', async (t: TestContext) => {

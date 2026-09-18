@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { cpus, totalmem } from 'node:os';
 import { parse as parseYaml } from 'yaml';
 import type { FrozenGraph, FrozenGraphNode } from '../graph/loader.ts';
 import { loadGraph, resolveInputs } from '../graph/loader.ts';
 import type { Registry } from '../nodespec/registry.ts';
+import type { OutputConvention } from '../nodespec/schema.ts';
 import type { FailureRouteDecl } from '../graph/schema.ts';
 import { fold, type FoldState, type InstState } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
@@ -144,6 +145,21 @@ function latestSucceededInst(state: FoldState, node: string): { inst: string; br
   return best;
 }
 
+/** file 输入的树路径解析（design §8.3 2026-09-18 多文件输出）：单文件 = <inst>/<basename>；
+ *  multiple = <inst>/<目录名>/ 前缀下全部登记 blob——从 fold 的 registrations 推导，零额外 git 调用 */
+function treePathsOf(state: FoldState, inst: string, out: OutputConvention): string[] {
+  const single = `${inst}/${basename(out.path as string)}`;
+  if (!out.multiple) return [single];
+  const prefix = `${single}/`;
+  const paths = new Set<string>();
+  for (const reg of state.registrations.values()) {
+    for (const b of reg.blobs) {
+      if (b.p.startsWith(prefix)) paths.add(b.p);
+    }
+  }
+  return [...paths].sort();
+}
+
 /** fanout 节点的轨集合（v3，ADR-008）：slot 升序 */
 function fanoutSlots(state: FoldState, node: string): number[] {
   const slots = new Set<number>();
@@ -212,7 +228,7 @@ async function resolveFanoutN(
   const producerNode = producer !== undefined ? g.nodes.find((n) => n.name === producer) : undefined;
   const out = producerNode?.spec.outputs[f.source];
   const p = producer !== undefined ? latestSucceededInst(state, producer) : null;
-  if (!producerNode || !out || out.channel !== 'file' || !out.path || !p) return null;
+  if (!producerNode || !out || out.channel !== 'file' || !out.path || out.multiple || !p) return null;
   try {
     const content = await git(['show', `${artifactsRef(run)}:${p.inst}/${basename(out.path)}`], { gitDir: repoDir });
     const doc = parseYaml(content) as Record<string, unknown> | null;
@@ -555,9 +571,20 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       return failAttempt(f, 'contract', contract.problems.join('; '));
     }
 
-    const entries = Object.entries(node.spec.outputs)
-      .filter(([, o]) => o.channel === 'file' && o.path)
-      .map(([, o]) => ({ path: `${f.inst}/${basename(o.path as string)}`, file: join(f.wt, o.path as string) }));
+    // file 输出收集（design §8.3）：单文件 = <inst>/<basename>；multiple = 目录顶层常规文件集
+    // <inst>/<目录名>/<文件名>（排序保确定性；契约验证已保证目录存在且 ≥1 文件）
+    const entries: { path: string; file: string }[] = [];
+    for (const o of Object.values(node.spec.outputs)) {
+      if (o.channel !== 'file' || !o.path) continue;
+      if (o.multiple) {
+        const dir = join(f.wt, o.path);
+        for (const name of readdirSync(dir).filter((n) => statSync(join(dir, n)).isFile()).sort()) {
+          entries.push({ path: `${f.inst}/${basename(o.path)}/${name}`, file: join(dir, name) });
+        }
+      } else {
+        entries.push({ path: `${f.inst}/${basename(o.path)}`, file: join(f.wt, o.path) });
+      }
+    }
     const metaInputs = Object.entries(f.job.inputs).map(([type, i]) => `${type}:${i.producerInst}`);
     let commit = '';
     let blobs: { p: string; sha: string }[] = [];
@@ -631,7 +658,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         if (!out || out.channel !== 'file' || !out.path || !p) {
           return failRun(`冲突解决节点 '${node.name}' 的 file 输入 '${t}' 不可解析（生产者实例缺失或产物声明不符）——run 判定失败`);
         }
-        jobInputs[t] = { channel: 'file', producerInst: p.inst, treePath: `${p.inst}/${basename(out.path)}` };
+        jobInputs[t] = { channel: 'file', producerInst: p.inst, treePaths: treePathsOf(state, p.inst, out) };
       }
     } else {
       // 普通节点：边 consumes 解析 + conflict 回注（解决节点已交付时，冲突类型改指其合并分支）
@@ -654,7 +681,11 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
           jobInputs[type] = {
             channel: 'file',
             producerInst: p.inst,
-            treePath: `${p.inst}/${basename(input.path as string)}`,
+            treePaths: treePathsOf(state, p.inst, {
+              channel: 'file',
+              path: input.path,
+              ...(input.multiple ? { multiple: true } : {}),
+            }),
           };
         }
       }
@@ -699,7 +730,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         if (jobInputs[t] !== undefined) continue;
         const out = trigNode.spec.outputs[t];
         if (out?.channel === 'file' && out.path) {
-          jobInputs[t] = { channel: 'file', producerInst: p.inst, treePath: `${p.inst}/${basename(out.path)}` };
+          jobInputs[t] = { channel: 'file', producerInst: p.inst, treePaths: treePathsOf(state, p.inst, out) };
         }
       }
     }
@@ -759,8 +790,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     }
 
     const filePaths = Object.values(jobInputs)
-      .filter((i): i is { channel: 'file'; producerInst: string; treePath: string } => i.channel === 'file')
-      .map((i) => i.treePath);
+      .filter((i): i is { channel: 'file'; producerInst: string; treePaths: readonly string[] } => i.channel === 'file')
+      .flatMap((i) => i.treePaths ?? []);
     if (filePaths.length > 0) {
       await materialize(opts.repoDir, artifactsRef(run), join(wtPath, 'inputs'), { paths: filePaths });
     }
@@ -769,8 +800,14 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     let fanoutFact: { index: number; total: number; sourceTreePath: string } | undefined;
     if (s.slot !== undefined && node.fanout) {
       const src = jobInputs[node.fanout.source];
-      if (src?.channel === 'file' && src.treePath) {
-        fanoutFact = { index: s.slot, total: fanoutSlots(state, node.name).length, sourceTreePath: src.treePath };
+      // 分解清单源按契约限单文件（design §8.3 2026-09-18）：multiple 目录输出不可作 fanout source
+      if (src?.channel === 'file' && src.treePaths !== undefined && src.treePaths.length !== 1) {
+        return failRun(
+          `fanout source '${node.fanout.source}' 必须是单文件 file 输出（multiple 目录输出不可作分解清单源）——run 判定失败`,
+        );
+      }
+      if (src?.channel === 'file' && src.treePaths?.length === 1) {
+        fanoutFact = { index: s.slot, total: fanoutSlots(state, node.name).length, sourceTreePath: src.treePaths[0]! };
       }
     }
     // composer 输入面（v5，ADR-010 决策 3）：Node Spec 清单（注册表数据搬运）+ 机器事实
@@ -828,7 +865,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         preset: `${node.spec.id}@${node.spec.version}`,
         node: node.name,
         attempt: s.attempt,
-        outputs: node.spec.outputs as Record<string, { channel: 'git' | 'file'; path?: string }>,
+        outputs: node.spec.outputs as Record<string, { channel: 'git' | 'file'; path?: string; multiple?: boolean }>,
         mode: behavior.mode,
         ...(behavior.redRounds !== undefined ? { redRounds: behavior.redRounds } : {}),
         ...(behavior.pkgCount !== undefined ? { pkgCount: behavior.pkgCount } : {}),
@@ -974,6 +1011,15 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         if (pending) {
           const [instName, s] = pending;
           const out = composer.spec.outputs['graph']!;
+          if (out.multiple) {
+            const failed = await failAttempt(
+              { inst: instName, node: composer.name, attempt: s.attempt },
+              'contract',
+              `graph 制品输出不可为 multiple 目录形态（fanout source / graph / verdict 载体限单文件，design §8.3）`,
+            );
+            if (failed) return failed;
+            continue;
+          }
           const treePath = `${instName}/${basename(out.path as string)}`;
           let content: string | null = null;
           try {
