@@ -4,6 +4,7 @@ import { cpus, totalmem } from 'node:os';
 import { parse as parseYaml } from 'yaml';
 import type { FrozenGraph, FrozenGraphNode } from '../graph/loader.ts';
 import { loadGraph, resolveInputs } from '../graph/loader.ts';
+import { graphCatalog } from '../graph/resolve.ts';
 import type { Registry } from '../nodespec/registry.ts';
 import type { OutputConvention } from '../nodespec/schema.ts';
 import type { FailureRouteDecl } from '../graph/schema.ts';
@@ -810,8 +811,9 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         fanoutFact = { index: s.slot, total: fanoutSlots(state, node.name).length, sourceTreePath: src.treePaths[0]! };
       }
     }
-    // composer 输入面（v5，ADR-010 决策 3）：Node Spec 清单（注册表数据搬运）+ 机器事实
-    // （四信号的后三样；任务文本即第一信号）。权衡在 composer，运行时只陈述事实
+    // composer 输入面（ADR-010 决策 3 + 2026-09-19 增补）：Node Spec 清单（注册表搬运）
+    // + 可用图清单（目录枚举搬运，路径兼作 schema 示例指针）+ 机器事实（五信号的后四样；
+    // 任务文本即第一信号）。权衡在 composer，运行时只陈述事实
     const isComposer = node.spec.produces.includes('graph');
     const memGb = Math.round(totalmem() / 1024 ** 3);
     const job = composeJob({
@@ -832,6 +834,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
             })),
           }
         : {}),
+      ...(isComposer ? { graphCatalog: graphCatalog(opts.home ?? defaultHome()) } : {}),
       ...(isComposer
         ? {
             decisionFacts: {

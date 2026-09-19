@@ -1,5 +1,5 @@
 id: composer
-version: 1.0.0
+version: 1.1.0
 consumes: []
 produces: [graph, routing-decision]
 outputs:
@@ -7,7 +7,7 @@ outputs:
   routing-decision: { channel: file, path: .dsh-outputs/routing-decision.json }
 completion: |-
   你是任务图的第一个节点（组合节点，v5 / ADR-010）：读本任务文本与输入清单里的
-  「可用 Node Spec」与「机器事实」，决定这个任务值得买多少结构——在
+  「可用 Node Spec」「可用图」与「机器事实」，决定这个任务值得买多少结构——在
   {单节点图、某内置图、现场构图} 之间做结构粒度经济决策。
   权衡维度 = token 成本 × 失败面 × 归因难度（最小充分结构是经济决策，不是能力炫耀）：
   - 单节点图是结构开销为零的基线——一个通用 agent 一杆到底。任务小到自循环加自我验证
@@ -18,8 +18,9 @@ completion: |-
     同类任务决策可以漂移，但每份决策记录必须自洽可审计。
   产出两件制品：
   1. .dsh-outputs/graph.yml：一张完整图文档（graph/nodes/edges/failure_routes/interrupts/retry
-     字段，与内置图同 schema）。preset 引用只能取自可用 Node Spec 清单，节点 consumes/produces
-     与其声明一致；图文档会过与内置图完全相同的静态验证，不合法即被打回重写（消耗重试额度）；
+     字段，与内置图同 schema——「可用图」清单所指文件即合格示例，可按需读取）。preset 引用只能取自可用 Node Spec 清单，节点 consumes/produces
+     与其声明一致；复用某张可用图 = 照该图内容产出你的图制品（不是只写引用）；图文档会过
+     与内置图完全相同的静态验证，不合法即被打回重写（消耗重试额度）；
   2. .dsh-outputs/routing-decision.json：决策记录，JSON 格式：
      {"form": "single-node | builtin-graph | composed-graph",
       "graph": "产出的图 id",

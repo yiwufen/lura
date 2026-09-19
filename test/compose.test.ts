@@ -284,4 +284,20 @@ test('unit v5: composeJob 四信号渲染——Node Spec 清单 + 机器事实�
     decisionFacts: { concurrency: 4, memGb: 32 },
   });
   ok(noBudget.text.includes('run 级预算 未声明（无预算约束）'), '预算未声明显式陈述');
+  ok(!noBudget.text.includes('可用图（'), '非注入面不出现可用图段（同构非产图节点）');
+});
+
+test('unit v5: composeJob 可用图清单渲染（ADR-010 2026-09-19 增补第五信号）', () => {
+  const g = composeGraph();
+  const compose = g.nodes[0]!;
+  const job = composeJob({
+    graph: g, node: compose.name, branch: 'b', base: 'x', task: 'T', inputs: {},
+    graphCatalog: [
+      { id: 'mine@0.1.0', file: '/h/graphs/mine@0.1.0.yml', source: 'registered' },
+      { id: 'dev-flow@1.3.0', file: '/pkg/graphs/dev-flow@1.3.0.yml', source: 'builtin' },
+    ],
+  });
+  ok(job.text.includes('可用图（「某内置图」形态的候选'), '可用图段在场');
+  ok(job.text.includes('- mine@0.1.0（registered）：/h/graphs/mine@0.1.0.yml'), '逐图一行 = id + 来源 + 路径（指针纪律）');
+  ok(job.text.includes('- dev-flow@1.3.0（builtin）：/pkg/graphs/dev-flow@1.3.0.yml'), '内置图与注册图同列');
 });
