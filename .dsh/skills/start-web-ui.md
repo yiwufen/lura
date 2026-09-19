@@ -284,9 +284,14 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 
 - **交付报告**：终态 run 正文有 `details.fold`（summary「交付报告（mainline · 节点时间线 · 制品溯源 ·
   token 成本…）」），展开惰性拉取 pre 全文（与 CLI `report` 同一数据路径）；运行中 run 不出现。
-- **制品三态**：首次点击展开（文本走 pre，图片走 `img.artImg` 直连制品端点）；**再点已打开项 = 收起**；
+- **制品三态**：首次点击展开（markdown 制品按渲染后 HTML 显示——标题/列表/表格，不再是裸 pre 原文；
+  其余文本走 pre，图片走 `img.artImg` 直连制品端点）；**再点已打开项 = 收起**；
   拉取失败后再点 = 重试。图片制品（png/jpg/jpeg/gif/webp/svg）按 `Content-Type: image/*` 渲染为图片，
-  不是乱码文本。
+  不是乱码文本。验「md 已渲染」看 `.artView` 内 `h1/h2/h3/table` 数 > 0 且无裸 pre 包整文。
+- **滚动位置跨 5s 轮询保持**：run 详情滚动容器是 `.contentScroll`（`documentElement` 高恒等于视口、
+  `window.scrollY` 恒 0，验滚动必须滚并读 `.contentScroll.scrollTop`，滚 window 会误判「滚不动」）。
+  轮询整树重绘不回顶——验收法：设 `scrollTop` 后等 >6s（覆盖 ≥1 个轮询周期）再读，位置不变且
+  制品渲染内容仍在即通过。
 - **失败实例的节点自报错误**（死因原文的读面；view-run.ts `nodeErrBlock`/`instNodeErrLines`）：runtime 事件对
   节点侧失败只记 `kind=crash` + 插件 `reason=error`——页面上那是**归因类别**；「模型不可达 / 鉴权失败 / 额度」
   的具体原文只在节点内 dsh 会话档（`turn/end reason=error`，或回合未收尾即死时的最后一次 finish 错误）。
