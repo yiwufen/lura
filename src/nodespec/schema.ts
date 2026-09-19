@@ -15,6 +15,9 @@ export interface OutputConvention {
   channel: 'git' | 'file';
   /** file 信道必填：工作区内相对路径（过安全校验）；git 信道无路径（实例分支提交即制品） */
   path?: string;
+  /** file 信道可选（design §13.1 v6 增补 2026-09-18）：path 指向目录，类型制品 = 顶层常规文件集
+   *  （≥1、不递归），树地址 <inst>/<目录名>/<文件名>；缺省 = 单文件语义 */
+  multiple?: boolean;
 }
 
 /** 证据伴随（design §8.3）：键 ∈ produces，目标 ∈ outputs 键集 */
@@ -129,9 +132,16 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
         continue;
       }
       if (raw.channel === 'git') {
-        if (raw.path !== undefined) errors.push(`outputs.${name}: git channel takes no path (instance branch commits are the artifact)`);
+        for (const key of Object.keys(raw)) {
+          if (key !== 'channel') errors.push(`outputs.${name}: git channel takes no ${key} (instance branch commits are the artifact)`);
+        }
         outputs[name] = { channel: 'git' };
       } else if (raw.channel === 'file') {
+        for (const key of Object.keys(raw)) {
+          if (!['channel', 'path', 'multiple'].includes(key)) {
+            errors.push(`outputs.${name}: unknown field '${key}' (allowed: channel, path, multiple)`);
+          }
+        }
         if (typeof raw.path !== 'string' || raw.path.length === 0) {
           errors.push(`outputs.${name}: file channel requires a workspace-relative 'path'`);
         } else {
@@ -141,7 +151,14 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
             errors.push(`outputs.${name}: unsafe path '${raw.path}' (workspace-relative, no '..'/absolute/backslash)`);
           }
         }
-        outputs[name] = { channel: 'file', path: typeof raw.path === 'string' ? raw.path : undefined };
+        if (raw.multiple !== undefined && raw.multiple !== true) {
+          errors.push(`outputs.${name}: multiple must be true if present (directory-form output, design §13.1)`);
+        }
+        outputs[name] = {
+          channel: 'file',
+          path: typeof raw.path === 'string' ? raw.path : undefined,
+          ...(raw.multiple === true ? { multiple: true } : {}),
+        };
       } else {
         errors.push(`outputs.${name}: channel must be 'git' or 'file'`);
       }
@@ -151,8 +168,10 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
         if (!(t in rawOutputs)) errors.push(`outputs: produced type '${t}' has no output convention`);
       }
     }
-    // 树地址 = <inst>/<basename>（design §8.3）：同一 spec 内 file 输出同 basename 即同地址
+    // 树地址 = <inst>/<basename>，multiple 输出 = 目录前缀 <inst>/<目录名>/（design §8.3）：
+    // 同 basename 即同地址（含目录 vs 目录）；单文件/嵌套路径落在 multiple 目录内 = 同一工作区文件双重收集
     const owner = new Map<string, string>();
+    const dirs: { name: string; path: string }[] = [];
     for (const [name, o] of Object.entries(outputs)) {
       if (o.channel !== 'file' || !o.path) continue;
       const b = basename(o.path);
@@ -161,6 +180,15 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
         errors.push(`outputs.${name}: basename '${b}' collides with outputs.${prev} (artifact tree address must be unique per spec)`);
       } else {
         owner.set(b, name);
+      }
+      if (o.multiple) dirs.push({ name, path: o.path });
+    }
+    for (const [name, o] of Object.entries(outputs)) {
+      if (o.channel !== 'file' || !o.path) continue;
+      for (const d of dirs) {
+        if (name !== d.name && o.path.startsWith(`${d.path}/`)) {
+          errors.push(`outputs.${name}: path '${o.path}' lies inside multiple output outputs.${d.name} directory '${d.path}' (would be collected twice)`);
+        }
       }
     }
   }

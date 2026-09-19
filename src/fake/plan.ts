@@ -63,7 +63,7 @@ export interface FakePlan {
   preset: string;
   node: string;
   attempt: number;
-  outputs: Record<string, { channel: 'git' | 'file'; path?: string }>;
+  outputs: Record<string, { channel: 'git' | 'file'; path?: string; multiple?: boolean }>;
   mode: FakeMode;
   /** red-first 红的轮数（默认 1）；red-always 恒红（测反馈预算耗尽路径，v2） */
   redRounds?: number;

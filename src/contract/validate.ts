@@ -1,12 +1,31 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { git } from '../repo/git.ts';
-import type { NodeSpec } from '../nodespec/schema.ts';
+import type { NodeSpec, OutputConvention } from '../nodespec/schema.ts';
 
 /**
  * 收集时契约验证（roadmap T2.3，design §8.4 第②步 / implementation §6.6 第三行）：
  * 输出存在性、git 信道非空 diff、证据伴随、verdict 产物 schema——全部确定性检查，零 token。
  */
+
+/** file 输出满足性（design §13.1 v6 增补）：单文件 = 路径存在；multiple = 目录存在、
+ *  顶层仅常规文件（子目录 = 未声明的嵌套内容）且 ≥1 个 */
+function fileOutputProblems(o: OutputConvention, worktree: string): string[] {
+  const p = o.path as string;
+  if (!o.multiple) {
+    return existsSync(join(worktree, p)) ? [] : [`expected file missing at ${p}`];
+  }
+  const dir = join(worktree, p);
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) {
+    return [`expected directory missing at ${p}`];
+  }
+  const items = readdirSync(dir);
+  const sub = items.find((n) => statSync(join(dir, n)).isDirectory());
+  if (sub !== undefined) {
+    return [`directory ${p} must contain only regular files (subdirectory '${sub}' present)`];
+  }
+  return items.length > 0 ? [] : [`directory ${p} is empty (multiple output requires at least one file)`];
+}
 
 export interface ContractInput {
   spec: NodeSpec;
@@ -34,8 +53,8 @@ export async function validateContract(repoDir: string, input: ContractInput): P
     if (o.channel === 'file') {
       if (!o.path) {
         problems.push(`outputs.${name}: file channel requires path`);
-      } else if (!existsSync(join(input.worktree, o.path))) {
-        problems.push(`outputs.${name}: expected file missing at ${o.path}`);
+      } else {
+        problems.push(...fileOutputProblems(o, input.worktree).map((m) => `outputs.${name}: ${m}`));
       }
     } else if (input.branch === null) {
       problems.push(`outputs.${name}: git channel requires the instance branch`);
@@ -54,8 +73,10 @@ export async function validateContract(repoDir: string, input: ContractInput): P
     const target = spec.outputs[rule.requires];
     if (!target) {
       problems.push(`evidence.${type}: requires '${rule.requires}' which is not an output`);
-    } else if (target.channel === 'file' && target.path && !existsSync(join(input.worktree, target.path))) {
-      problems.push(`evidence.${type}: companion '${rule.requires}' missing at ${target.path}`);
+    } else if (target.channel === 'file' && target.path) {
+      problems.push(
+        ...fileOutputProblems(target, input.worktree).map((m) => `evidence.${type}: companion '${rule.requires}' ${m}`),
+      );
     }
   }
 
@@ -64,6 +85,8 @@ export async function validateContract(repoDir: string, input: ContractInput): P
     const o = spec.outputs[input.verdictOutput];
     if (!o || o.channel !== 'file' || !o.path) {
       problems.push(`verdict: '${input.verdictOutput}' is not a file-channel output`);
+    } else if (o.multiple) {
+      problems.push(`verdict: '${input.verdictOutput}' must be a single-file output (multiple directory output cannot carry verdict)`);
     } else {
       const file = join(input.worktree, o.path);
       try {

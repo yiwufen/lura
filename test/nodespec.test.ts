@@ -88,6 +88,35 @@ test('node-spec: outputs 信道约定校验', () => {
   ok(parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: .dsh-outputs/x.md}, e: {channel: file, path: .evidence/y.md}}\n`), '不同 basename 合法');
 });
 
+test('node-spec: outputs multiple 目录语义（design §8.3 2026-09-18 修订）', () => {
+  const head = 'id: a\nversion: 1.0.0\ncompletion: c\nbudget: {wall_clock_s: 10}\n';
+  const spec = parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: .dsh-outputs/shots, multiple: true}}\n`);
+  strictEqual(spec.outputs['r']?.multiple, true, '合法声明解析');
+  throws(() => parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: .dsh-outputs/shots, multiple: false}}\n`), /multiple must be true/);
+  // 条目键白名单：拼写错误不得静默忽略
+  throws(() => parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: .dsh-outputs/shots, multiplee: true}}\n`), /unknown field 'multiplee'/);
+  throws(() => parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: .dsh-outputs/shots, dir: true}}\n`), /unknown field 'dir'/);
+  throws(() => parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: git, multiple: true}}\n`), /git channel takes no multiple/);
+  // 两个 multiple 目录同 basename = 同地址前缀
+  throws(
+    () => parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: .dsh-outputs/shots, multiple: true}, e: {channel: file, path: .evidence/shots, multiple: true}}\n`),
+    /basename 'shots' collides with outputs\.r/,
+  );
+  // 单文件 / 嵌套 multiple 落在 multiple 目录内 = 同一工作区文件双重收集
+  throws(
+    () => parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: .dsh-outputs/shots, multiple: true}, e: {channel: file, path: .dsh-outputs/shots/main.md}}\n`),
+    /lies inside multiple output outputs\.r/,
+  );
+  throws(
+    () => parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: .dsh-outputs/shots, multiple: true}, e: {channel: file, path: .dsh-outputs/shots/sub, multiple: true}}\n`),
+    /lies inside multiple output outputs\.r/,
+  );
+  ok(
+    parseNodeSpec(`${head}produces: [r]\noutputs: {r: {channel: file, path: .dsh-outputs/shots, multiple: true}, e: {channel: file, path: .dsh-outputs/report.json}}\n`),
+    '目录 + 旁路单文件合法',
+  );
+});
+
 test('node-spec: evidence 与 environment 校验', () => {
   const head = 'id: a\nversion: 1.0.0\nproduces: [patch]\ncompletion: c\nbudget: {wall_clock_s: 10}\n';
   const outs = 'outputs: {patch: {channel: git}, test-report: {channel: file, path: .dsh-outputs/tr.json}}\n';

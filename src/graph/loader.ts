@@ -79,10 +79,10 @@ export function loadGraph(text: string, registry: Registry, opts: LoadOptions = 
 export function resolveInputs(
   g: FrozenGraph,
   node: string,
-): Readonly<Record<string, { producer: string; channel: 'git' | 'file'; path?: string }>> {
+): Readonly<Record<string, { producer: string; channel: 'git' | 'file'; path?: string; multiple?: boolean }>> {
   const target = g.nodes.find((n) => n.name === node);
   if (!target) throw new Error(`resolveInputs: no such node '${node}'`);
-  const result: Record<string, { producer: string; channel: 'git' | 'file'; path?: string }> = {};
+  const result: Record<string, { producer: string; channel: 'git' | 'file'; path?: string; multiple?: boolean }> = {};
   for (const t of target.spec.consumes) {
     for (const e of g.edges) {
       if (e.to !== node) continue;
@@ -90,7 +90,13 @@ export function resolveInputs(
         const pspec = g.nodes.find((n) => n.name === p)?.spec;
         if (!pspec?.produces.includes(t)) continue;
         const out = pspec.outputs[t]; // schema 保证 produced type 必有 output 约定
-        result[t] = { producer: p, channel: out.channel, ...(out.channel === 'file' ? { path: out.path } : {}) };
+        result[t] = {
+          producer: p,
+          channel: out.channel,
+          ...(out.channel === 'file'
+            ? { path: out.path, ...(out.multiple === true ? { multiple: true } : {}) }
+            : {}),
+        };
       }
     }
     if (!(t in result)) {

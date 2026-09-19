@@ -11,8 +11,9 @@ export interface JobInput {
   channel: 'git' | 'file';
   /** 生产实例（<node>-<attempt>）：派发时就绪态解析（最新成功登记实例） */
   producerInst: string;
-  /** file 信道：制品树内路径 <inst>/<basename>，物化后即消费者 inputs/ 下相对路径 */
-  treePath?: string;
+  /** file 信道：制品树内路径集——单文件输出 = 单元素；multiple 目录输出 = 前缀下全部登记文件
+   *  （design §8.3 2026-09-18），物化后即消费者 inputs/ 下相对路径 */
+  treePaths?: readonly string[];
 }
 
 /** 可用 Node Spec 清单（v5，ADR-010 决策 3）：composer 的构图素材面——注册表数据搬运（指针纪律） */
@@ -55,7 +56,9 @@ export function composeJob(opts: {
   ];
   for (const [type, input] of Object.entries(opts.inputs)) {
     if (input.channel === 'file') {
-      lines.push(`- ${type}: inputs/${input.treePath}（来自 ${input.producerInst} 的登记）`);
+      for (const p of input.treePaths ?? []) {
+        lines.push(`- ${type}: inputs/${p}（来自 ${input.producerInst} 的登记）`);
+      }
     } else {
       lines.push(`- ${type}: 本目录即检出（代码起点来自 ${input.producerInst}）`);
     }

@@ -1161,7 +1161,7 @@ test('web M23：branches 随源同步刷新；report 端点透传交付报告；
     node: 'ux',
     attempt: 1,
     inst: 'ux-1',
-    preset: 'ux-eval@1.0.0',
+    preset: 'ux-eval@1.1.0',
   });
   const img = await j(`${ctx.api}/api/projects/demo/runs/${runId}/artifacts/ux-1/shot.png`);
   assert.equal(img.status, 200);

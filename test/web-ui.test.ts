@@ -690,7 +690,7 @@ test('web-ui 发起表单草稿：parseLaunchDraft 往返 + 容错（坏 JSON/�
 
 test('web-ui 图配置面板（ADR-016 修订二）：effectiveModel 覆盖（复合）> 节点默认型号；shortModel 缩写', () => {
   const decl = { preset: { id: 'ux-eval', range: '1.x', raw: 'ux-eval@1.x' }, consumes: [], produces: ['shot'] };
-  const spec = { id: 'ux-eval', version: '1.0.0', consumes: [], produces: ['shot'], outputs: {}, completion: 'c', evidence: {}, budget: { wall_clock_s: 100 }, model: 'deepseek-v4-flash-vision-exp' } as unknown as import('../src/web/ui/api.ts').PresetSpecView;
+  const spec = { id: 'ux-eval', version: '1.1.0', consumes: [], produces: ['shot'], outputs: {}, completion: 'c', evidence: {}, budget: { wall_clock_s: 100 }, model: 'deepseek-v4-flash-vision-exp' } as unknown as import('../src/web/ui/api.ts').PresetSpecView;
   assert.equal(effectiveModel(decl, spec, undefined), 'deepseek-v4-flash-vision-exp', '无覆盖 = 节点默认型号（基线 id）');
   assert.equal(effectiveModel(decl, spec, { model: 'zai-coding-cn/glm-4.7' }), 'zai-coding-cn/glm-4.7', '覆盖（复合）替换声明值');
   assert.equal(effectiveModel(decl, null, undefined), null, 'spec 未命中 = 全局缺省档');
@@ -704,7 +704,7 @@ test('web-ui 图配置面板（ADR-016 修订二）：effectiveModel 覆盖（�
 
 test('web-ui 图配置面板（ADR-016 修订四）：visionOverrideWarning——needs-vision 节点选无声明型号即警示', () => {
   const spec = {
-    id: 'ux-eval', version: '1.0.0', consumes: [], produces: ['shot'], outputs: {}, completion: 'c', evidence: {},
+    id: 'ux-eval', version: '1.1.0', consumes: [], produces: ['shot'], outputs: {}, completion: 'c', evidence: {},
     budget: { wall_clock_s: 100 }, model: 'deepseek-v4-flash-vision-exp', modelRequires: ['vision'],
   } as unknown as import('../src/web/ui/api.ts').PresetSpecView;
   const plain = {

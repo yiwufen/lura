@@ -222,9 +222,17 @@ async function main(): Promise<void> {
     : null;
   for (const [name, o] of fileOuts) {
     if (name === skip) continue;
-    const p = join(process.cwd(), o.path as string);
-    mkdirSync(dirname(p), { recursive: true });
-    writeFileSync(p, contentFor(plan, name));
+    if (o.multiple) {
+      // multiple 目录输出（design §8.3 2026-09-18）：桩侧写 2 个文件——登记/回带/读面按集校验
+      const dir = join(process.cwd(), o.path as string);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, '1.png'), contentFor(plan, name));
+      writeFileSync(join(dir, '2.png'), contentFor(plan, name));
+    } else {
+      const p = join(process.cwd(), o.path as string);
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileSync(p, contentFor(plan, name));
+    }
   }
 
   if (Object.values(plan.outputs).some((o) => o.channel === 'git')) {
