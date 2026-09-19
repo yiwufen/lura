@@ -413,6 +413,33 @@ pre {
 .artView { scroll-margin-top: 16px; }
 /* 图片制品查看器（ADR-014 读面补齐） */
 .artImg { display: block; max-width: 100%; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; margin-top: 4px; }
+/* markdown 制品查看器（与会话 assistant 正文同一渲染件）：卡片内滚（同 pre 的阅读位保持契约）、
+   标题分段不喧宾夺主；表格宽度按内容、宽过卡片时容器内滚（全局 table 规则在此覆盖） */
+.artMd { max-height: 70vh; overflow: auto; font-size: 13px; line-height: 1.6; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 12px 16px; }
+.artMd p { margin: 0 0 6px; }
+.artMd p:last-child { margin-bottom: 0; }
+.artMd pre { background: var(--dsw-alias-markdown-code-block); max-height: none; }
+.artMd pre code { font: 12px ui-monospace, Consolas, monospace; background: none; padding: 0; border: none; }
+.artMd code { font: 12px ui-monospace, Consolas, monospace; background: var(--dsw-alias-bg-layer-2); border-radius: 4px; padding: 1px 5px; }
+.artMd ul, .artMd ol { margin: 4px 0 6px; padding-left: 22px; }
+.artMd li { margin: 1px 0; }
+.artMd h1, .artMd h2, .artMd h3, .artMd h4, .artMd h5, .artMd h6 { margin: 12px 0 6px; font-weight: 600; line-height: 1.45; color: var(--dsw-alias-label-primary); }
+.artMd h1 { font-size: 16px; }
+.artMd h2 { font-size: 15px; }
+.artMd h3 { font-size: 14px; }
+.artMd h4, .artMd h5, .artMd h6 { font-size: 13px; }
+.artMd > :first-child { margin-top: 0; }
+.artMd .mdTable { margin: 6px 0; overflow-x: auto; }
+.artMd table { width: auto; font-size: 12.5px; }
+.artMd th, .artMd td { white-space: normal; border: 1px solid var(--dsw-alias-border-l2); padding: 4px 9px; text-align: left; vertical-align: top; }
+.artMd th { background: var(--dsw-alias-bg-layer-2); font-weight: 600; color: var(--dsw-alias-label-primary); }
+.artMd th.ta-r, .artMd td.ta-r { text-align: right; }
+.artMd th.ta-c, .artMd td.ta-c { text-align: center; }
+.artMd blockquote { margin: 6px 0; border-left: 2px solid var(--dsw-alias-border-l3); padding: 1px 0 1px 10px; color: var(--dsw-alias-label-secondary); }
+.artMd hr { margin: 10px 0; border: none; border-top: 1px solid var(--dsw-alias-border-l2); }
+.artMd strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
+/* 抽屉内联查看器里的 markdown：受卡宽约束，高度收在 45vh（与 dvView pre 同口径） */
+.dvView .artMd { max-height: 45vh; }
 /* 交付出口（ADR-015）：动作常驻内容头三钮；结果以轻量反馈条落正文顶部——
    成功轻声（绿点 muted 一行）、停摆/失败才提高存在感（琥珀/红左边线）、CLI 原文默认折叠、可关闭 */
 .syncInto { width: 300px; max-width: 30vw; }

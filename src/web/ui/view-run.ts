@@ -5,6 +5,7 @@ import { aggregateInsts, graphSVG, type NodeModelTags } from './graph.ts';
 import { fmtTokenCap, loadModels, loadSpecs, renderNodeInfo, specOf } from './nodeinfo.ts';
 import { runNodeModelTags } from './graphConfig.ts';
 import { hrefGraphsId, hrefSession } from './router.ts';
+import { renderMarkdown } from './markdown.ts';
 import { integrationChips, exitLabels, type ExitKind } from './integration.ts';
 import type { Integration } from '../../repo/integration.ts';
 import type { ChatRow } from '../dshsessions.ts';
@@ -25,6 +26,20 @@ const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']);
 function isImagePath(p: string): boolean {
   const dot = p.lastIndexOf('.');
   return dot >= 0 && IMAGE_EXT.has(p.slice(dot).toLowerCase());
+}
+
+/** 文本制品的 markdown 子集（evidence-pack.md 等）：与会话 assistant 正文同一渲染件，
+ *  非 markdown 扩展名仍按原文走 pre（诚实，不猜） */
+const MD_EXT = new Set(['.md', '.markdown']);
+function isMarkdownPath(p: string): boolean {
+  const dot = p.lastIndexOf('.');
+  return dot >= 0 && MD_EXT.has(p.slice(dot).toLowerCase());
+}
+function artifactBody(path: string, text: string): HTMLElement {
+  if (!isMarkdownPath(path)) return el('pre', {}, [text]);
+  const d = el('div', { class: 'artMd' });
+  d.innerHTML = renderMarkdown(text);
+  return d;
 }
 
 /** 运行中节点边框呼吸的相位对齐：run 详情每次刷新都整树重建图（innerHTML 重挂），CSS 动画会随旧节点
@@ -337,7 +352,10 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       ...(d.terminal !== null ? [reportBox] : []),
       detailFold,
     ];
+    // 整树换位（终态进出时顺序变化）会带走滚动容器的阅读位置——先记后还
+    const top = scroll.scrollTop;
     scroll.replaceChildren(errBox, ...order);
+    scroll.scrollTop = top;
   }
 
   /** M21：采纳图沉淀入注册处（spawn CLI graphs save，幂等；202 = 子进程已起） */
@@ -935,7 +953,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
                 ...(isImagePath(dv.path)
                   ? [el('img', { class: 'artImg', src: artifactUrl(slug, runId, dv.path), alt: dv.path })]
                   : dv.content !== null
-                    ? [el('pre', {}, [dv.content])]
+                    ? [artifactBody(dv.path, dv.content)]
                     : [el('div', { class: 'muted dvLoad' }, [`读取 ${dv.path}…`])]),
               ]),
             ]
@@ -963,6 +981,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         ]),
       );
     }
+    // refresh 周期整卡重建会丢内滚查看器的阅读位置——重建前后传递 scrollTop（同路径内容不变，位置有意义）
+    const prevDv = drawer.querySelector('.dvView > pre, .dvView > .artMd');
+    const dvTop = prevDv instanceof HTMLElement ? prevDv.scrollTop : 0;
     drawer.replaceChildren(
       el('div', { class: 'head' }, [el('h3', { class: 'mono' }, [selectedNode]), close]),
       el(
@@ -978,6 +999,10 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         ? [el('div', { class: 'muted', style: 'margin-top:12px' }, ['该节点尚无实例——未调度（上游 when 未过/门禁未放行）或未物化'])]
         : cards),
     );
+    if (dvTop > 0) {
+      const nb = drawer.querySelector('.dvView > pre, .dvView > .artMd');
+      if (nb instanceof HTMLElement) nb.scrollTop = dvTop;
+    }
   }
 
   function renderInsts(d: RunDetail): void {
@@ -1093,7 +1118,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     });
     host.replaceChildren(
       el('div', { class: 'kv', style: 'margin:0.5rem 0' }, [el('span', { class: 'mono' }, [path]), close]),
-      el('pre', {}, [text]),
+      artifactBody(path, text),
     );
   }
 
@@ -1112,6 +1137,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   }
 
   function drawArts(): void {
+    // refresh 周期重建树会重建查看器的内滚内容（pre/artMd），阅读位置先记后还（同路径内容缓存不变）
+    const prevBody = viewerHost?.querySelector('pre, .artMd');
+    const prevTop = prevBody instanceof HTMLElement ? prevBody.scrollTop : 0;
     viewerHost = null;
     if (arts === null) {
       artsBox.replaceChildren(el('h2', {}, ['制品']), el('div', { class: 'muted' }, ['…']));
@@ -1160,6 +1188,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         else host.append(el('div', { class: 'muted', style: 'margin:0.5rem 0' }, [`读取 ${openedPath}…`]));
         tree.append(host);
         viewerHost = host;
+        const nb = host.querySelector('pre, .artMd');
+        if (prevTop > 0 && nb instanceof HTMLElement) nb.scrollTop = prevTop;
       }
     }
     artsBox.replaceChildren(el('h2', {}, ['制品']), el('div', { class: 'muted mono' }, [arts.ref]), tree);
