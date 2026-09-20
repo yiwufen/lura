@@ -292,7 +292,16 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - **滚动位置跨 5s 轮询保持**：run 详情滚动容器是 `.contentScroll`（`documentElement` 高恒等于视口、
   `window.scrollY` 恒 0，验滚动必须滚并读 `.contentScroll.scrollTop`，滚 window 会误判「滚不动」）。
   轮询整树重绘不回顶——验收法：设 `scrollTop` 后等 >6s（覆盖 ≥1 个轮询周期）再读，位置不变且
-  制品渲染内容仍在即通过。
+  制品渲染内容仍在即通过。两个滚动面都要验：外层 `.contentScroll` 之外，制品查看器 `.artMd`
+  是**内滚**盒（约 500px 高、scrollHeight 随文档长度），读 md 交付文档滚到后半部分时动的是它——
+  只验外层会漏掉「查看器内滚每周期归零、阅读被拨回开头」这类缺陷。
+- **验「md 交付文档的阅读位置保持」没有长文档可用的造数手法**：运行中 run 的 artifacts ref 通常尚未
+  发布（`/api/artifacts` 空树）、历史 md 制品常只有几十字节滚不动——按「造大量数据验收」的临时 home
+  手法（`projects/<slug>` **拷贝**真实项目目录、其余 symlink），在拷贝的 repo.git 里往目标 run 的
+  `refs/run/<id>/artifacts` 注入一个超长 md（`hash-object -w` + `update-index --add --cacheinfo` +
+  `write-tree` + `update-ref`，注意路径带 `/` 时 API 用 `%2F`），再用 `--home` 临时 home 起独立端口
+  服务，真实运行时零污染。headless 下 `requestAnimationFrame` 被节流（13s 只跑一帧），采样滚动位置
+  用 setTimeout 循环（每 500ms 重查元素），断言 scrollTop 恒定且元素保持 connected。
 - **失败实例的节点自报错误**（死因原文的读面；view-run.ts `nodeErrBlock`/`instNodeErrLines`）：runtime 事件对
   节点侧失败只记 `kind=crash` + 插件 `reason=error`——页面上那是**归因类别**；「模型不可达 / 鉴权失败 / 额度」
   的具体原文只在节点内 dsh 会话档（`turn/end reason=error`，或回合未收尾即死时的最后一次 finish 错误）。
