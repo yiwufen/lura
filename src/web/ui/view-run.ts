@@ -339,6 +339,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   };
   window.addEventListener('keydown', onKey);
 
+  /** 已上屏的正文区块序（layout 稳定性判据）：区块元素恒为同一组引用，序不变即不换位 */
+  let laidOut: HTMLElement[] | null = null;
+
   /** 正文布局（D-14：图对全部运行状态打头，正文不按终态特化重排）：
    *  failed 保留终态横幅（why/mainline 是 run 级事实）；报告仅终态呈现（运行中随事件增长，呈现无锚）。 */
   function layout(d: RunDetail): void {
@@ -352,10 +355,23 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       ...(d.terminal !== null ? [reportBox] : []),
       detailFold,
     ];
-    // 整树换位（终态进出时顺序变化）会带走滚动容器的阅读位置——先记后还
+    // 整树换位（终态进出时顺序变化）会带走滚动容器的阅读位置——先记后还；
+    // 序未变（周期刷新的常态）不做换位：detach/重挂会清掉制品查看器等内滚元素的 scrollTop，
+    // 且发生在 drawArts 的「先记后还」之前，读面表现为阅读位置每隔一个刷新周期被拨回顶部。
+    const same = laidOut !== null && laidOut.length === order.length && laidOut.every((b, k) => b === order[k]);
+    if (same) return;
+    // 真要换位（终态进出）：内滚查看器的 scrollTop 会在 detach 时丢——先寄存，drawArts 重建后回还
+    const prevBody = viewerHost?.querySelector('pre, .artMd');
+    if (prevBody instanceof HTMLElement) stashedViewerTop = prevBody.scrollTop;
     const top = scroll.scrollTop;
     scroll.replaceChildren(errBox, ...order);
     scroll.scrollTop = top;
+    // 换位重挂后立即回还查看器内滚位置（终态进出只有一次，但避免 drawArts 异步重建前的一帧跳顶）
+    if (stashedViewerTop !== null && stashedViewerTop > 0) {
+      const pb = viewerHost?.querySelector('pre, .artMd');
+      if (pb instanceof HTMLElement) pb.scrollTop = stashedViewerTop;
+    }
+    laidOut = order;
   }
 
   /** M21：采纳图沉淀入注册处（spawn CLI graphs save，幂等；202 = 子进程已起） */
@@ -1097,6 +1113,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
    * refresh 周期重建树会丢内容——已取文本缓存于 openedContent，重绘时同步回填（不重取、不滚动）。 */
   let viewerHost: HTMLElement | null = null;
   let openedContent: string | null = null;
+  /** layout 真换位（终态进出）时寄存的查看器内滚位置：换位 detach 在 drawArts 捕获之前发生 */
+  let stashedViewerTop: number | null = null;
 
   /** 打开制品查看器（制品树与节点注意力卡的证据/制品区共用入口）：
    *  同路径且文本在手 = 只滚动不重取；内容缺失（首开/上次失败）= 重取（防「读取…」挂死）。 */
@@ -1142,6 +1160,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const prevTop = prevBody instanceof HTMLElement ? prevBody.scrollTop : 0;
     viewerHost = null;
     if (arts === null) {
+      stashedViewerTop = null;
       artsBox.replaceChildren(el('h2', {}, ['制品']), el('div', { class: 'muted' }, ['…']));
       return;
     }
@@ -1188,11 +1207,16 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         else host.append(el('div', { class: 'muted', style: 'margin:0.5rem 0' }, [`读取 ${openedPath}…`]));
         tree.append(host);
         viewerHost = host;
-        const nb = host.querySelector('pre, .artMd');
-        if (prevTop > 0 && nb instanceof HTMLElement) nb.scrollTop = prevTop;
       }
     }
     artsBox.replaceChildren(el('h2', {}, ['制品']), el('div', { class: 'muted mono' }, [arts.ref]), tree);
+    // 回还阅读位置：必须先挂树再设 scrollTop——离屏（未 attach）元素没有滚动盒，赋值会被钳到 0
+    const restoreTop = prevTop > 0 ? prevTop : (stashedViewerTop ?? 0);
+    stashedViewerTop = null;
+    if (restoreTop > 0) {
+      const nb = viewerHost?.querySelector('pre, .artMd');
+      if (nb instanceof HTMLElement) nb.scrollTop = restoreTop;
+    }
   }
 
   async function fetchArtifact(path: string): Promise<void> {
