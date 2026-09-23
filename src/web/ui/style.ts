@@ -75,6 +75,7 @@ export const CSS = `
   --dsw-specific-sidebar-nav-item-active: var(--dsw-static-neutral-bluish-750);
   --ds-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
   --ds-transition-duration-slow: 300ms;
+  --ds-transition-duration-fast: 120ms;
 }
 
 /* ---- dsw 亮色别名层（浅底深字，深浅阶梯相对暗色倒置；启动缺省亮色：首帧预置脚本无暗色偏好即落 data-theme='light' 激活此层） ---- */
@@ -164,11 +165,34 @@ a:hover { color: var(--dsw-alias-label-primary); }
 }
 .frame[data-collapsed] { grid-template-columns: 56px 1fr; }
 .sidebarCol {
+  position: relative;
   min-width: 0; overflow: hidden;
   background: var(--dsw-specific-sidebar-fill);
   border-right: 1px solid var(--dsw-alias-border-l1);
 }
 .centerCol { min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+/* ---- 侧栏列宽拖拽把手（colresize.ts）：贴被调列的内缘，悬停/拖拽高亮 ---- */
+.colResizer {
+  position: absolute; top: 0; bottom: 0; z-index: 6;
+  width: 6px; cursor: col-resize; touch-action: none;
+  background: transparent;
+}
+.colResizer.right { right: 0; }
+.colResizer.left { left: 0; }
+.colResizer::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px;
+  background: transparent; transition: background var(--ds-transition-duration-fast) ease;
+}
+.colResizer:hover::after, .colResizer:focus-visible::after, .colResizer.active::after {
+  background: var(--dsw-alias-border-l3);
+}
+.colResizer:focus-visible { outline: none; }
+body.colResizing { cursor: col-resize; user-select: none; }
+/* 收起成 rail 时把手隐藏（拖拽逻辑同步禁用） */
+.frame[data-collapsed] .colResizer { display: none; }
+/* 拖拽时关掉网格轨过渡，跟手不滞后 */
+body.colResizing .frame { transition: none; }
 
 /* ---- 侧栏（ui-sidebar SidebarRoot）---- */
 .sbRoot {
@@ -704,6 +728,7 @@ pre {
 .studioCanvasBody { margin-top: 10px; }
 .studioCanvasEmpty { border: 1px dashed var(--dsw-alias-border-l2); border-radius: 10px; padding: 40px 20px; text-align: center; }
 .studioChat {
+  position: relative;
   width: 400px; flex: none; min-width: 0; display: flex; flex-direction: column;
   border-left: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-specific-sidebar-fill);
 }
