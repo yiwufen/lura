@@ -12,7 +12,7 @@ import {
   type StudioSummary,
   type PresetSpecView,
 } from './api.ts';
-import { el, errorBar, relativeTimeLabel, taskExcerpt } from './util.ts';
+import { el, errorBar, keepDetailsOpen, relativeTimeLabel, taskExcerpt } from './util.ts';
 import { chatRowNode } from './chat.ts';
 import { graphSVG } from './graph.ts';
 import { loadSpecs, renderNodeInfo } from './nodeinfo.ts';
@@ -168,7 +168,11 @@ function userWordsOf(start: ChatRow & { kind: 'user' }): string | undefined {
  * 一轮 → 对话节点列（轮标 / 你的消息 / 内部过程折叠 / 回复气泡）。
  * inFlight = 该轮在跑且尚无回复——内部过程默认展开（过程行实时可见），并给出进行中占位。
  */
-function studioTurnNodes(t: StudioTurn, inFlight: boolean): { nodes: HTMLElement[]; shown: number; folded: number } {
+function studioTurnNodes(
+  t: StudioTurn,
+  inFlight: boolean,
+  applyFold?: (d: HTMLDetailsElement, key: string, defaultOpen?: boolean) => void,
+): { nodes: HTMLElement[]; shown: number; folded: number } {
   const you = userWordsOf(t.start);
   const nodes: HTMLElement[] = [];
   if (t.turn !== undefined) nodes.push(el('div', { class: 'studioTurnNo muted' }, [`第 ${t.turn} 轮`]));
@@ -191,12 +195,12 @@ function studioTurnNodes(t: StudioTurn, inFlight: boolean): { nodes: HTMLElement
   if (you !== undefined && t.start.text.length > 0) folds.unshift(el('pre', { class: 'studioErrors' }, [t.start.text]));
   if (folds.length > 0) {
     const label = t.turn !== undefined ? `第 ${t.turn} 轮内部过程` : '内部过程';
-    nodes.push(
-      el('details', { class: 'studioFold', ...(inFlight ? { open: true } : {}) }, [
-        el('summary', {}, [`${label}（${folds.length} 条：组装上下文 / 工具调用等）`]),
-        ...folds,
-      ]),
-    );
+    const fold = el('details', { class: 'studioFold' }, [
+      el('summary', {}, [`${label}（${folds.length} 条：组装上下文 / 工具调用等）`]),
+      ...folds,
+    ]);
+    applyFold?.(fold, `studio-turn:${t.turn ?? 'head'}`, inFlight);
+    nodes.push(fold);
   }
   if (inFlight && replies.length === 0) {
     replies.push(el('div', { class: 'studioPending muted' }, ['本轮回合进行中…']));
@@ -206,7 +210,11 @@ function studioTurnNodes(t: StudioTurn, inFlight: boolean): { nodes: HTMLElement
 }
 
 /** 全部行 → 对话节点列 + 可见/折叠计数（meta 用）。 */
-function buildStudioChat(rows: ChatRow[], busy: boolean): { nodes: HTMLElement[]; shown: number; folded: number } {
+function buildStudioChat(
+  rows: ChatRow[],
+  busy: boolean,
+  applyFold?: (d: HTMLDetailsElement, key: string, defaultOpen?: boolean) => void,
+): { nodes: HTMLElement[]; shown: number; folded: number } {
   const { head, turns } = splitStudioTurns(rows);
   const nodes: HTMLElement[] = [];
   let shown = 0;
@@ -216,7 +224,11 @@ function buildStudioChat(rows: ChatRow[], busy: boolean): { nodes: HTMLElement[]
     shown += 1;
   }
   turns.forEach((t, i) => {
-    const v = studioTurnNodes(t, busy && i === turns.length - 1 && t.rest.every((r) => !(r.kind === 'assistant' && r.text !== '')));
+    const v = studioTurnNodes(
+      t,
+      busy && i === turns.length - 1 && t.rest.every((r) => !(r.kind === 'assistant' && r.text !== '')),
+      applyFold,
+    );
     nodes.push(...v.nodes);
     shown += v.shown;
     folded += v.folded;
@@ -329,13 +341,17 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
   });
 
   // 画布主列 + 聊天窄列（发送框贴聊天列底，不随聊天滚动）
+  const shell = el('div', { class: 'studioShell' }, [canvasCol, chatCol]);
+  // SSE 每帧全量重绘：点开的折叠（内部过程/死因/决策记录）按键记账，跨帧保持展开态
+  const applyFold = keepDetailsOpen(shell);
   main.append(
     el('div', { class: 'contentHead' }, [
       headTitle,
       el('span', { class: 'mono muted' }, [id]),
       el('a', { class: 'muted', href: hrefStudio }, ['← 图工坊']),
     ]),
-    el('div', { class: 'studioShell' }, [canvasCol, chatCol]),  );
+    shell,
+  );
 
   // 右侧聊天列列宽可拖拽（贴左缘，左拉变宽），宽度持久化
   chatCol.append(
@@ -378,7 +394,7 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
         headTitle.classList.remove('mono');
       }
     }
-    const chatView = buildStudioChat(s.rows, s.busy);
+    const chatView = buildStudioChat(s.rows, s.busy, applyFold);
     metaBox.replaceChildren(
       el('div', { class: 'kv' }, [
         el('span', { class: `badge ${s.busy ? 'b-amber' : ''}` }, [s.busy ? '本轮进行中' : '空闲']),
@@ -394,10 +410,14 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
           el('span', { class: 'badge b-red' }, [`第 ${lt.turn} 轮失败${lt.timedOut ? '（超时）' : `（退出码 ${lt.exitCode ?? '?'}）`}`]),
           ...(lt.stderr.length > 0
             ? [
-              el('details', {}, [
-                el('summary', { class: 'muted' }, ['死因（stderr）']),
-                el('pre', { class: 'studioErrors' }, [lt.stderr]),
-              ]),
+              (() => {
+                const fold = el('details', {}, [
+                  el('summary', { class: 'muted' }, ['死因（stderr）']),
+                  el('pre', { class: 'studioErrors' }, [lt.stderr]),
+                ]);
+                applyFold(fold, 'stderr');
+                return fold;
+              })(),
             ]
             : []),
         ]),
@@ -470,12 +490,12 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
         );
       }
       if (a.decision !== undefined) {
-        bodyParts.push(
-          el('details', { class: 'fold', style: 'margin-top:10px' }, [
-            el('summary', { class: 'muted' }, ['构图决策记录']),
-            renderDecision(a.decision),
-          ]),
-        );
+        const fold = el('details', { class: 'fold', style: 'margin-top:10px' }, [
+          el('summary', { class: 'muted' }, ['构图决策记录']),
+          renderDecision(a.decision),
+        ]);
+        applyFold(fold, 'decision');
+        bodyParts.push(fold);
       }
     }
     canvasHead.replaceChildren(...headParts);

@@ -186,6 +186,18 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - **`<details>` 是否真收起，看 details 元素自身**：`details.getBoundingClientRect().height ≈ summary`
   高度（内容未被绘制）或 `details.open`；勿用子元素 getBoundingClientRect——closed `<details>` 的
   子元素仍保留布局盒（rect 非零），会误判为「可见」。
+- **点开的折叠跨重绘保持展开态（keepDetailsOpen）的验收判据**：会话类视图（节点会话 `details.reasoning`、
+  图工坊 `details.studioFold`/死因/`构图决策记录`）走 SSE 帧全量 `replaceChildren` 重绘，util.ts 的
+  `keepDetailsOpen(host)` 以 `dataset.foldKey` 按键记账、重绘时回放 open 态。验法：真实点击 summary 展开 →
+  在 `.chat`（或视图宿主）挂 MutationObserver 数 `removedNodes.length>0`（= 一次整树重绘）→ 等 ≥2 次重绘 →
+  断言各 `details.open` 仍为 true。判定与两点坑：① **open 态记账靠 toggle 事件，而 toggle 是异步派发**——
+  evaluate 里直接 `d.open=true` 后立刻触发重绘（或紧接着断言），状态还没记账就被重绘覆盖，会误判成「不保持」；
+  程序化置位后先 `await` 一拍（>100ms）再触发重绘。② 顺序探针自身会翻转折叠态：对已 open 的折叠再
+  `summary.click()` 是收起（记账成 false），重绘后它保持收起——这不是缺陷；探针要在已知初态上操作，
+  或读 toggle 事件日志核对方向。
+- **等不到 SSE 帧时别干等**：会话空闲（busy=false / run 停止）时服务端不发帧，30s 也等不到一次重绘；
+  拿真实在产内容的会话（正在跑的 run 的末端节点实例，如 ux 节点自己）当观察对象，通常一两分钟内就有帧；
+  或用同机制的另一条重绘路径（图工坊点画布节点触发 `draw(lastSnap)` 整树重绘）做替代证据。
 - **「长列表不撑页面」类布局验收的量测三件套**（改内滚/粘顶/折叠区时通用）：①
   `document.documentElement.scrollHeight == innerHeight` 证页高不随条目数增长（先造足量数据，几条看不出差异）；
   ② 内滚容器 `scrollHeight > clientHeight` 且 `scrollTop` 能到 `scrollHeight - clientHeight`，同时外层

@@ -9,7 +9,7 @@
  * 离开视图关订阅。
  */
 import { api, sessionStreamUrl, type SessionResp } from './api.ts';
-import { el, errorBar, relativeTimeLabel } from './util.ts';
+import { el, errorBar, keepDetailsOpen, relativeTimeLabel } from './util.ts';
 import { chatRowNode } from './chat.ts';
 import { hrefRun } from './router.ts';
 import type { ChatRow } from '../dshsessions.ts';
@@ -45,8 +45,19 @@ export function renderSession(main: HTMLElement, slug: string, runId: string, in
   let alive = true;
   let es: EventSource | undefined;
 
+  // live 增量帧整树重绘：点开的「思考过程」折叠按行位记账，跨帧保持展开态
+  const applyFold = keepDetailsOpen(chatBox);
+
   function drawRows(rows: ChatRow[]): void {
-    chatBox.replaceChildren(...convergeRows(rows).map(chatRowNode));
+    const shown = convergeRows(rows);
+    chatBox.replaceChildren(
+      ...shown.map((r, i) => {
+        const node = chatRowNode(r);
+        const fold = node.querySelector('details.reasoning');
+        if (fold !== null) applyFold(fold as HTMLDetailsElement, `reasoning:${i}`);
+        return node;
+      }),
+    );
   }
 
   function drawMeta(s: SessionResp): void {
