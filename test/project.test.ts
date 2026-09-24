@@ -1,8 +1,8 @@
 import { test } from 'node:test';
-import { deepStrictEqual, rejects, strictEqual } from 'node:assert';
+import { deepStrictEqual, ok, rejects, strictEqual } from 'node:assert';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { initProject, slugFromSource } from '../src/repo/project.ts';
+import { classifySource, initProject, slugFromSource } from '../src/repo/project.ts';
 import { git } from '../src/repo/git.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
@@ -76,4 +76,52 @@ test('slug derivation from source path and explicit override', () => {
   strictEqual(slugFromSource({ kind: 'local', path: '/x/y/myproj' }), 'myproj');
   strictEqual(slugFromSource({ kind: 'url', url: 'https://host/group/repo.git' }), 'repo');
   strictEqual(slugFromSource({ kind: 'empty' }, 'named'), 'named');
+});
+
+// ADR-021：源形态判定单一咽喉（CLI init 与 web POST /api/projects 共用执法点）
+test('classifySource：前缀白名单内即 URL 形态，其余回落本地路径', () => {
+  for (const u of [
+    'https://github.com/u/r.git',
+    'http://insecure.example/r',
+    'git@github.com:u/r.git',
+    'ssh://git@github.com/u/r',
+    'file:///srv/repos/r',
+  ]) {
+    const cls = classifySource(u);
+    ok('form' in cls && cls.form.kind === 'url', `${u} 应判 URL 形态：${JSON.stringify(cls)}`);
+    if ('form' in cls && cls.form.kind === 'url') strictEqual(cls.form.url, u);
+  }
+  // 白名单外一律本地路径（ext:: 等任意命令 transport 结构性排除，由本地源校验诚实失败）
+  const local = classifySource('/abs/path');
+  ok('form' in local && local.form.kind === 'local');
+  if ('form' in local && local.form.kind === 'local') strictEqual(local.form.path, '/abs/path');
+  const ext = classifySource('ext::sh -c touch /tmp/pwn');
+  ok('form' in ext && ext.form.kind === 'local', 'ext:: 不在白名单 = 本地路径回落');
+});
+
+test('classifySource：内嵌凭据 URL 拒绝（明文不入镜像 remote 配置）；端口/裸 user 不误伤', () => {
+  for (const bad of [
+    'https://user:token@github.com/u/r.git',
+    'http://oauth2:SECRET@gitlab.example/group/r',
+  ]) {
+    ok(!('form' in classifySource(bad)), `${bad} 应拒：${JSON.stringify(classifySource(bad))}`);
+  }
+  // 端口号与 user@host（无密码）是合法形态，不得被凭据正则误伤
+  for (const good of ['https://host:8443/r.git', 'ssh://git@github.com/u/r', 'git@github.com:u/r.git']) {
+    const cls = classifySource(good);
+    ok('form' in cls && cls.form.kind === 'url', `${good} 不应误伤：${JSON.stringify(cls)}`);
+  }
+});
+
+test('classifySource：authority 用户/主机段横杠开头拒绝（ssh 选项注入形态）', () => {
+  for (const bad of [
+    'ssh://-oProxyCommand=touch@x/repo',
+    'ssh://git@-evilhost/repo',
+    'git@-evil:repo',
+  ]) {
+    ok(!('form' in classifySource(bad)), `${bad} 应拒：${JSON.stringify(classifySource(bad))}`);
+  }
+  // 路径段含横杠是常态，不受影响
+  const goodUrl = classifySource('https://host/my-repo-name.git');
+  ok('form' in goodUrl && goodUrl.form.kind === 'url');
 });

@@ -9,7 +9,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { defaultHome, initProject, syncMirror } from './repo/project.ts';
+import { defaultHome, initProject, syncMirror, classifySource } from './repo/project.ts';
 import { git, gitOk, identityArgs } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
@@ -586,11 +586,16 @@ async function cmdInit(args: Args): Promise<number> {
     process.stdout?.write?.('usage: init <git-url|本地路径> [--name <slug>] [--home <dir>]\n');
     return 2;
   }
-  const isUrl = /^https?:\/\/|^git@|^ssh:\/\/|^file:\/\//.test(source);
+  // 形态判定走 classifySource 单一咽喉（ADR-021：CLI 与 web POST /api/projects 同一执法点）
+  const cls = classifySource(source);
+  if (!('form' in cls)) {
+    process.stdout?.write?.(`error: ${cls.error}\n`);
+    return 2;
+  }
   const r = await initProject({
     home: args.flags.get('home') ?? undefined,
     slug: args.flags.get('name'),
-    source: isUrl ? { kind: 'url', url: source } : { kind: 'local', path: source },
+    source: cls.form,
   });
   process.stdout?.write?.(`project: ${r.root}\nrepo: ${r.repoDir}\nbase: ${r.base ?? '(empty)'}\n`);
   if (r.dirty.length > 0) {

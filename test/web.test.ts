@@ -1620,3 +1620,47 @@ test('web 添加项目：目录浏览（/api/fs/list）+ POST /api/projects spaw
     assert.equal(r.status, 400, JSON.stringify(body));
   }
 });
+
+test('web 添加项目 URL 形态（ADR-021）：file:// 全链 spawn init + 服务端判定 400 矩阵', async (t) => {
+  const ctx = await setup(t);
+
+  const waitSpawn = async (pid: number): Promise<{ code: number | null; output: string }> => {
+    await until(async () => {
+      const rec = (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { exited: boolean };
+      return rec.exited;
+    });
+    return (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { code: number | null; output: string };
+  };
+
+  // file:// 是 URL 分类下的本地传输形态：同一 spawn init 链路端到端可验，无网络依赖
+  const fileUrl = `file:///${ctx.src.split(/[\\/]/).filter(Boolean).join('/')}`;
+  const okRes = await j(`${ctx.api}/api/projects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: fileUrl }),
+  });
+  assert.equal(okRes.status, 202);
+  const okRec = await waitSpawn(((await okRes.json()) as { pid: number }).pid);
+  assert.equal(okRec.code, 0, `URL init 子进程零退出：${okRec.output}`);
+  const after = (await (await j(`${ctx.api}/api/projects`)).json()) as { projects: { slug: string }[] };
+  assert.ok(after.projects.some((p) => p.slug === 'src'), `URL 源项目 src 已注册：${JSON.stringify(after.projects)}`);
+
+  // 服务端判定 400 矩阵（不变量层断言：白名单外 / 凭据 / 注入形态 / 二义输入，不钉实现文案）
+  const badBodies = [
+    { url: 'ext::sh -c touch /tmp/pwn' },
+    { url: 'https://user:token@github.com/u/r.git' },
+    { url: 'ssh://-oProxyCommand=touch@x/repo' },
+    { url: 'git@-evil:repo' },
+    { url: '', path: '' },
+    { url: 'https://github.com/u/r.git', path: ctx.src },
+  ];
+  for (const body of badBodies) {
+    const r = await j(`${ctx.api}/api/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    assert.equal(r.status, 400, JSON.stringify(body));
+    assert.ok((((await r.json()) as { error: string }).error ?? '').length > 0, '400 必带可读 error');
+  }
+});

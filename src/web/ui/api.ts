@@ -290,12 +290,12 @@ export const api = {
   /** 添加项目：目录浏览一层（path 缺省 = 用户主目录） */
   fsList: (path?: string) =>
     request<FsListingResp>(`/api/fs/list${path !== undefined ? `?path=${encodeURIComponent(path)}` : ''}`),
-  /** 添加项目：spawn CLI init（选择目录 → 自动初始化；退出码 0 = 注册完成） */
-  addProject: (path: string) =>
+  /** 添加项目：spawn CLI init（目录选择或 Git URL 手填 → 自动初始化；退出码 0 = 注册完成；URL 判定执法在服务端） */
+  addProject: (source: { path: string } | { url: string }) =>
     request<AddProjectResp>('/api/projects', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path }),
+      body: JSON.stringify(source),
     }),
   report: (slug: string, runId: string) =>
     request<{ report: string }>(`${runBase(slug, runId)}/report`),
