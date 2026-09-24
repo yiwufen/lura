@@ -198,6 +198,22 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   box-shadow none），误判成「焦点态没实现」。可靠做法 = 先断言 `document.activeElement===el` 与
   `el.matches(':focus')` 为真、隔一拍再读 computed style，或用 CSSOM（`document.styleSheets` 扫
   `:focus` 规则）核对声明存在；焦点态判据只认这两者同时为真后的量测。
+- **派发合成事件代替不了真实输入的两处**：① 侧栏列宽拖拽（colresize）的 pointer 监听挂在把手元素上并
+  `setPointerCapture`——往 `window` 派发 `PointerEvent` 走不到监听器，且 pointerdown 落下的 `colResizing`
+  类不会被清掉，残留假象；必须用 Playwright 真实鼠标（`mouse.move/down/move/up`，坐标取把手 rect 中点）。
+  ② 键盘步进用 `page.keyboard.press` 可靠，但改宽后有 300ms 网格轨过渡（拖拽期间才临时关掉）——按键后
+  立即读 `gridTemplateColumns` 会读到过渡起点旧值，**间隔 >400ms 再读**，否则误判「键盘没生效」。
+  另：拖第二步前要按当前布局**重取把手坐标**（第一步已把把手挪走了，用旧坐标点空处，拖拽静默不发生）。
+
+### 侧栏列宽拖拽（colresize）验收契约
+
+- 两处可调列：应用壳左侧栏（`.frame .colResizer.right`，贴右缘，200–460px，localStorage
+  `dsh-orchestra:sidebarWidth`，落 `.frame` 内联 `grid-template-columns: Npx 1fr`）；图工坊会话右聊天列
+  （`.studioChat .colResizer.left`，贴左缘、**左拉变宽**，280–640px，`dsh-orchestra:studioChatWidth`）。
+- 判据五连：①拖拽过程列宽实时跟手（`body.colResizing` 置位、网格轨过渡 none）②松手写 localStorage
+  ③真刷新后宽度回填 ④越界钳制（拖到屏幕远端仍停在 min/max）⑤侧栏收起成 rail 时把手 `display:none`
+  且展开后恢复上次宽度。键盘 ←/→ 各 ±16px 同样走钳制与持久化。
+- 收尾把两个宽度键 removeItem，避免非默认宽度留在环境里。
 
 ## 已验证的 hash 路由（浏览器直达）
 

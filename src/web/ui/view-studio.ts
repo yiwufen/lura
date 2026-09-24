@@ -19,6 +19,7 @@ import { loadSpecs, renderNodeInfo } from './nodeinfo.ts';
 import { hrefStudio, hrefStudioSession } from './router.ts';
 import type { ChatRow } from '../dshsessions.ts';
 import { clearStudioDraft, readStudioDraft, saveStudioDraft, studioDraftKey, STUDIO_DRAFT_KEY } from './studioDraft.ts';
+import { attachColResize, readPaneWidth } from './colresize.ts';
 import type { GraphDoc } from '../../graph/schema.ts';
 
 export function renderStudio(main: HTMLElement, id?: string): (() => void) | undefined {
@@ -270,8 +271,21 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
       el('span', { class: 'mono muted' }, [id]),
       el('a', { class: 'muted', href: hrefStudio }, ['← 图工坊']),
     ]),
-    el('div', { class: 'studioShell' }, [canvasCol, chatCol]),
+    el('div', { class: 'studioShell' }, [canvasCol, chatCol]),  );
+
+  // 右侧聊天列列宽可拖拽（贴左缘，左拉变宽），宽度持久化
+  chatCol.append(
+    attachColResize({
+      target: chatCol,
+      apply: (w) => { chatCol.style.width = `${Math.round(w)}px`; },
+      edge: 'left',
+      storageKey: 'dsh-orchestra:studioChatWidth',
+      min: 280,
+      max: 640,
+      label: '调整聊天列宽度',
+    }),
   );
+  chatCol.style.width = `${readPaneWidth('dsh-orchestra:studioChatWidth', 400, 280, 640)}px`;
 
   let alive = true;
   let es: EventSource | undefined;

@@ -8,6 +8,7 @@ import { renderSidebar, type SidebarHandle } from './sidebar.ts';
 import { openLaunch } from './launch.ts';
 import { hrefGraphs, hrefStudio } from './router.ts';
 import { currentTheme, toggleTheme } from './theme.ts';
+import { attachColResize, readPaneWidth } from './colresize.ts';
 
 export interface Shell {
   /** 内容区挂载点（路由视图渲染于此） */
@@ -21,8 +22,14 @@ export function buildShell(root: HTMLElement): Shell {
 
   const toggle = el('button', { class: 'sbIconButton', title: collapsed ? '展开侧栏' : '收起侧栏', 'aria-label': '切换侧栏' }, ['▤']);
   const apply = (nowCollapsed: boolean): void => {
-    if (nowCollapsed) frame.setAttribute('data-collapsed', '');
-    else frame.removeAttribute('data-collapsed');
+    if (nowCollapsed) {
+      frame.setAttribute('data-collapsed', '');
+      // 收起态由 [data-collapsed] 规则接管 56px；内联列宽会盖住它，必须清掉
+      frame.style.gridTemplateColumns = '';
+    } else {
+      frame.removeAttribute('data-collapsed');
+      applyWidth(readPaneWidth(SB_W_KEY, 280, 200, 460));
+    }
     localStorage.setItem('sb-collapsed', nowCollapsed ? '1' : '0');
     toggle.textContent = nowCollapsed ? '▸' : '▤';
     toggle.title = nowCollapsed ? '展开侧栏' : '收起侧栏';
@@ -75,6 +82,24 @@ export function buildShell(root: HTMLElement): Shell {
 
   const frame = el('div', { class: 'frame' }, [sidebarCol, main]);
   if (collapsed) frame.setAttribute('data-collapsed', '');
+  // 侧栏列宽可拖拽（收起成 rail 时禁用）；展开时恢复上次宽度
+  const SB_W_KEY = 'dsh-orchestra:sidebarWidth';
+  const applyWidth = (w: number): void => {
+    frame.style.gridTemplateColumns = `${Math.round(w)}px 1fr`;
+  };
+  if (!collapsed) applyWidth(readPaneWidth(SB_W_KEY, 280, 200, 460));
+  sidebarCol.append(
+    attachColResize({
+      target: sidebarCol,
+      apply: applyWidth,
+      edge: 'right',
+      storageKey: SB_W_KEY,
+      min: 200,
+      max: 460,
+      enabled: () => !frame.hasAttribute('data-collapsed'),
+      label: '调整侧栏宽度',
+    }),
+  );
   root.append(frame);
   return { main, sidebar };
 }
