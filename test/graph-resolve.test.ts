@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import { ok, strictEqual, throws } from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   builtinGraphNames,
+  graphCatalog,
   registeredGraphDir,
   resolveGraphFile,
   type GraphDir,
@@ -70,4 +71,24 @@ test('graph-resolve：内置名集合（注册保留字）与注册处目录定�
   const names = builtinGraphNames(builtinGraphDir());
   ok(names.has('compose') && names.has('dev-flow'), [...names].join(','));
   strictEqual(registeredGraphDir('/tmp/h'), join('/tmp/h', 'graphs'));
+});
+
+test('graphCatalog：注册处 → 内置并列、文件名即身份、指针真实存在（composer 第五信号，ADR-010 增补）', () => {
+  const home = mkDir([]); // 注册处不存在 = 空清单防御态，只剩内置
+  const builtinOnly = graphCatalog(home);
+  ok(builtinOnly.length > 0, '内置目录恒有清单');
+  for (const e of builtinOnly) {
+    ok(/^.+@\d+\.\d+\.\d+$/.test(e.id), e.id);
+    ok(e.source === 'builtin' && existsSync(e.file), `${e.id} 指针真实`);
+  }
+  ok(builtinOnly.some((e) => e.id.startsWith('dev-flow@')), '内置 dev-flow 在列');
+  // 注册处条目在场且排在内置之前（与 web 图清单同序）；清单不解析内容，非版本形文件名跳过
+  mkdirSync(registeredGraphDir(home), { recursive: true });
+  writeFileSync(join(registeredGraphDir(home), 'myapp@1.2.0.yml'), 'graph: myapp@1.2.0\n');
+  writeFileSync(join(registeredGraphDir(home), 'notes.txt'), '');
+  const mixed = graphCatalog(home);
+  const regIdx = mixed.findIndex((e) => e.id === 'myapp@1.2.0');
+  ok(regIdx >= 0 && mixed[regIdx]!.source === 'registered', '注册图入列');
+  ok(regIdx < mixed.findIndex((e) => e.source === 'builtin'), '注册处在先');
+  ok(!mixed.some((e) => e.file.endsWith('notes.txt')), '非版本形文件名不入列');
 });

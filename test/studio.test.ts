@@ -113,17 +113,21 @@ test('studio FAKE 全链：三轮对话（ok→invalid→fix）→ 工件验证�
 
 test('studio buildTaskText：首条含完成标准/素材面；后续轮注入现状事实（图原文+验证结果），无指令性打回', () => {
   const roster = [{ preset: 'req-analyst@1.0.0', consumes: [], produces: ['spec'] }];
+  const catalog = [{ id: 'dev-flow@1.3.0', file: '/pkg/graphs/dev-flow@1.3.0.yml', source: 'builtin' }];
   const first = buildTaskText({
     first: true,
     turn: 1,
     userMessage: '做个图',
     composerCompletion: '你是图作曲 agent……（完成标准原文）',
     roster,
+    catalog,
     facts: '并发槽 4、总内存 16 GB',
     currentGraph: null,
     lastValidation: '',
   });
   assert.ok(first.includes('完成标准原文') && first.includes('req-analyst@1.0.0') && first.includes('并发槽 4'));
+  assert.ok(first.includes('可用图（'), '可用图清单进首条（ADR-010 增补第五信号）');
+  assert.ok(first.includes('- dev-flow@1.3.0（builtin）：/pkg/graphs/dev-flow@1.3.0.yml'), '与 run 侧同一段行文');
   assert.ok(first.includes('用户消息：做个图'));
   assert.ok(first.includes('.dsh-outputs/graph.yml'), '产物落点约定送达');
 
@@ -133,6 +137,7 @@ test('studio buildTaskText：首条含完成标准/素材面；后续轮注入�
     userMessage: '改成流式',
     composerCompletion: 'x',
     roster,
+    catalog,
     facts: '',
     currentGraph: 'graph: single@1.0.0\n…',
     lastValidation: '未通过：graph broken@1.0.0 rejected (2 errors)…',
@@ -141,6 +146,7 @@ test('studio buildTaskText：首条含完成标准/素材面；后续轮注入�
   assert.ok(later.includes('graph: single@1.0.0'));
   assert.ok(later.includes('未通过：graph broken@1.0.0 rejected'), '验证错误原文随轮携带（agent 可见）');
   assert.ok(!later.includes('必须'), '事实注入非指令打回——不含强制修正措辞');
+  assert.ok(!later.includes('可用图（'), '素材面只在首条，后续轮只带现状事实');
   assert.ok(later.includes('用户消息：改成流式'));
 });
 

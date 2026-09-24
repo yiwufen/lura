@@ -31,6 +31,30 @@ export interface DecisionFacts {
   budgetTokens?: number;
 }
 
+/** 可用图清单条目（ADR-010 2026-09-19 增补第五信号）：id = 文件名 stem，file = 绝对路径（指针纪律） */
+export interface GraphCatalogEntry {
+  id: string;
+  file: string;
+  source: string;
+}
+
+/** roster/可用图事实行渲染单一实现：run 侧 composeJob 与构图会话首轮（studio）共用，行文单源 */
+export function rosterLines(roster: readonly RosterEntry[]): string[] {
+  return [
+    '可用 Node Spec（构图素材面，产出图的 preset 引用只允许从中解析）：',
+    ...roster.map(
+      (r) => `- ${r.preset}（consumes [${r.consumes.join(', ')}]，produces [${r.produces.join(', ')}]）`,
+    ),
+  ];
+}
+
+export function graphCatalogLines(catalog: readonly GraphCatalogEntry[]): string[] {
+  return [
+    '可用图（「某内置图」形态的候选，注册图与内置图同列；任一文件全文即图文档的合格示例，可按需读取——合法性以静态验证为准）：',
+    ...catalog.map((c) => `- ${c.id}（${c.source}）：${c.file}`),
+  ];
+}
+
 export function composeJob(opts: {
   graph: FrozenGraph;
   node: string;
@@ -42,8 +66,9 @@ export function composeJob(opts: {
   fanout?: { index: number; total: number; sourceTreePath: string };
   /** 冲突解决节点的剩余合并清单（v3，ADR-008 决策 5）：现场直送覆盖到首个冲突为止 */
   mergeQueue?: string[];
-  /** Node Spec 清单 + 机器事实（v5，ADR-010 决策 3）：产 graph 制品的节点（composer）的输入面 */
+  /** Node Spec 清单 + 可用图清单 + 机器事实（ADR-010 决策 3 + 2026-09-19 增补）：产 graph 制品的节点（composer）的输入面 */
   roster?: readonly RosterEntry[];
+  graphCatalog?: readonly GraphCatalogEntry[];
   decisionFacts?: DecisionFacts;
 }): { text: string; sha: string; inputs: Readonly<Record<string, JobInput>> } {
   const target = opts.graph.nodes.find((n) => n.name === opts.node);
@@ -75,12 +100,8 @@ export function composeJob(opts: {
         `随后逐一合并剩余分支：${opts.mergeQueue.join('、')}（每遇冲突就地解决再提交，全部合并完成后才算交付）`,
     );
   }
-  if (opts.roster !== undefined) {
-    lines.push('可用 Node Spec（构图素材面，产出图的 preset 引用只允许从中解析）：');
-    for (const r of opts.roster) {
-      lines.push(`- ${r.preset}（consumes [${r.consumes.join(', ')}]，produces [${r.produces.join(', ')}]）`);
-    }
-  }
+  if (opts.roster !== undefined) lines.push(...rosterLines(opts.roster));
+  if (opts.graphCatalog !== undefined) lines.push(...graphCatalogLines(opts.graphCatalog));
   if (opts.decisionFacts !== undefined) {
     const f = opts.decisionFacts;
     lines.push(
