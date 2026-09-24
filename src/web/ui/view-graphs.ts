@@ -107,26 +107,32 @@ export function renderGraphs(main: HTMLElement, preselect?: string): void {
         'div',
         { class: `gLibRow${selected === g.id ? ' selected' : ''}`, role: 'link' },
         [
-          el('span', { class: 'mono title' }, [g.id]),
-          el('span', { class: `badge${g.source === 'registered' ? ' b-blue' : ''}` }, [g.source === 'registered' ? '注册' : '内置']),
-          el('span', { class: 'muted' }, [`${g.nodes} 节点`]),
-          // 行动按归档态分流：归档集合里的行一律可「恢复」（含内置图被手工写入偏好的防御态——
-          // 归档视图空态承诺「可恢复」就得给恢复路径）；「归档」动作仍只给注册图（内置图是产品自带，不提供归档）
-          ...(archivedRow
-            ? [
-                rowAct('恢复', `恢复 ${g.id}（重新显示在图列表与发起表单）`, () => {
-                  setGraphArchived(g.id, false);
-                  void load();
-                }),
-              ]
-            : g.source === 'registered'
+          el('div', { class: 'gLibRowMain' }, [
+            el('span', { class: 'mono title' }, [g.id]),
+            el('span', { class: `badge${g.source === 'registered' ? ' b-blue' : ''}` }, [g.source === 'registered' ? '注册' : '内置']),
+            el('span', { class: 'muted' }, [`${g.nodes} 节点`]),
+            // 行动按归档态分流：归档集合里的行一律可「恢复」（含内置图被手工写入偏好的防御态——
+            // 归档视图空态承诺「可恢复」就得给恢复路径）；「归档」动作仍只给注册图（内置图是产品自带，不提供归档）
+            ...(archivedRow
               ? [
-                  rowAct('归档', `归档 ${g.id}（从图列表与发起表单隐藏，数据保留，「已归档」可恢复）`, () => {
-                    setGraphArchived(g.id, true);
+                  rowAct('恢复', `恢复 ${g.id}（重新显示在图列表与发起表单）`, () => {
+                    setGraphArchived(g.id, false);
                     void load();
                   }),
                 ]
-              : []),
+              : g.source === 'registered'
+                ? [
+                    rowAct('归档', `归档 ${g.id}（从图列表与发起表单隐藏，数据保留，「已归档」可恢复）`, () => {
+                      setGraphArchived(g.id, true);
+                      void load();
+                    }),
+                  ]
+                : []),
+          ]),
+          // 描述行（图根字段 description，可选人读元数据）：不点开即见用途/适用场景——单行截断，悬停看全文；缺省整行不出现
+          ...(g.description !== undefined
+            ? [el('div', { class: 'gLibRowDesc muted', title: g.description }, [g.description])]
+            : []),
         ],
       );
       row.addEventListener('click', () => {
@@ -207,6 +213,8 @@ export function renderGraphs(main: HTMLElement, preselect?: string): void {
       drawPanel();
       previewBox.replaceChildren(
         meta,
+        // 图描述全文（清单行是截断单行）：与 meta 同区的用途/适用场景一句话，缺省不出现
+        ...(doc.description !== undefined ? [el('div', { class: 'gLibDesc' }, [doc.description])] : []),
         // 本页不设发起入口；归档图在发起表单图下拉里也已隐身——如实提示恢复路径
         ...(archivedNow
           ? [el('div', { class: 'kv', style: 'margin:6px 0' }, [el('span', { class: 'muted' }, ['已归档——已从发起表单的图下拉隐藏，在「已归档」视图恢复后可再选用'])])]

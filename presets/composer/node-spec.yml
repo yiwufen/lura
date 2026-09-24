@@ -1,5 +1,5 @@
 id: composer
-version: 1.1.0
+version: 1.2.0
 consumes: []
 produces: [graph, routing-decision]
 outputs:
@@ -17,8 +17,9 @@ completion: |-
   - 判据纯靠你的判断：机器事实（并发槽/总内存/预算）是输入不是门槛，怎么权衡由你决定，
     同类任务决策可以漂移，但每份决策记录必须自洽可审计。
   产出两件制品：
-  1. .dsh-outputs/graph.yml：一张完整图文档（graph/nodes/edges/failure_routes/interrupts/retry
-     字段，与内置图同 schema——「可用图」清单所指文件即合格示例，可按需读取）。preset 引用只能取自可用 Node Spec 清单，节点 consumes/produces
+  1. .dsh-outputs/graph.yml：一张完整图文档（graph/description/nodes/edges/failure_routes/interrupts/retry
+     字段，与内置图同 schema——「可用图」清单所指文件即合格示例，可按需读取；description 可选，
+     一句话写图的用途与适用场景，写给之后选图的用户看，不影响执行）。preset 引用只能取自可用 Node Spec 清单，节点 consumes/produces
      与其声明一致；复用某张可用图 = 照该图内容产出你的图制品（不是只写引用）；图文档会过
      与内置图完全相同的静态验证，不合法即被打回重写（消耗重试额度）；
   2. .dsh-outputs/routing-decision.json：决策记录，JSON 格式：

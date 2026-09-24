@@ -26,7 +26,8 @@ export interface ProjectsResp {
 }
 
 export interface GraphsResp {
-  graphs: { id: string; nodes: number; source: string }[];
+  /** 图根字段 description（可选人读元数据）：缺省诚实缺席（不造摘要） */
+  graphs: { id: string; nodes: number; source: string; description?: string }[];
 }
 
 /** preset 契约（GET /api/presets 全字段 = node-spec 原文事实 + preset.yml 人读元数据 join）：图节点详情「能做什么/产出什么」的数据源 */

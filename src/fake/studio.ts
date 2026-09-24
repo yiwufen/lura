@@ -80,7 +80,7 @@ function main(): void {
   writeFileSync(
     join(dir, 'session.jsonl.zstd'),
     Buffer.concat([
-      frame(`${j({ type: 'session', version: 0, id: sid, createdAt: Date.now(), cwd, delegationDepth: 0, agentPreset: 'composer@1.1.0' })}\n`),
+      frame(`${j({ type: 'session', version: 0, id: sid, createdAt: Date.now(), cwd, delegationDepth: 0, agentPreset: 'composer@1.2.0' })}\n`),
       frame(`${events.join('\n')}\n`),
     ]),
   );

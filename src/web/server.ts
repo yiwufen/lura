@@ -439,7 +439,7 @@ export function startWebServer(opts: {
 
     // /api/graphs 与 /api/presets（图库/图工坊预览与节点契约读面的数据源）；图清单 = 注册处 + 内置并列（M21）
     if (req.method === 'GET' && parts.length === 2 && parts[1] === 'graphs') {
-      const graphs: { id: string; nodes: number; source: string }[] = [];
+      const graphs: { id: string; nodes: number; source: string; description?: string }[] = [];
       const seen = new Set<string>();
       for (const d of [
         { dir: registeredGraphDir(home), source: 'registered' },
@@ -458,7 +458,12 @@ export function startWebServer(opts: {
             // 清单去重（同 id 双目录时按注册处在先；解析该 id 会歧义报错，由详情端点如实呈现）
             if (seen.has(id)) continue;
             seen.add(id);
-            graphs.push({ id, nodes: Object.keys(doc.nodes).length, source: d.source });
+            graphs.push({
+              id,
+              nodes: Object.keys(doc.nodes).length,
+              source: d.source,
+              ...(doc.description !== undefined ? { description: doc.description } : {}),
+            });
           } catch {
             // 坏文件不影响清单其余条目
           }

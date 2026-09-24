@@ -200,13 +200,18 @@ export function buildLaunchForm(opts: {
 
   /** 图下拉填充（el() 不落空串属性，option 的空 value 必须显式设——否则 value 退化为占位文本
    * 本身、被当 --graph 参数发给 CLI 立即失败，浏览器验收实锤） */
-  const fillGraphs = (list: { id: string; nodes: number }[], keep: string | undefined): void => {
+  const fillGraphs = (list: { id: string; nodes: number; description?: string }[], keep: string | undefined): void => {
     graphSel.replaceChildren();
     const composerDefault = el('option', {}, ['（agent 现场构图——缺省）']);
     composerDefault.value = '';
     graphSel.append(composerDefault);
     for (const g of list) {
-      const opt = el('option', { value: g.id }, [`${g.id}（${g.nodes} 节点）`]);
+      // description 悬停可见（图根字段可选人读元数据）：不点开图库也能看图的用途/适用场景
+      const opt = el(
+        'option',
+        { value: g.id, ...(g.description !== undefined ? { title: g.description } : {}) },
+        [`${g.id}（${g.nodes} 节点）`],
+      );
       if (g.id === keep) opt.selected = true;
       graphSel.append(opt);
     }

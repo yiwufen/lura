@@ -879,29 +879,33 @@ test('web 图库与注册图（M21）：清单 source / 单图预览 / run 图 r
   const ctx = await setup(t);
 
   // 种一张注册图（模拟 graphs register 落盘后的形态；CLI 侧执法已由 cli.test 覆盖）
-  const webonly = 'graph: webonly@1.0.0\nnodes:\n  deliver: { preset: generalist@1.x, produces: [patch] }\nedges: []\n';
+  const webonly =
+    'graph: webonly@1.0.0\ndescription: web 测试图：验证 description 元数据随清单与预览供出\nnodes:\n  deliver: { preset: generalist@1.x, produces: [patch] }\nedges: []\n';
   mkdirSync(join(ctx.home, 'graphs'), { recursive: true });
   writeFileSync(join(ctx.home, 'graphs', 'webonly@1.0.0.yml'), webonly);
 
-  // 清单：注册图 + 内置图并列，source 字段可辨
+  // 清单：注册图 + 内置图并列，source 字段可辨；description 随清单项供出（§8.70，缺省诚实缺席）
   const graphs = (await (await j(`${ctx.api}/api/graphs`)).json()) as {
-    graphs: { id: string; source: string; nodes: number }[];
+    graphs: { id: string; source: string; nodes: number; description?: string }[];
   };
   const reg = graphs.graphs.find((g) => g.id === 'webonly@1.0.0');
   assert.ok(reg, '注册图进清单');
   assert.equal(reg!.source, 'registered');
   assert.equal(reg!.nodes, 1);
+  assert.equal(reg!.description, 'web 测试图：验证 description 元数据随清单与预览供出');
   assert.ok(graphs.graphs.some((g) => g.id === 'compose@1.0.0' && g.source === 'builtin'), JSON.stringify(graphs));
+  assert.ok(graphs.graphs.some((g) => g.id === 'compose@1.0.0' && g.description !== undefined), '内置图 description 供出');
 
-  // 单图预览（id 经 URL 编码，@ 与 . 直达）
+  // 单图预览（id 经 URL 编码，@ 与 . 直达）；GraphDoc 透传携带 description
   const preview = (await (await j(`${ctx.api}/api/graphs/${encodeURIComponent('webonly@1.0.0')}`)).json()) as {
     available: boolean;
     source: string;
-    graph: { nodes: Record<string, unknown> };
+    graph: { nodes: Record<string, unknown>; description?: string };
   };
   assert.equal(preview.available, true);
   assert.equal(preview.source, 'registered');
   assert.ok(preview.graph.nodes.deliver !== undefined);
+  assert.equal(preview.graph.description, 'web 测试图：验证 description 元数据随清单与预览供出');
   const unknown = (await (await j(`${ctx.api}/api/graphs/${encodeURIComponent('nope@1.0.0')}`)).json()) as {
     available: boolean;
     reason: string;
