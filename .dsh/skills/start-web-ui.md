@@ -489,6 +489,16 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - FAKE 干净行形态：`fake=true` 会话（服务端 API 直发 `POST /api/studio/sessions` body
   `{message, fake:true, plan:['ok',…]}`，缺省产品面不展示 fake、仅测试/自动化缝）每轮只
   user+assistant 两行，折叠内恰 1 条（组装上下文原文）。
+- **「构图决策记录」折叠（画布下方 `details.fold`，仅 `artifact.decision` 存在且图验证通过时渲染）**
+  是 routing-decision 制品的读面，已按 schema 人话渲染（view-studio.ts `renderDecision`）：
+  「决策形态：」行（single-node/single→单节点图、builtin-graph→内置图、composed-graph→现场构图，
+  未知值原样显示）+ 图 id +「三维权衡（token 成本 × 失败面 × 归因难度）」逐条（中文键定稿，
+  旧档英文别名 tokenCost/failureSurface/attribution 兼容，**键名原样作标题**——英文键标题是既定
+  兼容形态，别当缺陷）+「否决项」逐条（form 加粗 + why）。
+  - 验收法：展开折叠读内容即可；数据直查 `GET /api/studio/sessions/<id>` 的 `artifact.decision`
+    （注意 rows[].text 里大量 "routing-decision.json" 字样，grep `"decision"` 会误命中，认 `artifact.decision`）。
+  - 回落契约：形状不符（非对象 / 缺 `form` / 无实质权衡内容）回落 `pre.studioErrors` 的 JSON 原文，
+    审计锚点不丢——这是设计行为，别报成「没渲染人话」的缺陷。
 
 ## 节点契约卡（三图面共用：图库 / 图工坊画布 / run 注意力卡）
 
