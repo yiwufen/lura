@@ -1077,7 +1077,9 @@ async function prDirect(opts: {
     );
     return 1;
   }
-  const cwd = dirname(repoDir); // gh --repo 不依赖仓库上下文；取项目根（存在且非 git 仓，避免误配）
+  // gh pr create 会 shell 到本地 git 探测上下文（--repo 不豁免——非 git 仓 cwd 即 fatal）；
+  // bare 镜像即齐备的 git 上下文：origin 就是托管仓、run 分支在本地。2026-09-24 真机实测纠偏
+  const cwd = repoDir;
   try {
     await runBin(ghBin, ['--version'], cwd);
   } catch {
