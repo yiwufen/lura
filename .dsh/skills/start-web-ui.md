@@ -471,6 +471,10 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 
 - 布局 = **同列宽三件**（`.studioIntro` 介绍文案 + `.studioCreate` 新建面板 + `.studioList` 会话列表）全部
   `max-width:720px`，左缘与宽度三件一致（验收拿三者的 `getBoundingClientRect().left/.width` 比对 ≤1px）。
+- **内容列居中契约**：三件的宿主 `.studioHome`（`.contentScroll` 唯一子元素）= `max-width:720px; margin:0 auto`，
+  在 `.contentScroll` 内容盒内水平居中——注意参照系是**中心区**（右缘 = 视口右缘，左缘让位 280px 侧栏），
+  别拿整视口宽判对称。量测判据：`(rect.left - centerColRect.left) === (innerWidth - rect.right)`（≤1px；
+  1280 视口两侧各 112px、1600 各 300px），与工作台 `.dashCol` 的居中判法同构。
 - `.studioCreate` 是**首要验收对象**（曾作「demo 化」整改）：layer-2 面板——`background: var(--dsw-alias-bg-layer-2)` +
   `border:1px solid var(--dsw-alias-border-l2)` + 圆角 16 + 内衬 `16px 18px 14px` + `display:flex; flex-direction:column; gap:12px`；
   textarea 为首要创作面（min-height 108 / max-height 300 / resize vertical / 内衬 12×14 / 圆角 12 / 字 14·行高 22），
