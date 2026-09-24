@@ -25,6 +25,31 @@ export function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: numb
   return wrapped;
 }
 
+/**
+ * 跨「整树 replaceChildren 式全量重绘」保持 <details> 展开态：宿主上捕获 toggle 记账
+ * （按 foldKey），重绘后用返回的 apply 按键回放；用户没碰过的折叠回落 defaultOpen。
+ */
+export function keepDetailsOpen(
+  host: HTMLElement,
+): (d: HTMLDetailsElement, key: string, defaultOpen?: boolean) => void {
+  const openState = new Map<string, boolean>();
+  host.addEventListener(
+    'toggle',
+    (ev) => {
+      const t = ev.target;
+      if (!(t instanceof HTMLDetailsElement)) return;
+      const k = t.dataset.foldKey;
+      if (k === undefined || k === '') return;
+      openState.set(k, t.open);
+    },
+    true,
+  );
+  return (d, key, defaultOpen = false) => {
+    d.dataset.foldKey = key;
+    d.open = openState.has(key) ? openState.get(key)! : defaultOpen;
+  };
+}
+
 export type Child = Node | string | null | undefined;
 
 export function el(
