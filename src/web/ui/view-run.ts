@@ -596,7 +596,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       headActions.replaceChildren(pass, abort);
     } else if (d.summary.status === 'stopped' || d.summary.status === 'stopped-unknown') {
       // 已不在执行（stop/崩溃遗留同形）：无 supervisor 可停，只留续跑入口
-      const resume = el('button', {}, ['resume（断点续跑）']);
+      const resume = el('button', {}, ['恢复']);
       resume.addEventListener('click', () => fire([resume], () => api.resume(slug, runId)));
       headActions.replaceChildren(resume);
     } else {
@@ -604,7 +604,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       // run 驻留非终态，之后 resume 续跑或（门禁/放弃路径）处置。resume 对在跑 run 会被 run 锁
       // 诚实拒绝（提示带 supervisor pid）——按钮并存，行为由锁守门
       const stop = el('button', { class: 'danger' }, ['停止']);
-      const resume = el('button', {}, ['resume（断点续跑）']);
+      const resume = el('button', {}, ['恢复']);
       stop.addEventListener('click', () => fire([stop, resume], () => api.stop(slug, runId)));
       resume.addEventListener('click', () => fire([stop, resume], () => api.resume(slug, runId)));
       headActions.replaceChildren(stop, resume);

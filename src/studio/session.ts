@@ -2,13 +2,16 @@
  * 构图会话机制层（M22，ADR-013）：每轮一次受管 headless 进程（或 FAKE 桩），cwd=`<home>/studio/<id>/`。
  * 状态 = 产物文件（.dsh-outputs/graph.yml——验证同一 loadGraph 无豁免）+ 会话档（dsh/桩自写，
  * 每轮一档）；轮次号从档数推导，用户消息历史从档拼接——磁盘零额外状态文件。
- * 上下文机械重组（决策 2）：首条 = composer 完成标准 + roster 素材面 + 机器事实（行文对齐
- * job/compose.ts）；后续轮 = 现状事实（图工件原文 + 上轮验证结果）+ 用户消息——事实注入非指令打回。
+ * 上下文机械重组（决策 2）：首条 = composer 完成标准 + roster/可用图素材面 + 机器事实
+ * （事实行渲染复用 job/compose.ts 单一实现，与 run 侧同一段行文——ADR-010 2026-09-19 增补）；
+ * 后续轮 = 现状事实（图工件原文 + 上轮验证结果）+ 用户消息——事实注入非指令打回。
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadGraph } from '../graph/loader.ts';
+import { graphCatalog } from '../graph/resolve.ts';
+import { graphCatalogLines, rosterLines, type GraphCatalogEntry } from '../job/compose.ts';
 import { realNodeExecutable } from '../scheduler/exec.ts';
 import { escalateKill } from '../scheduler/process.ts';
 import { spawnPlan } from '../pathenv.ts';
@@ -73,23 +76,21 @@ export function readArtifact(dir: string, registry: Registry): StudioArtifact {
   }
 }
 
-/** 每轮 task 文本组装（纯函数）：first = 人格完成标准 + 素材面 + 机器事实；后续 = 现状事实 + 用户消息 */
+/** 每轮 task 文本组装（纯函数）：first = 人格完成标准 + 素材面（roster + 可用图）+ 机器事实；后续 = 现状事实 + 用户消息 */
 export function buildTaskText(opts: {
   first: boolean;
   turn: number;
   userMessage: string;
   composerCompletion: string;
   roster: readonly { preset: string; consumes: readonly string[]; produces: readonly string[] }[];
+  catalog: readonly GraphCatalogEntry[];
   facts: string;
   currentGraph: string | null;
   lastValidation: string;
 }): string {
   const lines: string[] = [`（构图会话第 ${opts.turn} 轮。工作目录即当前目录；图写 ${STUDIO_ARTIFACT}、决策记录写 ${STUDIO_DECISION}。）`];
   if (opts.first) {
-    lines.push('', opts.composerCompletion, '', '可用 Node Spec（构图素材面，产出图的 preset 引用只允许从中解析）：');
-    for (const r of opts.roster) {
-      lines.push(`- ${r.preset}（consumes [${r.consumes.join(', ')}]，produces [${r.produces.join(', ')}]）`);
-    }
+    lines.push('', opts.composerCompletion, '', ...rosterLines(opts.roster), '', ...graphCatalogLines(opts.catalog));
     lines.push('', `机器事实（结构粒度决策的输入信号，权衡由你判断）：${opts.facts}`);
   } else {
     lines.push('', `当前图（${STUDIO_ARTIFACT}，维持现状即不动它）：`, opts.currentGraph ?? '（尚无）');
@@ -158,6 +159,7 @@ export class StudioSession {
       userMessage,
       ...(spec !== undefined ? { composerCompletion: spec.completion } : { composerCompletion: '（composer preset 未安装——完成标准缺失，按图 schema 自行约束）' }),
       roster: [...this.registry.specs.values()].map((s) => ({ preset: `${s.id}@${s.version}`, consumes: s.consumes, produces: s.produces })),
+      catalog: graphCatalog(this.home),
       facts: `本会话离线呈现，并发/内存/预算不设约束`,
       currentGraph: prev.present ? readFileSync(join(this.dir, STUDIO_ARTIFACT), 'utf8') : null,
       lastValidation: prev.present ? (prev.valid ? `通过（图 id ${prev.graphId}）` : `未通过：${prev.errors}`) : '（尚无产物）',

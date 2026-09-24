@@ -596,6 +596,7 @@ pre {
 
 /* ---- 节点会话视图（刀 2c）：三事件气泡 ---- */
 .chat { display: flex; flex-direction: column; gap: 10px; max-width: 880px; margin-top: 10px; }
+.sessionChat { margin-left: auto; margin-right: auto; }
 .msg { font-size: 13px; line-height: 1.6; border-radius: 12px; padding: 9px 13px; }
 .msg.user { align-self: flex-end; max-width: 76%; white-space: pre-wrap; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); }
 .msg.assistant { background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l1); }

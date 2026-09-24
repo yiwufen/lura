@@ -59,6 +59,35 @@ export function builtinGraphNames(dir: string): Set<string> {
   return names;
 }
 
+export interface CatalogGraph {
+  id: string;
+  file: string;
+  source: string;
+}
+
+/** 可用图清单（composer 第五信号，ADR-010 2026-09-19 增补）：注册处 → 内置并列枚举，
+ * 文件名 stem 即身份；不解析内容——清单是目录事实，合法性归 loader 单点裁决 */
+export function graphCatalog(home: string): CatalogGraph[] {
+  const out: CatalogGraph[] = [];
+  for (const d of [
+    { dir: registeredGraphDir(home), source: 'registered' },
+    { dir: builtinGraphDir(), source: 'builtin' },
+  ]) {
+    let files: string[] = [];
+    try {
+      files = readdirSync(d.dir).filter((f) => f.endsWith('.yml')).sort();
+    } catch {
+      continue; // 目录不存在：该来源空清单（与 web 图清单同语义）
+    }
+    for (const f of files) {
+      const stem = f.slice(0, -'.yml'.length);
+      if (!/^.+@\d+\.\d+\.\d+$/.test(stem)) continue; // 非版本形文件名跳过（scanGraphDir 同款约定）
+      out.push({ id: stem, file: join(d.dir, f), source: d.source });
+    }
+  }
+  return out;
+}
+
 function compareSemver(a: string, b: string): number {
   const [aMaj, aMin, aPat] = a.split('.').map(Number);
   const [bMaj, bMin, bPat] = b.split('.').map(Number);
