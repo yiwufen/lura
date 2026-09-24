@@ -123,6 +123,9 @@ export interface RetryDecl {
 export interface GraphDoc {
   name: string;
   version: string;
+  /** 可选人读元数据（design §6.1 增补）：图用途/适用场景一句话——零执行语义，读面（图库）供出；
+   * 缺省合法（字段缺席，读面诚实缺席） */
+  description?: string;
   nodes: Readonly<Record<string, GraphNodeDecl>>;
   edges: readonly GraphEdge[];
   failureRoutes: readonly FailureRouteDecl[];
@@ -181,8 +184,8 @@ export function parseGraph(text: string, ctx?: string): GraphDoc {
   const errors: string[] = [];
 
   for (const key of Object.keys(root)) {
-    if (!['graph', 'nodes', 'edges', 'failure_routes', 'interrupts', 'retry'].includes(key)) {
-      errors.push(`${key}: unknown root field (allowed: graph, nodes, edges, failure_routes, interrupts, retry)`);
+    if (!['graph', 'description', 'nodes', 'edges', 'failure_routes', 'interrupts', 'retry'].includes(key)) {
+      errors.push(`${key}: unknown root field (allowed: graph, description, nodes, edges, failure_routes, interrupts, retry)`);
     }
   }
 
@@ -197,6 +200,16 @@ export function parseGraph(text: string, ctx?: string): GraphDoc {
     if (!SEMVER_RE.test(v)) errors.push(`graph: invalid version '${v}' (must be semver X.Y.Z)`);
     name = n;
     version = v;
+  }
+
+  // description: 可选人读元数据（design §6.1 增补）——非空字符串，缺省合法；零执行语义仅读面供出
+  let description: string | undefined;
+  if (root.description !== undefined) {
+    if (typeof root.description !== 'string' || root.description.trim().length === 0) {
+      errors.push('description: optional human-readable one-liner; must be a non-empty string when present');
+    } else {
+      description = root.description;
+    }
   }
 
   // nodes
@@ -460,6 +473,7 @@ export function parseGraph(text: string, ctx?: string): GraphDoc {
   return {
     name,
     version,
+    ...(description !== undefined ? { description } : {}),
     nodes,
     edges,
     failureRoutes,

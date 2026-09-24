@@ -656,9 +656,12 @@ pre {
    flex:none——列表有了 max-height 后切换行也是会被压缩的 flex 项，缺它会从 30px 缩到 22px */
 .gLibList .wbArchToggle { position: sticky; top: 0; z-index: 1; flex: none; background: var(--dsw-alias-bg-base); }
 .gLibRow {
-  display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px;
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 10px;
   border: 1px solid transparent; cursor: pointer; color: inherit;
 }
+.gLibRowMain { display: flex; align-items: center; gap: 10px; }
+/* 描述行（图根字段 description，可选）：单行截断、悬停 title 看全文；缺省整行不出现 */
+.gLibRowDesc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gLibRow:hover { background: var(--dsw-alias-bg-layer-2); }
 .gLibRow.selected { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l2); }
 .gLibRow .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -671,6 +674,8 @@ pre {
   max-height: calc(100vh - 132px);
 }
 .gLibPreview .gsvg-wrap { margin-top: 10px; }
+/* 预览头部描述全文（清单行是截断单行）：缺省不出现 */
+.gLibPreview .gLibDesc { margin-top: 6px; color: var(--dsw-alias-label-tertiary); }
 
 /* ---- 图工坊（M22） ---- */
 .studioList { display: flex; flex-direction: column; gap: 4px; max-width: 720px; }

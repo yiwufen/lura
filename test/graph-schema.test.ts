@@ -36,6 +36,17 @@ test('graph-schema: 单节点无边图合法', () => {
   deepStrictEqual(doc.retry, {});
 });
 
+test('graph-schema: description 可选人读元数据（design §6.1 增补）——合法/缺省缺席/空串非串拒绝', () => {
+  const doc = parseGraph('graph: g@1.0.0\ndescription: 一句话写图的用途与适用场景\nnodes:\n  a: { preset: p, produces: [x] }\n');
+  strictEqual(doc.description, '一句话写图的用途与适用场景');
+  // 缺省合法：字段缺席（既有图零改动继续合法，读面诚实缺席）
+  const bare = parseGraph('graph: g@1.0.0\nnodes:\n  a: { preset: p, produces: [x] }\n');
+  strictEqual(bare.description, undefined);
+  throws(() => parseGraph('graph: g@1.0.0\ndescription: ""\nnodes:\n  a: { preset: p, produces: [x] }\n'), /description: optional human-readable/);
+  throws(() => parseGraph('graph: g@1.0.0\ndescription: "   "\nnodes:\n  a: { preset: p, produces: [x] }\n'), /description: optional human-readable/);
+  throws(() => parseGraph('graph: g@1.0.0\ndescription: 42\nnodes:\n  a: { preset: p, produces: [x] }\n'), /description: optional human-readable/);
+});
+
 test('graph-schema: retry.on 缺省 = 全部失败类别（v1.5 含 budget-exhausted）', () => {
   const doc = parseGraph('graph: g@1.0.0\nnodes:\n  a: { preset: p, produces: [x] }\nretry:\n  a: { max: 1 }\n');
   deepStrictEqual(doc.retry['a']?.on, ['crash', 'timeout', 'contract', 'budget-exhausted']);

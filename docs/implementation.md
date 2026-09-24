@@ -1248,4 +1248,13 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
 4. **测试**：全量 **389 用例（387 绿 + 1 既有 skip §8.66-9 + 1 既有红）**——既有红 = dist 插件冒烟（`packages/node-plugin/dist` 构建依赖 pnpm workspace 的 `@deepseek-ai/dsh-llm`，本树未装，干净 origin/main 同红，环境性非本刀）。新增三条：composeJob 可用图渲染（逐图一行 = id+来源+路径，非注入面不出现该段——同构非产图节点语义）；graphCatalog（注册处在先与 web 同序、文件名即身份、**指针真实存在**（existsSync 不变量层断言）、非版本形文件名不入列）；studio buildTaskText 首条含可用图且与 run 侧同段行文、后续轮不含（素材面只在首条）。
 5. **后续观察（非 gate）**：下次默认路径真跑观察 composer 尽调形态是否收敛（从自扫本机 specs/既有 run 转向消费清单指针）与 compose 阶段 token 分布变化；ADR-017 档位 1M 维持不动（设计容量容纳余量，不因供给修复收紧）。
 
+### 8.70 图级人读元数据：图语言可选根字段 description 与图库读面（2026-09-24，feat/graph-description，用户指派表外任务）
+
+**背景**（用户会话评估「图库各图缺描述/适用场景」触发）：诊断与 §8.50 同构——信息在、通道断。描述性文字只存在于三个内置图文件顶部的 YAML 注释（dev-flow/compose/ux-loop 各一段），注释不进解析产物，`GraphsResp` 清单项只有 `{id, nodes, source}`，UI 无从供出；节点级人读元数据早有完整先例（preset.yml name/description → readPresetMeta → /api/presets join → 契约卡人话行，§8.50），图级缺对应环——图库预览点开节点能看「这节点能做什么」，图整体「这图干嘛的、什么场景用」无处可看。
+
+1. **定类与设计（docs-first，design §6.1 增补 + §18 图描述读面 bullet）**：契约缺口——图语言根字段闭集（graph/nodes/edges/failure_routes/interrupts/retry）对人读元数据沉默。路线二选一由用户拍板：sidecar（仿 preset.yml）被否决，**取 schema 路线——description 与图文件一体**。定稿纪律：①可选根字段，非空字符串（parse 层拒空串/非串，防拼写静默）；②缺省合法——既有图（含用户注册图）零改动继续合法，读面诚实缺席不造摘要；③**零执行语义**——调度/静态验证/路由/事件推导零消费，`GraphDoc` 透传；图身份与执行契约不因增删它而变，**内置图不为此 bump 版本**（惰性元数据 = 注释的机器可读化，resume 按 id 回查拿到新文件内容也仅多一个惰性字段，执行行为逐位不变）。零新事件、零新状态、零新验证规则。
+2. **机制落点**：`schema.ts` 根字段白名单 + 解析（非空校验、缺省不出现于 GraphDoc）；三个内置图补 `description`（内容自各自头部注释提炼为用户视角的用途/适用场景一句话；注释保留——受众不同：注释写设计依据与 ADR 指针，description 写给选图的用户）；`server.ts` `/api/graphs` 清单项增 `description`（清单端点本就逐文件全量 parseGraph，零新增 IO）；`/api/graphs/:id` 的 GraphDoc 透传自动携带；`view-graphs.ts` 清单行第二行（单行省略 + title 悬停全文）与预览 meta 行下描述块；`launchForm.ts` 图下拉 option 挂 title 悬停。采纳图制品（graph_adopted 只存路径指针，制品字节原样）与 graphs register/save（原样字节写入）零改动自然兼容。
+3. **preset 数据**：composer 1.1.0 → 1.2.0——completion 字段清单句补 description（可选，一句话写图的用途与适用场景），现场构图与复用内置图的图制品都可携带。fake/studio 桩 agentPreset 身份串同步 1.2.0；install 按 preset id 目录整体刷新，无级联。
+4. **测试**：graph-schema 新增 description 专测一条（合法解析进 GraphDoc / 缺省合法且字段缺席 / 空串、空白串与非串拒绝）；web 图库既有用例扩展断言（注册图带 description 进清单项与预览 GraphDoc，内置图 description 同步供出）；launchForm option title 悬停由 fillGraphs 参数类型放宽承接（类型面，无行为用例）。全量 **390 用例（389 绿 + 1 既有 skip §8.66-9，零失败）**——§8.69 记录的 dist 插件冒烟环境性红在本树未再现（`packages/node-plugin/dist` 构建产物在位）。
+
 
