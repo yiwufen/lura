@@ -568,6 +568,97 @@ test('cli M25: pr 托管出口——gh 前置检查先于推送（缺件不悬�
   ok(noRemote.stdout.includes('无 remote origin'), noRemote.stdout);
 });
 
+test('cli ADR-022: pr URL 源直推——免 --into 全链（镜像直推 + gh --repo）；非 GitHub 形态推送前停摆；--into 显式拒绝；本地路径源仍必填', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# pr url smoke\n' });
+  const home = join(root, 'home');
+  // 托管仓 = 本地 bare；URL 字面用 https 形态（githubSlug 可解析 --repo），git insteadOf
+  // 重写令 clone/fetch/push 实际走本地传输——离线覆盖 https 形态全链（ADR-022 代价条备案的夹具法）
+  const origin = join(root, 'origin.git');
+  // 带类型的 git 助手（避免 execFile 裸回调的 tsc 噪音增量；与既有 q() 同语义不同入参形态）
+  const gitOut = (args: readonly string[]): Promise<string> =>
+    new Promise<string>((resolve, reject) =>
+      execFile('git', args, {}, (e: Error | null, out: unknown) => (e ? reject(e) : resolve(String(out).trim()))));
+  const gitOk = (args: readonly string[]): Promise<boolean> =>
+    new Promise<boolean>((resolve) => execFile('git', args, {}, (e: Error | null) => resolve(e === null)));
+  await gitOut(['clone', '--bare', src, origin]);
+  const ghUrl = 'https://github.com/fake-owner/pr-url-fx.git';
+  const gitcfg = join(root, 'gitcfg');
+  writeFileSync(gitcfg, `[url "file://${origin}"]\n\tinsteadOf = ${ghUrl}\n`);
+  const env = { GIT_CONFIG_GLOBAL: gitcfg };
+
+  const initRes = await sh(process.execPath, [CLI, 'init', ghUrl, '--name', 'pr-url', '--home', home], { env });
+  strictEqual(initRes.code, 0, initRes.stdout + initRes.stderr);
+  const runRes = await sh(process.execPath, [
+    CLI, 'run', '--project', 'pr-url', '--task', 'pr 直推', '--graph', V2_GRAPH,
+    '--home', home, '--presets', FIXTURES, '--fake',
+  ], { env });
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+  const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
+  if (runId === undefined) throw new Error(`run id 未解析：${runRes.stdout}`);
+  const repoDir = join(home, 'projects', 'pr-url', 'repo.git');
+  const mainlineSha = await gitOut(['--git-dir', repoDir, 'rev-parse', `refs/heads/run/${runId}/mainline`]);
+  const ghLog = join(root, 'gh-args.txt');
+  const fakeGh = makeFakeBin(
+    root,
+    'gh',
+    `require('node:fs').appendFileSync(${JSON.stringify(ghLog)}, process.argv.slice(2).join(' ') + '\\n');\n` +
+      "process.stdout.write('https://example.test/pr/11\\n');",
+  );
+
+  // ① 直推全链：无 --into → 镜像 push origin + gh pr create --repo（假 gh 记 argv）
+  const prRes = await sh(process.execPath, [
+    CLI, 'pr', '--project', 'pr-url', '--run', runId, '--home', home, '--gh', fakeGh,
+  ], { env });
+  strictEqual(prRes.code, 0, prRes.stderr + prRes.stdout);
+  ok(prRes.stdout.includes('已开 PR') && prRes.stdout.includes('https://example.test/pr/11'), prRes.stdout);
+  const onOrigin = await gitOut(['--git-dir', origin, 'rev-parse', `refs/heads/run/${runId}/mainline`]);
+  strictEqual(onOrigin, mainlineSha, '托管仓收到同名分支 = mainline tip（分支落 origin 即物化）');
+  const ghArgs = readFileSync(ghLog, 'utf8');
+  ok(ghArgs.includes('--repo fake-owner/pr-url-fx') && ghArgs.includes(`--head run/${runId}/mainline`), `gh 直推调用契约（--repo + --head）：${ghArgs}`);
+
+  // ② URL 源形态下显式 --into = 诚实拒绝（不静默忽略显式参数）
+  const badInto = await sh(process.execPath, [
+    CLI, 'pr', '--project', 'pr-url', '--run', runId, '--into', src, '--home', home,
+  ], { env });
+  strictEqual(badInto.code, 2, badInto.stdout + badInto.stderr);
+  ok(badInto.stdout.includes('不接受 --into'), badInto.stdout);
+
+  // ③ 非 GitHub 形态（file://）：githubSlug 不适用 → 推送前诚实停摆，托管仓不收分支
+  const fileUrl = `file://${origin}`;
+  const initFile = await sh(process.execPath, [CLI, 'init', fileUrl, '--name', 'pr-file', '--home', home], { env });
+  strictEqual(initFile.code, 0, initFile.stdout + initFile.stderr);
+  const runFile = await sh(process.execPath, [
+    CLI, 'run', '--project', 'pr-file', '--task', 'file 形态', '--graph', V2_GRAPH,
+    '--home', home, '--presets', FIXTURES, '--fake',
+  ], { env });
+  strictEqual(runFile.code, 0, runFile.stderr + runFile.stdout);
+  const fileId = /run: (r\S+)/.exec(runFile.stdout)?.[1];
+  if (fileId === undefined) throw new Error(`run id 未解析：${runFile.stdout}`);
+  const stopRes = await sh(process.execPath, [
+    CLI, 'pr', '--project', 'pr-file', '--run', fileId, '--home', home, '--gh', fakeGh,
+  ], { env });
+  strictEqual(stopRes.code, 1, stopRes.stdout + stopRes.stderr);
+  ok(stopRes.stdout.includes('非 GitHub 形态') && stopRes.stdout.includes('手工等价命令'), stopRes.stdout);
+  const leaked = await gitOk(['--git-dir', origin, 'rev-parse', '--verify', '-q', `refs/heads/run/${fileId}/mainline`]);
+  strictEqual(leaked, false, '停摆先于推送——托管仓未收到该 run 分支');
+
+  // ④ 回归锚：本地路径源项目缺 --into = 用法错误（现形态不被分流误伤）
+  const localInit = await sh(process.execPath, [CLI, 'init', src, '--name', 'pr-local', '--home', home]);
+  strictEqual(localInit.code, 0, localInit.stdout + localInit.stderr);
+  const localRun = await sh(process.execPath, [
+    CLI, 'run', '--project', 'pr-local', '--task', '本地源', '--graph', V2_GRAPH,
+    '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  strictEqual(localRun.code, 0, localRun.stderr + localRun.stdout);
+  const noInto = await sh(process.execPath, [
+    CLI, 'pr', '--project', 'pr-local', '--home', home,
+  ]);
+  strictEqual(noInto.code, 2, noInto.stdout + noInto.stderr);
+  ok(noInto.stdout.includes('本地路径源项目需要 --into'), noInto.stdout);
+});
+
 test('cli M25: base 缺省 = main——源仓无 main 时不静默回退 HEAD 诚实拒绝；显式 --base 逃生门（ADR-015）', async (t: TestContext) => {
   const root = tmpRoot(t);
   const src = join(root, 'src');

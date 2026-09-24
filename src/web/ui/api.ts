@@ -318,6 +318,13 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ into, ...(base !== undefined ? { base } : {}) }),
     }),
+  /** pr 直推（ADR-022）：URL 源项目免 into——镜像直推 + gh --repo；分流判定在服务端（本地路径源仍 400） */
+  prDirect: (slug: string, runId: string, base?: string) =>
+    request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/pr`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...(base !== undefined ? { base } : {}) }),
+    }),
   detail: (slug: string, runId: string) => request<RunDetail>(runBase(slug, runId)),
   /** 集成状态（合入/推送/PR 读面）：into/branch 为本地工作副本视角参数，缺省只出 origin 视角 */
   integration: (slug: string, runId: string, into?: string, branch?: string) => {

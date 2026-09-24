@@ -1270,6 +1270,79 @@ test('web M25：交付出口三端点——fetch 物化同名分支（当前分�
   }
 });
 
+test('web ADR-022: pr 端点按源形态分流——URL 源项目免 into 直推全链；本地路径源缺 into 仍 400', async (t) => {
+  const ctx = await setup(t);
+
+  const waitSpawn = async (pid: number): Promise<{ code: number | null; output: string }> => {
+    await until(async () => {
+      const rec = (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { exited: boolean };
+      return rec.exited;
+    });
+    return (await (await j(`${ctx.api}/api/spawns/${pid}`)).json()) as { code: number | null; output: string };
+  };
+  const postRun = async (slug: string): Promise<string> => {
+    const res = await j(`${ctx.api}/api/projects/${slug}/runs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task: 'pr 直推 web', fake: true }),
+    });
+    assert.equal(res.status, 202);
+    const { pid } = (await res.json()) as { pid: number };
+    const rec = await waitSpawn(pid);
+    assert.equal(rec.code, 0, `FAKE run 交付：${rec.output}`);
+    const list = (await (await j(`${ctx.api}/api/projects/${slug}/runs`)).json()) as { runs: { run: string }[] };
+    return list.runs[0]!.run;
+  };
+
+  // 托管仓 = 本地 bare + insteadOf 重写（https 字面存进镜像 origin、实际本地传输，同 cli.test 夹具法）
+  const gitOut = (args: readonly string[]): Promise<string> =>
+    new Promise<string>((resolve, reject) =>
+      execFile('git', args, {}, (e: Error | null, out: unknown) => (e ? reject(e) : resolve(String(out).trim()))));
+  const origin = join(ctx.tmp, 'origin.git');
+  await gitOut(['clone', '--bare', ctx.src, origin]);
+  const ghUrl = 'https://github.com/fake-owner/pr-web-fx.git';
+  const gitcfg = join(ctx.tmp, 'gitcfg');
+  writeFileSync(gitcfg, `[url "file://${origin}"]\n\tinsteadOf = ${ghUrl}\n`);
+  const fakeGh = makeFakeBin(ctx.tmp, 'gh', "process.stdout.write('https://example.test/pr/21\\n');");
+
+  // URL 源项目：in-process init（clone 走 insteadOf）→ FAKE run → pr 无 into = 202 直推全链
+  const prevCfg = process.env.GIT_CONFIG_GLOBAL;
+  const prevGh = process.env.DSH_ORCHESTRA_GH;
+  process.env.GIT_CONFIG_GLOBAL = gitcfg;
+  process.env.DSH_ORCHESTRA_GH = fakeGh;
+  t.after(() => {
+    if (prevCfg === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = prevCfg;
+    if (prevGh === undefined) delete process.env.DSH_ORCHESTRA_GH;
+    else process.env.DSH_ORCHESTRA_GH = prevGh;
+  });
+  await initProject({ home: ctx.home, slug: 'pr-url-web', source: { kind: 'url', url: ghUrl } });
+  const runId = await postRun('pr-url-web');
+
+  const prRes = await j(`${ctx.api}/api/projects/pr-url-web/runs/${runId}/pr`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  assert.equal(prRes.status, 202, 'URL 源项目缺 into 放行（分流在服务端读镜像 origin）');
+  const prRec = await waitSpawn(((await prRes.json()) as { pid: number }).pid);
+  assert.equal(prRec.code, 0, `直推子进程零退出：${prRec.output}`);
+  assert.ok(prRec.output.includes('已开 PR'), prRec.output);
+  const onOrigin = await gitOut(['--git-dir', origin, 'rev-parse', `refs/heads/run/${runId}/mainline`]);
+  const mainlineSha = await gitOut(['--git-dir', join(ctx.home, 'projects', 'pr-url-web', 'repo.git'), 'rev-parse', `refs/heads/run/${runId}/mainline`]);
+  assert.equal(onOrigin, mainlineSha, '托管仓收到 run 分支 = mainline tip');
+
+  // 回归锚：本地路径源项目（demo）缺 into = 400（现形态不被分流误伤；delivered 前置已备）
+  const demoRun = await postRun('demo');
+  const noInto = await j(`${ctx.api}/api/projects/demo/runs/${demoRun}/pr`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  assert.equal(noInto.status, 400);
+  assert.ok((((await noInto.json()) as { error: string }).error ?? '').includes('into required'));
+});
+
 test('web M27：merge 出口形态探测端点——有 origin true / 无 origin false / 非法路径降级 false（ADR-018）', async (t) => {
   const ctx = await setup(t);
   const mode = async (into: string): Promise<{ intoOrigin: boolean }> =>
