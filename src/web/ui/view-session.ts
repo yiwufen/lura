@@ -32,7 +32,7 @@ export function convergeRows(rows: ChatRow[]): ChatRow[] {
 export function renderSession(main: HTMLElement, slug: string, runId: string, inst: string): () => void {
   const errBox = el('div', {});
   const metaBox = el('div', {});
-  const chatBox = el('div', { class: 'chat' });
+  const chatBox = el('div', { class: 'chat sessionChat' });
 
   main.append(
     el('div', { class: 'contentHead' }, [
