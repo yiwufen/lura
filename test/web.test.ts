@@ -1303,7 +1303,14 @@ test('web ADR-022: pr 端点按源形态分流——URL 源项目免 into 直推
   const ghUrl = 'https://github.com/fake-owner/pr-web-fx.git';
   const gitcfg = join(ctx.tmp, 'gitcfg');
   writeFileSync(gitcfg, `[url "file://${origin}"]\n\tinsteadOf = ${ghUrl}\n`);
-  const fakeGh = makeFakeBin(ctx.tmp, 'gh', "process.stdout.write('https://example.test/pr/21\\n');");
+  // 假 gh 复刻真 gh 本地事实：带 --repo 也会 shell 到 git 探测上下文——非 git 仓 cwd 同款退出（与 cli.test 夹具同防）
+  const fakeGh = makeFakeBin(
+    ctx.tmp,
+    'gh',
+    `try { require('node:child_process').execFileSync('git', ['rev-parse', '--git-dir'], { stdio: ['ignore', 'ignore', 'pipe'] }); }\n` +
+      `catch { process.stderr.write('fatal: not a git repository (or any of the parent directories): .git\\n'); process.exit(128); }\n` +
+      "process.stdout.write('https://example.test/pr/21\\n');",
+  );
 
   // URL 源项目：in-process init（clone 走 insteadOf）→ FAKE run → pr 无 into = 202 直推全链
   const prevCfg = process.env.GIT_CONFIG_GLOBAL;

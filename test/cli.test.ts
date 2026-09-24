@@ -603,7 +603,11 @@ test('cli ADR-022: pr URL 源直推——免 --into 全链（镜像直推 + gh -
   const fakeGh = makeFakeBin(
     root,
     'gh',
-    `require('node:fs').appendFileSync(${JSON.stringify(ghLog)}, process.argv.slice(2).join(' ') + '\\n');\n` +
+    // 复刻真 gh 的本地事实：即便带 --repo 也会 shell 到 git 探测仓库上下文——非 git 仓 cwd
+    // 以同款错误退出（2026-09-24 真机击中的形态，夹具必须等价复刻防再犯）
+    `try { require('node:child_process').execFileSync('git', ['rev-parse', '--git-dir'], { stdio: ['ignore', 'ignore', 'pipe'] }); }\n` +
+      `catch { process.stderr.write('fatal: not a git repository (or any of the parent directories): .git\\n'); process.exit(128); }\n` +
+      `require('node:fs').appendFileSync(${JSON.stringify(ghLog)}, process.argv.slice(2).join(' ') + '\\n');\n` +
       "process.stdout.write('https://example.test/pr/11\\n');",
   );
 
