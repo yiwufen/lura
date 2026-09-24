@@ -15,7 +15,8 @@ import { filterVisibleGraphs, GRAPH_ARCHIVE_STORAGE_KEY, GRAPH_ARCHIVE_CHANGED_E
 import { parseLaunchDraft } from '../src/web/ui/launchDraft.ts';
 import { clearStudioDraft, readStudioDraft, saveStudioDraft, studioDraftKey } from '../src/web/ui/studioDraft.ts';
 import { ARCHIVE_STORAGE_KEY } from '../src/web/ui/projectArchive.ts';
-import { slugOfDir, dupStateOf, crumbsOf, volumeRootOf } from '../src/web/ui/addProject.ts';
+import { slugOfDir, dupStateOf, dupStateOfSlug, crumbsOf, volumeRootOf } from '../src/web/ui/addProject.ts';
+import { slugOfUrl } from '../src/slug.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
 import { integrationChips, exitLabels } from '../src/web/ui/integration.ts';
 import type { ChatRow } from '../src/web/dshsessions.ts';
@@ -798,6 +799,16 @@ test('web-ui 添加项目：dupStateOf——已注册同名目录判「已添加
   assert.deepEqual(dupStateOf(reg, new Set(['bkit']), '/w/proj/bkit'), { slug: 'bkit', archived: true });
   assert.equal(dupStateOf(reg, new Set(), '/w/proj/other'), null, '未注册 = 非已添加');
   assert.equal(dupStateOf(new Set(), new Set(), '/w/proj/demo'), null, '空注册清单 = 非已添加');
+});
+
+test('web-ui 添加项目 URL 形态：dupStateOfSlug——URL 尾段剥 .git 与 CLI slugOfUrl 同规则判「已添加」', () => {
+  const reg = new Set(['repo', 'archived-repo']);
+  assert.deepEqual(dupStateOfSlug(reg, new Set(), 'repo'), { slug: 'repo', archived: false });
+  assert.deepEqual(dupStateOfSlug(reg, new Set(['archived-repo']), 'archived-repo'), { slug: 'archived-repo', archived: true });
+  assert.equal(dupStateOfSlug(reg, new Set(), 'other'), null, '未注册 = 非已添加');
+  assert.equal(dupStateOfSlug(new Set(), new Set(), 'repo'), null, '空注册清单 = 非已添加');
+  // slug 推导与目录形态同一权威（src/slug.ts 单一定义）：.git 尾剥、非法字符清洗
+  assert.deepEqual(dupStateOfSlug(reg, new Set(), slugOfUrl('https://github.com/u/repo.git')), { slug: 'repo', archived: false });
 });
 
 test('web-ui 添加项目：面包屑在盘符内走「主目录」锚点，主目录外从卷根起链（Windows 另一盘符可回跳）', () => {

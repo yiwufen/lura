@@ -9,7 +9,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { defaultHome, syncMirror } from '../repo/project.ts';
+import { defaultHome, syncMirror, classifySource } from '../repo/project.ts';
 import { artifactsRef } from '../repo/refs.ts';
 import { git, gitBuffer } from '../repo/git.ts';
 import { lsArtifacts } from '../repo/artifacts/materialize.ts';
@@ -393,13 +393,31 @@ export function startWebServer(opts: {
 
     if (parts[0] !== 'api') return serveStatic(url.pathname, res);
 
-    // /api/projects —— GET = 项目清单；POST = 添加项目（选择目录 → spawn CLI init，动作面纪律）
+    // /api/projects —— GET = 项目清单；POST = 添加项目（目录选择或 Git URL → spawn CLI init，动作面纪律）
     if (req.method === 'POST' && parts.length === 2 && parts[1] === 'projects') {
       const body = await readBody(req);
       if (body === null || typeof body !== 'object') {
         return jsonResponse(res, 400, { error: 'body must be JSON' });
       }
       const b = body as Record<string, unknown>;
+      // URL 形态（ADR-021）：判定走 classifySource 单一咽喉（与 CLI init 同一执法点），
+      // 非 url 形态/危险形态一律 400——服务端执法，前端零重复判定
+      const url = typeof b.url === 'string' ? b.url.trim() : '';
+      if (url !== '') {
+        const path = typeof b.path === 'string' ? b.path.trim() : '';
+        if (path !== '') {
+          return jsonResponse(res, 400, { error: 'path 与 url 二选一' });
+        }
+        const cls = classifySource(url);
+        if (!('form' in cls)) {
+          return jsonResponse(res, 400, { error: cls.error });
+        }
+        if (cls.form.kind !== 'url') {
+          return jsonResponse(res, 400, { error: `不构成 URL 源形态（需 https:// git@ ssh:// file:// 前缀；本地目录请用 path 字段）：${url}` });
+        }
+        const pid = spawnCli(['init', cls.form.url, '--home', home]);
+        return jsonResponse(res, 202, { ok: true, pid });
+      }
       const path = typeof b.path === 'string' ? b.path.trim() : '';
       if (path.length === 0) return jsonResponse(res, 400, { error: 'path required（要接入的本地 git 仓库目录）' });
       if (!isAbsolute(path)) return jsonResponse(res, 400, { error: '本地路径必须是绝对路径' });

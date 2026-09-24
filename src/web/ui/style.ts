@@ -912,6 +912,28 @@ button.apCrumb:disabled { opacity: 1; }
   background: rgba(103, 158, 254, 0.14); color: var(--dsw-static-deepseek-450);
 }
 .apCancel { min-width: 64px; padding: 5px 14px; }
+/* 形态切换（ADR-021）：本地目录（目录浏览器）/ Git URL（手填）——同 seg 形态词表 */
+.apMode { display: flex; gap: 6px; margin: 10px 24px 8px; }
+button.apModeBtn {
+  height: 24px; padding: 0 11px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px;
+  background: transparent; color: var(--dsw-alias-label-secondary); font-size: 12.5px;
+}
+button.apModeBtn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+button.apModeBtn.cur {
+  border-color: var(--dsw-static-deepseek-450); color: var(--dsw-static-deepseek-450);
+  background: rgba(103, 158, 254, 0.12);
+}
+button.apModeBtn:disabled { opacity: 0.55; cursor: default; }
+/* 目录形态主体（面包屑 + 双栏包一层，URL 形态时整块隐藏） */
+.apDirBody { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* URL 形态：手填输入 + slug 预览 + 登记信任提示（ADR-021 决策 3 的界面补偿） */
+.apUrlPane { flex: 1; padding: 8px 24px 4px; display: flex; flex-direction: column; gap: 8px; }
+.apUrlInput { width: 100%; height: 32px; padding: 0 10px; font-size: 13px; }
+.apSlugLine { font-size: 12px; color: var(--dsw-alias-label-tertiary); min-height: 16px; }
+.apTrust {
+  padding: 7px 10px; border-left: 2px solid var(--dsw-alias-state-warn-primary); background: rgba(245, 158, 11, 0.08);
+  border-radius: 0 8px 8px 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 17px;
+}
 
 /* ---- 欢迎页 / 图工坊占位 ---- */
 .welcome { max-width: 620px; margin: 8vh auto 0; text-align: center; color: var(--dsw-alias-label-secondary); }

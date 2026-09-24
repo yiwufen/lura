@@ -3,6 +3,8 @@
  * DirectoryBrowser：标题 + 位置行（盘符）+ 路径面包屑 + 目录行（选中出右列子目录预览）+ 底部确认）：
  * 「＋ 添加项目」→ 目录浏览器 → 选中 git 仓库目录后确认 → server spawn CLI init
  * （动作面纪律）自动初始化 → 项目出现在侧栏项目组。
+ * 双形态（ADR-021）：「本地目录」= 目录浏览器；「Git URL」= 手填远程地址 → 同一 spawn init，
+ * 判定执法在服务端 classifySource 单一咽喉（白名单 / 拒内嵌凭据 / 拒横杠主机），前端零重复判定。
  * 交互：点左侧行 = 选中（右列列出其子目录）；点右侧行 = 下钻一层；双击左侧行 = 直接进入；
  * 点面包屑 = 回跳；点「位置」行的盘符 = 切到该磁盘根（Windows 多盘符，同原生选择目录框）；
  * 「显示隐藏文件夹」切换点开头目录；「添加」取选中目录、无选中取当前层。
@@ -11,7 +13,7 @@
 import { api, type FsEntry, type FsListingResp, type FsVolume } from './api.ts';
 import { el, errorBar } from './util.ts';
 import { readArchivedSlugs, setProjectArchived } from './projectArchive.ts';
-import { slugOfPath } from '../../slug.ts';
+import { slugOfPath, slugOfUrl } from '../../slug.ts';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** 小文件夹图标（单路径近似，currentColor 染色；装饰性，标题语义由文本承担） */
@@ -111,15 +113,22 @@ export function slugOfDir(path: string): string {
   return slugOfPath(path);
 }
 
-/** 目录是否已是注册项目 + 是否归档（纯函数：注册清单与归档集合由调用方传入） */
+/** 目录是否已是注册项目 + 是否归档（纯函数：注册清单与归档集合由调用方传入；slug = 目录名） */
 export function dupStateOf(
   registered: ReadonlySet<string>,
   archived: ReadonlySet<string>,
   path: string,
 ): DupTarget | null {
-  const slug = slugOfDir(path);
-  if (registered.has(slug)) return { slug, archived: archived.has(slug) };
-  return null;
+  return dupStateOfSlug(registered, archived, slugOfDir(path));
+}
+
+/** slug 是否已是注册项目 + 是否归档（两形态共用判定：目录名 / URL 尾段剥 .git） */
+export function dupStateOfSlug(
+  registered: ReadonlySet<string>,
+  archived: ReadonlySet<string>,
+  slug: string,
+): DupTarget | null {
+  return registered.has(slug) ? { slug, archived: archived.has(slug) } : null;
 }
 
 export function openAddProject(opts: AddProjectOptions = {}): void {
@@ -140,6 +149,9 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
    *  避免对已添加目录重复 init 后落到 CLI 报错面） */
   let registered: Set<string> | null = null;
   let registeredLoading: Promise<void> | null = null;
+  /** 表单形态（ADR-021）：dir = 目录浏览器（缺省）；url = Git URL 手填 */
+  let mode: 'dir' | 'url' = 'dir';
+  let urlText = '';
 
   const crumbBar = el('div', { class: 'apCrumb', role: 'navigation', 'aria-label': '目录路径' }, []);
   const drivesBar = el('div', { class: 'apDrives apDrivesEmpty', role: 'group', 'aria-label': '位置' }, []);
@@ -150,6 +162,60 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
   const hiddenBtn = el('button', { type: 'button', class: 'apOpt', 'aria-pressed': 'false' }, ['显示隐藏文件夹']) as HTMLButtonElement;
   const cancelBtn = el('button', { type: 'button', class: 'apCancel' }, ['取消']) as HTMLButtonElement;
   const addBtn = el('button', { type: 'button', class: 'primary' }, ['添加']) as HTMLButtonElement;
+
+  // 形态切换（ADR-021）：「本地目录」/「Git URL」双形态，同一确认动作面
+  const dirModeBtn = el('button', { type: 'button', class: 'apModeBtn cur', role: 'tab', 'aria-selected': 'true' }, ['本地目录']);
+  const urlModeBtn = el('button', { type: 'button', class: 'apModeBtn', role: 'tab', 'aria-selected': 'false' }, ['Git URL']);
+  const modeBar = el('div', { class: 'apMode', role: 'tablist' }, [dirModeBtn, urlModeBtn]);
+  const DIR_SUB = '选择本地 git 仓库目录——确认后自动初始化并注册为项目（名称取目录名，等价 CLI dsh-orchestra init <路径>）；标「git」的是仓库根。';
+  const URL_SUB = '粘贴远程仓库地址——确认后克隆并注册为项目（名称取 URL 尾段剥 .git，等价 CLI dsh-orchestra init <url>，ADR-021）。';
+  const subText = el('span', {}, [DIR_SUB]);
+  const urlInput = el('input', {
+    class: 'apUrlInput',
+    type: 'text',
+    placeholder: 'https://github.com/user/repo.git',
+    spellcheck: 'false',
+    autocomplete: 'off',
+    'aria-label': 'Git 仓库地址',
+  }) as HTMLInputElement;
+  const urlSlugLine = el('div', { class: 'apSlugLine' });
+  const urlTrust = el('div', { class: 'apTrust' }, [
+    '登记即信任：将从该地址克隆仓库作为交付基座，节点执行会运行其中的构建配置（安装/测试脚本）——仅添加信任来源。URL 源项目此后每次 run 启动都需连通该远程。',
+  ]);
+  const urlPane = el('div', { class: 'apUrlPane' }, [urlInput, urlSlugLine, urlTrust]);
+  urlPane.style.display = 'none';
+
+  function setMode(next: 'dir' | 'url'): void {
+    if (busy || next === mode) return;
+    mode = next;
+    const dir = mode === 'dir';
+    dirModeBtn.classList.toggle('cur', dir);
+    urlModeBtn.classList.toggle('cur', !dir);
+    dirModeBtn.setAttribute('aria-selected', String(dir));
+    urlModeBtn.setAttribute('aria-selected', String(!dir));
+    dirBody.style.display = dir ? '' : 'none';
+    urlPane.style.display = dir ? 'none' : '';
+    hiddenBtn.style.display = dir ? '' : 'none';
+    subText.textContent = dir ? DIR_SUB : URL_SUB;
+    error = null;
+    if (dir) void load();
+    else urlInput.focus();
+    draw();
+  }
+  dirModeBtn.addEventListener('click', () => setMode('dir'));
+  urlModeBtn.addEventListener('click', () => setMode('url'));
+  urlInput.addEventListener('input', () => {
+    if (busy) return;
+    urlText = urlInput.value.trim();
+    error = null;
+    draw();
+  });
+  urlInput.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key === 'Enter' && !busy && urlText.length > 0) {
+      e.preventDefault();
+      void confirmAdd();
+    }
+  });
 
   const stopPoll = (): void => {
     if (pollTimer !== undefined) {
@@ -359,19 +425,44 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
     if (busy) status.append(el('div', { class: 'apBusy' }, ['正在初始化…（dsh-orchestra init 运行中，完成后自动刷新列表）']));
   }
 
+  /** URL 形态主体：slug 预览行（空输入 = 前缀与命名规则提示） */
+  function drawUrlPane(): void {
+    urlSlugLine.replaceChildren();
+    urlSlugLine.append(
+      el('span', {}, [
+        urlText.length === 0
+          ? '支持 https:// 、git@ 、ssh:// 、file:// 前缀（服务端判定）；项目名取 URL 尾段（剥 .git）。'
+          : `项目名：${slugOfUrl(urlText) || '（未识别）'}`,
+      ]),
+    );
+  }
+
   function draw(): void {
-    const target = selected !== null ? selected.path : level?.path;
-    const dup = !busy && !loading && target !== undefined ? dupTargetOf(target) : null;
-    drawDrives();
-    drawCrumb();
-    drawPanes();
+    let dup: DupTarget | null = null;
+    if (!busy) {
+      if (mode === 'dir') {
+        const target = selected !== null ? selected.path : level?.path;
+        if (!loading && target !== undefined) dup = dupTargetOf(target);
+      } else if (registered !== null && urlText.length > 0) {
+        dup = dupStateOfSlug(registered, readArchivedSlugs(), slugOfUrl(urlText));
+      }
+    }
+    if (mode === 'dir') {
+      drawDrives();
+      drawCrumb();
+      drawPanes();
+    } else {
+      drawUrlPane();
+    }
     drawStatus(dup);
+    urlInput.disabled = busy;
     if (dup !== null && !busy) {
       // 已添加：不再给「添加」（未归档 = 告知即可，按钮禁用）；已归档 = 改「恢复」
       addBtn.disabled = !dup.archived;
       addBtn.textContent = dup.archived ? '恢复' : '已添加';
     } else {
-      addBtn.disabled = busy || loading || level === null;
+      addBtn.disabled =
+        mode === 'dir' ? busy || loading || level === null : busy || urlText.length === 0;
       if (busy) addBtn.textContent = '添加中…';
       else addBtn.textContent = '添加';
     }
@@ -430,28 +521,50 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
     }, 400);
   }
 
+  /** 「已添加」短路：归档态恢复并关窗、未归档禁用告知——返回 true = 已处理（调用方终止） */
+  async function settleDup(dup: DupTarget | null): Promise<boolean> {
+    if (dup === null) return false;
+    if (dup.archived) {
+      // 已添加 + 已归档：确认 = 恢复（去掉归档偏好即回列表；不重跑 init——项目数据原样保留）
+      setProjectArchived(dup.slug, false);
+      const onDone = opts.onAdded;
+      close(true);
+      onDone?.();
+    }
+    // 未归档的已添加：确认按钮已禁用并标「已添加」，正常不可达——防御性直接返回即可
+    return true;
+  }
+
   async function confirmAdd(): Promise<void> {
-    const target = selected !== null ? selected.path : level?.path;
-    if (busy || !alive || loading || target === undefined) return;
-    if (registered === null) await loadRegistered(); // 「已添加」按当前注册清单判定，判定完再放行 spawn
-    if (!alive) return;
-    const dup = dupTargetOf(target);
-    if (dup !== null) {
-      if (dup.archived) {
-        // 已添加 + 已归档：确认 = 恢复（去掉归档偏好即回列表；不重跑 init——项目数据原样保留）
-        setProjectArchived(dup.slug, false);
-        const onDone = opts.onAdded;
-        close(true);
-        onDone?.();
+    if (busy || !alive) return;
+    if (mode === 'url') {
+      if (urlText.length === 0 || loading) return;
+      if (registered === null) await loadRegistered(); // 与目录形态同判：确认前以当前注册清单判「已添加」
+      if (!alive) return;
+      if (await settleDup(registered !== null ? dupStateOfSlug(registered, readArchivedSlugs(), slugOfUrl(urlText)) : null)) return;
+      busy = true;
+      error = null;
+      draw();
+      try {
+        const { pid } = await api.addProject({ url: urlText });
+        if (!alive) return;
+        pollInit(pid);
+      } catch (e) {
+        if (!alive) return;
+        fail((e as Error).message);
       }
-      // 未归档的已添加：确认按钮已禁用并标「已添加」，正常不可达——防御性直接返回即可
       return;
     }
+    const target = selected !== null ? selected.path : level?.path;
+    if (loading || target === undefined) return;
+    if (registered === null) await loadRegistered(); // 「已添加」按当前注册清单判定，判定完再放行 spawn
+    if (!alive) return;
+    if (await settleDup(dupTargetOf(target))) return;
     busy = true;
     error = null;
     draw();
     try {
-      const { pid } = await api.addProject(target);
+      const { pid } = await api.addProject({ path: target });
       if (!alive) return;
       pollInit(pid);
     } catch (e) {
@@ -463,18 +576,17 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
   addBtn.addEventListener('click', () => void confirmAdd());
   cancelBtn.addEventListener('click', () => close());
 
+  // 目录形态主体（位置行 + 面包屑 + 双栏）整体包一层：URL 形态时隐藏
+  const dirBody = el('div', { class: 'apDirBody' }, [drivesBar, crumbBar, panes]);
   const card = el(
     'div',
     { class: 'apCard', role: 'dialog', 'aria-label': '添加项目' },
     [
       el('h2', {}, ['添加项目']),
-      el('p', { class: 'apSub' }, [
-        '选择本地 git 仓库目录——确认后自动初始化并注册为项目（名称取目录名，等价 CLI dsh-orchestra init <路径>）；标「git」的是仓库根。',
-        subHint,
-      ]),
-      drivesBar,
-      crumbBar,
-      panes,
+      modeBar,
+      el('p', { class: 'apSub' }, [subText, subHint]),
+      dirBody,
+      urlPane,
       status,
       el('div', { class: 'apFoot' }, [hiddenBtn, el('span', { class: 'grow' }, []), cancelBtn, addBtn]),
     ],

@@ -9,6 +9,42 @@ export type ProjectSource =
   | { kind: 'local'; path: string }
   | { kind: 'url'; url: string };
 
+/**
+ * 源字符串形态判定（ADR-021 单一咽喉：CLI init 与 web POST /api/projects 共用）。
+ * 前缀白名单外的形态一律按本地路径回落（ext:: 等任意命令 transport 不在表内即结构性排除，
+ * 落到本地路径后由源校验诚实失败）；两道显式拒绝：
+ * 内嵌凭据（user:pass@ 会明文存进镜像 remote.origin.url 并漏进读面/错误面）、
+ * authority 用户/主机段以 - 开头（ssh 选项注入形态）。
+ */
+const URL_PREFIX = /^https?:\/\/|^git@|^ssh:\/\/|^file:\/\//;
+const EMBEDDED_CREDENTIALS = /^[a-z+][a-z0-9+.-]*:\/\/[^/?#]*:[^/?#]*@/i;
+
+/** URL authority 分段（scheme://authority/… 按末位 @ 剥可选 user；git@ scp 形态取 git@ 后段；非 URL = null） */
+function authoritySegments(src: string): { user: string; host: string } | null {
+  let rest: string;
+  const scheme = /^[a-z+][a-z0-9+.-]*:\/\//i.exec(src);
+  if (scheme !== null) rest = src.slice(scheme[0].length);
+  else if (src.startsWith('git@')) rest = src.slice('git@'.length);
+  else return null;
+  rest = rest.split(/[/?#]/)[0]!;
+  const at = rest.lastIndexOf('@');
+  return at >= 0 ? { user: rest.slice(0, at), host: rest.slice(at + 1) } : { user: '', host: rest };
+}
+
+export function classifySource(src: string): { form: ProjectSource } | { error: string } {
+  if (EMBEDDED_CREDENTIALS.test(src)) {
+    return { error: '源 URL 含内嵌凭据（user:pass@）——会明文存入镜像 remote 配置并漏进读面，改用凭据助手或 ssh' };
+  }
+  if (URL_PREFIX.test(src)) {
+    const seg = authoritySegments(src);
+    if (seg !== null && (seg.user.startsWith('-') || seg.host.startsWith('-'))) {
+      return { error: `源 URL 主机/用户段以 - 开头（${seg.host}，疑似选项注入）——拒绝` };
+    }
+    return { form: { kind: 'url', url: src } };
+  }
+  return { form: { kind: 'local', path: src } };
+}
+
 export interface DirtyEntry {
   /** porcelain 两字母状态码，如 ' M'、'??' */
   status: string;

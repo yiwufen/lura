@@ -1249,3 +1249,15 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
 5. **后续观察（非 gate）**：下次默认路径真跑观察 composer 尽调形态是否收敛（从自扫本机 specs/既有 run 转向消费清单指针）与 compose 阶段 token 分布变化；ADR-017 档位 1M 维持不动（设计容量容纳余量，不因供给修复收紧）。
 
 
+
+### 8.70 web 注册入口暴露 URL 源形态（2026-09-24，feat/web-url-source-register，ADR-021，用户会话拍板表外任务）
+
+**背景**（用户会话四轮追问「URL 源语义 / web 无 URL 添加方式 / 暴露风险」后授权实现）：URL 源是 ADR-014 起的一等注册形态，web「＋ 添加项目」（9c48e85）仅目录形态——消费侧已支持 URL 源项目（source endpoint `kind:'url'`、交付出口显式 `--into`），生产侧无接口。实现中发现并处置一项**文档-代码漂移**：init 界面化（9c48e85，2026-09-08）落地时未回写 design §16/§18 的「init 不界面化」边界行——裁决依据 = usage.md 与代码既有事实（非新决策），ADR-021 补记归位，未静默改。
+
+1. **定类与设计（docs-first，ebc5de0）**：界面层暴露缺口，非机制缺口——零新事件、零新状态、零新执行器构造（ADR-011「界面层非机制层」不动）。ADR-021 四决策：暴露 = spawn CLI `init <url>`（动作面纪律不变）；判定收口单一咽喉；登记信任显式化（不变量 7 的界面补偿——URL 形态把「先 clone 到本地」的人工郑重性收进产品，用确认文案还回摩擦）；网络面边界不动（127.0.0.1 + 零 CORS + execFile 无 shell，SSRF 面被既有纪律闭合）。
+2. **单一咽喉 `classifySource`（src/repo/project.ts）**：CLI `cmdInit` 原地正则上移为共用导出——前缀白名单（`https?://`、`git@`、`ssh://`、`file://`）不变；新增两道拒绝：内嵌凭据 `scheme://user:pass@`（正则锚定 `://` 后 authority 段含 `:…@`——端口 `host:8443` 与裸 user `git@host` 实测不误伤；拒绝理由 = 凭据会明文存进镜像 `remote.origin.url` 并漏进 `/api/projects/:slug/source` 读面与错误面）、authority 用户/主机段以 `-` 开头（ssh 选项注入；实现中撞出 user 段形态 `ssh://-oProxyCommand=…@x`——首版只查 host 段，横杠检查扩到两段）。白名单外一律本地路径回落：`ext::` 类任意命令 transport 结构性排除（web url 字段 400、CLI 落本地源校验诚实失败）。**CLI init 同步收紧**：内嵌凭据/横杠形态从可跑变拒绝（ADR-021 代价，逃生门 = 凭据助手/ssh key）。
+3. **server（POST /api/projects）**：新增 `url` 字段分支——`url` 非空时 `path` 必须为空（二义 400）→ `classifySource` 判定：error → 400 原文、非 url 形态 → 400（「本地目录请用 path 字段」）、url 形态 → spawn `init <url>` 同一 202 异步链；既有 `path` 分支零改动。前端零重复判定（服务端执法）。
+4. **前端（addProject.ts）**：弹层加「本地目录 / Git URL」双形态切换（tablist 语义 + `apMode` 样式段，目录主体包 `apDirBody` 整块隐藏）；URL 形态 = 手填输入 + slug 预览（`slugOfUrl` 与 CLI 同源）+ 登记信任警示条（amber，文案含「节点执行会运行其中的构建配置」与 run 启动连通性提示）+ 同一「已添加/恢复」判定（`dupStateOf` 抽 `dupStateOfSlug` 两形态共用）+ 同一 pollInit 退出态轮询与 busy 态封锁；`api.addProject` 载荷改 `{path} | {url}` 联合。Enter 直提、切回目录形态自动 `load()` 刷新。
+5. **测试（+5，全量 394 = 392 绿 + 1 既有 skip §8.66-9 + 1 既有环境红 §8.69-4 同款）**：classifySource 三组单测（白名单/回落、凭据/端口不误伤、横杠 user+host 段、路径段横杠不受影响——不变量层断言，不钉文案）；web 端点一条：**file:// 夹具全链**（URL 分类下的本地传输形态，spawn init → 退出 0 → 项目列表出现，无网络依赖）+ 400 矩阵六态（ext:: / 凭据 / ssh 注入 / git@ 横杠 / 双空 / path+url 二义）；web-ui `dupStateOfSlug` 纯函数（含与 `slugOfUrl` 同规则 join）。实现过程两处测试代码失误如实记：断言函数遮蔽（局部变量 `ok` 命中导入名）与 `assert` 未导入——均即时修掉，不留痕地进入最终绿。
+6. **tsc 基线对照（行号归一化 diff）**：基线 579 行 → 本刀后 581 行，**+2 均为 addProject.ts 的 DOM-lib 缺席既有种属**（`HTMLInputElement`/`KeyboardEvent`，tsconfig `lib:["esnext"]` 无 dom——web/ui 全目录 230 个同类基线噪音，浏览器构建走 esbuild 不走 tsc）；非同种新增为零。
+7. **dist 重建**：cli bundle + dist/web + favicon 重产（node-plugin dist 一步依赖未装 workspace 依赖跳过 = §8.69-4 既有环境红同源）；dist-smoke 前两项 + web 全量在新 dist 下复绿。浏览器级验收受 M23 既有环境限制（browser-use 后端空 + chromium 缺系统库），验收钩子 `.dsh/skills/start-web-ui.md` 随下轮 ux-loop 执行——URL 形态的弹层交互（切换/Enter/警示条呈现）在其覆盖面内。
