@@ -123,6 +123,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let syncBusy = false; // 三出口互斥：任一在途即全部置灰
   let runningExit: ExitKind | null = null; // 在途动作归属（按钮进行中文案用它区分，不再三钮同变"…"）
   let sourceInto: string | null = null; // 本地路径源的 origin（source 端点异步到达）
+  let sourceKind: 'url' | 'local' | 'empty' | null = null; // 项目源形态（ADR-022：URL 源 pr 免副本直达）
   // 交付出口反馈条（正文顶部，成功/停摆/失败同位）：状态点 + 一行摘要 + 折叠原文 + 可关闭。
   // 舒适纪律 = 成功轻声（绿点 muted 一行不打扰）、停摆/失败才提高存在感（琥珀/红左边线）、原文永不默认展开
   const exitNoteBox = el('div', {});
@@ -149,6 +150,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   void api
     .source(slug)
     .then((s) => {
+      sourceKind = s.kind;
       sourceInto = s.intoDefault ?? null;
       probeExitMode(); // intoDefault 出现可能改变同步目标 → 重探出口形态
       // 按钮可用性取决于 target 是否可推导——source 到达后刷新一次头部动作区
@@ -238,16 +240,21 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   }
 
   /** 交付出口动作（ADR-015）：spawn CLI（fetch 物化 / merge 合入目标分支 / pr 推送开 PR），
-   *  轮询子进程退出即结果；结果进正文反馈条（成功轻声、停摆/失败带指引），不在动作行内。 */
-  function doExit(kind: ExitKind, into: string, branch?: string): void {
+   *  轮询子进程退出即结果；结果进正文反馈条（成功轻声、停摆/失败带指引），不在动作行内。
+   *  into = null 仅 pr + URL 源（ADR-022 镜像直推）；fetch/merge 真需要本地路径，null 即拒绝。 */
+  function doExit(kind: ExitKind, into: string | null, branch?: string): void {
     syncBusy = true;
     runningExit = kind;
     if (lastD !== null) renderHead(lastD);
     const call =
-      kind === 'fetch'
-        ? api.fetchInto(slug, runId, into)
-        : kind === 'merge'
-          ? api.mergeInto(slug, runId, into, branch)
+      kind === 'fetch' || kind === 'merge'
+        ? into === null
+          ? Promise.reject(new Error('缺少本地工作副本路径'))
+          : kind === 'fetch'
+            ? api.fetchInto(slug, runId, into)
+            : api.mergeInto(slug, runId, into, branch)
+        : into === null
+          ? api.prDirect(slug, runId)
           : api.prInto(slug, runId, into);
     void call
       .then(async ({ pid }) => {
@@ -477,10 +484,12 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   }
 
   /** 交付出口三钮（ADR-015）：同步到本地（物化）/ 合并进本地（合入目标分支，缺省 main）/ 推送并开 PR。
-   *  三钮同权重统一样式；在途动作在自己的按钮上显示进行中文案（其余按钮置灰保持原标签）。
-   *  本地源纯按钮直达源仓库；远程源点击展开一次输入。结果一律进正文反馈条，按钮不是状态显示器。 */
+   *  三钮同权重统一样式；在途动作在自己的按钮上显示进行中文案（其余按钮保持原标签）。
+   *  本地源纯按钮直达源仓库；远程源点击展开一次输入。结果一律进正文反馈条，按钮不是状态显示器。
+   *  URL 源项目的 pr 钮不问路径直达（ADR-022 镜像直推——推送目标 = 镜像 origin 即托管仓）。 */
   function exitBtn(kind: ExitKind): HTMLElement {
-    const ready = syncTarget() !== null;
+    const urlDirect = kind === 'pr' && sourceKind === 'url';
+    const ready = urlDirect || syncTarget() !== null;
     const running = runningExit === kind;
     const { label, pending } = exitLabels(intoOrigin);
     const btn = el(
@@ -493,6 +502,10 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     if (syncBusy) btn.disabled = true;
     btn.addEventListener('click', () => {
       if (syncBusy) return;
+      if (urlDirect) {
+        void doExit('pr', null);
+        return;
+      }
       const into = syncTarget();
       if (into === null) {
         pendingExit = kind;
@@ -557,11 +570,12 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       if (d.terminal.status === 'delivered') {
         probeExitMode(); // 出口钮渲染时对同步目标探测一次（路径变更后重探；ADR-018）
         renderMergeSplit();
-        // pr 出口需要远程：无 origin 纯本地形态不出现死按钮（探测未知时仍呈现，探测到达即归位）
+        // pr 出口需要远程：无 origin 纯本地形态不出现死按钮（探测未知时仍呈现，探测到达即归位）；
+        // URL 源项目 pr 走镜像直推（ADR-022）不依赖本地副本——探测结论不折损该钮
         headActions.replaceChildren(
           exitBtn('fetch'),
           mergeSplit,
-          ...(intoOrigin === false ? [] : [exitBtn('pr')]),
+          ...(intoOrigin === false && sourceKind !== 'url' ? [] : [exitBtn('pr')]),
           remoteBox,
         );
         return;

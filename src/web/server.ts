@@ -1198,12 +1198,21 @@ export function startWebServer(opts: {
           const body = await readBody(req);
           const rawInto =
             body !== null && typeof body === 'object' ? (body as Record<string, unknown>).into : undefined;
-          if (typeof rawInto !== 'string' || rawInto.trim().length === 0) {
-            return jsonResponse(res, 400, { error: 'into required（本地工作副本路径）' });
-          }
+          const intoVal = typeof rawInto === 'string' ? rawInto.trim() : '';
           const rawBase =
             body !== null && typeof body === 'object' ? (body as Record<string, unknown>).base : undefined;
-          const args = ['pr', '--project', slug, '--run', runId, '--into', rawInto.trim(), '--home', home];
+          // 源形态分流（ADR-022）：URL 源项目免 into 镜像直推；本地路径源仍必填（判定 = 镜像 origin）
+          const args = ['pr', '--project', slug, '--run', runId, '--home', home];
+          if (intoVal !== '') {
+            args.push('--into', intoVal);
+          } else {
+            const mirrorOrigin = await git(['config', '--get', 'remote.origin.url'], { gitDir: repoDir }).catch(() => '');
+            const mirrorCls = classifySource(mirrorOrigin);
+            const urlKind = mirrorOrigin !== '' && 'form' in mirrorCls && mirrorCls.form.kind === 'url';
+            if (!urlKind) {
+              return jsonResponse(res, 400, { error: 'into required（本地工作副本路径）' });
+            }
+          }
           if (typeof rawBase === 'string' && rawBase.trim().length > 0) {
             args.push('--base', rawBase.trim());
           }

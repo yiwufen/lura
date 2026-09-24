@@ -27,6 +27,7 @@ import { resumeRun } from './scheduler/resume.ts';
 import { acquireRunLock, readRunLock } from './scheduler/runlock.ts';
 import { awaitPidExit, probePid, requestSupervisorStop } from './scheduler/process.ts';
 import { spawnPlan } from './pathenv.ts';
+import { githubSlug } from './repo/integration.ts';
 import { groupPidsOf, localLiveness, reconcile, runView } from './report/reconcile.ts';
 import { fmtTokens } from './scheduler/nodeevents.ts';
 import { EventLog } from './events/log.ts';
@@ -1042,23 +1043,118 @@ function runBin(file: string, binArgs: readonly string[], cwd: string): Promise<
  * 无 origin / 缺 gh / push 或建 PR 失败 = 诚实报错并附等价手工命令。--gh 覆盖可执行（测试缝）。
  * 基线落后 origin/<base> 给警示不阻断（平台与用户在 PR 层消化冲突——铁律边界）。
  */
+/** 直推形态的手工等价命令（ADR-022：URL 源——push 从镜像发起，gh 无仓库上下文） */
+function prManualDirect(repoDir: string, runId: string, ghSlug: string, prBase: string): string {
+  return (
+    `手工等价命令：\n` +
+    `  git --git-dir ${repoDir} push origin run/${runId}/mainline\n` +
+    `  gh pr create --repo ${ghSlug} --base ${prBase} --head run/${runId}/mainline\n`
+  );
+}
+
+/**
+ * pr 直推出口（ADR-022 决策 1）：URL 源项目镜像 origin 即托管仓——推送直接从镜像仓发起
+ * （分支落托管仓即物化），gh 以 --repo 无仓库上下文运行（集成读面既有惯例）。
+ * 守门序与副本形态同构：非 GitHub 形态先于推送停摆、gh 前置先于推送、
+ * 基线落后警示 best-effort（源同步后按镜像 heads 判定——镜像 fetch 后 heads 即远程事实）。
+ */
+async function prDirect(opts: {
+  repoDir: string;
+  runId: string;
+  state: FoldState;
+  originUrl: string;
+  prBase: string;
+  ghBin: string;
+  slug: string;
+}): Promise<number> {
+  const { repoDir, runId, state, originUrl, prBase, ghBin, slug } = opts;
+  const ghSlug = githubSlug(originUrl);
+  if (ghSlug === null) {
+    // gh 只通 GitHub：不做「推了却开不了 PR」的半程——推送前诚实停摆
+    process.stdout?.write?.(
+      `镜像 origin 非 GitHub 形态（${originUrl}）——gh 直推出口不适用。\n` +
+        `手工等价命令：\n  git --git-dir ${repoDir} push origin run/${runId}/mainline\n  在平台上对 run/${runId}/mainline 开 PR\n`,
+    );
+    return 1;
+  }
+  const cwd = dirname(repoDir); // gh --repo 不依赖仓库上下文；取项目根（存在且非 git 仓，避免误配）
+  try {
+    await runBin(ghBin, ['--version'], cwd);
+  } catch {
+    process.stdout?.write?.(`gh 不可用（不在 PATH，或 --gh 指定的可执行不存在）——不推送、不开 PR，避免半途悬置。\n${prManualDirect(repoDir, runId, ghSlug, prBase)}`);
+    return 1;
+  }
+  try {
+    await syncMirror(repoDir);
+    const baseSha = state.run?.base;
+    const baseTip = await revParse(repoDir, `refs/heads/${prBase}`);
+    if (baseSha !== undefined && baseTip !== null && !(await gitOk(['merge-base', '--is-ancestor', baseSha, `refs/heads/${prBase}`], { gitDir: repoDir }))) {
+      process.stdout?.write?.(`注意：run 基线（${baseSha.slice(0, 10)}）不在 ${prBase} 当前历史内（落后或分叉）——PR 可能冲突。\n`);
+    }
+  } catch {
+    // 警示性检查失败不阻断：push 会给出真实的网络/凭据错误
+  }
+  const ref = `run/${runId}/mainline`;
+  try {
+    await git(['push', 'origin', `${ref}:${ref}`], { gitDir: repoDir });
+  } catch (e) {
+    process.stdout?.write?.(`推送失败：${(e as Error).message}\n${prManualDirect(repoDir, runId, ghSlug, prBase)}`);
+    return 1;
+  }
+  const task = state.run?.task ?? '';
+  const title = `run ${runId}${task.length > 0 ? `: ${task.slice(0, 48)}` : ''}`;
+  const sha = await revParse(repoDir, `refs/heads/${ref}`);
+  const body = `dsh-orchestra 交付分支（mainline ${sha?.slice(0, 10) ?? '?'}，集成 = 本 PR merge）。\n任务：${task}\n报告：dsh-orchestra report --project ${slug} --run ${runId}`;
+  try {
+    const url = await runBin(
+      ghBin,
+      ['pr', 'create', '--repo', ghSlug, '--base', prBase, '--head', ref, '--title', title, '--body', body],
+      cwd,
+    );
+    process.stdout?.write?.(`已开 PR：${url.trim()}\n`);
+    return 0;
+  } catch (e) {
+    process.stdout?.write?.(`PR 创建失败（可能已存在同 head 的 PR，或凭据/网络问题）：${(e as Error).message}\n${prManualDirect(repoDir, runId, ghSlug, prBase)}`);
+    return 1;
+  }
+}
+
 async function cmdPr(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const into = args.flags.get('into');
-  if (!slug || !into) {
+  if (!slug) {
     process.stdout?.write?.(
-      'usage: pr --project <slug> --into <本地仓库路径> [--run <id>] [--base main] [--gh <path>] [--home <dir>]\n',
+      'usage: pr --project <slug> [--into <本地仓库路径>] [--run <id>] [--base main] [--gh <path>] [--home <dir>]\n',
     );
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
-  if (!existsSync(join(into, '.git'))) {
-    throw new Error(`--into ${into} 不是 git 工作副本（须为含 .git 的用户仓库）`);
-  }
   const prBase = args.flags.get('base') ?? 'main';
   // --gh 显式覆盖 > DSH_ORCHESTRA_GH 环境缝（web 端点测试注入假 gh 用）> PATH 上的 gh
   const ghBin = args.flags.get('gh') ?? process.env.DSH_ORCHESTRA_GH ?? 'gh';
   const { repoDir, runId, state } = await resolveDeliveredRun(home, slug, args.flags.get('run') ?? null);
+
+  // 源形态分流（ADR-022）：镜像 origin 判 url 形态 → 直推出口（免副本——分支落托管仓即物化）
+  const mirrorOrigin = await git(['config', '--get', 'remote.origin.url'], { gitDir: repoDir }).catch(() => '');
+  const mirrorCls = classifySource(mirrorOrigin);
+  if (mirrorOrigin !== '' && 'form' in mirrorCls && mirrorCls.form.kind === 'url') {
+    if (into !== undefined) {
+      process.stdout?.write?.(
+        `URL 源项目走镜像直推（ADR-022）——不需要也不接受 --into：分支推上 ${mirrorOrigin} 即物化，要本地副本另用 fetch 出口。\n`,
+      );
+      return 2;
+    }
+    return prDirect({ repoDir, runId, state, originUrl: mirrorOrigin, prBase, ghBin, slug });
+  }
+  if (into === undefined) {
+    process.stdout?.write?.(
+      'usage: pr --project <slug> [--into <本地仓库路径>] [--run <id>] [--base main] [--gh <path>] [--home <dir>]\n（本地路径源项目需要 --into；URL 源项目免——镜像直推）\n',
+    );
+    return 2;
+  }
+  if (!existsSync(join(into, '.git'))) {
+    throw new Error(`--into ${into} 不是 git 工作副本（须为含 .git 的用户仓库）`);
+  }
   const sha = await materializeMainline(repoDir, runId, into);
 
   const origin = await git(['config', '--get', 'remote.origin.url'], { cwd: into }).catch(() => '');
