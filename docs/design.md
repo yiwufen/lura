@@ -258,7 +258,7 @@ retry:
 1. **物化（`fetch`，ADR-015 修订 ADR-014 借道形态）**：把 `refs/heads/run/<id>/mainline` 物化为用户工作副本的**同名分支**（不强制、不触碰用户任何既有 ref 与工作区）——分支起点即 run 基线，分叉在结构上不可能；同名分支已被用户移动时诚实拒绝不覆盖。同步目标自动推导不变（本地路径源即用户工作副本，远程源界面显式提供并按项目记忆；web 按钮即此命令）。
 2. **集成（显式动作，两种传输形态同一语义：merge commit 为集成线、可整体 revert、人审 diff 为闸门）**：
    - `merge`（本地出口）：物化 + 合入**目标分支（缺省 main，`--branch` 显式可选）**——缺省与 base 同源对偶（run 从 main 起跑 → 交付合回 main），不借道当前检出分支（v1 形态的残留，2026-09-06 用户实测纠偏：在功能分支上点按钮结果合进功能分支，与主干闭环自相矛盾）；目标非当前检出分支时先 `git checkout <目标>`（工作区不干净挡路 = 诚实停摆给指引，检出后驻留目标分支）；随后 `git merge --no-ff`；冲突 abort + 手工指引诚实停摆（不代决，退出码 1）；web 合并钮旁展开分支清单改目标（渐进披露，缺省零点击）。**按 `--into` 仓库有无 origin 分流（ADR-018，2026-09-08）**：无 origin（纯本地）形态不变——只有一个 main，合入 main 即集成完成；有 origin 方向反转——检出 `run/<id>/mainline`、本地 main 合进 run 分支（测试集成在 run 分支上），main 只由远程 PR 合入 + `git pull --ff-only` 写入（本地与远程两个 main 都可写 = 同一合并执行两次、SHA 必不同，结构性分叉）；显式 `--branch` = 逃逸口（尊重 + 分叉警示）；web 按钮文案随分流；
-   - `pr`（托管出口）：物化 + 刷新 origin（基线落后警示）+ `git push origin run/<id>/mainline` + `gh pr create`；缺 gh / 无 origin / 失败 = 诚实报错并给出等价手工命令。**推远程默认不做、明示才推**——pr 是显式命令，fetch/merge 零网络（C端应有的默认，也与用户 Git 纪律同构）。
+   - `pr`（托管出口，**按项目源形态分流，ADR-022**）：本地路径源 = 现形态——物化 + 刷新 origin（基线落后警示）+ 从 `--into` 副本 `git push origin run/<id>/mainline` + 副本内 `gh pr create`；**URL 源 = 镜像直推，免 `--into`**——推送直接从镜像仓发 origin（镜像 origin 即托管仓），`gh pr create --repo <owner/name>` 无仓库上下文运行（集成读面既有惯例），分支落托管仓即物化（URL 源的用户可见命名空间 = 托管仓本身，fetch「同步到本地」降为可选出口）。两形态共同护栏：缺 gh / 无 origin / 非 GitHub 形态（githubSlug 不适用，如自建 GitLab、file://）/ 失败 = 诚实报错并给出等价手工命令；URL 源形态下显式传 `--into` = 诚实拒绝不静默忽略。**推远程默认不做、明示才推**——pr 是显式命令，fetch/merge 零网络（C端应有的默认，也与用户 Git 纪律同构）。
 
 **run 起点缺省 = main（显式展示，非隐形协议）**：`--base` 缺省从「镜像 HEAD」改为 `main`，解析结果在 run 启动输出打印（`base: <ref>@<sha10>`），web 发起表单缺省选中并显示；镜像无 main 且未显式指定时诚实拒绝。统一心智 = 主干开发：run 基于 main 起跑 → 产出分支 → 集成 = 该分支合入 main（本地 merge 或平台 PR）。
 
@@ -989,6 +989,21 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 
 **代价（已接受）**：CLI `init` 对内嵌凭据 URL 从可跑变为拒绝（行为收紧，逃生门 = 凭据助手/ssh key）；网络 clone 无大小上限（单用户自损面）；URL 源项目此后每次 run 启动源同步均为网络刚性点（ADR-014 既有语义非本 ADR 新增，界面化使其更易被无意触发——确认文案提示连通性前提）。
 
+### ADR-022 · pr 出口按源形态分流：URL 源镜像直推免副本（2026-09-24）
+
+**背景**：ADR-015 的 pr 出口以「用户工作副本」为中心（物化 → 从 `--into` push → 副本内 `gh pr create`），这是本地路径源世界的形态——镜像 origin = 工作副本，推送只能发生在 origin 指向托管仓的仓库（= 用户副本）身上。ADR-021 把 URL 源注册升为一等形态后暴露结构性摩擦：URL 源项目的镜像 origin **本身就是托管仓**，直推在结构与凭据上均可行，却强迫用户先 clone 一份本地副本才有资格交付——与「从托管仓注册、无副本交付」的形态自相矛盾（用户实测反馈 2026-09-24：为何 URL 源项目开 PR 要填本地副本）。
+
+**决策**：
+
+1. **pr 出口按项目源形态分流**（ADR-018 merge 分流的同构先例）：镜像 origin 经 `classifySource` 判为 url 形态 → **镜像直推出口，免 `--into`**——`git push origin run/<id>/mainline` 直接从镜像仓发起（cwd = repoDir，同用户 git 凭据环境），`gh pr create --repo <owner/name>`（slug 取 `githubSlug(origin)`，gh 无仓库上下文运行是集成读面既有惯例）；本地路径源 = 现形态原样不动（物化 → 副本 push → 副本内 gh）。
+2. **物化语义分层补全**（ADR-015「交付 ref 出现在用户可见命名空间」在 URL 源上的落点）：URL 源项目的用户可见命名空间 = 托管仓本身，分支推上 origin **即**物化；`fetch`（同步到本地）保持为「要本地副本」的可选出口，不再是 pr 的前置。merge 出口不变（语义合并本质是本地树操作，URL 源用户的集成路径就是 PR）。
+3. **守门与诚实边界**：gh 前置检查先于推送（缺件不悬置，与现形态同序）；镜像 origin 非 GitHub 形态（`githubSlug` 为 null——自建 GitLab、`file://` 等）→ 推送**前**诚实停摆给手工等价命令（gh 只通 GitHub，不做「推了却开不了 PR」的半程）；URL 源形态下显式传 `--into` = 诚实拒绝（不静默忽略显式参数）；基线落后警示平移——best-effort 源同步后按镜像 heads 做 `merge-base --is-ancestor` 判定（镜像 fetch 后 heads 即远程事实，无需 refs/remotes）。
+4. **web 同步分流**：pr 端点收到无 `into` 请求时读镜像 origin 判形态——url 形态 → spawn 无 `--into` 的 pr；local 形态 → 400（既有文案不变）。UI：URL 源项目的 pr 按钮不依赖同步目标直达（fetch/merge 仍走既有输入流——它们真的需要本地路径）。
+
+**理由**：副本要求是历史耦合非硬约束——推送所需的远端指向与凭据环境镜像侧本就具备。不变量全数不动：明示才推（pr 命令即显式授权，推送目标 = 登记的源，无扩大）；零新事件、零新状态；`run/<id>/mainline` 命名空间隔离；push 幂等（同 tip 重推 up-to-date 零退出，tip 分歧被非快进拒绝——与现形态同语义）。
+
+**代价（已接受）：非 GitHub 托管仓暂无直推 gh 出口**（诚实停摆走手工；现形态对非 GitHub 副本同样受限，非回退）；镜像直推依赖本机 git 凭据（https token / ssh key），缺凭据诚实失败；`file://` 形态 URL 源因 githubSlug 不适用落诚实停摆（测试以 git `insteadOf` 重写夹具覆盖 https 形态全链——URL 字面存 https、实际本地传输，离线验证直推链）。
+
 ---
 
-*文档版本：v6（ADR-021 增补：web 注册入口暴露 URL 源形态——登记信任边界显式化，并补记 init 界面化文档欠账）· 分支 `feat/web-url-source-register` · 后续讨论直接在本文档上迭代，开放决策点解决后逐项转为正式章节。*
+*文档版本：v7（ADR-022 增补：pr 出口按源形态分流——URL 源镜像直推免副本）· 分支 `feat/pr-url-direct` · 后续讨论直接在本文档上迭代，开放决策点解决后逐项转为正式章节。*
