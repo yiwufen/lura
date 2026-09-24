@@ -337,6 +337,13 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   已知边界：error 行只在这两处露出——**delivered run 的「实例时间线」表对失败 attempt 仍只写「进程崩溃 (crash)」
   且无会话链接**；该 run 若用显式路径图（图内容未入存档、页面显示「图不可回看」占位）就没有抽屉，run 页正文
   无任何原文入口（只能手敲 `#/p/<slug>/r/<run>/n/<inst>` 到会话页看红条）。
+- **节点抽屉（`.nodeDrawer`，点图节点弹出，fixed 全高右栏）滚动契约**：抽屉自身 `overflow-y:auto`
+  （内容不超视口时 `scrollHeight == clientHeight` 本来就滚不动，先展开卡内 details 深折叠再验）；
+  验收四连：①真滚轮滚动 scrollTop 跟随且能到 `scrollHeight - clientHeight`（逐节点换选，内容多的节点如
+  coding 通常 600px+ 可滚）；②跨 5s 轮询周期滚动位置不归零（设 `scrollTop` → 等 >6s → 复读）；
+  ③已展开的 details 折叠跨周期保持 open；④没实例的节点抽屉也是完整契约卡（不为空壳）。
+  图工坊画布（#/studio/<id>）点节点出契约卡走的是**画布列滚动**（`.studioCanvas` overflow-y:auto），
+  同样按「内容 > 视口 + 滚轮到底 + 位置保持」三步验，别在 run 抽屉的选择器里找。
 - **找真失败样例（模型不可达/鉴权失败）**：`curl /api/projects` 逐 run 拉 `/runs/<id>`，筛 `insts[]` 里
   `phase==='failed' && exitReason==='error'`；再 `curl .../insts/<inst>/session` 看 `rows[].kind==='error'`
   是否带原文。按原文直接找可扫会话档：`zstdgrep -h '"reason":{"kind":"error"' ~/.dsh/sessions/*/*/session*.jsonl.zstd`
@@ -505,7 +512,9 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - 入口：点 SVG 节点（`g.gnode[data-node]`）→ 选中态 `gsel` + 契约卡出现；再点同节点取消；run 页 Esc
   取消。图库未选节点时有占位提示 `.gNodeHint`（「点图上的节点，看它能做什么、产出什么。」）；换图重置选中。
   点击是**委托在容器上**的（图库 = `.gLibPreview .gsvg-wrap` 的 click 监听，`closest('g.gnode')`），
-  evaluate 里在 gnode 上派发 `MouseEvent('click',{bubbles:true})` 即可触发；注意是**切换**语义——
+  evaluate 里在 gnode 上派发 `MouseEvent('click',{bubbles:true})` 即可触发（派发前**现查现取**该次点击的
+  gnode——选中/取消会整树重渲染 SVG，上一次 evaluate 里缓存的元素已 detach，往它派发事件冒泡不到活容器，
+  静默无效果，会呈现「隔次选中成功/失败」的假规律，别误判成节点点不开）；注意是**切换**语义——
   一次 evaluate 里连派两次会看到 `gsel` 却只有 `.gNodeHint`（第二次把自己关掉了），别误判成「卡没渲染」；
   卡由 `GET /api/presets` 异步补绘（`loadSpecs()` 到位后重绘面板），读面板文本前留一拍。
 - 卡内结构：**人话行打头**（preset.yml join，如「架构师：读规格产出冻结接口与工作包分解 arch.yml…」）→
