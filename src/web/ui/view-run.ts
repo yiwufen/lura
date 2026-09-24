@@ -1000,6 +1000,14 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     // refresh 周期整卡重建会丢内滚查看器的阅读位置——重建前后传递 scrollTop（同路径内容不变，位置有意义）
     const prevDv = drawer.querySelector('.dvView > pre, .dvView > .artMd');
     const dvTop = prevDv instanceof HTMLElement ? prevDv.scrollTop : 0;
+    // 整卡重建还会丢 details 的 open 状态（如契约卡「完成标准 / 指令原文」）——折叠收起使
+    // scrollHeight 缩回、scrollTop 被钳回，读面即「滑下去随即弹回」。按 summary 文本作稳定标识，
+    // 重建前后传递 open 状态与抽屉自身 scrollTop。
+    const foldKey = (det: Element): string => (det.querySelector('summary')?.textContent ?? '').trim();
+    const prevOpen = new Set(
+      [...drawer.querySelectorAll('details')].filter((x) => (x as HTMLDetailsElement).open).map(foldKey),
+    );
+    const drawerTop = drawer.scrollTop;
     drawer.replaceChildren(
       el('div', { class: 'head' }, [el('h3', { class: 'mono' }, [selectedNode]), close]),
       el(
@@ -1019,6 +1027,11 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       const nb = drawer.querySelector('.dvView > pre, .dvView > .artMd');
       if (nb instanceof HTMLElement) nb.scrollTop = dvTop;
     }
+    // 还原折叠展开态先于 scrollTop（open 使 scrollHeight 恢复，钳制不发生）
+    for (const det of drawer.querySelectorAll('details')) {
+      if (prevOpen.has(foldKey(det))) (det as HTMLDetailsElement).open = true;
+    }
+    if (drawerTop > 0) drawer.scrollTop = drawerTop;
   }
 
   function renderInsts(d: RunDetail): void {
