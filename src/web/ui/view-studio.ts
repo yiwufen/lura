@@ -65,14 +65,17 @@ function renderStudioHome(main: HTMLElement): undefined {
       'div',
       { class: 'contentScroll' },
       [
-        errBox,
-        el('div', { class: 'muted studioIntro' }, [
-          '和 agent 聊天做图：每轮消息后它更新图，并当场过与运行时相同的静态验证——绿徽标可定稿入图库，',
-          '红徽标附错误原文（也会随下一轮带给 agent 参考）；改不改由你的消息说了算。',
+        // 居中阅读宽列（与工作台 .dashCol 同语义）：内容不再靠左横贯整屏
+        el('div', { class: 'studioHome' }, [
+          errBox,
+          el('div', { class: 'muted studioIntro' }, [
+            '和 agent 聊天做图：每轮消息后它更新图，并当场过与运行时相同的静态验证——绿徽标可定稿入图库，',
+            '红徽标附错误原文（也会随下一轮带给 agent 参考）；改不改由你的消息说了算。',
+          ]),
+          card,
+          el('h2', { style: 'margin-top:20px' }, ['会话']),
+          listBox,
         ]),
-        card,
-        el('h2', { style: 'margin-top:20px' }, ['会话']),
-        listBox,
       ],
     ),
   );

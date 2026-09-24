@@ -678,7 +678,9 @@ pre {
 .gLibPreview .gLibDesc { margin-top: 6px; color: var(--dsw-alias-label-tertiary); }
 
 /* ---- 图工坊（M22） ---- */
-.studioList { display: flex; flex-direction: column; gap: 4px; max-width: 720px; }
+/* 首页内容居中阅读宽列（与工作台 .dashCol 同语义）：整体在 contentScroll 内水平居中 */
+.studioHome { max-width: 720px; margin: 0 auto; }
+.studioList { display: flex; flex-direction: column; gap: 4px; }
 /* 首页介绍文案与新建面板同列宽（720，避免文本横贯整屏的散架观感） */
 .studioIntro { margin: 2px 0 4px; max-width: 720px; }
 /* 新建构图会话面板：与发起 run 面板同设计语法（layer-2 面板 + border-l2 + 圆角 16 + 底部动作行），
