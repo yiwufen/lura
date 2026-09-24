@@ -245,25 +245,27 @@ export function renderSidebar(): SidebarHandle {
           section.append(more);
         }
         if (p.runs.length === 0 && p.archivedRuns.length === 0) section.append(el('div', { class: 'wbEmpty' }, ['（无 run）']));
-        if (p.archivedRuns.length > 0) {
-          const toggle = el(
-            'button',
-            {
-              class: 'wbArchToggle',
-              type: 'button',
-              'aria-expanded': String(archOpen),
-              title: archOpen ? '收起已归档任务，回到任务列表' : '查看已归档任务（事件日志保留，可在此恢复）',
-            },
-            [archOpen ? '‹ 返回任务列表' : `已归档任务（${p.archivedRuns.length}）`],
-          ) as HTMLButtonElement;
-          toggle.addEventListener('click', () => {
-            if (archOpen) archivedRunOpen.delete(p.slug);
-            else archivedRunOpen.add(p.slug);
-            draw();
-          });
-          section.append(toggle);
-          if (archOpen) for (const r of p.archivedRuns) section.append(runRow(r, `arch|${p.slug}|${r.run}`, true));
-        }
+      }
+      // 「已归档任务」切换不受项目折叠影响（折叠态也渲染）：已归档 run 的恢复入口不随折叠消失，
+      // 否则「全部 run 都在归档里」的项目折叠后形似空项目，恢复入口无从找起
+      if (p.archivedRuns.length > 0) {
+        const toggle = el(
+          'button',
+          {
+            class: 'wbArchToggle',
+            type: 'button',
+            'aria-expanded': String(archOpen),
+            title: archOpen ? '收起已归档任务，回到任务列表' : '查看已归档任务（事件日志保留，可在此恢复）',
+          },
+          [archOpen ? '‹ 返回任务列表' : `已归档任务（${p.archivedRuns.length}）`],
+        ) as HTMLButtonElement;
+        toggle.addEventListener('click', () => {
+          if (archOpen) archivedRunOpen.delete(p.slug);
+          else archivedRunOpen.add(p.slug);
+          draw();
+        });
+        section.append(toggle);
+        if (archOpen) for (const r of p.archivedRuns) section.append(runRow(r, `arch|${p.slug}|${r.run}`, true));
       }
       return section;
     };

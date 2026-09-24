@@ -9,6 +9,7 @@ import { renderMarkdown } from './markdown.ts';
 import { integrationChips, exitLabels, type ExitKind } from './integration.ts';
 import type { Integration } from '../../repo/integration.ts';
 import type { ChatRow } from '../dshsessions.ts';
+import { onRunArchivedChanged, readArchivedRunKeys, runArchiveKey, setRunArchived } from './runArchive.ts';
 
 /** 节点自报错误行（会话档 `turn/end` reason=error 折叠产物） */
 export type NodeError = Extract<ChatRow, { kind: 'error' }>;
@@ -66,6 +67,9 @@ function alignBreathe(root: HTMLElement): void {
  */
 export function renderRun(main: HTMLElement, slug: string, runId: string): () => void {
   const errBox = el('div', {});
+  // 已归档提示条（runArchive 呈现层偏好）：run 深链始终可达，但归档后各列表不再出现——
+  // 详情页就地给出「已归档」状态与恢复入口，否则归档后在该页面无从找回
+  const archBar = el('div', { class: 'runArchBar off' });
   const headTitle = el('h1', { class: 'mono', title: runId }, [runId]);
   // 任务旁注（run 页可识别当前在追哪个 run）：定长截断同侧栏会话标题机制，全文在正文引言块；旧日志无任务时隐藏
   const headTask = el('span', { class: 'headTask', title: '' }, []);
@@ -97,7 +101,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   const reportBox = el('details', { class: 'fold' }, [el('summary', {}, ['交付报告']), reportBody]);
   const detailBody = el('div', {});
   const detailFold = el('details', { class: 'fold' }, [el('summary', {}, ['细节：决策记录 · 人工门禁 · 路由']), detailBody]);
-  const scroll = el('div', { class: 'contentScroll' }, [errBox, metaBox, graphBox, instsBox, artsBox, detailFold]);
+  const scroll = el('div', { class: 'contentScroll' }, [errBox, archBar, metaBox, graphBox, instsBox, artsBox, detailFold]);
 
   main.append(headBar, scroll, drawer);
 
@@ -371,7 +375,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const prevBody = viewerHost?.querySelector('pre, .artMd');
     if (prevBody instanceof HTMLElement) stashedViewerTop = prevBody.scrollTop;
     const top = scroll.scrollTop;
-    scroll.replaceChildren(errBox, ...order);
+    scroll.replaceChildren(errBox, archBar, ...order);
     scroll.scrollTop = top;
     // 换位重挂后立即回还查看器内滚位置（终态进出只有一次，但避免 drawArts 异步重建前的一帧跳顶）
     if (stashedViewerTop !== null && stashedViewerTop > 0) {
@@ -542,6 +546,23 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         reportBody.replaceChildren(errorBar(e.message));
       });
   });
+
+  /** 已归档提示条：归档集合命中 = 提示 + 就地恢复；恢复/归档事件到达即重绘 */
+  function renderArchBar(): void {
+    if (!readArchivedRunKeys().has(runArchiveKey(slug, runId))) {
+      archBar.classList.add('off');
+      archBar.replaceChildren();
+      return;
+    }
+    const restore = el('button', { class: 'primary', type: 'button' }, ['恢复']) as HTMLButtonElement;
+    restore.addEventListener('click', () => setRunArchived(slug, runId, false));
+    archBar.classList.remove('off');
+    archBar.replaceChildren(
+      el('span', { class: 'badge b-blue' }, ['已归档']),
+      el('span', { class: 'muted' }, ['该任务已从任务列表隐藏（数据与深链保留）']),
+      restore,
+    );
+  }
 
   function renderHead(d: RunDetail): void {
     // 标题锚点 = run id（任务文本变长且将多模态，不作标题）；任务以旁注常显在头行，全文在正文引言块
@@ -1276,6 +1297,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       lastLib = lib;
       ensureNodeErrors(d); // 失败实例的节点自报错误（懒拉一次，缓存）
       renderHead(d);
+      renderArchBar();
       renderMeta(d, g);
       renderOutcome(d);
       renderReport(d);
@@ -1296,11 +1318,13 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     }
   }
 
+  const unsubRunArch = onRunArchivedChanged(() => renderArchBar());
   void refresh();
   return () => {
     alive = false;
     events.close();
     clearInterval(guard);
     window.removeEventListener('keydown', onKey);
+    unsubRunArch();
   };
 }

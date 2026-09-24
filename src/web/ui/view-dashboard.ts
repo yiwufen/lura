@@ -190,6 +190,14 @@ export function renderDashboard(main: HTMLElement): () => void {
       sections.push(s3);
     }
     if (sections.length > 0) {
+      // 仍有可见任务时也点名已归档任务的存在与恢复入口（否则归档后本页零提示，找回只能靠碰侧栏）
+      if (archivedCount > 0) {
+        sections.push(
+          el('div', { class: 'dashHint muted' }, [
+            `另有 ${archivedCount} 个已归档任务——在左侧对应项目行的「已归档任务」可恢复。`,
+          ]),
+        );
+      }
       listBox.replaceChildren(...sections);
       return;
     }
