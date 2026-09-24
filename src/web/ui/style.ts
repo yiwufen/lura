@@ -407,6 +407,10 @@ body.colResizing .frame { transition: none; }
   border: 1px solid rgba(242, 90, 90, 0.4); background: rgba(242, 90, 90, 0.08);
   border-radius: 10px; padding: 10px 14px;
 }
+/* run 详情页已归档提示条：状态徽标 + 说明 + 就地恢复（归档后列表不再出现，详情页是找回入口之一） */
+.runArchBar { display: flex; align-items: center; gap: 10px; border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 10px; padding: 8px 14px; margin-bottom: 14px; font-size: 13px; }
+.runArchBar.off { display: none; }
 .outcomeFailed .kv { align-items: flex-start; }
 /* 节点自报错误（失败实例的会话档原文）：与 runtime 归因同块但分行——死因原文不埋在折叠里 */
 .outcomeFailed .nodeErrHead { margin-top: 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }

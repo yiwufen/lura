@@ -637,6 +637,11 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   项目内出 `button.wbArchToggle`「已归档任务（N）」：点开在可见行下方**追加**归档行（行上 `恢复`），
   按钮文案变「‹ 返回任务列表」，全部恢复后自动收起（与项目级归档同款 `.wbArchToggle` 类名——**同一选择器
   两处用**：组级切换在「项目」组头 section 内，任务级切换在某个项目 section 内，取值前先按所在 section 限定）。
+  折叠态与归档态下恢复入口均可达：项目折叠后「已归档任务」toggle 照常渲染（不随折叠消失）；**项目已归档**
+  时进侧栏「已归档（N）」视图、展开该项目行，run 行的「归档」与项目内「已归档任务」toggle 照常工作
+  （归档 run → 展开 → 恢复，交叉场景闭环已实测）。工作台在有归档任务时页尾出 `.dashHint`
+  「另有 N 个已归档任务——在左侧对应项目行的「已归档任务」可恢复」（注意 `.dashHint` 同时用于发起表单下
+  的提示行，断言按文本匹配不要只取首个）。
 - **渐进披露**：每个项目先列 `RUN_PAGE_SIZE`=8 条，`button.wbMoreRuns`「显示更多（还有 N 个）」每点一次
   +8 条（纯视图状态 `revealedBatches`，跨 5s 轮询保持、整页刷新复位）；放完按钮消失。工作台「最近」同语义，
   每批 12 条 + `button.dashMore`「显示更多（还有 N 个）」。
@@ -647,6 +652,14 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
   两条不同文案（区分真无 run 与全被归档）；侧栏各项目 0 行 + 「已归档任务（N）」，进行中组消失。
   **验完把该键清回 `[]`**，否则任务会一直隐身。
 - **验收选择器与量测**（ref 随 5s 轮询过期，一律 evaluate 内 DOM 查询）：
+  - 项目行操作按钮要按语义定位：`.wbProjAct` 的**第一个是「新建任务」**，取「归档/恢复」用
+    `button.wbProjAct[aria-label^="归档"]` 之类前缀匹配——误点「新建任务」会打开发起弹层，
+    `.launchMask` 遮罩拦截其后一切真实点击（locator click 报 "intercepts pointer events" 反复重试），
+    Esc 关闭即可，别误判成页面卡死。
+  - **rowCache 节点复用会让 evaluate 内 click 静默无效**：侧栏行/按钮按 key 复用 DOM 节点，重绘后
+    `querySelector` 拿到的引用可能已 detach，对它 `.click()` 不报错也不生效（看似点了、状态没变）。
+    可靠做法 = Playwright locator（`.filter({has: …})` + 每次自动重查）点击，或点击后核对 localStorage/
+    DOM 状态，无效就重查再点。
   - 项目 section 定位：`.wbList > .wbSection` 按 `.wbProjectRow .pname` 文本匹配。**别用
     `document.querySelectorAll('.wbSection')`**——`.wbSectionGrow`（wbList 的父容器）也是同类名，其
     `querySelectorAll('.wbRunRowWrap')` 会递归把全项目行都数进来（曾把 orchestra 8 条误读成 53 条）。
