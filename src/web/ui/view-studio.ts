@@ -224,6 +224,70 @@ function buildStudioChat(rows: ChatRow[], busy: boolean): { nodes: HTMLElement[]
   return { nodes, shown, folded };
 }
 
+// routing-decision 制品（composer node-spec 定义的 schema）的读面：人话渲染，
+// 形状不符（非对象/缺关键字段）回落 JSON 原文——审计锚点不丢。
+const DECISION_FORM_LABEL: Record<string, string> = {
+  'single-node': '单节点图',
+  single: '单节点图',
+  'builtin-graph': '内置图',
+  'composed-graph': '现场构图',
+};
+// 三维权衡的键名既有中文（node-spec 定稿）也有旧档英文别名，按优先序取
+const DECISION_AXIS_KEYS = [
+  'token成本', 'tokenCost',
+  '失败面', 'failureSurface',
+  '归因难度', '归因', 'attribution',
+];
+
+function renderDecision(d: unknown): HTMLElement {
+  const obj = d as Record<string, unknown>;
+  const fallback = (): HTMLElement =>
+    el('pre', { class: 'studioErrors' }, [JSON.stringify(d, null, 2)]);
+  if (typeof obj !== 'object' || obj === null || typeof obj.form !== 'string') return fallback();
+  const nodes: HTMLElement[] = [];
+  nodes.push(
+    el('div', { class: 'foldLabel' }, [
+      '决策形态：',
+      el('span', { class: 'mono' }, [DECISION_FORM_LABEL[obj.form] ?? obj.form]),
+      ...(typeof obj.graph === 'string' && obj.graph !== ''
+        ? ['（图 ', el('span', { class: 'mono' }, [obj.graph]), '）']
+        : []),
+    ]),
+  );
+  const rationale = obj.rationale;
+  let rationaleRendered = 0;
+  if (typeof rationale === 'object' && rationale !== null) {
+    nodes.push(el('div', { class: 'foldLabel' }, ['三维权衡（token 成本 × 失败面 × 归因难度）']));
+    const r = rationale as Record<string, unknown>;
+    const keys = [
+      ...DECISION_AXIS_KEYS.filter((k) => typeof r[k] === 'string' && r[k] !== ''),
+      ...Object.keys(r).filter((k) => !DECISION_AXIS_KEYS.includes(k)),
+    ];
+    for (const axis of keys) {
+      const text = r[axis];
+      if (typeof text !== 'string' || text === '') continue;
+      rationaleRendered += 1;
+      nodes.push(el('div', { style: 'margin:6px 0 0' }, [el('b', {}, [axis]), '：', text]));
+    }
+  }
+  if (Array.isArray(obj.rejected) && obj.rejected.length > 0) {
+    nodes.push(el('div', { class: 'foldLabel' }, ['否决项']));
+    for (const rej of obj.rejected) {
+      const r = rej as Record<string, unknown>;
+      if (typeof r !== 'object' || r === null || typeof r.why !== 'string') continue;
+      nodes.push(
+        el('div', { style: 'margin:6px 0 0' }, [
+          el('b', {}, [typeof r.form === 'string' ? r.form : '（未知形态）']),
+          '：',
+          r.why,
+        ]),
+      );
+    }
+  }
+  if (nodes.length === 1 || rationaleRendered === 0) return fallback(); // 实质内容不在 schema 内，回落原文
+  return el('div', { style: 'margin-top:6px' }, nodes);
+}
+
 function renderStudioSession(main: HTMLElement, id: string): () => void {
   const errBox = el('div', {});
   const metaBox = el('div', { class: 'studioChatMeta' });
@@ -409,7 +473,7 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
         bodyParts.push(
           el('details', { class: 'fold', style: 'margin-top:10px' }, [
             el('summary', { class: 'muted' }, ['构图决策记录']),
-            el('pre', { class: 'studioErrors' }, [JSON.stringify(a.decision, null, 2)]),
+            renderDecision(a.decision),
           ]),
         );
       }
