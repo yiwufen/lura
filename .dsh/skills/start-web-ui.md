@@ -414,6 +414,10 @@ grep bundle 要用转义形式，ASCII 锚点（如 `800000`）可直搜。
 - **节点自报错误行恒保留**（死因事实不是过程噪音）：`kind==='error'` 不被收敛折叠，头部在有错误时追加红徽标
   `节点错误 N 条`（N = 收敛后 error 行数）。渲染件 `chat.ts` 的 `.msg.err` = 红左边线 + 「节点错误」徽标 +
   `.ecode` 错误码 + `.etext` 原文（pre-wrap 常显）；模型不可达/鉴权失败的原文只在这里与 run 页错误块出现。
+- **记录列居中**：节点会话的聊天容器是 `.chat.sessionChat`（`max-width:880px; margin-left/right:auto`），
+  宽视口下在 `.contentMain` 内水平居中（验收：`getBoundingClientRect` 比较左右留白差 ≤1px，1280/1720/1024
+  三档都量、且 `scrollWidth==clientWidth` 无横向溢出）；图工坊聊天列的 `.chat` 无 `sessionChat` 类、
+  `margin` 仍是 `10px 0 0`（右列贴边布局，别把两处混判）。
 - 验证：`document.querySelector('.chat').children.length` = 收敛行数；逐行 className 只应是
   `msg user`/`msg assistant`/`msg err`（无 tool）。live SSE 增量帧与归档全量同规则。
 - 图工坊聊天列**另行**走「按轮分组」（见下节）——两处纪律不同，别混用判据。
