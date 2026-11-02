@@ -1097,7 +1097,7 @@ test('web-ui graph SVG：跨层边按需深弧绕行——与全部节点框零�
   };
   // 不变量：全部数据边（直线或采样弧）不进入任何节点框（inset 1.25 容差——锚点贴框缘合法），
   // 采样点全在 viewBox 内（弧最深点不被裁剪）；绕行弧条数与期望一致（按需：能直则直）
-  const assertGraph = (doc: GraphDoc, label: string, expectArcs: number): void => {
+  const assertGraph = (doc: GraphDoc, label: string, expectArcs: number, expectSArcs = 0): void => {
     const svg = graphSVG(doc, new Map(), { gates: [], routes: [] });
     assert.ok(!svg.includes(' Q '), `${label}：不再用固定弓高二次曲线（进出段贴行带必遭框遮）`);
     const vbox = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
@@ -1109,11 +1109,22 @@ test('web-ui graph SVG：跨层边按需深弧绕行——与全部节点框零�
     assert.equal(rects.length, Object.keys(doc.nodes).length, `${label}：节点框全数提取`);
     const paths = [...svg.matchAll(/<path class="gedge" d="([^"]+)" \/>/g)].map((m) => m[1]!);
     assert.equal(paths.length, doc.edges.reduce((s, e) => s + e.from.length, 0), `${label}：数据边全数提取`);
-    assert.equal(
-      paths.filter((d) => d.includes(' C ')).length,
-      expectArcs,
-      `${label}：绕行弧条数（按需绕行：直线不穿框保持直边）`,
-    );
+    // 弧形态机械分类：深弧（span>1 绕行）两控制点 y 相同 x 不同；S 弧（span=1 smoothstep）两控制点
+    // x 相同 y 不同；两者都须零穿框（下方统一检测）。按需语义：能直则直。
+    const ctrlOf = (d: string): number[][] => {
+      const m = / C ([\d.-]+) ([\d.-]+), ([\d.-]+) ([\d.-]+),/.exec(d);
+      return m === null ? [] : [[Number(m[1]), Number(m[2])], [Number(m[3]), Number(m[4])]];
+    };
+    const deepArcs = paths.filter((d) => {
+      const c = ctrlOf(d);
+      return c.length === 2 && c[0]![1] === c[1]![1] && c[0]![0] !== c[1]![0];
+    });
+    const sArcs = paths.filter((d) => {
+      const c = ctrlOf(d);
+      return c.length === 2 && c[0]![0] === c[1]![0] && c[0]![1] !== c[1]![1];
+    });
+    assert.equal(deepArcs.length, expectArcs, `${label}：绕行深弧条数（按需绕行：直线不穿框保持直边）`);
+    assert.equal(sArcs.length, expectSArcs, `${label}：走廊 S 弧条数（span=1 异行 smoothstep）`);
     for (const d of paths) {
       const pts = foldPts(d);
       for (const [px, py] of pts) {
@@ -1136,19 +1147,20 @@ test('web-ui graph SVG：跨层边按需深弧绕行——与全部节点框零�
   assertGraph(devFlowDoc(), 'dev-flow', 3);
   // 单行图跨层：无行间可绕，弧最深点由 botExtra 动态吸收（viewBox 不裁剪）
   assertGraph(mkDoc(['a', 'b', 'c'], [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }, { from: 'a', to: 'c' }]), '单行图', 1);
-  // 异行斜边：直线斜穿中间层框 → 绕行弧
+  // 异行斜边 + 坐标对齐（coordCenter）：t 按 fan-in 邻居重心 0.5→row1，n1→t 对齐成同行直线（零深弧）、
+  // k→t 变 S 弧——对齐让长边自然松绑，这正是吸收 d3-dag 坐标分配的收益
   assertGraph(
     mkDoc(['n0', 'n1', 'm', 'k', 't'], [{ from: 'n0', to: 'm' }, { from: 'm', to: 'k' }, { from: 'k', to: 't' }, { from: 'n1', to: 't' }]),
     '异行斜边',
-    1,
+    0, 1,
   );
-  // 直线不穿框的跨层边保持直边（a 在最末行、目标在首行，斜线远离中间层框）——按需绕行不留多余弧
+  // a 按 fan-in 邻居重心对齐到 row1：a→c 同行直线（不穿框保持直边），b→c 出一条 S 弧
   assertGraph(
     mkDoc(['n0', 'n1', 'n2', 'a', 'b', 'c'], [
       { from: 'n0', to: 'b' }, { from: 'b', to: 'c' }, { from: 'a', to: 'c' },
     ]),
     '斜线不绕',
-    0,
+    0, 1,
   );
 });
 
@@ -1171,4 +1183,23 @@ test('web-ui graph SVG：箭头色随边（context-stroke 单 marker）+ 同节�
   assert.equal(starts.length, 7, '数据边全数（fan-in 成员展开计）');
   const uniq = new Set(starts);
   assert.equal(uniq.size, 4, '7 条边 4 个唯一起点：fan-out 节点（requirement×3 / coding×2）不漂移');
+});
+
+test('web-ui layoutGraph：decross 重心扫荡消交叉（吸收 d3-dag decrossTwoLayer-barycenter）+ 确定性', () => {
+  // 声明序必交叉：p(0)→s、q(1)→r，若 L1 保持声明序 r(0),s(1) 则两边交叉；
+  // decross 按邻居重心重排后 s 上 r 下，两行平行零交叉
+  const doc = mkDoc(['p', 'q', 'r', 's'], [{ from: 'p', to: 's' }, { from: 'q', to: 'r' }]);
+  const pos = layoutGraph(doc);
+  assert.equal(pos.s!.layer, 1, '分层不变（decross 只动行序）');
+  assert.equal(pos.r!.layer, 1, '分层不变');
+  // 不变量是零交叉本身（哪一层被重排是实现自由度）：两条边层内序方向一致即平行无交叉
+  const dir = (a: string, b: string): number => Math.sign(pos[a]!.row - pos[b]!.row);
+  assert.equal(dir('p', 'q'), dir('s', 'r'), 'p→s 与 q→r 平行无交叉（重心扫荡消解声明序交叉）');
+  // 确定性：同图重复布局结果逐字节同（refetch 重绘不跳变）
+  assert.deepEqual(layoutGraph(doc), pos, '同图两次布局同构（确定性）');
+  // 无数据邻居节点保位（resolve 型）：不因重心参与被误挪
+  const df = devFlowDoc();
+  const dfPos = layoutGraph(df);
+  assert.equal(dfPos.resolve!.row, 1, '无数据边节点（resolve）保持声明序位');
+  assert.equal(dfPos.requirement!.row, 0, '主链节点重心归位');
 });

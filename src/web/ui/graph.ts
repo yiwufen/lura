@@ -23,8 +23,15 @@ export interface NodePos {
 }
 
 /**
- * 层深 = 到入口节点的最长数据边距离（fan-in 取成员最大层 +1），同层按声明顺序纵向排。
- * 数据边 DAG 由 graph/validate 环检测保证；无数据入边者层 0——含仅被回边 goto 引用的节点（dev-flow 的 resolve）。
+ * Sugiyama 三步（吸收 d3-dag 算子，零依赖实现）：
+ * ① 层深 = 到入口节点的最长数据边距离（fan-in 取成员最大层 +1）；数据环由 graph/validate 拒收，
+ *    onStack 兜底防崩不防错；无数据入边者层 0——含仅被回边 goto 引用的节点（dev-flow 的 resolve）。
+ * ② decross（decrossTwoLayer-barycenter 同款）：三遍扫荡（→ ← →）逐层按数据邻居行重心重排，
+ *    最小化交叉；无邻居者重心 = 现行位（保序），并列稳序——确定性（同图同布局，refetch 不跳变）。
+ * ③ align（coordCenter 贪心近似）：按（层, 层内序）落行，desired = round(邻居行重心)，
+ *    最近空闲行占位（层内先到先得保持 decross 序）；无数据邻居 = 声明序位（resolve 落 row1）。
+ * d3-dag 的 dummy-node 长边打散不吸收：其层向自上而下、长边垂直穿虚拟槽零风险，本布局层向左→右，
+ * 等价形态即列间走廊绕行（正交，已否决）——span>1 遮盖由 graphSVG 按需深弧承担。
  */
 export function layoutGraph(doc: GraphDoc): Record<string, NodePos> {
   const memo = new Map<string, number>();
@@ -50,8 +57,56 @@ export function layoutGraph(doc: GraphDoc): Record<string, NodePos> {
     arr.push(name);
     byLayer.set(layer, arr);
   }
+  // 数据邻居表（无向，含跨层边——重心启发式用真邻居，无 dummy 简化）
+  const nbrs = new Map<string, string[]>();
+  for (const name of Object.keys(doc.nodes)) nbrs.set(name, []);
+  for (const e of doc.edges) {
+    for (const f of e.from) {
+      nbrs.get(f)?.push(e.to);
+      nbrs.get(e.to)?.push(f);
+    }
+  }
+  const layers = [...byLayer.keys()].sort((a, b) => a - b);
+  const rowOf = new Map<string, number>(); // 扫荡中的现行位
+  for (const l of layers) byLayer.get(l)!.forEach((name, i) => rowOf.set(name, i));
+
+  // ② decross：三遍扫荡，每遍逐层按（重心, 现行位）稳序重排
+  const bary = (n: string): number => {
+    const list = nbrs.get(n)!;
+    if (list.length === 0) return rowOf.get(n)!;
+    return list.reduce((s, m) => s + (rowOf.get(m) ?? 0), 0) / list.length;
+  };
+  const sweep = (order: number[]): void => {
+    for (const l of order) {
+      const names = byLayer.get(l)!;
+      names.sort((a, b) => (bary(a) - bary(b)) || (rowOf.get(a)! - rowOf.get(b)!));
+      names.forEach((name, i) => rowOf.set(name, i));
+    }
+  };
+  sweep(layers);
+  sweep([...layers].reverse());
+  sweep(layers);
+
+  // ③ align：按（层, 层内序）落行——desired = round(重心)，最近空闲行；无邻居 = 声明序位
+  const taken = new Map<number, Set<number>>(); // 层 → 已占行
+  const nearestFree = (l: number, want: number): number => {
+    const used = taken.get(l)!;
+    for (let off = 0; ; off++) {
+      if (!used.has(want + off)) return want + off;
+      if (want - off >= 0 && !used.has(want - off)) return want - off;
+    }
+  };
   const pos: Record<string, NodePos> = {};
-  for (const [layer, names] of byLayer) names.forEach((name, row) => { pos[name] = { layer, row }; });
+  for (const l of layers) {
+    taken.set(l, new Set());
+    for (const name of byLayer.get(l)!) {
+      const list = nbrs.get(name)!;
+      const want = list.length > 0 ? Math.round(list.reduce((s, m) => s + (rowOf.get(m) ?? 0), 0) / list.length) : rowOf.get(name)!;
+      const row = nearestFree(l, want);
+      taken.get(l)!.add(row);
+      pos[name] = { layer: l, row };
+    }
+  }
   return pos;
 }
 
@@ -324,7 +379,11 @@ export function graphSVG(
   ];
 
   // 数据边：from 各成员右缘中点 → to 左缘中点（层深保证从左向右）；when 标注延后到节点之后统一绘制。
-  // 跨多层（span>1）：直线不穿中间层节点框时保持直线；穿框走按需弓深的单条深弧绕行（detourArc）。
+  // 形态分流（d3-dag 渲染端/宣传网站 e-c1t 同款）：
+  //  span=1 异行 → 走廊 smoothstep S 弧（控制点 x = 走廊中点，曲线全程 x∈[x1,x2] ⊂ 列间走廊无框区，
+  //               结构性零穿框，入/出切线水平 → 箭头水平入左缘）；
+  //  span=1 同行 / span>1 不穿框 → 直线；
+  //  span>1 穿框 → 按需弓深单条深弧绕行（detourArc）。
   const whenTexts: string[] = [];
   for (const e of doc.edges) {
     for (const f of e.from) {
@@ -332,9 +391,15 @@ export function graphSVG(
       const y1 = y(f) + boxH / 2;
       const x2 = x(e.to);
       const y2 = y(e.to) + boxH / 2;
-      const d = blockedSpan(f, e.to)
-        ? detourArc(f, e.to, takeSlot(f, e.to)).d
-        : `M ${r(x1)} ${r(y1)} L ${r(x2)} ${r(y2)}`;
+      let d: string;
+      if (blockedSpan(f, e.to)) {
+        d = detourArc(f, e.to, takeSlot(f, e.to)).d;
+      } else if ((pos[e.to]?.layer ?? 0) - (pos[f]?.layer ?? 0) === 1 && Math.abs(y2 - y1) > 0.5) {
+        const mx = r((x1 + x2) / 2);
+        d = `M ${r(x1)} ${r(y1)} C ${mx} ${r(y1)}, ${mx} ${r(y2)}, ${r(x2)} ${r(y2)}`;
+      } else {
+        d = `M ${r(x1)} ${r(y1)} L ${r(x2)} ${r(y2)}`;
+      }
       svg.push(`<path class="gedge" d="${d}" />`);
     }
     if (e.when !== undefined) {
