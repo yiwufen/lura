@@ -540,7 +540,8 @@ pre {
 .gsvg .ggate { font: 10px system-ui, sans-serif; fill: var(--dsw-alias-label-tertiary); }
 .gsvg .ggate-on { font: 600 10px system-ui, sans-serif; fill: var(--dsw-static-amber-400); }
 .gsvg .groute { stroke: var(--dsw-static-neutral-bluish-600); stroke-width: 1.1; stroke-dasharray: 5 4; fill: none; marker-end: url(#arr); }
-.gsvg .groute-on { stroke: var(--dsw-static-red-400); stroke-width: 1.6; fill: none; marker-end: url(#arrR); }
+/* 箭头 marker（#arr）fill=context-stroke：色随边 stroke——触发回边红边红箭头零配置跟随 */
+.gsvg .groute-on { stroke: var(--dsw-static-red-400); stroke-width: 1.6; fill: none; marker-end: url(#arr); }
 .gsvg .groute-label { font: 10px ui-monospace, Consolas, monospace; fill: var(--dsw-alias-label-tertiary); }
 .gsvg .groute-label-on { font: 600 10px ui-monospace, Consolas, monospace; fill: var(--dsw-static-red-400); }
 

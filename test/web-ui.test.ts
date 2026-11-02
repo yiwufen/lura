@@ -1034,3 +1034,172 @@ test('web-ui 图工坊草稿：studioDraftKey 每会话一份，read/save/clear 
     sg.localStorage = sgPrev;
   }
 });
+
+test('web-ui graph SVG：跨层边按需深弧绕行——与全部节点框零相交且保持曲线形态（修复边被节点遮盖）', () => {
+  // d 路径折点解析：M/L 双坐标；C 三次贝塞尔按 24 段采样离散（相交检测对采样折线进行）；
+  // 逗号归一为空格（C 参数组以「, 」分隔）
+  const foldPts = (d: string): Array<[number, number]> => {
+    const toks = d.replace(/,/g, ' ').split(' ').filter((t) => t.length > 0);
+    const pts: Array<[number, number]> = [];
+    let cx = 0;
+    let cy = 0;
+    for (let i = 0; i < toks.length; ) {
+      const t = toks[i]!;
+      if (t === 'M' || t === 'L') {
+        cx = Number(toks[i + 1]);
+        cy = Number(toks[i + 2]);
+        pts.push([cx, cy]);
+        i += 3;
+      } else if (t === 'C') {
+        const c1x = Number(toks[i + 1]);
+        const c1y = Number(toks[i + 2]);
+        const c2x = Number(toks[i + 3]);
+        const c2y = Number(toks[i + 4]);
+        const ex = Number(toks[i + 5]);
+        const ey = Number(toks[i + 6]);
+        for (let k = 1; k <= 24; k++) {
+          const s = k / 24;
+          const u = 1 - s;
+          pts.push([
+            u * u * u * cx + 3 * u * u * s * c1x + 3 * u * s * s * c2x + s * s * s * ex,
+            u * u * u * cy + 3 * u * u * s * c1y + 3 * u * s * s * c2y + s * s * s * ey,
+          ]);
+        }
+        cx = ex;
+        cy = ey;
+        i += 7;
+      } else i += 1;
+    }
+    return pts;
+  };
+  // 线段 × 轴对齐矩形相交（Liang-Barsky）
+  const segHitsRect = (
+    ax: number, ay: number, bx: number, by: number,
+    rx1: number, ry1: number, rx2: number, ry2: number,
+  ): boolean => {
+    let t0 = 0;
+    let t1 = 1;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const clip = (p: number, q: number): boolean => {
+      if (p === 0) return q >= 0;
+      const s = q / p;
+      if (p < 0) {
+        if (s > t1) return false;
+        if (s > t0) t0 = s;
+      } else {
+        if (s < t0) return false;
+        if (s < t1) t1 = s;
+      }
+      return true;
+    };
+    return clip(-dx, ax - rx1) && clip(dx, rx2 - ax) && clip(-dy, ay - ry1) && clip(dy, ry2 - ay) && t0 <= t1;
+  };
+  // 不变量：全部数据边（直线或采样弧）不进入任何节点框（inset 1.25 容差——锚点贴框缘合法），
+  // 采样点全在 viewBox 内（弧最深点不被裁剪）；绕行弧条数与期望一致（按需：能直则直）
+  const assertGraph = (doc: GraphDoc, label: string, expectArcs: number, expectSArcs = 0): void => {
+    const svg = graphSVG(doc, new Map(), { gates: [], routes: [] });
+    assert.ok(!svg.includes(' Q '), `${label}：不再用固定弓高二次曲线（进出段贴行带必遭框遮）`);
+    const vbox = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
+    assert.ok(vbox !== null, `${label}：viewBox 存在`);
+    const W = Number(vbox![1]);
+    const H = Number(vbox![2]);
+    const rects = [...svg.matchAll(/<rect x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="7"/g)]
+      .map((m) => ({ x1: Number(m[1]), y1: Number(m[2]), x2: Number(m[1]) + Number(m[3]), y2: Number(m[2]) + Number(m[4]) }));
+    assert.equal(rects.length, Object.keys(doc.nodes).length, `${label}：节点框全数提取`);
+    const paths = [...svg.matchAll(/<path class="gedge" d="([^"]+)" \/>/g)].map((m) => m[1]!);
+    assert.equal(paths.length, doc.edges.reduce((s, e) => s + e.from.length, 0), `${label}：数据边全数提取`);
+    // 弧形态机械分类：深弧（span>1 绕行）两控制点 y 相同 x 不同；S 弧（span=1 smoothstep）两控制点
+    // x 相同 y 不同；两者都须零穿框（下方统一检测）。按需语义：能直则直。
+    const ctrlOf = (d: string): number[][] => {
+      const m = / C ([\d.-]+) ([\d.-]+), ([\d.-]+) ([\d.-]+),/.exec(d);
+      return m === null ? [] : [[Number(m[1]), Number(m[2])], [Number(m[3]), Number(m[4])]];
+    };
+    const deepArcs = paths.filter((d) => {
+      const c = ctrlOf(d);
+      return c.length === 2 && c[0]![1] === c[1]![1] && c[0]![0] !== c[1]![0];
+    });
+    const sArcs = paths.filter((d) => {
+      const c = ctrlOf(d);
+      return c.length === 2 && c[0]![0] === c[1]![0] && c[0]![1] !== c[1]![1];
+    });
+    assert.equal(deepArcs.length, expectArcs, `${label}：绕行深弧条数（按需绕行：直线不穿框保持直边）`);
+    assert.equal(sArcs.length, expectSArcs, `${label}：走廊 S 弧条数（span=1 异行 smoothstep）`);
+    for (const d of paths) {
+      const pts = foldPts(d);
+      for (const [px, py] of pts) {
+        assert.ok(px >= 0 && px <= W && py >= 0 && py <= H, `${label}：边采样点 (${px},${py}) 在 viewBox 内（弧深不被裁剪）`);
+      }
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const [ax, ay] = pts[i]!;
+        const [bx, by] = pts[i + 1]!;
+        for (const rc of rects) {
+          assert.ok(
+            !segHitsRect(ax, ay, bx, by, rc.x1 + 1.25, rc.y1 + 1.25, rc.x2 - 1.25, rc.y2 - 1.25),
+            `${label}：边段 (${ax},${ay})→(${bx},${by}) 不得进入节点框 ${JSON.stringify(rc)}（边绘制在节点之下，穿框即被遮盖）`,
+          );
+        }
+      }
+    }
+  };
+
+  // dev-flow 主样张：requirement→testing(span3)/requirement→coding(span2)/coding→deploy(span2) 恰 3 条深弧
+  assertGraph(devFlowDoc(), 'dev-flow', 3);
+  // 单行图跨层：无行间可绕，弧最深点由 botExtra 动态吸收（viewBox 不裁剪）
+  assertGraph(mkDoc(['a', 'b', 'c'], [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }, { from: 'a', to: 'c' }]), '单行图', 1);
+  // 异行斜边 + 坐标对齐（coordCenter）：t 按 fan-in 邻居重心 0.5→row1，n1→t 对齐成同行直线（零深弧）、
+  // k→t 变 S 弧——对齐让长边自然松绑，这正是吸收 d3-dag 坐标分配的收益
+  assertGraph(
+    mkDoc(['n0', 'n1', 'm', 'k', 't'], [{ from: 'n0', to: 'm' }, { from: 'm', to: 'k' }, { from: 'k', to: 't' }, { from: 'n1', to: 't' }]),
+    '异行斜边',
+    0, 1,
+  );
+  // a 按 fan-in 邻居重心对齐到 row1：a→c 同行直线（不穿框保持直边），b→c 出一条 S 弧
+  assertGraph(
+    mkDoc(['n0', 'n1', 'n2', 'a', 'b', 'c'], [
+      { from: 'n0', to: 'b' }, { from: 'b', to: 'c' }, { from: 'a', to: 'c' },
+    ]),
+    '斜线不绕',
+    0, 1,
+  );
+});
+
+test('web-ui graph SVG：箭头色随边（context-stroke 单 marker）+ 同节点出边同锚点出发', async () => {
+  const { CSS } = await import('../src/web/ui/style.ts');
+  const doc = devFlowDoc();
+  const svg = graphSVG(doc, new Map(), { gates: [], routes: [] });
+  // 箭头 marker：单例 + fill=context-stroke（色继承引用边 stroke——灰边灰箭头、触发回边红边红箭头，
+  // 边色 token 改值零配置跟随；旧 arr/arrR 硬编码色与 CSS 双处维护必漂移）
+  const markerSeg = /<marker [\s\S]*?<\/marker>/.exec(svg);
+  assert.ok(markerSeg !== null, '箭头 marker 存在');
+  assert.equal((svg.match(/<marker /g) ?? []).length, 1, '单一箭头 marker（无按色分裂的 marker 家族）');
+  assert.ok(markerSeg![0].includes('fill="context-stroke"'), 'marker fill=context-stroke');
+  assert.ok(!markerSeg![0].includes('fill="#'), 'marker 无硬编码色值');
+  assert.ok(!CSS.includes('arrR'), 'CSS 无 arrR 引用（旧红箭头 marker 已并入统一 context-stroke marker）');
+  assert.ok(/\.gsvg \.groute-on \{[^}]*marker-end: url\(#arr\)/.test(CSS), '触发回边引用同一 marker（红边红箭头）');
+  // 起点归一（不变量）：同节点全部出边共享同一 M 锚点（右缘中点）——锚点错开观感即漂移（用户裁决）
+  // dev-flow：成员边 7 条（1+2+2+2），fan-out 折叠后唯一起点 4 个（requirement×3 / coding×2 / 其余各 1）
+  const starts = [...svg.matchAll(/<path class="gedge" d="M ([\d.-]+) ([\d.-]+)/g)].map((m) => `${m[1]},${m[2]}`);
+  assert.equal(starts.length, 7, '数据边全数（fan-in 成员展开计）');
+  const uniq = new Set(starts);
+  assert.equal(uniq.size, 4, '7 条边 4 个唯一起点：fan-out 节点（requirement×3 / coding×2）不漂移');
+});
+
+test('web-ui layoutGraph：decross 重心扫荡消交叉（吸收 d3-dag decrossTwoLayer-barycenter）+ 确定性', () => {
+  // 声明序必交叉：p(0)→s、q(1)→r，若 L1 保持声明序 r(0),s(1) 则两边交叉；
+  // decross 按邻居重心重排后 s 上 r 下，两行平行零交叉
+  const doc = mkDoc(['p', 'q', 'r', 's'], [{ from: 'p', to: 's' }, { from: 'q', to: 'r' }]);
+  const pos = layoutGraph(doc);
+  assert.equal(pos.s!.layer, 1, '分层不变（decross 只动行序）');
+  assert.equal(pos.r!.layer, 1, '分层不变');
+  // 不变量是零交叉本身（哪一层被重排是实现自由度）：两条边层内序方向一致即平行无交叉
+  const dir = (a: string, b: string): number => Math.sign(pos[a]!.row - pos[b]!.row);
+  assert.equal(dir('p', 'q'), dir('s', 'r'), 'p→s 与 q→r 平行无交叉（重心扫荡消解声明序交叉）');
+  // 确定性：同图重复布局结果逐字节同（refetch 重绘不跳变）
+  assert.deepEqual(layoutGraph(doc), pos, '同图两次布局同构（确定性）');
+  // 无数据邻居节点保位（resolve 型）：不因重心参与被误挪
+  const df = devFlowDoc();
+  const dfPos = layoutGraph(df);
+  assert.equal(dfPos.resolve!.row, 1, '无数据边节点（resolve）保持声明序位');
+  assert.equal(dfPos.requirement!.row, 0, '主链节点重心归位');
+});
