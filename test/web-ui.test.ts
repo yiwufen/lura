@@ -1151,3 +1151,24 @@ test('web-ui graph SVG：跨层边按需深弧绕行——与全部节点框零�
     0,
   );
 });
+
+test('web-ui graph SVG：箭头色随边（context-stroke 单 marker）+ 同节点出边同锚点出发', async () => {
+  const { CSS } = await import('../src/web/ui/style.ts');
+  const doc = devFlowDoc();
+  const svg = graphSVG(doc, new Map(), { gates: [], routes: [] });
+  // 箭头 marker：单例 + fill=context-stroke（色继承引用边 stroke——灰边灰箭头、触发回边红边红箭头，
+  // 边色 token 改值零配置跟随；旧 arr/arrR 硬编码色与 CSS 双处维护必漂移）
+  const markerSeg = /<marker [\s\S]*?<\/marker>/.exec(svg);
+  assert.ok(markerSeg !== null, '箭头 marker 存在');
+  assert.equal((svg.match(/<marker /g) ?? []).length, 1, '单一箭头 marker（无按色分裂的 marker 家族）');
+  assert.ok(markerSeg![0].includes('fill="context-stroke"'), 'marker fill=context-stroke');
+  assert.ok(!markerSeg![0].includes('fill="#'), 'marker 无硬编码色值');
+  assert.ok(!CSS.includes('arrR'), 'CSS 无 arrR 引用（旧红箭头 marker 已并入统一 context-stroke marker）');
+  assert.ok(/\.gsvg \.groute-on \{[^}]*marker-end: url\(#arr\)/.test(CSS), '触发回边引用同一 marker（红边红箭头）');
+  // 起点归一（不变量）：同节点全部出边共享同一 M 锚点（右缘中点）——锚点错开观感即漂移（用户裁决）
+  // dev-flow：成员边 7 条（1+2+2+2），fan-out 折叠后唯一起点 4 个（requirement×3 / coding×2 / 其余各 1）
+  const starts = [...svg.matchAll(/<path class="gedge" d="M ([\d.-]+) ([\d.-]+)/g)].map((m) => `${m[1]},${m[2]}`);
+  assert.equal(starts.length, 7, '数据边全数（fan-in 成员展开计）');
+  const uniq = new Set(starts);
+  assert.equal(uniq.size, 4, '7 条边 4 个唯一起点：fan-out 节点（requirement×3 / coding×2）不漂移');
+});

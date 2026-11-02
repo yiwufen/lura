@@ -248,8 +248,10 @@ export function graphSVG(
     return out;
   };
   const detourArc = (f: string, to: string, slot: number): { d: string; maxY: number } => {
+    // 起点恒为 from 右缘中点（同节点全部出边同锚点出发——锚点错开观感是漂移，用户裁决）；
+    // slot 只驱动弓深梯度（跨距越远弧越深可辨），不移动锚点
     const x1 = x(f) + nodeW;
-    const y1 = y(f) + boxH / 2 + ((slot % 3) - 1) * 8; // 锚点三档错开（同 from 多弧出线分离）
+    const y1 = y(f) + boxH / 2;
     const x2 = x(to);
     const y2 = y(to) + boxH / 2;
     const K = Math.max(70, Math.min(120, (x2 - x1) * 0.2)); // 水平提前量下限保入射角不「横擦」
@@ -314,8 +316,10 @@ export function graphSVG(
   const svg: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" class="gsvg">`,
     '<defs>',
-    '<marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#57606a"/></marker>',
-    '<marker id="arrR" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#cf222e"/></marker>',
+    // 箭头 fill=context-stroke（宣传网站同款）：颜色继承引用边的 stroke——灰边灰箭头、
+    // 触发回边红边红箭头，边色 token 改值零配置跟随（旧 arr/arrR 硬编码色与 CSS 双处维护必漂移；
+    // context-stroke 需 Chromium 119+，宣传网站已同基线）
+    '<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>',
     '</defs>',
   ];
 
