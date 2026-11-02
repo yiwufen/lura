@@ -1034,3 +1034,120 @@ test('web-ui 图工坊草稿：studioDraftKey 每会话一份，read/save/clear 
     sg.localStorage = sgPrev;
   }
 });
+
+test('web-ui graph SVG：跨层边按需深弧绕行——与全部节点框零相交且保持曲线形态（修复边被节点遮盖）', () => {
+  // d 路径折点解析：M/L 双坐标；C 三次贝塞尔按 24 段采样离散（相交检测对采样折线进行）；
+  // 逗号归一为空格（C 参数组以「, 」分隔）
+  const foldPts = (d: string): Array<[number, number]> => {
+    const toks = d.replace(/,/g, ' ').split(' ').filter((t) => t.length > 0);
+    const pts: Array<[number, number]> = [];
+    let cx = 0;
+    let cy = 0;
+    for (let i = 0; i < toks.length; ) {
+      const t = toks[i]!;
+      if (t === 'M' || t === 'L') {
+        cx = Number(toks[i + 1]);
+        cy = Number(toks[i + 2]);
+        pts.push([cx, cy]);
+        i += 3;
+      } else if (t === 'C') {
+        const c1x = Number(toks[i + 1]);
+        const c1y = Number(toks[i + 2]);
+        const c2x = Number(toks[i + 3]);
+        const c2y = Number(toks[i + 4]);
+        const ex = Number(toks[i + 5]);
+        const ey = Number(toks[i + 6]);
+        for (let k = 1; k <= 24; k++) {
+          const s = k / 24;
+          const u = 1 - s;
+          pts.push([
+            u * u * u * cx + 3 * u * u * s * c1x + 3 * u * s * s * c2x + s * s * s * ex,
+            u * u * u * cy + 3 * u * u * s * c1y + 3 * u * s * s * c2y + s * s * s * ey,
+          ]);
+        }
+        cx = ex;
+        cy = ey;
+        i += 7;
+      } else i += 1;
+    }
+    return pts;
+  };
+  // 线段 × 轴对齐矩形相交（Liang-Barsky）
+  const segHitsRect = (
+    ax: number, ay: number, bx: number, by: number,
+    rx1: number, ry1: number, rx2: number, ry2: number,
+  ): boolean => {
+    let t0 = 0;
+    let t1 = 1;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const clip = (p: number, q: number): boolean => {
+      if (p === 0) return q >= 0;
+      const s = q / p;
+      if (p < 0) {
+        if (s > t1) return false;
+        if (s > t0) t0 = s;
+      } else {
+        if (s < t0) return false;
+        if (s < t1) t1 = s;
+      }
+      return true;
+    };
+    return clip(-dx, ax - rx1) && clip(dx, rx2 - ax) && clip(-dy, ay - ry1) && clip(dy, ry2 - ay) && t0 <= t1;
+  };
+  // 不变量：全部数据边（直线或采样弧）不进入任何节点框（inset 1.25 容差——锚点贴框缘合法），
+  // 采样点全在 viewBox 内（弧最深点不被裁剪）；绕行弧条数与期望一致（按需：能直则直）
+  const assertGraph = (doc: GraphDoc, label: string, expectArcs: number): void => {
+    const svg = graphSVG(doc, new Map(), { gates: [], routes: [] });
+    assert.ok(!svg.includes(' Q '), `${label}：不再用固定弓高二次曲线（进出段贴行带必遭框遮）`);
+    const vbox = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
+    assert.ok(vbox !== null, `${label}：viewBox 存在`);
+    const W = Number(vbox![1]);
+    const H = Number(vbox![2]);
+    const rects = [...svg.matchAll(/<rect x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="7"/g)]
+      .map((m) => ({ x1: Number(m[1]), y1: Number(m[2]), x2: Number(m[1]) + Number(m[3]), y2: Number(m[2]) + Number(m[4]) }));
+    assert.equal(rects.length, Object.keys(doc.nodes).length, `${label}：节点框全数提取`);
+    const paths = [...svg.matchAll(/<path class="gedge" d="([^"]+)" \/>/g)].map((m) => m[1]!);
+    assert.equal(paths.length, doc.edges.reduce((s, e) => s + e.from.length, 0), `${label}：数据边全数提取`);
+    assert.equal(
+      paths.filter((d) => d.includes(' C ')).length,
+      expectArcs,
+      `${label}：绕行弧条数（按需绕行：直线不穿框保持直边）`,
+    );
+    for (const d of paths) {
+      const pts = foldPts(d);
+      for (const [px, py] of pts) {
+        assert.ok(px >= 0 && px <= W && py >= 0 && py <= H, `${label}：边采样点 (${px},${py}) 在 viewBox 内（弧深不被裁剪）`);
+      }
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const [ax, ay] = pts[i]!;
+        const [bx, by] = pts[i + 1]!;
+        for (const rc of rects) {
+          assert.ok(
+            !segHitsRect(ax, ay, bx, by, rc.x1 + 1.25, rc.y1 + 1.25, rc.x2 - 1.25, rc.y2 - 1.25),
+            `${label}：边段 (${ax},${ay})→(${bx},${by}) 不得进入节点框 ${JSON.stringify(rc)}（边绘制在节点之下，穿框即被遮盖）`,
+          );
+        }
+      }
+    }
+  };
+
+  // dev-flow 主样张：requirement→testing(span3)/requirement→coding(span2)/coding→deploy(span2) 恰 3 条深弧
+  assertGraph(devFlowDoc(), 'dev-flow', 3);
+  // 单行图跨层：无行间可绕，弧最深点由 botExtra 动态吸收（viewBox 不裁剪）
+  assertGraph(mkDoc(['a', 'b', 'c'], [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }, { from: 'a', to: 'c' }]), '单行图', 1);
+  // 异行斜边：直线斜穿中间层框 → 绕行弧
+  assertGraph(
+    mkDoc(['n0', 'n1', 'm', 'k', 't'], [{ from: 'n0', to: 'm' }, { from: 'm', to: 'k' }, { from: 'k', to: 't' }, { from: 'n1', to: 't' }]),
+    '异行斜边',
+    1,
+  );
+  // 直线不穿框的跨层边保持直边（a 在最末行、目标在首行，斜线远离中间层框）——按需绕行不留多余弧
+  assertGraph(
+    mkDoc(['n0', 'n1', 'n2', 'a', 'b', 'c'], [
+      { from: 'n0', to: 'b' }, { from: 'b', to: 'c' }, { from: 'a', to: 'c' },
+    ]),
+    '斜线不绕',
+    0,
+  );
+});

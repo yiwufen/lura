@@ -122,6 +122,30 @@ export interface GraphFired {
 
 const r = (n: number): number => Math.round(n);
 
+/** 线段 × 轴对齐矩形相交（Liang-Barsky）；跨层直边是否穿中间层节点框的按需绕行判据 */
+function segHitsRect(
+  ax: number, ay: number, bx: number, by: number,
+  rx1: number, ry1: number, rx2: number, ry2: number,
+): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const clip = (p: number, q: number): boolean => {
+    if (p === 0) return q >= 0;
+    const s = q / p;
+    if (p < 0) {
+      if (s > t1) return false;
+      if (s > t0) t0 = s;
+    } else {
+      if (s < t0) return false;
+      if (s < t1) t1 = s;
+    }
+    return true;
+  };
+  return clip(-dx, ax - rx1) && clip(dx, rx2 - ax) && clip(-dy, ay - ry1) && clip(dy, ry2 - ay) && t0 <= t1;
+}
+
 /** 相位 → SVG 着色 class（色值对齐 style.ts 状态色变量） */
 function overlayClass(phase: string | undefined): string {
   if (phase === 'failed') return 'gn-fail';
@@ -184,10 +208,106 @@ export function graphSVG(
   const anyBelow = doc.failureRoutes.some((x) => routeAnchor(x).backward);
   const anyAbove = doc.failureRoutes.some((x) => !routeAnchor(x).backward);
   const topExtra = anyAbove ? BOW + 12 : 0;
-  const botExtra = anyBelow ? BOW + 26 : 0;
 
   const x = (n: string): number => PAD + (pos[n]?.layer ?? 0) * (NODE_W + COL_GAP);
   const y = (n: string): number => PAD + topExtra + (pos[n]?.row ?? 0) * (boxH + ROW_GAP);
+
+  // 跨层直边（span>1）是否穿过中间层节点框（inset 容差防贴缘抖动）——按需绕行判据
+  const blockedSpan = (f: string, to: string): boolean => {
+    const span = (pos[to]?.layer ?? 0) - (pos[f]?.layer ?? 0);
+    if (span <= 1) return false;
+    const sx = x(f) + nodeW;
+    const sy = y(f) + boxH / 2;
+    const tx = x(to);
+    const ty = y(to) + boxH / 2;
+    return Object.keys(doc.nodes).some((n) => {
+      if (n === f || n === to) return false;
+      const l = pos[n]?.layer ?? -1;
+      if (l <= (pos[f]?.layer ?? 0) || l >= (pos[to]?.layer ?? 0)) return false;
+      const rx = x(n);
+      const ry = y(n);
+      return segHitsRect(sx, sy, tx, ty, rx + 1.25, ry + 1.25, rx + nodeW - 1.25, ry + boxH - 1.25);
+    });
+  };
+
+  // 跨层绕行弧（blockedSpan 命中时）：单条三次贝塞尔深弧 C (x1+K,c),(x2-K,c) 统一下垂绕行——
+  // 弓高 c 采样迭代求解（曲线与全部中间层节点框保持 ARC_MARGIN 余量，逐步加深直至无相交），
+  // 整条曲线无拼接（衔接折痕观感差）。深度槽位按跨度升序分配：越远的目标弧垂越深（层次可辨），
+  // 同一 from 的多条绕行弧锚点 y 三档错开（出线不挤同一点）。
+  // 弧最深点可能低于末行框底，maxY 供 H 预留。旧固定弓高二次曲线最深只在中点，
+  // 进出段贴两端行带，dev-flow 实测 3 条遭框遮盖。
+  const ARC_MARGIN = 14;
+  const midBoxes = (f: string, to: string): Array<[number, number, number, number]> => {
+    const out: Array<[number, number, number, number]> = [];
+    for (const n of Object.keys(doc.nodes)) {
+      if (n === f || n === to) continue;
+      const l = pos[n]?.layer ?? -1;
+      if (l <= (pos[f]?.layer ?? 0) || l >= (pos[to]?.layer ?? 0)) continue;
+      out.push([x(n), y(n), x(n) + nodeW, y(n) + boxH]);
+    }
+    return out;
+  };
+  const detourArc = (f: string, to: string, slot: number): { d: string; maxY: number } => {
+    const x1 = x(f) + nodeW;
+    const y1 = y(f) + boxH / 2 + ((slot % 3) - 1) * 8; // 锚点三档错开（同 from 多弧出线分离）
+    const x2 = x(to);
+    const y2 = y(to) + boxH / 2;
+    const K = Math.max(70, Math.min(120, (x2 - x1) * 0.2)); // 水平提前量下限保入射角不「横擦」
+    const boxes = midBoxes(f, to);
+    const bez = (c: number, t: number): [number, number] => {
+      const u = 1 - t;
+      return [
+        u * u * u * x1 + 3 * u * u * t * (x1 + K) + 3 * u * t * t * (x2 - K) + t * t * t * x2,
+        u * u * u * y1 + 3 * u * u * t * c + 3 * u * t * t * c + t * t * t * y2,
+      ];
+    };
+    let c = (y1 + y2) / 2 + 25 + slot * 16; // 保底弧深 + 跨度梯度槽位
+    for (let step = 0; step < 200; step++) {
+      let hit = false;
+      for (let i = 0; i <= 64 && !hit; i++) {
+        const [px, py] = bez(c, i / 64);
+        for (const [rx1, ry1, rx2, ry2] of boxes) {
+          if (px > rx1 - 2 && px < rx2 + 2 && py > ry1 - ARC_MARGIN && py < ry2 + ARC_MARGIN) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (!hit) break;
+      c += 4;
+    }
+    let maxY = 0;
+    for (let i = 0; i <= 32; i++) maxY = Math.max(maxY, bez(c, i / 32)[1]);
+    return { d: `M ${r(x1)} ${r(y1)} C ${r(x1 + K)} ${r(c)}, ${r(x2 - K)} ${r(c)}, ${r(x2)} ${r(y2)}`, maxY };
+  };
+
+  // 深度槽位表：绕行边按跨度升序（同跨度按遍历序）得 rank；渲染按遍历序 shift 消费（同键多值时
+  // 槽位互换视觉等价）
+  const detourEdges: Array<{ f: string; to: string; i: number }> = [];
+  {
+    let i = 0;
+    for (const e of doc.edges) {
+      for (const f of e.from) {
+        if (blockedSpan(f, e.to)) {
+          detourEdges.push({ f, to: e.to, i: i++ });
+        }
+      }
+    }
+  }
+  const slotQueue = new Map<string, number[]>();
+  let arcMaxY = 0;
+  [...detourEdges]
+    .sort((a, b) => ((pos[a.to]?.layer ?? 0) - (pos[a.f]?.layer ?? 0)) - ((pos[b.to]?.layer ?? 0) - (pos[b.f]?.layer ?? 0)) || a.i - b.i)
+    .forEach((it, rank) => {
+      const k = `${it.f}\0${it.to}`;
+      const q = slotQueue.get(k) ?? [];
+      q.push(rank);
+      slotQueue.set(k, q);
+      arcMaxY = Math.max(arcMaxY, detourArc(it.f, it.to, rank).maxY);
+    });
+  const takeSlot = (f: string, to: string): number => slotQueue.get(`${f}\0${to}`)?.shift() ?? 0;
+  const rowBottom = PAD + topExtra + maxRow * (boxH + ROW_GAP) + boxH;
+  const botExtra = Math.max(anyBelow ? BOW + 26 : 0, Math.max(0, Math.ceil(arcMaxY + 12 - rowBottom)));
   const W = PAD * 2 + maxLayer * (NODE_W + COL_GAP) + nodeW;
   const H = PAD * 2 + topExtra + maxRow * (boxH + ROW_GAP) + boxH + botExtra;
 
@@ -200,7 +320,7 @@ export function graphSVG(
   ];
 
   // 数据边：from 各成员右缘中点 → to 左缘中点（层深保证从左向右）；when 标注延后到节点之后统一绘制。
-  // 跨多层（span>1）的直边会穿过中间层节点框——按行序定向用二次曲线绕开（机械规则，非手工布局）。
+  // 跨多层（span>1）：直线不穿中间层节点框时保持直线；穿框走按需弓深的单条深弧绕行（detourArc）。
   const whenTexts: string[] = [];
   for (const e of doc.edges) {
     for (const f of e.from) {
@@ -208,11 +328,9 @@ export function graphSVG(
       const y1 = y(f) + boxH / 2;
       const x2 = x(e.to);
       const y2 = y(e.to) + boxH / 2;
-      const span = (pos[e.to]?.layer ?? 0) - (pos[f]?.layer ?? 0);
-      const d =
-        span > 1
-          ? `M ${r(x1)} ${r(y1)} Q ${r((x1 + x2) / 2)} ${r((y1 + y2) / 2 + 60 * ((pos[f]?.row ?? 0) <= (pos[e.to]?.row ?? 0) ? 1 : -1))}, ${r(x2)} ${r(y2)}`
-          : `M ${r(x1)} ${r(y1)} L ${r(x2)} ${r(y2)}`;
+      const d = blockedSpan(f, e.to)
+        ? detourArc(f, e.to, takeSlot(f, e.to)).d
+        : `M ${r(x1)} ${r(y1)} L ${r(x2)} ${r(y2)}`;
       svg.push(`<path class="gedge" d="${d}" />`);
     }
     if (e.when !== undefined) {
