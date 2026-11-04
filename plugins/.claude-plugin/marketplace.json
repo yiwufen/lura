@@ -3,7 +3,7 @@
   "plugins": [
     {
       "name": "dsh-orchestra",
-      "source": "./plugins/dsh-orchestra",
+      "source": "./dsh-orchestra",
       "version": "0.1.2",
       "description": "End-to-end code delivery runtime operator skill for agents (dsh-orchestra CLI ≥ 0.4.1). 端到端交付运行时的 agent 操作面：手动委托触发、发车单确认、通知驱动监控、门禁与集成授权。",
       "displayName": "dsh-orchestra",
