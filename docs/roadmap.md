@@ -511,6 +511,23 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.18 M30 · 插件分发通道：仓库即市场（三应用同装）——任务级扩排（2026-11-04）
+
+> 背景：M29 开放项「marketplace 正式发布」启动（用户拍板；**DSH 适配整体搁置**——防递归红线随停，插件市场路径不触 `.agents/skills` 无递归暴露面）。事实修正（用户指正 + 文档/真实市场仓库核实）：**Codex v0.110+ 有完整插件系统**（`codex plugin marketplace add`、仓库根 `.agents/plugins/marketplace.json`、接受 Claude 兼容 manifest 与 hooks）——原通道 3（CLI `skill install` 自装命令）撤销，Codex 并入仓库即市场；长尾文件位仅剩 DSH（已搁置）。通道 2（官方市场提交：anthropics/claude-plugins-official PR + Codex 官方市场）观察一轮后启动。
+
+### 当前状态：进行中（2026-11-04：T30.0/T30.1 机器侧落位；**剩余 gate = T30.2 用户侧三端实测**）
+
+| 任务 | 依赖 |
+|---|---|
+| T30.0 docs：roadmap 本节 + README「作为 agent 插件使用」安装节 | — |
+| T30.1 通道 1：仓库根 `.claude-plugin/marketplace.json`（Claude Code + Codex desktop 同一份双吃）+ `.agents/plugins/marketplace.json`（Codex CLI：source local + policy 形态）+ 插件目录 `.claude-plugin/plugin.json`（与 `.zcode-plugin/` 并存，物理共享 skills/commands）+ 一致性测试（四份清单 name/version/路径存在/版本锚交叉对账） | T30.0 |
+| T30.2 用户侧实测：Claude Code（`/plugin marketplace add yiwufen/dsh-orchestra`）/ Codex（`codex plugin marketplace add`，本机已装）/ ZCode（本地路径既有形态；git 市场支持顺带验证）各装一轮，跑 M29 同款 S1/S2 触发矩阵 | T30.1 |
+| T30.3 通道 2（后置）：官方市场提交（质量门槛：README/严格 schema/示例；观察自有渠道一轮反馈后） | T30.2 稳定后 |
+
+**验收**：三端 marketplace add → install → skill 触发行为与 M29 收口口径一致（负向不触发 / B 档触发进发车单）；一致性测试钉住清单零漂移。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
@@ -579,4 +596,4 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
-*文档版本：v1.23（v1.22 增 D-19 读面 reconcile 层立项（ADR-019）；v1.23 增 M29 agent skill 与插件壳扩排 [§3.17]，含 CLI 读侧三件 projects/graphs list/--version）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§3.11/§3.12/§3.13/§3.14/§3.15/§3.16/§3.17/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.24（v1.23 增 M29 agent skill 与插件壳扩排；v1.24 增 M30 插件分发通道扩排 [§3.18]——仓库即市场三应用同装，Codex 插件系统事实修正，skill install 撤销、DSH 搁置）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§3.11/§3.12/§3.13/§3.14/§3.15/§3.16/§3.17/§3.18/§4 顺序推进，阶段 gate 按 §7 执行。*
