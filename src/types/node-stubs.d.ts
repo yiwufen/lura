@@ -5,6 +5,7 @@ declare const process: {
   execPath: string;
   argv: string[];
   stdout: { write(s: string): boolean };
+  stderr: { write(s: string): boolean };
   /** 负 pid = 进程组 kill（implementation §4：带走 dsh 的 bash 子孙） */
   kill(pid: number, signal?: string | number): boolean;
   exit(code?: number): never;
@@ -110,7 +111,7 @@ declare module 'node:os' {
 
 declare module 'node:crypto' {
   export interface Hash {
-    update(data: string): Hash;
+    update(data: string | Uint8Array): Hash;
     digest(encoding: 'hex'): string;
   }
   export function createHash(algorithm: string): Hash;

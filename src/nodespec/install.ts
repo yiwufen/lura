@@ -2,6 +2,7 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } f
 import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { packageRoot } from '../pkgroot.ts';
+import { writeManifest } from './manifest.ts';
 import { renderOverrideSettingsDoc, resolveModelComposite, splitComposite, userDshSettingsFile, readModelCatalog, type ModelCatalog } from './dshmodels.ts';
 import { defaultHome } from '../repo/project.ts';
 import { loadRegistry } from './registry.ts';
@@ -145,6 +146,7 @@ export function installPresets(opts: { home?: string; presetsDir?: string } = {}
     const to = join(presetsDir, name);
     rmSync(to, { recursive: true, force: true });
     cpSync(from, to, { recursive: true });
+    writeManifest(to); // ADR-023：安装清单——preset@版本标签之外的内容基线
     installed.push(name);
   }
 
