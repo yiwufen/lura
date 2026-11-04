@@ -74,6 +74,7 @@ dsh-orchestra confirm --project demo --run <run-id>        # 放行续跑
 | `pr --project --into` | 托管集成出口：物化 + push origin + `gh pr create --base main`（缺件给手工等价命令） |
 | `gc --project` | 回收 worktree / ref / 缓存 / 镜像（`--dry-run` 先行） |
 | `graphs list\|register\|save` | 图注册处：列可用图（内置 + 注册，含节点数/门禁/description）/ 注册本地图 / 沉淀 run 采纳图（`<home>/graphs/` 命名资产） |
+| `models` | 列 dsh 环境聚合模型目录（`--node-model` 值域，provider 分组 + 全局缺省档/vision 标注） |
 | `web` | 本机图形界面（工作台落地页 + 工作区栏 + 交互图监督 + 节点会话回放 + 图库 + 门禁交互 + 制品审阅 + 交付报告/交付出口三动作） |
 
 各命令的完整参数、默认值、退出码与故障排查见 **[docs/usage.md](docs/usage.md)**。

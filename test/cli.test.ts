@@ -267,7 +267,7 @@ test('cli: init 显式注册项目 + 脏文件警告；status 无 --run 列全�
 test('cli: 未知命令与缺参给出用法提示（退出码 2）', async () => {
   const bad = await sh(process.execPath, [CLI, 'bogus']);
   strictEqual(bad.code, 2);
-  ok(bad.stdout.includes('commands: init | projects | run | resume | confirm | stop | fetch | merge | pr | status | report | gc | presets install | graphs | web'));
+  ok(bad.stdout.includes('commands: init | projects | run | resume | confirm | stop | fetch | merge | pr | status | report | gc | presets install | graphs | models | web'));
   const noTask = await sh(process.execPath, [CLI, 'run', '--project', 'x']);
   strictEqual(noTask.code, 2);
   ok(noTask.stdout.includes('usage: run'));
@@ -1114,4 +1114,33 @@ test('cli: graphs list 并列枚举注册与内置图，元数据与解析失败
   ok(lines.some((l) => l.startsWith('compose@1.0.0  内置  1 节点')), res.stdout);
   ok(lines.some((l) => l.startsWith('dev-flow@1.3.0  内置  6 节点  ⏸门禁')), res.stdout);
   ok(lines.some((l) => l.startsWith('ux-loop@1.0.0  内置  2 节点')), res.stdout);
+});
+
+test('cli: models 值域读口——provider 分组 + vision 标注 + 全局缺省档随 home settings（M29 修正二轮）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const home = join(root, 'home');
+  const dshHome = join(root, 'dsh-home');
+  mkdirSync(dshHome, { recursive: true });
+
+  // 空 DSH_HOME = deepseek 缺省目录（无 image 声明）；home 无 settings = 缺省档回落冒烟档 flash
+  const res = await sh(process.execPath, [CLI, 'models', '--home', home], { env: { DSH_HOME: dshHome } });
+  strictEqual(res.code, 0, res.stderr);
+  ok(res.stdout.includes('deepseek-official\n  deepseek-official/deepseek-v4-flash  （全局缺省档）\n'), res.stdout);
+  ok(res.stdout.includes('deepseek-official/deepseek-v4-pro'), res.stdout);
+  ok(!res.stdout.includes('vision'), res.stdout); // 能力 = 声明：缺省目录未声明 image
+
+  // settings 声明 vision 型号 + home 指定缺省档 → 标注随行
+  writeFileSync(
+    join(dshHome, 'settings.yaml'),
+    'llm-deepseek:\n  models:\n    - id: deepseek-v4-flash\n    - id: deepseek-v4-pro\n      inputModalities: [text, image]\n',
+  );
+  mkdirSync(join(home, 'dsh'), { recursive: true });
+  writeFileSync(
+    join(home, 'dsh', 'settings.yaml'),
+    'agent-default-model:\n  provider: deepseek-official\n  model: deepseek-v4-pro\n',
+  );
+  const res2 = await sh(process.execPath, [CLI, 'models', '--home', home], { env: { DSH_HOME: dshHome } });
+  strictEqual(res2.code, 0, res2.stderr);
+  ok(res2.stdout.includes('deepseek-official/deepseek-v4-pro  · vision  （全局缺省档）'), res2.stdout);
+  ok(!res2.stdout.includes('deepseek-v4-flash  （全局缺省档）'), res2.stdout);
 });

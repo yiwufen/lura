@@ -1347,6 +1347,26 @@ async function cmdGraphs(args: Args): Promise<number> {
   return 2;
 }
 
+/**
+ * models（M29 修正二轮）：--node-model 值域读口——dsh 环境聚合目录（与 dsh web 模型列表
+ * 同源）+ 全局缺省档标注（<home>/dsh/settings.yaml，agentBaseModel 坏形回落冒烟档）。
+ * 发车前节点级细调的取值面（web GET /api/models 的 CLI 对偶）。
+ */
+function cmdModels(args: Args): number {
+  const home = args.flags.get('home') ?? defaultHome();
+  const base = agentBaseModel(home);
+  const defaultId = `${base.provider}/${base.model}`;
+  for (const g of readModelCatalog().groups) {
+    process.stdout?.write?.(`${g.provider}\n`);
+    for (const m of g.models) {
+      const vision = m.inputModalities.includes('image') ? '  · vision' : '';
+      const mark = `${g.provider}/${m.id}` === defaultId ? '  （全局缺省档）' : '';
+      process.stdout?.write?.(`  ${g.provider}/${m.id}${vision}${mark}\n`);
+    }
+  }
+  return 0;
+}
+
 /** web 用户面（v6 M19，design §18）：界面层——读面 fold/git、动作面 spawn CLI；仅绑定 127.0.0.1 */
 async function cmdWeb(args: Args): Promise<number> {
   const portArg = args.flags.get('port') ?? '8787';
@@ -1402,10 +1422,11 @@ async function main(): Promise<void> {
   else if (cmd === 'presets') code = cmdPresetsInstall(args);
   else if (cmd === 'graphs') code = await cmdGraphs(args);
   else if (cmd === 'projects') code = await cmdProjects(args);
+  else if (cmd === 'models') code = cmdModels(args);
   else if (cmd === 'web') code = await cmdWeb(args);
   else {
     process.stdout?.write?.(
-      'commands: init | projects | run | resume | confirm | stop | fetch | merge | pr | status | report | gc | presets install | graphs | web\n',
+      'commands: init | projects | run | resume | confirm | stop | fetch | merge | pr | status | report | gc | presets install | graphs | models | web\n',
     );
     code = 2;
   }

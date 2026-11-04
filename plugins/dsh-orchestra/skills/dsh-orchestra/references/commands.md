@@ -210,6 +210,27 @@ usage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]
 - `register`：把本地图文件注册为命名资产——过与运行时完全相同的静态验证 → 内置名保留（`compose`/`dev-flow` 等 name 级保留字，不论版本都拒）→ 同 id 拒重名（同内容重复注册幂等跳过；异内容拒绝，提示改版本或先删文件）→ 原样字节写入 `<home>/graphs/<名>@<版本>.yml`。注册后 `--graph <名>` 按名引用、resume/confirm 自动回查、web 图库可预览与一键发起。
 - `save`：把 compose 两段式 run 采纳的图制品沉淀为命名资产（composer 现场构图的可复用化）——从 run 登记树读图制品，同样过验证与重名执法；幂等同 register。非 composer 路径或尚未采纳的 run 如实拒绝。web run 详情的「沉淀入图库」按钮即此命令。
 
+### models
+
+```
+usage: models [--home <dir>]
+```
+
+只读，列 **dsh 环境聚合模型目录**（`--node-model` 的值域，与 dsh web 模型列表同源：deepseek-official 官方目录 + 你 settings 配置的 llm-pi-ai providers 等）。按 provider 分组，每行 `<provider>/<型号>` 复合 id（即 `--node-model` 取值形态），标注全局缺省档与 vision（image 输入声明）：
+
+```
+deepseek-official
+  deepseek-official/deepseek-v4-flash   （全局缺省档）
+  deepseek-official/deepseek-v4-pro
+zai-coding-cn
+  zai-coding-cn/glm-4.7
+  zai-coding-cn/glm-4.7v                · vision
+```
+
+- 全局缺省档取 `<home>/dsh/settings.yaml` 的 `agent-default-model`（`presets install` 写入；坏形/缺席回落冒烟档）——未被覆盖且无节点默认型号的节点用它。
+- 能力 = 声明（ADR-016 修订四）：`· vision` 仅在 settings/目录数据显式声明 image 输入时标注；未声明一律按 text 对待。
+- 想让某 vision 型号可选且被正确判定，在 dsh settings 里为它声明 `inputModalities`/`input`（dsh web 设置面同款）。
+
 ### web
 
 ```

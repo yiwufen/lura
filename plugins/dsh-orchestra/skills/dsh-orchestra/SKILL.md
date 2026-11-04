@@ -43,11 +43,11 @@ mainline 分支**。你的角色是**操作员**：注册项目、发车、等�
 
 ## 前置与首次装配（每台机一次）
 
-1. 版本探测 `dsh-orchestra --version`，三态处置（本 skill 依赖 ≥ 0.4.0 的读口
-   projects / graphs list / --version）：
-   - 输出 `dsh-orchestra <版本>` 且 ≥ 0.4.0 → 就绪；
+1. 版本探测 `dsh-orchestra --version`，三态处置（本 skill 依赖 ≥ 0.4.1 的读口
+   projects / graphs list / models / --version）：
+   - 输出 `dsh-orchestra <版本>` 且 ≥ 0.4.1 → 就绪；
    - 命令不在 PATH（`command -v` 无果）→ 未安装；
-   - 裸跑打印命令清单、退出 2（旧版无 `--version` 旗标）或版本 < 0.4.0 → 版本过旧。
+   - 裸跑打印命令清单、退出 2（旧版无 `--version` 旗标）或版本 < 0.4.1 → 版本过旧。
    未安装 / 版本过旧**都先向用户呈现检测结果**（现版本、需要的版本、缺的读口），
    **征得同意后**才执行 `npm install -g @lihangcz/dsh-orchestra@latest`（装机与升级
    同属外发动作，逐次征得同意；网络或权限失败如实转达，不自行换源、不 sudo）。
@@ -65,6 +65,7 @@ mainline 分支**。你的角色是**操作员**：注册项目、发车、等�
 - 任务书：<你起草的 --task 原文，见「任务书撰写」>
 - 图：推荐 <name> —— <一句理由>（其余可选项各带一行说明）
 - 起点分支：main（缺省；用户可改）
+- 节点配置：全部跟随缺省（preset 契约的节点默认型号与预算档）——要细调可说一声
 - 成本量级：全链约 <0.5M–1M> token（按图与任务规模给区间）
 ```
 
@@ -73,6 +74,13 @@ mainline 分支**。你的角色是**操作员**：注册项目、发车、等�
 - 推荐规则：完整功能交付（要测试 + 部署）→ `dev-flow`（⏸部署前人工门禁，预告用户）；
   前端视觉迭代 → `ux-loop`；规模不确定 / 探索性 → `compose`（现场构图，composer 自主
   决策粒度）；注册图 description 命中任务域 → 荐之。
+- **节点级细调（用户要求时）**：仅显式选图可用（compose 现场构图节点未定，如实说明
+  不可覆盖）。展开该图逐节点配置表（图节点清单 + 缺省姿态），四个维度**按节点单独**
+  覆盖——模型 / 思考深度 / token 上限 / 时限；可选模型以 `dsh-orchestra models`
+  输出为值域（· vision 标注；preset 声明 vision 需求的节点选无标注型号会被发起期
+  拒绝），收集后翻译为 `--node-model` / `--node-effort` / `--node-budget` /
+  `--node-time` 旗标进发车命令。未被点名的节点全部跟随缺省；fanout 并行轨共用
+  节点契约，不可轨级分别配置。
 - 发车前先 `status --project <slug>` 扫一眼：有等门禁的旧 run 先处理再开新的。
 - 新项目注册：`dsh-orchestra init <path|url> --name <slug>`；已注册项目纪律 =
   **先提交，再发车**（每次 run 启动自动从源仓库同步基线，本地新提交无需手动推送）。
