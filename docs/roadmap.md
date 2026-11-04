@@ -496,7 +496,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 > 背景：CLI 的主要用户是第三方 agent（ZCode / Claude Code 等）。把命令面包成 agent skill（SKILL.md 手写层 + usage.md 生成 references + 插件壳分发）。**触发 = 手动 B 档**（用户点名产品或显式委托语义才触发；普通编码请求不自动触发——成本重力（误触发 = 1M 级 token）+ 模式切换决策归用户，「明示才发车」与 pr 出口「明示才推」同构）。skill 纪律内核：**发车单**（任务书原文 + 图选择（`graphs list` 清单 + agent 带理由推荐 + 用户拍板）+ base 缺省 main + 成本量级，一次确认；failed 不自动重跑）、**监控零轮询**（后台任务完成通知驱动；退出码 0 三义性——delivered/awaiting-confirm/aborted 都退出 0，判态读输出尾部；`stop` 是运行中合法中断入口）、**三道授权门**（G1 成本并入发车单 / G2 门禁永不代决 / G3 外发（init/merge/pr/装机）逐次明示）、**跨会话零记忆恢复**（projects 按 source 匹配 cwd → status → 探活 → resume）。`--fake` 不进 skill（演示是人面向 CLI/web 的入门路径，非委托语义）。compose 路径的采纳图回执在 run 退出通知时汇报（report routing-decision 块）；「采纳前人工把关」记开放问题（若做属产品机制，ADR 级）。配套 CLI 读侧三件（全只读薄层，零新事件零新状态，复用 fold/解析）：`projects`（slug 找回 + 跨项目概览）、`graphs list`（图清单元数据，发车单推荐数据源）、`--version`（版本探测）；顺带补账 `stop` 的 usage.md 命令参考（design §6.12 已定稿、手册滞后）。
 
-### 当前状态：进行中（2026-11-04 立项，多轮方案讨论收敛——形态/触发/边界/状态机/发车单/监控协议均用户拍板；T29.0–T29.4 全落 + T29.5 机器侧四场景全过（主线生命周期三停点/S3 拒绝/S5 failed/S6 恢复，见 implementation §8.75）；**剩余 gate = 用户侧**：插件经本地 marketplace 安装后在真实 ZCode 会话验 S1 负向不触发 / S2 B 档触发——平台触发行为不可子代理模拟；marketplace 正式发布与 Claude Code 壳后置）
+### 当前状态：进行中（2026-11-04 立项，多轮方案讨论收敛——形态/触发/边界/状态机/发车单/监控协议均用户拍板；T29.0–T29.4 全落 + T29.5 机器侧四场景全过（主线生命周期三停点/S3 拒绝/S5 failed/S6 恢复，见 implementation §8.75）；**收口后修正二轮**：① 版本探测三态化 + 插件锚 0.3.2→0.4.0（PR #102，用户问询暴露）② 发车单补节点配置确认行（用户细调可按节点覆盖模型/深度/预算/时限，翻译 `--node-*`）+ CLI `models` 只读命令（值域枚举读口，PR #10x）；**剩余 gate = 用户侧**：插件经本地 marketplace 安装后在真实 ZCode 会话验 S1 负向不触发 / S2 B 档触发——平台触发行为不可子代理模拟；marketplace 正式发布与 Claude Code 壳后置）
 
 | 任务 | 依赖 |
 |---|---|
