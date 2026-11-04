@@ -515,7 +515,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 > 背景：M29 开放项「marketplace 正式发布」启动（用户拍板；**DSH 适配整体搁置**——防递归红线随停，插件市场路径不触 `.agents/skills` 无递归暴露面）。事实修正（用户指正 + 文档/真实市场仓库核实）：**Codex v0.110+ 有完整插件系统**（`codex plugin marketplace add`、仓库根 `.agents/plugins/marketplace.json`、接受 Claude 兼容 manifest 与 hooks）——原通道 3（CLI `skill install` 自装命令）撤销，Codex 并入仓库即市场；长尾文件位仅剩 DSH（已搁置）。通道 2（官方市场提交：anthropics/claude-plugins-official PR + Codex 官方市场）观察一轮后启动。
 
-### 当前状态：进行中（2026-11-04：T30.0/T30.1 落位 + T30.2 发布管线落位（市场面收敛 plugins/ 见 PR #107；快照发布 workflow 见后续 PR）；**剩余 gate = T30.2 三端 git 形态实测**）
+### 当前状态：已收口（2026-11-04：T30.0–T30.2 全落。发布链 = 私有主仓唯一源 → plugins/** 变更合入 main 即 CI 快照同步公开仓 yiwufen/dsh-orchestra-plugins（纯产物、零历史暴露，快照式优于 subtree split 的评估见 implementation §8.76；PAT = PLUGINS_MARKETPLACE_TOKEN fine-grained 仅该仓 contents:write）。三端 git 形态实测全过：Claude Code / Codex（codex plugin marketplace add）/ ZCode（git 市场形态顺带验证）add → install → S1 负向不触发 / S2 B 档进发车单；一轮修正 = Claude Code marketplace schema 严于 ZCode（owner 必填对象），对齐官方清单字段集后过（PR #109）。**开放项后置**：T30.3 通道 2 官方市场提交（anthropics/claude-plugins-official PR + Codex 官方市场，待用户启动）；DSH 适配搁置（防递归红线随停）
 
 | 任务 | 依赖 |
 |---|---|
