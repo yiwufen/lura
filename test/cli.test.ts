@@ -267,7 +267,7 @@ test('cli: init 显式注册项目 + 脏文件警告；status 无 --run 列全�
 test('cli: 未知命令与缺参给出用法提示（退出码 2）', async () => {
   const bad = await sh(process.execPath, [CLI, 'bogus']);
   strictEqual(bad.code, 2);
-  ok(bad.stdout.includes('commands: init | run | resume | confirm | fetch | merge | pr | status | report | gc | presets install'));
+  ok(bad.stdout.includes('commands: init | projects | run | resume | confirm | stop | fetch | merge | pr | status | report | gc | presets install | graphs | web'));
   const noTask = await sh(process.execPath, [CLI, 'run', '--project', 'x']);
   strictEqual(noTask.code, 2);
   ok(noTask.stdout.includes('usage: run'));
@@ -1052,4 +1052,66 @@ test('cli M27: merge 有 origin 但 main 缺失——跳过合入步不挡路，
   ok(res.stdout.includes('main 分支不存在'), res.stdout);
   strictEqual(await q(into, ['rev-parse', '--abbrev-ref', 'HEAD']), `run/${runId}/mainline`, '驻留 run 分支');
   ok(res.stdout.includes('推送并开 PR'), res.stdout);
+});
+
+test('cli: --version 打印包版本（M29）', async () => {
+  const res = await sh(process.execPath, [CLI, '--version']);
+  strictEqual(res.code, 0, res.stderr);
+  const pkg = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as { version: string };
+  strictEqual(res.stdout.trim(), `dsh-orchestra ${pkg.version}`);
+});
+
+test('cli: projects 空 home 诚实空清单；注册项目概览与最近活跃排序（M29）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const home = join(root, 'home');
+  const empty = await sh(process.execPath, [CLI, 'projects', '--home', home]);
+  strictEqual(empty.code, 0, empty.stderr);
+  ok(empty.stdout.includes('no projects'), empty.stdout);
+
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# projects smoke\n' });
+  // 项目一：init 注册、零 run（source = 镜像 origin = 本地源路径）
+  const initRes = await sh(process.execPath, [CLI, 'init', src, '--name', 'idle', '--home', home]);
+  strictEqual(initRes.code, 0, initRes.stderr + initRes.stdout);
+  // 项目二：run --source 隐式注册 + 一条 --fake delivered
+  const runRes = await sh(process.execPath, [
+    CLI, 'run', '--project', 'busy', '--task', 'projects 冒烟', '--source', src,
+    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+  const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
+
+  const res = await sh(process.execPath, [CLI, 'projects', '--home', home]);
+  strictEqual(res.code, 0, res.stderr);
+  const lines = res.stdout.trim().split('\n');
+  strictEqual(lines.length, 2, res.stdout);
+  ok(lines[0]!.startsWith('busy  '), `最近活跃在前：${res.stdout}`);
+  ok(lines[0]!.includes(`latest ${runId} delivered`), res.stdout);
+  ok(lines[0]!.includes(src), `source = 镜像 origin：${res.stdout}`);
+  ok(lines[1]!.startsWith('idle  '), `零 run 殿后：${res.stdout}`);
+  ok(lines[1]!.includes('0 runs  —'), res.stdout);
+});
+
+test('cli: graphs list 并列枚举注册与内置图，元数据与解析失败如实呈现（M29）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const home = join(root, 'home');
+  const graphFile = join(root, 'mygraph.yml');
+  writeFileSync(
+    graphFile,
+    'graph: mygraph@1.0.0\ndescription: 测试注册图\nnodes:\n  requirement: { preset: req-analyst@1.x, produces: [spec] }\nedges: []\n',
+  );
+  const reg = await sh(process.execPath, [CLI, 'graphs', 'register', graphFile, '--home', home, '--presets', FIXTURES]);
+  strictEqual(reg.code, 0, reg.stderr + reg.stdout);
+
+  // 手工放置损坏图（绕过 register 执法的放置面）——list 不做静态验证，解析失败如实标注
+  writeFileSync(join(home, 'graphs', 'broken@1.0.0.yml'), 'graph: broken\nnodes: [not-a-map]\n');
+
+  const res = await sh(process.execPath, [CLI, 'graphs', 'list', '--home', home]);
+  strictEqual(res.code, 0, res.stderr);
+  const lines = res.stdout.trim().split('\n');
+  ok(lines.some((l) => l.startsWith('mygraph@1.0.0  注册  1 节点  测试注册图')), res.stdout);
+  ok(lines.some((l) => l.startsWith('broken@1.0.0  注册') && l.includes('解析失败')), res.stdout);
+  ok(lines.some((l) => l.startsWith('compose@1.0.0  内置  1 节点')), res.stdout);
+  ok(lines.some((l) => l.startsWith('dev-flow@1.3.0  内置  6 节点  ⏸门禁')), res.stdout);
+  ok(lines.some((l) => l.startsWith('ux-loop@1.0.0  内置  2 节点')), res.stdout);
 });
