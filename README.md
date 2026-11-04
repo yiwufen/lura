@@ -81,17 +81,17 @@ dsh-orchestra confirm --project demo --run <run-id>        # 放行续跑
 
 ## 作为 agent 插件使用
 
-本仓库同时是一个插件市场——装上后你的 agent（Claude Code / Codex / ZCode）获得 dsh-orchestra 操作手册 skill（仅显式委托触发：发车单确认、通知驱动监控、门禁与集成授权）：
+`plugins/` 目录本身是一个**自包含插件市场**（未来将独立公开；当前 clone 本仓库后按本地路径添加）——装上后你的 agent（Claude Code / Codex / ZCode）获得 dsh-orchestra 操作手册 skill（仅显式委托触发：发车单确认、通知驱动监控、门禁与集成授权）：
 
 ```bash
-# Claude Code（仓库根 .claude-plugin/marketplace.json；Codex desktop 同一份兼容）
-/plugin marketplace add yiwufen/dsh-orchestra
+# Claude Code（plugins/.claude-plugin/marketplace.json；Codex desktop 兼容同一份）
+/plugin marketplace add <本仓库路径>/plugins
 
-# Codex CLI（仓库根 .agents/plugins/marketplace.json）
-codex plugin marketplace add yiwufen/dsh-orchestra
+# Codex CLI（plugins/.agents/plugins/marketplace.json）
+codex plugin marketplace add <本仓库路径>/plugins
 # 浏览器：codex /plugins → 选择市场 → 安装
 
-# ZCode：Plugin Marketplace → Add → 粘贴本仓库 plugins/ 目录（本地路径形态）
+# ZCode：Plugin Marketplace → Add → 粘贴 plugins/ 目录
 ```
 
 前置：`dsh-orchestra` CLI ≥ 0.4.1（`npm i -g @lihangcz/dsh-orchestra`；skill 发车前会探测并征得同意后安装/升级）。

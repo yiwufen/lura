@@ -520,8 +520,8 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | 任务 | 依赖 |
 |---|---|
 | T30.0 docs：roadmap 本节 + README「作为 agent 插件使用」安装节 | — |
-| T30.1 通道 1：仓库根 `.claude-plugin/marketplace.json`（Claude Code + Codex desktop 同一份双吃）+ `.agents/plugins/marketplace.json`（Codex CLI：source local + policy 形态）+ 插件目录 `.claude-plugin/plugin.json`（与 `.zcode-plugin/` 并存，物理共享 skills/commands）+ 一致性测试（四份清单 name/version/路径存在/版本锚交叉对账） | T30.0 |
-| T30.2 用户侧实测：Claude Code（`/plugin marketplace add yiwufen/dsh-orchestra`）/ Codex（`codex plugin marketplace add`，本机已装）/ ZCode（本地路径既有形态；git 市场支持顺带验证）各装一轮，跑 M29 同款 S1/S2 触发矩阵 | T30.1 |
+| T30.1 通道 1：**市场面自包含于 `plugins/` 目录**（用户拍板：未来只公开该目录，仓库根零配置）——`plugins/.claude-plugin/marketplace.json`（Claude Code + Codex desktop 同一份双吃）+ `plugins/.agents/plugins/marketplace.json`（Codex CLI：source local + policy 形态）+ 插件目录 `.claude-plugin/plugin.json`（与 `.zcode-plugin/` 并存，物理共享 skills/commands）+ 一致性测试（清单交叉对账 + 仓库根零配置断言）；原 `plugins/marketplace.json`（ZCode 根级清单）冗余退役——.claude-plugin 形态即 ZCode 文档化本地市场主形态 | T30.0 |
+| T30.2 用户侧实测：Claude Code / Codex（`codex plugin marketplace add <plugins 目录>`，本机已装）/ ZCode（Add → 粘贴 plugins/ 目录）各装一轮，跑 M29 同款 S1/S2 触发矩阵（plugins 目录独立公开为市场仓库后切 git 形态） | T30.1 |
 | T30.3 通道 2（后置）：官方市场提交（质量门槛：README/严格 schema/示例；观察自有渠道一轮反馈后） | T30.2 稳定后 |
 
 **验收**：三端 marketplace add → install → skill 触发行为与 M29 收口口径一致（负向不触发 / B 档触发进发车单）；一致性测试钉住清单零漂移。
