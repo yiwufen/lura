@@ -43,8 +43,14 @@ mainline 分支**。你的角色是**操作员**：注册项目、发车、等�
 
 ## 前置与首次装配（每台机一次）
 
-1. `dsh-orchestra --version` —— 不在 PATH = 未安装：征得用户同意后
-   `npm install -g @lihangcz/dsh-orchestra`（装机属外发动作，逐次征得同意）
+1. 版本探测 `dsh-orchestra --version`，三态处置（本 skill 依赖 ≥ 0.4.0 的读口
+   projects / graphs list / --version）：
+   - 输出 `dsh-orchestra <版本>` 且 ≥ 0.4.0 → 就绪；
+   - 命令不在 PATH（`command -v` 无果）→ 未安装；
+   - 裸跑打印命令清单、退出 2（旧版无 `--version` 旗标）或版本 < 0.4.0 → 版本过旧。
+   未安装 / 版本过旧**都先向用户呈现检测结果**（现版本、需要的版本、缺的读口），
+   **征得同意后**才执行 `npm install -g @lihangcz/dsh-orchestra@latest`（装机与升级
+   同属外发动作，逐次征得同意；网络或权限失败如实转达，不自行换源、不 sudo）。
 2. 真跑前一次性装配：`dsh-orchestra presets install`（幂等；装内置 preset 与模型配置）
 3. dsh 在 PATH、模型凭据在 `~/.dsh` 原位即可——**你永远不碰、不复制、不要求用户提供
    `~/.dsh` 的内容**
