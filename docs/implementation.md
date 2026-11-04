@@ -1321,3 +1321,12 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
    **收口后修正二轮（同日，用户问询「派发任务时节点模型等配置是否确认」暴露）**：① CLI 补 `models` 只读命令——`--node-model` 值域此前只能从校验错误回显获得（web 有 GET /api/models、CLI 无对偶），实现 = readModelCatalog + agentBaseModel 复用（provider 分组 / 复合 id 行 / · vision 声明标注 / 全局缺省档随 `<home>/dsh/settings.yaml`）；② SKILL.md 发车单补「节点配置」确认行（缺省轻——「全部跟随缺省，要细调说一声」；细调深——展开逐节点四维配置表，值域取 `models` 输出，翻译 `--node-*` 旗标；compose 节点未定不可覆盖、fanout 轨共用契约不可轨级配置如实说明）。版本锚随之 ≥ 0.4.0 → ≥ 0.4.1（models 随下版发布），插件 0.1.1 → 0.1.2。定性：①=契约缺口（值域无读口）；②=契约缺口（发车单原则「收齐影响交付质量的输入」未覆盖节点配置维）。
 
    **M29 收口（2026-11-04）**：用户侧 gate 三组真实会话实测通过——S1 负向（普通编码请求 skill 不触发，agent 直接编辑）、S2 B 档双形态（点名产品与纯委托语义均触发并进发车单，前置探测 --version=0.4.1）、S3 斜杠命令（/dsh-orchestra 进受理流程）。守门式 description 的触发行为在真实 ZCode 运行时成立，M29 全 gate 双侧（机器侧子代理四场景 + 用户侧三组）闭环。开放项后置：marketplace 正式发布与 Claude Code 插件壳。
+
+### 8.76 M30 插件分发通道：仓库即市场 + 快照发布管线（2026-11-04，feat/marketplace-repo → fix/marketplace-scope → feat/plugins-marketplace-publish，用户多轮拍板）
+
+**背景**：M29 开放项「marketplace 正式发布」启动。事实修正（用户指正 + 文档/真实市场仓库核实）：Codex v0.110+ 有完整插件系统（`codex plugin marketplace add`、`.agents/plugins/marketplace.json`、接受 Claude 兼容 manifest）——原通道 3（CLI `skill install` 自装命令）撤销；DSH 适配整体搁置（防递归红线随停，市场路径不触 `.agents/skills` 无暴露面）。
+
+1. **市场面收敛于 plugins/（用户拍板，PR #107）**：初版把两份市场清单放仓库根，用户纠正——未来只公开 plugins 目录，仓库根零配置。清单迁入 `plugins/.claude-plugin/marketplace.json`（Claude Code + Codex desktop 双吃）与 `plugins/.agents/plugins/marketplace.json`（Codex CLI：source local + policy 形态，对齐真实市场仓库样本）；`plugins/marketplace.json`（ZCode 根级清单）冗余退役——.claude-plugin 形态即 ZCode 文档化本地市场主形态，三清单收敛为两份。一致性测试升级：交叉对账 + **仓库根零配置断言**（.claude-plugin/.agents 出现在根即红）。插件的 `.claude-plugin/plugin.json` 与 `.zcode-plugin/` 并存，物理共享 skills/commands——单源不变只加指针。附带事故拦截：git add -A 曾把本机 `.zcode/config.json`（ZCode 客户端启用状态）扫进提交，amend 摘除。
+2. **subtree split vs 快照发布的方案评估（用户提出 subtree 方案，评估后改快照）**：subtree 可行但携带 plugins/ 全历史公开（需一次性审计 + 永续纪律——误提交 revert 后历史 blob 仍暴露）；快照式（checkout depth 1 → 临时目录 init → cp 当前文件 → push -f）零历史暴露面、公开仓更小、实现等价——subtree 的唯一优势（演进历史可读）对市场消费者无价值（他们看 manifest 版本）。公开面事实确认：references 生成件 = usage.md 三节实质公开，与 npm README 公开口径一致。
+3. **发布管线（feat/plugins-marketplace-publish）**：workflow `plugins-marketplace`——`plugins/**` 变更的 main push + 手动 dispatch 触发，快照推送 `yiwufen/dsh-orchestra-plugins`（公开产物仓，PAT 存 secret `PLUGINS_MARKETPLACE_TOKEN`，fine-grained 仅该仓 contents:write）；`plugins/README.md` 随快照成为公开仓自述（安装命令 git 形态）。README 安装节切 git 形态。
+4. **遗留**：ZCode 旧 dsh-orchestra-dev 市场指向已退役清单，实测前需移除重加。

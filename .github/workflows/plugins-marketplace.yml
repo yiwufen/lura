@@ -1,0 +1,35 @@
+name: plugins-marketplace
+
+# plugins/ 目录快照发布到公开市场仓（M30）：私有主仓是唯一源，公开仓是纯产物——
+# 只含当前文件快照、不带源仓历史，可随时删除重建。快照式（而非 git subtree split）
+# 的理由：零历史暴露面——未来 plugins/ 下误提交的内容 revert 即从下次快照消失。
+# 触发语义：仅 plugins/** 变更的 main push；workflow_dispatch 供手动首发/重发。
+on:
+  push:
+    branches: [main]
+    paths: ['plugins/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1 # 快照：不需要历史
+      - name: 快照发布 plugins/ → yiwufen/dsh-orchestra-plugins
+        run: |
+          dir="$(mktemp -d)"
+          cd "$dir"
+          git init -q -b main .
+          git config user.name "orchestra-release-bot"
+          git config user.email "bot@users.noreply.github.com"
+          # 含隐藏目录（.claude-plugin/.agents 就是市场清单本身）
+          cp -r "$GITHUB_WORKSPACE/plugins/." .
+          git add -A
+          git commit -qm "sync plugins@${GITHUB_SHA:0:7}" --allow-empty
+          git push -qf "https://x-access-token:${{ secrets.PLUGINS_MARKETPLACE_TOKEN }}@github.com/yiwufen/dsh-orchestra-plugins.git" main:main
