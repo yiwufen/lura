@@ -2,7 +2,7 @@
 
 面向使用者视角。命令行为以源码为准（`src/cli.ts` 及各模块），本文所有示例输出均为实测。
 
-> CLI 没有 `--help` 旗标：裸调用 `dsh-orchestra` 或输入未知命令会打印一行命令清单（退出码 2）；各命令缺必填参数时打印各自的 usage 行。
+> CLI 没有 `--help` 旗标：裸调用 `dsh-orchestra` 或输入未知命令会打印一行命令清单（退出码 2）；各命令缺必填参数时打印各自的 usage 行。`--version` 打印 `dsh-orchestra <版本>` 后退出 0。
 
 ## 目录
 
@@ -210,6 +210,24 @@ usage: init <git-url|本地路径> [--name <slug>] [--home <dir>]
 - init 之后基座仓会在**每次 run 启动前自动从源同步**（`git fetch origin`，本地路径源零成本；URL 源失败诚实报错）——基线永远是源仓库当前状态，本地新提交/新分支无需手动 push 进基座仓。
 - 不 `init` 也能直接 `run --source <本地路径>` 隐式注册（URL 源必须先 `init`）。
 
+### projects
+
+```
+usage: projects [--home <dir>]
+```
+
+只读，列全部已注册项目，每项目一行，按最近活跃排序（最新 run id 降序；无 run 的排最后按 slug）：
+
+```
+demo    /home/user/proj            12 runs  latest rmtmgg0ou1kyp delivered
+webapp  git@github.com:acme/w.git   3 runs  latest rmtxxxx1234 awaiting-confirm
+old     /home/user/legacy           0 runs  —
+```
+
+- slug 来自 `<home>/projects/` 目录名；source = 镜像仓 `repo.git` 的 origin remote（init 时记录的本地路径或 git URL；empty 入口项目无 origin 显示 `—`，remote 不可读显示「未知」，不猜）；
+- runs = `events/*.jsonl` 计数；latest = 最新 run 的 fold 状态（与 `status` 同一推导路径），无 run 显示 `—`。
+- 用途：跨项目概览与 slug 找回的 CLI 读口（web 侧栏「进行中」组的对偶）——跨会话恢复时按 source 匹配工作目录即可定位项目。
+
 ### presets install
 
 ```
@@ -275,6 +293,18 @@ usage: confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fa
 - `--abort`：显式放弃，run 终态 `aborted`（主动放弃 ≠ 失败），退出码 0；下游节点不再执行。
 
 对已终态 run 幂等。
+
+### stop
+
+```
+usage: stop --project <slug> --run <id> [--home <dir>]
+```
+
+运行中 run 的停止入口——Ctrl+C 语义的命令化（design §6.12）：**生命周期信号转发，非写者**（不取写者锁、不改图与参数）。web 发起的 run 无终端可 Ctrl+C，stop 是运行中任务的合法中断入口。
+
+- 读锁探活：supervisor 活着 → 发 SIGINT 优雅关闭（终止在跑进程组）→ 等退出后如实报告。run **驻留非终态**：后续 `resume` 续跑，或 `confirm --abort` 放弃（对非门禁的非终态 run 同样合法）。
+- 无 supervisor：已终态幂等返回既有终态；崩溃遗留（锁残留 pid 已亡）诚实报告状态与下一步。
+- 30 秒内未退出 → 提示稍后重试 `stop` 或手工处置（`kill <pid>`），退出码 1。
 
 ### status
 
@@ -361,12 +391,14 @@ usage: gc --project <slug> [--dry-run] [--cache-limit <MiB>] [--home <dir>]
 ### graphs
 
 ```
+usage: graphs list [--home <dir>]
 usage: graphs register <file.yml> [--home <dir>] [--presets <dir>]
 usage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]
 ```
 
-图注册处 `<home>/graphs/` 的写入口（读侧 = web 图库或 `ls`；删除 = 删文件）：
+图注册处 `<home>/graphs/` 的清单读口与写入口（删除 = 删文件）：
 
+- `list`：只读，列注册图与内置图（**并列枚举**，同名多目录都列出、来源标签区分——与解析的「不遮蔽」纪律一致），每行 `name@version  来源  N 节点  [⏸门禁]  description`。节点数/门禁/description 从图文件 YAML 元数据读取（description 缺席则空；YAML 解析失败的行如实标注，合法性归 loader 单点裁决——list 不做静态验证）。
 - `register`：把本地图文件注册为命名资产——过与运行时完全相同的静态验证 → 内置名保留（`compose`/`dev-flow` 等 name 级保留字，不论版本都拒）→ 同 id 拒重名（同内容重复注册幂等跳过；异内容拒绝，提示改版本或先删文件）→ 原样字节写入 `<home>/graphs/<名>@<版本>.yml`。注册后 `--graph <名>` 按名引用、resume/confirm 自动回查、web 图库可预览与一键发起。
 - `save`：把 compose 两段式 run 采纳的图制品沉淀为命名资产（composer 现场构图的可复用化）——从 run 登记树读图制品，同样过验证与重名执法；幂等同 register。非 composer 路径或尚未采纳的 run 如实拒绝。web run 详情的「沉淀入图库」按钮即此命令。
 
@@ -382,8 +414,8 @@ usage: web [--port <n>] [--home <dir>] [--presets <dir>]
 
 | 码 | 含义 |
 |---|---|
-| 0 | `delivered`；`awaiting-confirm`（门禁暂停是预期暂停）；`aborted`；status/report/gc/presets install/init/fetch 物化成功/merge 成功或已是最新/pr 成功开 PR |
-| 1 | `failed`；运行时异常（输出 `error: <原因>`）；merge 冲突停摆（不代决，附手工指引）；pr 缺件/失败停摆（附手工等价命令）；fetch 同名分支冲突拒绝 |
+| 0 | `delivered`；`awaiting-confirm`（门禁暂停是预期暂停）；`aborted`；status/report/gc/presets install/init/fetch 物化成功/merge 成功或已是最新/pr 成功开 PR/projects/graphs list/--version/stop 已停止或状态报告 |
+| 1 | `failed`；运行时异常（输出 `error: <原因>`）；merge 冲突停摆（不代决，附手工指引）；pr 缺件/失败停摆（附手工等价命令）；fetch 同名分支冲突拒绝；stop 30 秒内 supervisor 未退出 |
 | 2 | usage 错误 / 未知命令 |
 | 130 / 143 | SIGINT / SIGTERM 中断（run 未终态，可 resume） |
 

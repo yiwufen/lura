@@ -61,17 +61,19 @@ dsh-orchestra confirm --project demo --run <run-id>        # 放行续跑
 | 命令 | 用途 |
 |---|---|
 | `init <git-url\|本地路径>` | 注册项目（建立 bare 基座仓） |
+| `projects` | 列全部已注册项目（slug、源、run 数、最新状态——slug 找回与跨项目概览读口） |
 | `presets install` | 安装内置 preset 与模型配置 |
 | `run --project --task` | 跑一个任务（默认 compose 两段式，可 `--graph` 指定、`--base` 选起点分支） |
 | `resume --project --run` | 续跑被中断的 run（孤儿尝试按 crash 收敛；执行身份缺省跟随 `--fake` 记录） |
 | `confirm --project --run` | 人工门禁放行续跑；`--abort` 显式放弃 |
+| `stop --project --run` | 停止运行中的 run（Ctrl+C 语义命令化；run 驻留非终态，可 resume / confirm --abort） |
 | `status --project [--run]` | 列项目全部 run / 看单个 run 逐节点状态 |
 | `report --project --run` | 交付报告（时间线、制品树与溯源、token 成本、路由决策、失败归因与误路由重跑建议） |
 | `fetch --project --into` | 把 run 的 mainline **物化**为工作副本同名分支 `run/<id>/mainline`（当前分支零触碰；web 端同语义按钮） |
 | `merge --project --into` | 本地集成出口：物化 + `--no-ff` 合入目标分支（缺省 main；冲突停摆不代决；web 可展开分支清单改目标） |
 | `pr --project --into` | 托管集成出口：物化 + push origin + `gh pr create --base main`（缺件给手工等价命令） |
 | `gc --project` | 回收 worktree / ref / 缓存 / 镜像（`--dry-run` 先行） |
-| `graphs register\|save` | 图注册处：注册本地图 / 沉淀 run 采纳图（`<home>/graphs/` 命名资产） |
+| `graphs list\|register\|save` | 图注册处：列可用图（内置 + 注册，含节点数/门禁/description）/ 注册本地图 / 沉淀 run 采纳图（`<home>/graphs/` 命名资产） |
 | `web` | 本机图形界面（工作台落地页 + 工作区栏 + 交互图监督 + 节点会话回放 + 图库 + 门禁交互 + 制品审阅 + 交付报告/交付出口三动作） |
 
 各命令的完整参数、默认值、退出码与故障排查见 **[docs/usage.md](docs/usage.md)**。

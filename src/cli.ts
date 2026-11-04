@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { defaultHome, initProject, syncMirror, classifySource } from './repo/project.ts';
-import { git, gitOk, identityArgs } from './repo/git.ts';
+import { git, gitOk, identityArgs, GitError } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
 import { installPresets, modelPatchPath, nodePatchPath, REASONING_EFFORTS, agentBaseModel } from './nodespec/install.ts';
@@ -18,7 +18,8 @@ import { catalogIds, checkVisionRequirement, readModelCatalog, splitComposite } 
 import { enhancedProfileReady, setupOrchestraProfile } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
-import { builtinGraphNames, loadNamedGraph, registeredGraphDir } from './graph/resolve.ts';
+import { builtinGraphNames, loadNamedGraph, registeredGraphDir, graphCatalog } from './graph/resolve.ts';
+import { parseGraph } from './graph/schema.ts';
 import { builtinGraphDir } from './graph/locations.ts';
 import { checkDaemonsAlive } from './graph/validate.ts';
 import { artifactsRef } from './repo/refs.ts';
@@ -602,6 +603,53 @@ async function cmdInit(args: Args): Promise<number> {
   if (r.dirty.length > 0) {
     process.stdout?.write?.(`警告：源仓库有 ${r.dirty.length} 项未提交变更，默认不参与本次交付（design §7.3）：\n`);
     for (const d of r.dirty) process.stdout?.write?.(`  ${d.status} ${d.path}\n`);
+  }
+  return 0;
+}
+
+/**
+ * projects（M29）：跨项目概览与 slug 找回的只读读口——目录枚举 + 镜像 origin 读取 +
+ * runView 复用（与 status 同一推导路径，ADR-019）。排序 = 最近活跃（最新 run id 降序）在前，
+ * 无 run 的按 slug 殿后。
+ */
+async function cmdProjects(args: Args): Promise<number> {
+  const home = args.flags.get('home') ?? defaultHome();
+  const projectsDir = join(home, 'projects');
+  if (!existsSync(projectsDir)) {
+    process.stdout?.write?.(`no projects at ${projectsDir}\n`);
+    return 0;
+  }
+  const rows: { slug: string; source: string; runs: string[]; latestStatus: string }[] = [];
+  for (const slug of readdirSync(projectsDir).sort()) {
+    const root = join(projectsDir, slug);
+    const repoDir = join(root, 'repo.git');
+    let source = '未知';
+    if (existsSync(repoDir)) {
+      try {
+        source = await git(['config', '--get', 'remote.origin.url'], { gitDir: repoDir });
+      } catch (e) {
+        // exit 1 = 键未设置（empty 入口项目无 origin）；其他失败不猜
+        source = e instanceof GitError && e.code === 1 ? '—' : '未知';
+      }
+      if (!source) source = '—';
+    }
+    const eventsDir = join(root, 'events');
+    const runs = existsSync(eventsDir)
+      ? readdirSync(eventsDir).filter((f) => f.endsWith('.jsonl')).sort().reverse()
+      : [];
+    const latestStatus =
+      runs.length > 0 ? runView({ eventsFile: join(eventsDir, runs[0]!), root }).status : '';
+    rows.push({ slug, source, runs, latestStatus });
+  }
+  rows.sort((a, b) => {
+    if (a.runs.length === 0 && b.runs.length === 0) return a.slug.localeCompare(b.slug);
+    if (a.runs.length === 0) return 1;
+    if (b.runs.length === 0) return -1;
+    return b.runs[0]!.localeCompare(a.runs[0]!);
+  });
+  for (const r of rows) {
+    const latest = r.runs.length > 0 ? `latest ${r.runs[0]!.slice(0, -'.jsonl'.length)} ${r.latestStatus}` : '—';
+    process.stdout?.write?.(`${r.slug}  ${r.source}  ${r.runs.length} runs  ${latest}\n`);
   }
   return 0;
 }
@@ -1236,6 +1284,23 @@ function registerGraphContent(
  */
 async function cmdGraphs(args: Args): Promise<number> {
   const sub = args.positional[0];
+  if (sub === 'list') {
+    // M29：图清单读口（注册 + 内置并列枚举，无遮蔽——与解析纪律一致）；元数据走
+    // parseGraph 纯解析，合法性归 loader 单点裁决（list 不做静态验证，解析失败如实标注）
+    const home = args.flags.get('home') ?? defaultHome();
+    for (const g of graphCatalog(home)) {
+      let meta: string;
+      try {
+        const doc = parseGraph(readFileSync(g.file, 'utf8'), g.file);
+        const gates = doc.interrupts.length > 0 ? '  ⏸门禁' : '';
+        meta = `  ${Object.keys(doc.nodes).length} 节点${gates}${doc.description ? `  ${doc.description}` : ''}`;
+      } catch (e) {
+        meta = `  （解析失败：${(e as Error).message.split('\n')[0]}）`;
+      }
+      process.stdout?.write?.(`${g.id}  ${g.source === 'builtin' ? '内置' : '注册'}${meta}\n`);
+    }
+    return 0;
+  }
   if (sub === 'register') {
     const file = args.positional[1];
     if (file === undefined) {
@@ -1277,7 +1342,7 @@ async function cmdGraphs(args: Args): Promise<number> {
     return 0;
   }
   process.stdout?.write?.(
-    'usage: graphs register <file.yml> [--home <dir>] [--presets <dir>]\nusage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]\n',
+    'usage: graphs list [--home <dir>]\nusage: graphs register <file.yml> [--home <dir>] [--presets <dir>]\nusage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]\n',
   );
   return 2;
 }
@@ -1308,11 +1373,22 @@ async function cmdWeb(args: Args): Promise<number> {
   await new Promise<never>(() => {}); // 服务驻留，信号退出
 }
 
+/** --version（M29）：包根 package.json 就近读取——src 直跑与 dist 产物同一相对位置（../package.json） */
+function cliVersion(): string {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+    version: string;
+  };
+  return pkg.version;
+}
+
 async function main(): Promise<void> {
   const [cmd, ...rest] = process.argv.slice(2);
   const args = parseArgs(rest);
   let code: number;
-  if (cmd === 'init') code = await cmdInit(args);
+  if (cmd === '--version') {
+    process.stdout?.write?.(`dsh-orchestra ${cliVersion()}\n`);
+    code = 0;
+  } else if (cmd === 'init') code = await cmdInit(args);
   else if (cmd === 'run') code = await cmdRun(args);
   else if (cmd === 'resume') code = await cmdResume(args);
   else if (cmd === 'confirm') code = await cmdConfirm(args);
@@ -1325,9 +1401,12 @@ async function main(): Promise<void> {
   else if (cmd === 'gc') code = await cmdGc(args);
   else if (cmd === 'presets') code = cmdPresetsInstall(args);
   else if (cmd === 'graphs') code = await cmdGraphs(args);
+  else if (cmd === 'projects') code = await cmdProjects(args);
   else if (cmd === 'web') code = await cmdWeb(args);
   else {
-    process.stdout?.write?.('commands: init | run | resume | confirm | fetch | merge | pr | status | report | gc | presets install | graphs | web\n');
+    process.stdout?.write?.(
+      'commands: init | projects | run | resume | confirm | stop | fetch | merge | pr | status | report | gc | presets install | graphs | web\n',
+    );
     code = 2;
   }
   process.exit(code);
