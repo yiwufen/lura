@@ -492,6 +492,25 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.17 M29 · agent skill 与插件壳：第三方 agent 操作面（离线 + FAKE）——任务级扩排（2026-11-04）
+
+> 背景：CLI 的主要用户是第三方 agent（ZCode / Claude Code 等）。把命令面包成 agent skill（SKILL.md 手写层 + usage.md 生成 references + 插件壳分发）。**触发 = 手动 B 档**（用户点名产品或显式委托语义才触发；普通编码请求不自动触发——成本重力（误触发 = 1M 级 token）+ 模式切换决策归用户，「明示才发车」与 pr 出口「明示才推」同构）。skill 纪律内核：**发车单**（任务书原文 + 图选择（`graphs list` 清单 + agent 带理由推荐 + 用户拍板）+ base 缺省 main + 成本量级，一次确认；failed 不自动重跑）、**监控零轮询**（后台任务完成通知驱动；退出码 0 三义性——delivered/awaiting-confirm/aborted 都退出 0，判态读输出尾部；`stop` 是运行中合法中断入口）、**三道授权门**（G1 成本并入发车单 / G2 门禁永不代决 / G3 外发（init/merge/pr/装机）逐次明示）、**跨会话零记忆恢复**（projects 按 source 匹配 cwd → status → 探活 → resume）。`--fake` 不进 skill（演示是人面向 CLI/web 的入门路径，非委托语义）。compose 路径的采纳图回执在 run 退出通知时汇报（report routing-decision 块）；「采纳前人工把关」记开放问题（若做属产品机制，ADR 级）。配套 CLI 读侧三件（全只读薄层，零新事件零新状态，复用 fold/解析）：`projects`（slug 找回 + 跨项目概览）、`graphs list`（图清单元数据，发车单推荐数据源）、`--version`（版本探测）；顺带补账 `stop` 的 usage.md 命令参考（design §6.12 已定稿、手册滞后）。
+
+### 当前状态：进行中（2026-11-04 立项，多轮方案讨论收敛——形态/触发/边界/状态机/发车单/监控协议均用户拍板）
+
+| 任务 | 依赖 |
+|---|---|
+| T29.0 docs：usage.md（projects/graphs list/--version + stop 补账 + 退出码表）+ README 命令一览 + 本节扩排，先行 docs commit | — |
+| T29.1 CLI 读侧：`cmdProjects`（目录枚举 + origin 读取 + runView 复用）+ `graphs list`（graphCatalog + parseGraph 元数据）+ `--version`（package.json 就近读取）+ commands 行补 stop/projects + cli 测试 | T29.0 |
+| T29.2 skill 手写层：SKILL.md（守门式 description 双语触发词 / 调用后校验边界 / 发车单 / 监控协议 / 三道门 / 恢复剧本 / 任务书撰写指导 / 汇报格式 / 失败三选项） | T29.1 |
+| T29.3 references 生成管线：commands/errors/graphs 从 usage.md 对应节生成 + CI 漂移校验脚本 | T29.2 |
+| T29.4 插件壳：plugin 结构 + `/dsh-orchestra` slash command（进受理流程，不直发）+ 本地 marketplace 安装 | T29.2 |
+| T29.5 验收：场景矩阵 dogfood（负向触发 / B 档触发 / 非 git 仓库拒绝 / 生命周期含门禁 / 失败不自动重跑 / 跨会话恢复；`--fake` 由验收指令注入）+ implementation 实录回写 | T29.3/T29.4 |
+
+**验收**：场景矩阵全过（负向不触发为关键项）；`npm test` 全绿零回归；生成件与 usage.md 零漂移（CI 校验）。gate：全程 FAKE 级零 token。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
@@ -560,4 +579,4 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
-*文档版本：v1.22（v1.21 增 M28 发起期模型能力硬拦截 + spec.model 生效修复扩排 [§3.16] + D-16 修订四；v1.22 增 D-19 读面 reconcile 层立项（ADR-019））· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§3.11/§3.12/§3.13/§3.14/§3.15/§3.16/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.23（v1.22 增 D-19 读面 reconcile 层立项（ADR-019）；v1.23 增 M29 agent skill 与插件壳扩排 [§3.17]，含 CLI 读侧三件 projects/graphs list/--version）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§3.11/§3.12/§3.13/§3.14/§3.15/§3.16/§3.17/§4 顺序推进，阶段 gate 按 §7 执行。*
