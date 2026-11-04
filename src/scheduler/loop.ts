@@ -6,6 +6,7 @@ import type { FrozenGraph, FrozenGraphNode } from '../graph/loader.ts';
 import { loadGraph, resolveInputs } from '../graph/loader.ts';
 import { graphCatalog } from '../graph/resolve.ts';
 import type { Registry } from '../nodespec/registry.ts';
+import { manifestDrift } from '../nodespec/manifest.ts';
 import type { OutputConvention } from '../nodespec/schema.ts';
 import type { FailureRouteDecl } from '../graph/schema.ts';
 import { fold, type FoldState, type InstState } from '../events/fold.ts';
@@ -627,6 +628,9 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     return null;
   };
 
+  // ADR-023：每 preset 每 run 首次派发时对账一次（首次消耗即锚定时刻，attempt 级重警只添噪）
+  const driftWarned = new Set<string>();
+
   const dispatch = async (state: FoldState, instName: string): Promise<RunResult | null> => {
     const s = state.insts.get(instName)!;
     const node = g.nodes.find((n) => n.name === s.node)!;
@@ -895,6 +899,18 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
           ...(ovModel !== undefined ? { model: ovModel } : {}),
           ...(ovEffort !== undefined ? { effort: ovEffort } : {}),
         });
+      }
+      // ADR-023（B 形态）：已安装副本与安装清单对账，漂移 = 一句警告——检测、警告、
+      // 不阻塞、零新事件（init 脏状态警告同型）。无清单（存量安装）= 无基线，跳过。
+      if (!driftWarned.has(node.spec.id)) {
+        driftWarned.add(node.spec.id);
+        const drift = manifestDrift(opts.presetsDir ?? defaultPresetsDir(), node.spec.id);
+        if (drift) {
+          process.stderr.write(
+            `警告：已安装副本与安装清单不符，行为可能偏离 ${node.spec.id}@${node.spec.version}` +
+              `（差异文件：${drift.issues.join('、')}）\n`,
+          );
+        }
       }
       exe = realNodeExecutable({
         home: opts.home ?? defaultHome(),
