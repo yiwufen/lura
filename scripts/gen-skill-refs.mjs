@@ -24,9 +24,9 @@ function section(fromHeading, toHeading) {
 const note = (title) =>
   `<!-- 生成自 docs/usage.md「${title}」节（scripts/gen-skill-refs.mjs）——不要手改；改 usage.md 后运行 npm run skill:refs -->\n\n`;
 
-const outDir = join(root, 'skills', 'dsh-orchestra', 'references');
+const outDir = join(root, 'plugins', 'dsh-orchestra', 'skills', 'dsh-orchestra', 'references');
 mkdirSync(outDir, { recursive: true });
 writeFileSync(join(outDir, 'commands.md'), note('命令参考') + section('## 命令参考', '## 退出码') + '\n');
 writeFileSync(join(outDir, 'errors.md'), note('故障排查') + section('## 故障排查', '## 高级：故障注入（--inject）') + '\n');
 writeFileSync(join(outDir, 'graphs.md'), note('内置图 + 内置 preset 一览') + section('## 内置图', '## 自建图指南') + '\n');
-console.log('generated: skills/dsh-orchestra/references/{commands,errors,graphs}.md');
+console.log('generated: plugins/dsh-orchestra/skills/dsh-orchestra/references/{commands,errors,graphs}.md');
