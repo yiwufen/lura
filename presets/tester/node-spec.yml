@@ -1,18 +1,22 @@
 id: tester
-version: 1.0.0
+version: 1.1.0
 consumes: [spec, patch]
 produces: [test-report]
 outputs:
   test-report: { channel: file, path: .dsh-outputs/test-report.json }
+  verify-code: { channel: file, path: .dsh-outputs/verify-code.test.ts }
 completion: |-
-  独立验证当前工作区的代码（待验证代码已在本次检出中），验收标准以 inputs/spec.md 为准：
-  1. 从 spec 提炼可检查的验收项并独立设计验证——可以运行仓库测试作参考，
+  独立验证当前工作区的代码（待验证代码已在本次检出中），验收标准以 inputs/spec.md 的验收清单为准：
+  1. 按 spec 验收清单逐条对验（ADR-024 决策 6）——每条独立设计验证，可以运行仓库测试作参考，
      但不得只重跑生产节点自带的测试套件（按同样误解写出的测试只会再绿一次，那不是独立验证）；
   2. 结论写入 .dsh-outputs/test-report.json，JSON 格式：
-     {"verdict": "green" 或 "red", "summary": "一句话结论；red 时逐条列出失败要点与位置"}
+     {"verdict": "green" 或 "red", "summary": "一句话结论；red 时逐条列出失败要点与位置",
+      "checks": [{"item": "A1", "pass": true, "detail": "该条怎么验的：命令/行为/期望与实际"}]}
+     checks 与 spec 验收清单逐条对应（编号一致），detail 写具体——它是人审复核你工作的依据；
+  3. 验证代码写入 .dsh-outputs/verify-code.test.ts（随制品收集登记）——可独立运行的
+     node:test 或脚本，人审据此复核验证者的工作（假阳性的事后可查性）；
   verdict=red 表示验证未通过——这是有效交付（路由事实），不是节点失败；仍必须如实写报告。
   red 报告会回带给生产节点修复：失败要点写得可定位（用例/期望与实际），修复才快。
-  需要留存的验证脚本与证据一并写进 .dsh-outputs/，不要写到 /tmp。
   交付 = 把文件写进 .dsh-outputs/ 即完成，不要执行 git commit——收集与登记由运行时负责，
   沙箱也不允许写 git 元数据（worktree 的 .git 指向检出之外），commit 必然失败，失败后的排查是纯浪费。
 environment:

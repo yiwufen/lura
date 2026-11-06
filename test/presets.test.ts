@@ -37,6 +37,11 @@ test('presets: install 复制模板 + 写 dsh 资产，注册表与内置图可�
   // 旗舰交付环（ADR-024）：implementer 模板与 code-loop 同批通过
   const loop = loadBuiltinGraph('code-loop@1.0.0', registry, { checkEnv: () => [] });
   strictEqual(loop.nodes.length, 3);
+  // 纪律修法（ADR-024 决策 6）：tester 伴随输出 verify-code（outputs ⊋ produces 的伴随先例，零类型流变更）
+  const tester = registry.specs.get('tester')!;
+  strictEqual(tester.version, '1.1.0');
+  strictEqual(tester.outputs['verify-code']?.path, '.dsh-outputs/verify-code.test.ts');
+  strictEqual(registry.specs.get('req-analyst')?.version, '1.1.0');
   // v5 默认路径第一跳：compose@1 与 composer 模板同批通过（ADR-010 决策 6）
   const compose = loadBuiltinGraph('compose', registry, { checkEnv: () => [] });
   strictEqual(compose.id, 'compose@1.0.0');
