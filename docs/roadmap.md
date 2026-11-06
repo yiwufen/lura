@@ -548,7 +548,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 > 设计依据 design ADR-024（D-20 立项；M31 实测 gate 通过：tester 偏差 0 / 环调度验证 / 成本 ≈1/6–1/13，implementation §8.77）。剩余决策点 ②–⑦ 经剃刀检验并入本扩排一次定稿：dev 节点取型 = 实施时定稿回写（T32.1）；dev-flow 降级第一步本阶段、第二步观察期后独立刀；fanout 观察窗默认 ≥2 版本或 60 天零引用（ADR-024 决策 4）；插件六项归 M33（§3.21）；M32–M33 划分即本两节。
 
-### 当前状态：进行中（2026-11-06：T32.0–T32.5 主体全落——code-loop 旗舰 + implementer@1.0.0 落地（决策点 2 收口 = 新 id）、纪律修法 req-analyst/tester@1.1.0（verify-code 伴随输出零类型流变更）、读面重组（[机制图]/[重型] 标注）、叙事三面（README/usage/references）；全量 414/413/0/1 绿 + dist 重建；实录见 implementation §8.78。**遗留：T32.4 官网整站子刀**——index.html 机制屏 SVG/终端示例重写 + website/README 红线第 2 条修订，需视觉验收流程，独立成刀）
+### 当前状态：已收口（2026-11-06：T32.0–T32.5 全落含官网子刀——code-loop 旗舰 + implementer@1.0.0（决策点 2 收口 = 新 id）、纪律修法 req-analyst/tester@1.1.0、读面重组、叙事四面（README/usage/references/官网整站：hero SVG 重画交付环 + 动画时序重编 + 红线第 2 条随 ADR-024 修订）；全量 414/413/0/1 绿 + dist 重建；实录见 implementation §8.78。**遗留呈报：浏览器级视觉验收在本会话环境不可执行**——chromium 缺 libasound2/libnss3 家族 5 库且 sudo 需密码（M23 同款），文本级验证全过（JS 语法/动画 id 契约 10/10/SVG 锚点衔接/叙事一致性），用户侧装库后可补截图验收）
 
 | 任务 | 依赖 |
 |---|---|

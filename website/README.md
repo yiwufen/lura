@@ -13,7 +13,7 @@ website/
   scripts/snapshot-case.mjs # 案例回放采集器（真跑 run → 静态快照 + shim 注入）
   assets/style.css      # 深色工程风，零框架
   assets/docs.css       # 文档页内容样式（复用主站变量）
-  assets/main.js        # 滚动显现 + 导航态 + dev-flow 图动画时序（零依赖）
+  assets/main.js        # 滚动显现 + 导航态 + code-loop 交付环动画时序（零依赖）
   assets/img/mark.svg        # 品牌微 logo 裸标，导航用（源 brand/svg/mark.svg）
   assets/img/mark-badge.svg  # 品牌微 logo 徽标版，favicon 用（源 brand/svg/mark-badge.svg）
   assets/img/icon-180.png    # apple-touch-icon（源 brand/png/icon-180.png）
@@ -36,7 +36,7 @@ node website/scripts/render-docs.mjs   # 产物 website/docs/usage.html（已 gi
 ## 设计红线（改站前必读）
 
 1. **证据区只放真产物**：逐字输出、带 run id 的运行数据，全部来自真模型真跑（README / usage.md / implementation.md 实录）。演示模式（`--fake`）相关的任何内容不上站——首次体验被空转流水线污染是劝退主力（用户拍板）。
-2. **上手区 Web 模式优先 + 单轨真跑**（用户拍板：多数用户第一选择是 web，CLI 受众少）：三条 CLI 命令引导（安装 / presets install / init）+ `web` 进浏览器，发起/监督/放行/审阅全在浏览器；图下拉选 dev-flow 保完整形态首体验、取消勾选「演示模式」保真跑；情绪终点在 `fetch` 落库，不在 report。CLI 直跑降为次级注脚。
+2. **上手区 Web 模式优先 + 单轨真跑**（用户拍板：多数用户第一选择是 web，CLI 受众少；**2026-11-06 随 ADR-024 修订**：旗舰易主 dev-flow → code-loop）：三条 CLI 命令引导（安装 / presets install / init）+ `web` 进浏览器，发起/监督/审阅全在浏览器；图下拉选 code-loop 保旗舰交付环首体验（红回环自动收敛、无需值守——无门禁交互首体验）；情绪终点在 `fetch` 落库，不在 report。CLI 直跑降为次级注脚；[重型] dev-flow（含门禁）作注脚形态保留于文档。
 3. **欲望叙事主线**：主标「把任务交出去，把经过验证的交付收回来」——卖目的地，不卖病；痛点区是可信性桥段（「为什么裸 agent 兑现不了」），不是开场。
 4. **没有的数据不冒充**：star 数、用户数、录屏未就绪时不放占位假图，用文字实录顶位。
 5. **无「证据区」**（用户拍板）：访客不对声明逐条开庭，挂「证据」招牌的专区是防御性排版。可信度织进全页——机制讲透（看懂即信一半）、文案嵌具体数字、npm 分发面可验证；真跑素材以「一次交付，长这样」示例区呈现，叙事是产品展示，不是法庭抗辩。
@@ -94,6 +94,6 @@ docker run -d -p 80:80 ghcr.io/yiwufen/dsh-orchestra-web:latest
 
 ## 待办资产
 
-- [ ] dev-flow 真跑完整录屏（可选：示例区已上线两个 ux-loop 交互回放（2026-09-14），录屏降为锦上添花；建议压缩为短循环 MP4/WebM，总量 <10MB，长片走 release 资产外链，避免 git 仓库膨胀）
+- [ ] code-loop 真跑完整录屏（可选：示例区已上线两个 ux-loop 交互回放（2026-09-14），录屏降为锦上添花；建议压缩为短循环 MP4/WebM，总量 <10MB，长片走 release 资产外链，避免 git 仓库膨胀）
 - [ ] 域名定后：根 `README.md` 的文档链接从仓库相对路径改为官网 `/docs/` 绝对地址（闭源后仓库路径外网不可达），website 补 canonical / og:url
 - [ ] i18n（中文首发；出现真实英文受众需求时再引入，不为可能性付复杂度）

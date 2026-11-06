@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>dsh-orchestra — 把任务交出去，把经过验证的交付收回来</title>
-  <meta name="description" content="一句话任务，dsh-orchestra 自组织一条「需求 → 架构 → 并行编码 → 独立验证」的 AI 节点图流水线：测试不过自动打回重修，交付以 git 提交收回到你的仓库。">
+  <meta name="description" content="一句话任务，dsh-orchestra 自组织一条「需求 → 实现 ⇄ 独立验证」的 AI 交付环：验证不过带着证据回炉重修，交付以 git 提交收回到你的仓库。">
   <meta property="og:title" content="dsh-orchestra — 把任务交出去，把经过验证的交付收回来">
   <meta property="og:description" content="AI 端到端交付运行时，跑在你自己的机器上。">
   <meta property="og:type" content="website">
@@ -39,18 +39,18 @@
   <div class="hero-inner">
     <p class="kicker">AI 端到端交付运行时 · 跑在你自己的机器上</p>
     <h1>把任务交出去，<br>把经过验证的交付收回来。</h1>
-    <p class="sub">一句话任务，dsh-orchestra 自组织一条「需求 → 架构 → 并行编码 → 独立验证」的节点图流水线——测试不过自动打回重修，交付以 git 提交收回到你的仓库。</p>
+    <p class="sub">一句话任务，dsh-orchestra 自组织一条「需求 → 实现 ⇄ 独立验证」的交付环——验证不过带着证据回炉重修，交付以 git 提交收回到你的仓库。</p>
     <div class="cta-row">
       <a class="btn primary lg" href="#demo">看一次真实交付</a>
       <a class="btn ghost lg" href="docs/usage.html">阅读使用手册</a>
     </div>
     <p class="install-chip"><code>npm install -g @lihangcz/dsh-orchestra</code></p>
-    <p class="ver-note">当前 v0.3.2 · 推荐在 WSL2 中运行</p>
+    <p class="ver-note">当前 v0.4.1 · 推荐在 WSL2 中运行</p>
 
     <figure class="graph-fig reveal">
       <div class="graph-frame">
-        <div class="flow-status"><span id="flowDot" class="dot idle"></span><span id="flowStatus">dev-flow@1.3.0 · 六节点交付流水线</span></div>
-        <svg id="flowSvg" viewBox="0 -22 980 420" role="img" aria-label="dev-flow 交付图：需求、架构、并行编码、独立验证到部署，带红回路由与人工门禁">
+        <div class="flow-status"><span id="flowDot" class="dot idle"></span><span id="flowStatus">code-loop@1.0.0 · 交付环旗舰</span></div>
+        <svg id="flowSvg" viewBox="0 -18 980 330" role="img" aria-label="code-loop 交付环：需求、实现、独立验证，验证红回环带证据回炉重修">
           <defs>
             <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/>
@@ -58,50 +58,31 @@
           </defs>
 
           <!-- 数据边 -->
-          <path id="e-ra"  class="edge" d="M136,200 H174" marker-end="url(#arr)"/>
-          <path id="e-ac"  class="edge" d="M302,200 H344" marker-end="url(#arr)"/>
-          <path id="e-c1t" class="edge" d="M472,64 C520,64 528,148 552,182" marker-end="url(#arr)"/>
-          <path id="e-c2t" class="edge" d="M472,200 H552" marker-end="url(#arr)"/>
-          <path id="e-c3t" class="edge" d="M472,336 C520,336 528,252 552,218" marker-end="url(#arr)"/>
-          <path id="e-td"  class="edge" d="M680,200 H764" marker-end="url(#arr)"/>
-          <path id="e-rt"  class="edge" d="M618,316 V226" marker-end="url(#arr)"/>
+          <path id="e-rd"  class="edge" d="M204,150 H404" marker-end="url(#arr)"/>
+          <path id="e-dv"  class="edge" d="M590,150 H744" marker-end="url(#arr)"/>
+          <!-- fan-in：spec 直连 verify（验证判据的锚定物） -->
+          <path id="e-rv"  class="edge" d="M160,178 C160,270 828,270 828,180" marker-end="url(#arr)"/>
 
-          <!-- 路由边：verdict 红回 / 冲突直送 -->
-          <path id="e-fb" class="edge route red" d="M618,168 C618,-34 410,-34 410,168" marker-end="url(#arr)"/>
-          <path id="e-cf" class="edge route gold" d="M514,262 C514,326 528,340 552,340" marker-end="url(#arr)"/>
+          <!-- 路由边：verdict 红回环 -->
+          <path id="e-fb" class="edge route red" d="M828,122 C828,10 497,10 497,120" marker-end="url(#arr)"/>
 
-          <text x="514" y="-4" class="rlabel" text-anchor="middle">on: verdict:red → 证据回带 coding 重修 · max 2</text>
-          <text x="340" y="160" class="glabel" text-anchor="end">fanout ×N</text>
-          <text x="520" y="292" class="glabel" text-anchor="end">on: conflict</text>
+          <text x="662" y="30" class="rlabel" text-anchor="middle">on: verdict:red → 证据回带 dev 重修 · max 3</text>
+          <text x="494" y="296" class="glabel" text-anchor="middle">spec 验收清单 = 独立验证的判据锚定</text>
 
           <!-- 节点 -->
-          <g id="n-req" class="gnode"><rect x="12" y="176" width="124" height="48" rx="10"/><text x="74" y="197" class="nname">requirement</text><text x="74" y="214" class="nsub">req-analyst</text></g>
-          <g id="n-arch" class="gnode"><rect x="178" y="176" width="124" height="48" rx="10"/><text x="240" y="197" class="nname">architecture</text><text x="240" y="214" class="nsub">arch</text></g>
-          <g id="n-cod1" class="gnode"><rect x="348" y="40" width="124" height="48" rx="10"/><text x="410" y="61" class="nname">coding-1</text><text x="410" y="78" class="nsub">coder</text></g>
-          <g id="n-cod2" class="gnode"><rect x="348" y="176" width="124" height="48" rx="10"/><text x="410" y="197" class="nname">coding-2</text><text x="410" y="214" class="nsub">coder</text></g>
-          <g id="n-cod3" class="gnode"><rect x="348" y="312" width="124" height="48" rx="10"/><text x="410" y="333" class="nname">coding-3</text><text x="410" y="350" class="nsub">coder</text></g>
-          <g id="n-test" class="gnode"><rect x="556" y="176" width="124" height="48" rx="10"/><text x="618" y="197" class="nname">testing</text><text x="618" y="214" class="nsub">tester</text></g>
-          <g id="n-res" class="gnode"><rect x="556" y="316" width="124" height="48" rx="10"/><text x="618" y="337" class="nname">resolve</text><text x="618" y="354" class="nsub">conflict-resolver</text></g>
-          <g id="n-dep" class="gnode"><rect x="768" y="176" width="124" height="48" rx="10"/><text x="830" y="197" class="nname">deploy</text><text x="830" y="214" class="nsub">deployer</text></g>
-
-          <!-- 人工门禁徽标（testing → deploy） -->
-          <g id="gate" class="gate">
-            <circle cx="724" cy="200" r="13"/>
-            <path class="lockbody" d="M719,197 v-3.5 a5,5 0 0 1 10,0 v3.5"/>
-            <rect class="lockbody" x="716.5" y="197" width="15" height="11" rx="2.5"/>
-            <text x="724" y="236" class="glabel" text-anchor="middle">manual-confirm</text>
-          </g>
+          <g id="n-req" class="gnode"><rect x="36" y="122" width="168" height="56" rx="10"/><text x="120" y="146" class="nname">requirement</text><text x="120" y="164" class="nsub">req-analyst</text></g>
+          <g id="n-dev" class="gnode"><rect x="406" y="122" width="184" height="56" rx="10"/><text x="498" y="146" class="nname">dev</text><text x="498" y="164" class="nsub">implementer</text></g>
+          <g id="n-ver" class="gnode"><rect x="746" y="122" width="164" height="56" rx="10"/><text x="828" y="146" class="nname">verify</text><text x="828" y="164" class="nsub">tester</text></g>
         </svg>
         <div class="legend">
           <span><i class="sw blue"></i>就绪</span>
           <span><i class="sw yellow"></i>进行中</span>
           <span><i class="sw green"></i>成功</span>
           <span><i class="sw red"></i>失败 / 红回</span>
-          <span class="lg-gate">◉ 人工门禁</span>
-          <span class="lg-route">⤳ 冲突路由</span>
+          <span class="lg-route">⤳ 红回环（证据回带）</span>
         </div>
       </div>
-      <figcaption>dev-flow@1.3.0 的结构与路由规则——动画为机制示意，真实交付记录见<a href="#demo">示例区</a>。</figcaption>
+      <figcaption>code-loop@1.0.0 的结构与路由规则——动画为机制示意，真实交付记录见<a href="#demo">示例区</a>。</figcaption>
     </figure>
   </div>
 </header>
@@ -119,9 +100,9 @@
         <p class="answer">▸ 验证者是<b>独立节点</b>：tester 与 coder 不同人格、不同契约；red 是路由事实，不是失败。</p>
       </article>
       <article class="card reveal">
-        <h3>「一条线串到底，快不起来」</h3>
-        <p>想并行、分工，你就得开隔离 worktree、管住多个会话、引导各自的流程，成果再靠 PR 收拢——协调成本全压在你身上。</p>
-        <p class="answer">▸ 分工是图的<b>原生形态</b>：并行轨自动各自物化隔离 worktree、独立分支提交，fan-in 合并与冲突路由由流水线负责——收拢不用你动手，PR 只是你最后可选的出口。</p>
+        <h3>「一口气做完，错了才发现」</h3>
+        <p>验证只出现在最后——错误在长链条里越滚越大，返工时规格、实现、测试全要重来。每一步都「看起来对」，不等于每一步都对。</p>
+        <p class="answer">▸ <b>交付环</b>：实现与验证是小步循环——每轮验证即一次纠偏机会，红了带着证据回炉（反馈预算封顶），错误在小步里被发现、在小步里修掉。</p>
       </article>
       <article class="card reveal">
         <h3>「它做到哪了，你只能猜」</h3>
@@ -143,8 +124,8 @@
         <p>节点输出只有两种信道：约定路径的<b>文件</b>与 <b>git 提交</b>。运行时按契约收集登记，永不解析模型 stdout——「做完了」必须以制品的形式存在，才算数。</p>
       </article>
       <article class="card reveal">
-        <h3>独立验证 + 红回路由</h3>
-        <p>testing 与 coding 是不同节点。verdict red 时测试报告作为证据回带编码节点重修，反馈预算封顶——不收敛就诚实失败，绝不带红交付。</p>
+        <h3>独立验证 + 红回环</h3>
+        <p>verify 与 dev 是不同节点、不同人格。verdict red 时验证报告作为证据回带实现节点重修，反馈预算封顶——不收敛就诚实失败，绝不带红交付。验证代码随制品收集，人审可复核。</p>
       </article>
       <article class="card reveal">
         <h3>事件溯源</h3>
@@ -161,27 +142,20 @@
         <p>交付流程编码为一份六个字段的 YAML，加载时过完整静态验证（类型流覆盖、DAG、成环路由必须带反馈预算……），执行器只跑冻结后的图。</p>
         <p>想改流程：改数据，不改程序。</p>
       </div>
-      <pre class="term-code"><code>graph: dev-flow@1.3.0
+      <pre class="term-code"><code>graph: code-loop@1.0.0
 nodes:
-  requirement:  { preset: req-analyst@1.x, produces: [spec] }
-  architecture: { preset: arch@1.x, consumes: [spec], produces: [arch] }
-  coding:
-    preset: coder@2.x
-    consumes: [spec, arch]
-    produces: [patch]
-    fanout: { source: arch, count: work_packages }
-  testing:      { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
+  requirement: { preset: req-analyst@1.x, produces: [spec] }
+  dev:         { preset: implementer@1.x, consumes: [spec], produces: [patch] }
+  verify:      { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
 edges:
-  - { from: requirement, to: architecture }
-  - { from: [requirement, architecture], to: coding }
-  - { from: [requirement, coding], to: testing }
-  - { from: [coding, testing], to: deploy, when: verdict:green }
+  - { from: requirement, to: dev }
+  - { from: [requirement, dev], to: verify }
 failure_routes:
-  - { edge: coding->testing, on: verdict:red, goto: coding, with: [test-report], max: 2 }
-  - { edge: coding->testing, on: conflict, goto: resolve, with: [] }
-interrupts:
-  - { edge: testing->deploy, on: manual-confirm }
-<span class="c"># …（resolve/deploy 节点与 retry 段从略，全文见 graphs/dev-flow@1.3.0.yml）</span></code></pre>
+  - { edge: dev->verify, on: verdict:red, goto: dev, with: [test-report], max: 3 }
+retry:
+  dev:    { max: 1, on: [crash] }
+  verify: { max: 1, on: [crash] }
+<span class="c"># 旗舰交付环全文——大型可分解任务另有 [重型] dev-flow（并行轨）可选</span></code></pre>
     </div>
   </div>
 </section>
@@ -189,17 +163,16 @@ interrupts:
 <section id="demo" class="section">
   <div class="section-inner">
     <h2 class="reveal">一次交付，长这样</h2>
-    <p class="lead reveal">真模型真跑的 dev-flow：并行编码撞上合并冲突直送解决、验证不过打回重修、部署前停下等你放行——最后 mainline 收回到你的仓库。</p>
+    <p class="lead reveal">真模型真跑的交付环：需求产出验收清单、实现交付补丁、独立验证逐条对验——验证不过带着证据回炉重修，绿了 mainline 收回到你的仓库。</p>
 
     <div class="term reveal">
-      <div class="term-head"><i></i><i></i><i></i><span>dev-flow@1.3.0 · 部署前停下等你放行</span></div>
-      <pre class="term-code"><code><span class="p">$</span> dsh-orchestra run --project demo --task "实现用户登录接口" --graph dev-flow
-<span class="c">…前置节点跑完，部署前暂停（退出码 0）：</span>
-awaiting-confirm: 人工门禁：edge testing-&gt;deploy（manual-confirm）已触发，在跑实例已收尾…
-run: rmtmggnvcv1r8
-
-<span class="p">$</span> dsh-orchestra confirm --project demo --run rmtmggnvcv1r8
-<span class="ok">delivered: 图 dev-flow@1.3.0 全部 6 个节点成功交付</span></code></pre>
+      <div class="term-head"><i></i><i></i><i></i><span>code-loop@1.0.0 · 验证红回环自动收敛</span></div>
+      <pre class="term-code"><code><span class="p">$</span> dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-loop
+<span class="c">…requirement 产出 spec（验收清单）→ dev 实现 → verify 独立验证：</span>
+<span class="c">若 verdict red，测试报告作为证据回带 dev 重修（最多 3 轮），无需值守</span>
+<span class="ok">delivered: 图 code-loop@1.0.0 全部 3 个节点成功交付</span>
+mainline: refs/heads/run/&lt;run-id&gt;/mainline@…
+run: rmtmggnvcv1r8</code></pre>
     </div>
 
     <div class="runs reveal">
@@ -208,6 +181,7 @@ run: rmtmggnvcv1r8
         <table>
           <thead><tr><th>run</th><th>图</th><th>墙钟</th><th>token</th><th>真实交付物</th></tr></thead>
           <tbody>
+            <tr><td class="mono">rmw4ddp9yncyx</td><td>code-loop-pilot@1.0.0</td><td>714s</td><td>160.5k</td><td>status --json 机器可读输出 + 78 行 node:test + 文档同步；tester 判 green 经<b>人工四步复核零偏差</b>（npm test 独立复跑逐字一致、diff 零夹带）——旗舰 code-loop 的前身试点</td></tr>
             <tr><td class="mono">rmtitx9so8mri</td><td>dev-flow@1.1.0</td><td>201s</td><td>513.4k</td><td>truncate / words 双功能 + README 示例 + 7 个 node:test，fetch 快进回源仓库</td></tr>
             <tr><td class="mono">rmtirmho7ot60</td><td>dev-flow@1.1.0</td><td>356s</td><td>781.7k</td><td>calc.py + 141 行测试 + README，3/3 节点单次尝试</td></tr>
             <tr><td class="mono">rmti6gzq4162a</td><td>dev-flow@1.0.0</td><td>173s</td><td>—</td><td>tester verdict green 来自真实独立验证：导入检查、自测脚本跑通、<b>破坏性验证（故意改错断言，确认测试真的会红）</b>、回归</td></tr>
@@ -251,7 +225,7 @@ run: rmtmggnvcv1r8
             <tr><td class="mono">推荐 WSL2</td><td>全程开发与实测的主形态。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险——暂不推荐。</td></tr>
             <tr><td class="mono">Node.js ≥ 24 · git</td><td>运行时基线</td></tr>
             <tr><td class="mono">dsh 在 PATH + 模型凭据</td><td>凭据沿用 <code>~/.dsh</code> 原位，orchestra 不复制、不代管任何密钥</td></tr>
-            <tr><td>真实 token 成本</td><td><code>presets install</code> 默认写入冒烟档模型；一次 dev-flow 全流程的真实量级：数百 k token（见<a href="#demo">示例区</a>）</td></tr>
+            <tr><td>真实 token 成本</td><td><code>presets install</code> 默认写入冒烟档模型；一次 code-loop 交付环的真实量级：约 160k token（实测，见<a href="#demo">示例区</a>）</td></tr>
           </tbody>
         </table>
       </div>
@@ -272,15 +246,15 @@ web: http://127.0.0.1:8787</code></pre>
 
     <ol class="web-steps reveal">
       <li><b>添加项目</b>：侧栏「＋ 添加项目」→ 目录浏览器选中你的 git 仓库（标「git」的是仓库根）→ 确认即自动注册为交付基座——等价 CLI <code>init</code>，项目名取目录名，你的工作副本不被直接触碰；</li>
-      <li><b>发起</b>：工作台页首表单——任务描述 + 图下拉选 <code>dev-flow</code>（完整形态：并行编码、独立验证、部署前人工门禁），提交即真跑，耗真实 token，量级见<a href="#demo">示例区</a>；</li>
+      <li><b>发起</b>：工作台页首表单——任务描述 + 图下拉选 <code>code-loop</code>（旗舰交付环：需求 → 实现 ⇄ 独立验证红回环），提交即真跑，耗真实 token，量级见<a href="#demo">示例区</a>；</li>
       <li><b>监督</b>：提交后自动跳转 run 会话——实时图监督，点开节点看实例明细与智能体工作过程回放；</li>
-      <li><b>放行</b>：部署前停在人工门禁，「等待确认」区行内放行或放弃；</li>
+      <li><b>收敛</b>：验证红回环自动回炉重修（最多 3 轮）——run 直达 delivered，无需值守；点开验证节点看独立结论与验证代码；</li>
       <li><b>取回</b>：run 页审阅制品树（逐件溯源），delivered 页三选一——同步到本地 / 合并进本地 / 推送并开 PR，交付落回你的仓库。</li>
     </ol>
-    <p class="cli-note reveal">习惯命令行？CLI 同样全程可用：<code>init</code> 注册项目，<code>dsh-orchestra run --project demo --task "…" --graph dev-flow</code> 直跑同一条流水线——见<a href="docs/usage.html">使用手册 · 命令行模式</a>。</p>
+    <p class="cli-note reveal">习惯命令行？CLI 同样全程可用：<code>init</code> 注册项目，<code>dsh-orchestra run --project demo --task "…" --graph code-loop</code> 直跑同一条交付环——见<a href="docs/usage.html">使用手册 · 命令行模式</a>。</p>
 
     <div class="callout reveal">
-      <b>首任务建议：</b>给「一个功能 + 附带测试」量级的任务（如给 CLI 加一个带参数校验的子命令、给页面加一个带校验的表单），让并行轨、独立验证、人工门禁都有登场机会；过小的任务在缺省「现场构图」下会被收敛为单节点一杆到底。
+      <b>首任务建议：</b>给「一个功能 + 附带测试」量级的任务（如给 CLI 加一个带参数校验的子命令、给页面加一个带校验的表单），让需求、实现、独立验证、红回环都有登场机会；过小的任务在缺省「现场构图」下会被收敛为单节点一杆到底。
     </div>
 
     <div class="callout payoff reveal">
@@ -333,9 +307,9 @@ web: http://127.0.0.1:8787</code></pre>
       <p>把不可靠的智能单元，组装成可保证交付质量的图系统。</p>
     </div>
     <div class="facts">
-      <span class="fact">375 项离线测试</span>
+      <span class="fact">414 项离线测试</span>
       <span class="fact">Apache-2.0 许可</span>
-      <span class="fact">npm 公开分发 · v0.3.2</span>
+      <span class="fact">npm 公开分发 · v0.4.1</span>
     </div>
     <div class="footer-links">
       <a href="docs/usage.html">使用手册</a>
