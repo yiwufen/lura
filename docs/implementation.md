@@ -1384,3 +1384,5 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
 **根因链**：npm latest 停在 0.4.1（M29 时代发版）——M30–M33 全部变更只合入了 git 未发布 npm（M32 引入 code-loop/implementer 时 package.json 也未递增）；插件市场快照合入 main 即自动同步，新机器装到 M33 版 SKILL（推荐 code-loop）；skill 版本门槛仍为 ≥ 0.4.1（M29 读口锚点，未随内容依赖抬升）→ 0.4.1 通过门槛探测 → 推荐 `--graph code-loop` → 包内无此图报"未安装"。两层缺陷：A 发布不是收口强制步骤；B 门槛版本与 skill 内容依赖失配。
 
 **修复**：主包 0.4.1 → **0.5.0**（M32 语义变更随发：code-loop/implementer/preset 纪律修法）；插件面门槛九处 0.4.1 → 0.5.0、插件版本 0.1.2 → 0.2.0（M33 大改欠账一并清偿）；dist 重建。**防再发钉子两条**（plugins.test +2，416 全绿）：①skill 门槛四处口径同值且 ≤ 主包 version（门槛指向未随包发布的能力即红）；②SKILL.md 推荐的内置图名必须 ∈ 随包 graphs/（推荐未发布图即红）。npm publish 走人工发布（外发动作），发布后新机器重试即通。
+
+**发布实录（2026-11-06 v0.5.0，tag 触发 npm-release workflow）**：首发失败——code-loop e2e 在 CI 无 dsh runner 红（本机真 dsh 掩盖了环境依赖；e2e 用随包契约 requires dsh，dist-smoke/parallel 的 stubDshOnPath 先例没被沿用——测试缺陷，非产品缺陷）；tag 未消费前删除重打（PR #117 修复后二发成功）。发布链：v* tag → 版本一致性校验 → 离线测试 → npm publish（CI secret）→ GitHub Release（tgz + SHA256SUMS）。npm registry 已 0.5.0；报障机器验证路径 = 插件 0.2.0（快照已同步）→ skill 探测 0.4.1 < 0.5.0 门槛 → 征得同意升级 → code-loop 可用。
