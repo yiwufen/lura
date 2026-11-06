@@ -888,18 +888,17 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     } else {
       // T3.4 真节点：dsh headless + 双 --patch；env 继承父环境（R5：编排变量不走 .env 走进程 env）
       // v1.5 增强探测：协议实现已在 orchestra-node profile 装配即切换（认协议不认包，缺席即黑盒）
-      // 模型覆盖（ADR-016 修订）：run 覆盖 > spec 声明的节点默认型号；有覆盖时 spawn 期把全局
-      // 缺省档拷贝改写为实例 settings 文档 + patch（写进 .node-agent/，随 worktree GC 自清）
+      // 模型覆盖（ADR-016 修订 → ADR-025）：run 覆盖 > spec 声明的节点默认型号；spawn 期恒生成
+      // agent-default-model patch（写进 .node-agent/，随 worktree GC 自清）——无覆盖时 = base 档
+      // 原样，黑盒回退（--profile headless）读不到 orchestra-node patch 的全局档，恒注入使
+      // 读面（models/拦截，读 orchestra-node patch）与运行时（黑盒/增强两路）同源同档
       const ovModel = nodeModels?.[node.name] ?? node.spec.model;
       const ovEffort = nodeEfforts?.[node.name];
-      let overridePatch: string | null = null;
-      if (ovModel !== undefined || ovEffort !== undefined) {
-        mkdirSync(agentDir, { recursive: true });
-        overridePatch = writeNodeModelOverride(agentDir, {
-          ...(ovModel !== undefined ? { model: ovModel } : {}),
-          ...(ovEffort !== undefined ? { effort: ovEffort } : {}),
-        });
-      }
+      mkdirSync(agentDir, { recursive: true });
+      const overridePatch = writeNodeModelOverride(agentDir, {
+        ...(ovModel !== undefined ? { model: ovModel } : {}),
+        ...(ovEffort !== undefined ? { effort: ovEffort } : {}),
+      });
       // ADR-023（B 形态）：已安装副本与安装清单对账，漂移 = 一句警告——检测、警告、
       // 不阻塞、零新事件（init 脏状态警告同型）。无清单（存量安装）= 无基线，跳过。
       if (!driftWarned.has(node.spec.id)) {
@@ -917,7 +916,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         presetId: node.spec.id,
         jobText: job.text,
         profile: !opts.noPlugin && enhancedProfileReady() ? 'orchestra-node' : 'headless',
-        ...(overridePatch !== null ? { overridePatch } : {}),
+        overridePatch,
       });
       // git 信道节点必须在 worktree 内 commit，而 worktree 的 git 元数据在 repo.git（cwd 外）；
       // dsh sandbox-policy 的 workspace-write 每会话只有一个可写根（session cwd），

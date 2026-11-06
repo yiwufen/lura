@@ -1019,6 +1019,8 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 
 **测试与验收**：420 测试零失败（dshmodels 23 例重写为 patch 夹具 + 新增 patch 读取矩阵/dshVersionInfo 窗口矩阵/dshEnvIssues 矛盾矩阵/清单在场数据缺失仍聚合；presets 9 例适配 + install 迁移用例 + exec argv 新形态）。**隔离环境端到端验收五项**（0.2.2-rc.1 全局前缀 + 干净 DSH_HOME）：A models 在 orchestra-node patch 空时诚实只剩 deepseek 组；B doctor 精确指认配置落 headless profile（imported 痕迹 + headless patch 两处）；C 按指路补 patch 后 zai 组全量回归（glm-5.3 全局缺省标注 + vision 标注来自 pi-ai 声明）；C2 doctor --verify 换档 patch 在真实 0.2.2-rc.1 上**实际生效**（dump-config 文本级核验通过——ADR-025 决策 3 端到端实证）；D 本机 0.1.5-rc.1 doctor exit 1 拒载文案正确。node-plugin devDeps 环境缺口顺带补装（与本次改动无关的既有状态）。
 
+**收口后修复（同日，用户确认后开修；缺陷定类 = 实现缺陷）**：黑盒回退路径全局档漏注入——ADR-025 决策 3 的「无覆盖节点继承 profile 配置」只在 orchestra-node profile 成立，`enhancedProfileReady()` 为 false 时 spawn 走 `--profile headless` 读不到 orchestra-node patch，节点落到 dsh 组装基座默认档（读面与运行时不一致；旧机制的全局 model patch 对两 profile 均注入，迁移时此语义漏了）。修法 = loop 真节点分支**恒生成** agent-default-model patch（空覆盖 = base 档原样，黑盒/增强两路同源同档；`.node-agent/` 目录恒建随 GC 自清）。回归锚 = 空 ov 生成 base 档 patch 用例 + argv 恒在场断言；421 测试零失败。
+
 **遗留与观察项**：本机（0.1.5-rc.1）升级 dsh 前不受影响，升级后首跑 `presets install` 触发迁移；node-plugin 依赖 dsh 0.1.x devDeps（0.2.x 下插件协议兼容性未验证——增强模式在 0.2 机器的实测留观，黑盒模式不受影响）；canary 首跑在合入后由 schedule 触发（workflow_dispatch 可手动首验）。
 
 ---

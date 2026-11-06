@@ -113,31 +113,35 @@ test('presets: agent-default-model 单 entry patch 渲染（ADR-025）——往�
   ok(minimal.includes("- id: agent-default-model"), 'patch entry 形态');
 });
 
-test('exec: 真节点 argv——[overridePatch] + node.patch + job 文本单元素（ADR-025：无全局模型 patch）', () => {
+test('exec: 真节点 argv——overridePatch 恒在场（ADR-025 + 黑盒回退修复）+ node.patch + job 文本单元素', () => {
   const exe = realNodeExecutable({
     presetsDir: '/tmp/orch-home/presets',
     presetId: 'req-analyst',
     jobText: '你是节点。\n任务：X。',
-  });
-  strictEqual(exe.file, 'dsh');
-  deepStrictEqual(exe.args, [
-    '--profile',
-    'headless',
-    '--patch',
-    join('/tmp/orch-home/presets', 'req-analyst', 'node.patch.yml'),
-    '你是节点。\n任务：X。',
-  ], '无覆盖时唯一 patch = 节点组装叠加（模型继承 profile 配置）');
-
-  // ADR-025：运行期生成的模型覆盖 patch 插在节点叠加之前
-  const vexe = realNodeExecutable({
-    presetsDir: '/tmp/orch-home/presets',
-    presetId: 'ux-eval',
-    jobText: 'J',
     overridePatch: '/wt/.node-agent/model.patch.yaml',
   });
-  const i = vexe.args.indexOf('/wt/.node-agent/model.patch.yaml');
-  ok(i > 0 && vexe.args[i - 1] === '--patch', '覆盖 patch 在 argv 中');
-  ok(i < vexe.args.indexOf(join('/tmp/orch-home/presets', 'ux-eval', 'node.patch.yml')), '覆盖 patch 在节点叠加之前');
+  strictEqual(exe.file, 'dsh');
+  const i = exe.args.indexOf('/wt/.node-agent/model.patch.yaml');
+  ok(i > 0 && exe.args[i - 1] === '--patch', '模型 patch 在 argv 中（黑盒/增强两路恒注入——loop 侧恒生成）');
+  ok(i < exe.args.indexOf(join('/tmp/orch-home/presets', 'req-analyst', 'node.patch.yml')), '模型 patch 在节点叠加之前');
+});
+
+test('presets: 空 ov 生成 base 档 patch（黑盒回退修复回归锚：无覆盖 spawn 与读面同源同档）', (t: TestContext) => {
+  const home = tmpRoot(t);
+  const profilePatch = join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml');
+  mkdirSync(join(home, 'dshhome', 'profiles', 'orchestra-node'), { recursive: true });
+  writeFileSync(
+    profilePatch,
+    '- id: agent-default-model\n  config:\n    provider: zai-coding-cn\n    model: glm-5.3\n    reasoningEffort: high\n',
+  );
+  const dir = join(home, 'wt', '.node-agent');
+  mkdirSync(dir, { recursive: true });
+  const patch = writeNodeModelOverride(dir, {}, undefined, { profilePatch });
+  deepStrictEqual(
+    agentDefaultModelEntry(readProfilePatch(patch)),
+    { provider: 'zai-coding-cn', model: 'glm-5.3', reasoningEffort: 'high' },
+    '空覆盖 = base 档原样（黑盒 headless spawn 注入它，档位与读面/增强模式一致）',
+  );
 });
 
 test('presets: spawn 期模型覆盖生成——agent-default-model 单 entry patch（无透传；ADR-025）', (t: TestContext) => {
