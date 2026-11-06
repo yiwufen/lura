@@ -532,7 +532,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 > 背景与提案全文：[proposal-loop-reorg.md](./proposal-loop-reorg.md)（D-20：方向立项 + 本阶段实测授权；dev 节点取型等其余决策点待实测后随 M32 拍板）。核心命题：交付环（loop）为主形态——code-loop 新旗舰、dev-flow 两步退役、fanout 三层处置、并行出运行时进对话层。**本阶段只做实证，不做重组**：code-loop 旗舰化的 gate = 实测二（tester 作为环预言机的偏差率）；不过关 → 先 preset 纪律修法（提案 §2.5）或提案回炉。
 
-### 当前状态：进行中（2026-11-06 立项，D-20 授权）
+### 当前状态：待结裁量（2026-11-06：T31.1/T31.2 全落——实测一 aborted-fetch 事实确认；实测二 run `rmw4ddp9yncyx` delivered，tester 偏差 0（人工复核四步证实，§8.77），环路径 FAKE 补验过；T31.3 呈报用户：建议 M32 启动）
 
 | 任务 | 依赖 |
 |---|---|
