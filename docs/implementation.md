@@ -8,7 +8,7 @@
 
 - **技术栈**：TypeScript + Node ≥ 20（本机 24），零重依赖（YAML 解析器之外无运行时依赖）；git 走系统 CLI（本机 2.34.1）；以 `dsh-orchestra` npm CLI 形态分发。
 - **进程模型**：单 supervisor 进程（`dsh-orchestra run`）+ 每节点 attempt 一个 `dsh --profile headless --patch … --patch … "<job>"` 子进程，子进程 cwd = 物化的 worktree。节点即 OS 进程——不用 dsh 的 in-process subagent seam。
-- **与 dsh 的集成面只有四个**（M3 实测修正）：headless spawn（执行，含 `--patch` 组装叠加——headless 不消费 preset roster）、`~/.dsh-orchestra/presets/`（节点模板安装位置，契约 sidecar 与组装叠加同目录）、会话 JSONL（审计）、已有的凭据/模型配置（凭据原位；模型档经 settings 路径覆盖选定 flash）。
+- **与 dsh 的集成面只有四个**（M3 实测修正）：headless spawn（执行，含 `--patch` 组装叠加——headless 不消费 preset roster）、`~/.dsh-orchestra/presets/`（节点模板安装位置，契约 sidecar 与组装叠加同目录）、会话 JSONL（审计）、已有的凭据/模型配置（凭据原位；模型档经 settings 路径覆盖选定 flash）。**⚠ dsh ≥0.2 兼容性缺口（2026-11-06 隔离安装 0.2.2-rc.1 实测，ADR-025/M34）**：dsh 0.2.x 废弃 settings.yaml 机制——`dsh-settings-file` 插件删除（`id: settings` entry 被新 dsh-settings 服务占用且无 `path` 字段）、配置存储改 active profile 的 `cordis.patch.yml`、旧 settings.yaml 首启单向改名 `.imported` 逐段迁移。本行与 §2「凭据/模型」行的 settings 事实在 dsh ≥0.2 下失效，读侧（模型目录聚合）与写侧（spawn 换档 patch）双双断裂且**换档静默失效**；修复 = ADR-025（版本窗口 ≥0.2 拒载 + profile patch 事实源 + agent-default-model 单 entry patch），M34 落地后本节回写。
 - **边界确认**：dsh 自带的 `dsh-workflow` seam 是节点内动态编排，其已知限制（无恢复、无持久化、无 token 预算、无嵌套）恰好就是本产品的存在理由；两者不重叠、不互用（v1）。
 - **v1 可以完全离线开发**：`FAKE_NODE` 模式用桩脚本替代 dsh 子进程，图执行、交付协议、事件回放全部可单测；真模型只在最后一片接入。
 
@@ -76,7 +76,7 @@ dsh 已有一个 workflow seam：模型编写编排脚本、扇出 in-process su
 | `dsh-timeout` | 纯时序/分类库，"不负责终止"——终止机制归各能力。**对齐我们的立场**：子进程终止（SIGTERM→SIGKILL 进程组）是 supervisor 的职责 |
 | `dsh-launch-environment` | dsh 解析环境变量三层：进程环境 > `<cwd>/.env`（project-env）> `$DSH_HOME/.env`。**注意**：spawn cwd=worktree 时，仓库自带的 `.env` 会被节点会话读到——这是项目配置的既定语义，非泄漏；我们注入编排变量（并发槽 id、缓存目录等）走子进程 env |
 | `dsh-home-paths` | DSH_HOME 解析：显式配置 > `$DSH_HOME` > `~/.dsh`。supervisor 同用此约定定位 preset 根 |
-| 凭据/模型 | `~/.dsh/.credentials.yaml` + settings（本机默认 deepseek-v4-pro/high）。凭据原位零额外配置；**模型档每-run 覆盖**：用户 settings 层遮蔽组装基座，`--patch` 覆盖 `settings` entry（dsh-settings-file）的 `path` 指向 orchestra 自有 settings 文档（flash 档，T3.1 实测）；flash id = `deepseek-v4-flash`（provider `deepseek-official`） |
+| 凭据/模型 | `~/.dsh/.credentials.yaml` + settings（本机默认 deepseek-v4-pro/high）。凭据原位零额外配置；**模型档每-run 覆盖**：用户 settings 层遮蔽组装基座，`--patch` 覆盖 `settings` entry（dsh-settings-file）的 `path` 指向 orchestra 自有 settings 文档（flash 档，T3.1 实测）；flash id = `deepseek-v4-flash`（provider `deepseek-official`）。**⚠ dsh ≥0.2 下本行失效**（settings.yaml 机制退役，见 §1 缺口标注；凭据面变化与新事实源 = ADR-025，M34 实现期核实回写） |
 
 ---
 
