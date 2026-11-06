@@ -1476,7 +1476,9 @@ function cmdDoctor(args: Args): number {
   );
 
   if (args.flags.has('verify') && ver !== null && ver.supported) {
-    const probe = renderAgentDefaultModelPatch({ provider: 'doctor-probe', model: 'probe-model' });
+    // 探针含 credentials 启用行：dump-config 同时核验换档与凭据插件翻启用（ADR-025 决策 3）
+    const probe = renderAgentDefaultModelPatch({ provider: 'doctor-probe', model: 'probe-model' })
+      + "- id: credentials\n  name: '@deepseek-ai/dsh-credentials-local'\n  disabled: false\n";
     const tmp = join(args.flags.get('home') ?? defaultHome(), 'doctor-probe.patch.yml');
     writeFileSync(tmp, probe);
     try {
@@ -1488,9 +1490,15 @@ function cmdDoctor(args: Args): number {
         ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       });
       const section = out.split('- id: agent-default-model')[1] ?? '';
-      const ok = section.includes('provider: doctor-probe') && section.includes('model: probe-model');
-      say(ok ? '✓ spawn 换档 patch 生效核验通过（dump-config 文本级）' : '✗ 换档 patch 未生效（dump-config 中 agent-default-model 与注入不符）');
-      if (!ok) bad += 1;
+      const credSection = out.split('- id: credentials')[1] ?? '';
+      const modelOk = section.includes('provider: doctor-probe') && section.includes('model: probe-model');
+      const credOk = credSection.includes('disabled: false');
+      say(
+        modelOk && credOk
+          ? '✓ spawn patch 生效核验通过（换档 + 凭据插件启用，dump-config 文本级）'
+          : `✗ spawn patch 未生效（换档 ${modelOk ? '✓' : '✗'} / 凭据启用 ${credOk ? '✓' : '✗'}——dump-config 与注入不符）`,
+      );
+      if (!modelOk || !credOk) bad += 1;
     } catch (e) {
       const err = e as { stderr?: string; message?: string };
       const detail = `${err.stderr ?? ''}\n${err.message ?? ''}`;
