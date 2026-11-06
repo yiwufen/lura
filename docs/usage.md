@@ -83,9 +83,9 @@ dsh-orchestra web
 浏览器里的第一次任务（真跑，耗真实 token）：
 
 1. 侧栏「＋ **添加项目**」：目录浏览器选中本地 git 仓库（标「git」的是仓库根），确认即自动注册为交付基座——项目名取目录名，工作副本不被直接触碰；或切「Git URL」形态手填远程地址（等价 CLI `init <url>`，ADR-021——拉取远程仓库作基座，此后每次 run 启动需连通该远程；登记即信任，确认文案会明示节点将执行其中的构建配置）；
-2. 工作台页首**发起表单**：填任务描述，图下拉选 `dev-flow`——完整形态：需求 → 架构 → 并行编码 → 独立验证 → 部署，带红回路由与部署前人工门禁；提交即真跑（耗真实 token，模型凭据沿用 `~/.dsh` 原位；web 表单不提供演示模式，离线试跑走 CLI `--fake`）；
-3. 提交后自动跳转 run 会话：实时图监督（节点着色、fanout 轨数、token 用量），点击节点看实例明细，可点开**节点会话**只读回放智能体的工作过程；
-4. 部署前停在人工门禁：工作台「等待确认」区行内**放行**（或放弃），run 页头部也有常驻按钮；
+2. 工作台页首**发起表单**：填任务描述，图下拉选 `code-loop`——旗舰交付环：需求 → 实现 ⇄ 独立验证红回环，验证不过关自动带证据回炉；提交即真跑（耗真实 token，模型凭据沿用 `~/.dsh` 原位；web 表单不提供演示模式，离线试跑走 CLI `--fake`）；
+3. 提交后自动跳转 run 会话：实时图监督（节点着色、验证结论角标、token 用量），点击节点看实例明细，可点开**节点会话**只读回放智能体的工作过程；
+4. 验证红回环自动收敛（最多 3 轮）——run 直达 delivered，无需值守；[重型] `dev-flow` 的部署前人工门禁除外：工作台「等待确认」区行内**放行**（或放弃）；
 5. run 会话页审阅**制品树**（逐件 `.meta` 溯源、内容就地展开），然后取回交付——delivered 页三动作「同步到本地 / 合并进本地 / 推送并开 PR」（语义与 `fetch` / `merge` / `pr` 一致，ADR-015），起点是缺省 main，产出分支合入 main 是完整主干闭环：
 
 ```bash
@@ -116,14 +116,14 @@ CLI 与 web 同一运行时、同一命令面；习惯终端的用户可全程 C
 模型配置：`presets install` 写入冒烟档模型 `deepseek-official/deepseek-v4-flash`（`<home>/dsh/settings.yaml`），凭据沿用 `~/.dsh` 原位，不在编排 home 里复制任何密钥。
 
 ```bash
-# 完整交付流水线（需求 → 架构 → 并行编码 → 独立验证 → 部署前人工确认）
-dsh-orchestra run --project demo --task "实现用户登录接口" --graph dev-flow
-# …前置节点跑完，部署前暂停（退出码 0）：
-# awaiting-confirm: 人工门禁：edge testing->deploy（manual-confirm）已触发，在跑实例已收尾…
+# 旗舰交付环（需求 → 实现 ⇄ 独立验证红回环；验证红自动回炉重修，最多 3 轮）
+dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-loop
+# delivered: 图 code-loop@1.0.0 全部 3 个节点成功交付
+# mainline: refs/heads/run/rmtmggnvcv1r8/mainline@…
 # run: rmtmggnvcv1r8
-dsh-orchestra confirm --project demo --run rmtmggnvcv1r8
-# delivered: 图 dev-flow@1.3.0 全部 6 个节点成功交付
 ```
+
+[重型] `dev-flow`（需求 → 架构 → 并行编码 → 部署，含 fanout 与冲突解决路由）适合大型可分解任务——跑到部署前人工门禁会暂停（退出码 0）等 `confirm` 放行或 `--abort` 放弃，见[中断、恢复与人工门禁](#中断恢复与人工门禁)。
 
 ### 离线试跑（--fake）
 
@@ -334,7 +334,7 @@ mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
 usage: report --project <slug> --run <id> [--home <dir>]
 ```
 
-交付报告 / 失败归因的可读文案（纯读侧，不改任何状态）：头部（任务、图、状态、总时长、图采纳、**路由决策**——composer 决策记录的选中形态、三维理由、否决项，从 run 登记树制品读出）、节点时间线（每次尝试的 ✓交付 / ✗失败类别 / 制品清单）、制品树与逐件溯源、token 成本、路由记录、失败归因（composer 选中单节点图后诚实失败时附**重跑建议**：以显式图 `--graph dev-flow` 重跑是误路由唯一补救）；未终态时提示可 `resume`。
+交付报告 / 失败归因的可读文案（纯读侧，不改任何状态）：头部（任务、图、状态、总时长、图采纳、**路由决策**——composer 决策记录的选中形态、三维理由、否决项，从 run 登记树制品读出）、节点时间线（每次尝试的 ✓交付 / ✗失败类别 / 制品清单）、制品树与逐件溯源、token 成本、路由记录、失败归因（composer 选中单节点图后诚实失败时附**重跑建议**：以显式图 `--graph code-loop` 重跑是误路由唯一补救）；未终态时提示可 `resume`。
 
 ### fetch
 
@@ -444,9 +444,22 @@ usage: web [--port <n>] [--home <dir>] [--presets <dir>]
 
 | 名字 | 版本 | 形态 |
 |---|---|---|
-| `compose` | 1.0.0 | 默认路径第一跳：composer 做结构粒度经济决策，产图制品 + 决策记录 |
-| `dev-flow` | 1.3.0 | 完整交付流水线：需求 → 架构 → 并行编码 → 独立验证 → 部署 + 反馈环 + 冲突路由 + 部署前人工门禁 |
+| `compose` | 1.0.0 | [机制图] 默认路径第一跳：composer 做结构粒度经济决策——不选图时自动走它，无需手动选择 |
+| `code-loop` | 1.0.0 | **旗舰**·通用代码交付环：需求 → 实现 ⇄ 独立验证红回环；惰性补丁交付，fetch/merge 即人审点（ADR-024） |
+| `dev-flow` | 1.3.0 | [重型] 完整流水线：需求 → 架构 → 并行编码（fanout）→ 独立验证 → 部署 + 门禁 + 冲突路由——适合大型可分解、需接口先行冻结的任务；常规交付用 code-loop 更经济 |
 | `ux-loop` | 1.0.0 | 视觉迭代环：页面改进 ⇄ 模拟用户体验（视觉验收）红回环 + `.dsh/skills/` 经验沉淀 |
+
+### code-loop@1.0.0 细读（旗舰）
+
+```
+requirement(req-analyst) → dev(implementer) ⇄ verify(tester)
+                              ↑ verdict:red 反馈环(max 3，证据回带 test-report)
+```
+
+- **交付环**（ADR-024，M31 实测 gate 通过）：一次轻规格翻译（requirement 产 spec 作为验证判据锚定物）+ 实现 ⇄ 独立验证的红回环——每轮验证即一次计划修正机会，不要求前置完美计划；
+- **红回环**：verify 交付 red 时，test-report 证据回带 dev 重修，最多 3 轮；
+- **无门禁**：无外部不可逆动作则无门禁位——人审点 = 集成出口（fetch 物化后 merge/pr，PR 形态人审 diff 为闸门）；
+- **retry**：dev/verify 各 crash 1 次。
 
 ### dev-flow@1.3.0 细读
 
@@ -478,10 +491,11 @@ dev(ux-dev) → ux(ux-eval)
 
 | preset | 版本 | 角色 | 消耗 → 产出 | 预算（墙钟 / token） |
 |---|---|---|---|---|
-| `req-analyst` | 1.0.0 | 需求分析师：通读工作区产需求规格 | — → `spec`（file） | 900s / 600k |
+| `req-analyst` | 1.1.0 | 需求分析师：通读工作区产需求规格（验收标准 = 逐条可机检清单，ADR-024） | — → `spec`（file） | 900s / 600k |
+| `implementer` | 1.0.0 | 交付工程师：交付环实现节点（ADR-024），按规格实现，git 提交交付 + test-report 伴随，红回环按报告修复 | `spec` → `patch`（git）+ test-report | 1800s / 1.2M，2 attempts |
 | `arch` | 1.1.0 | 架构师：冻结共享接口 + 工作包分解（并行分工唯一依据） | `spec` → `arch`（file） | 900s / 600k |
 | `coder` | 2.1.0 | 编码工程师：按规格实现，git 提交交付，伴随内环测试报告 | `spec`,`arch` → `patch`（git）+ test-report | 1800s / 1.2M，2 attempts |
-| `tester` | 1.0.0 | 测试工程师：独立验证，green/red 结论（red 是路由事实不是失败） | `spec`,`patch` → `test-report`（file） | 1200s / 800k |
+| `tester` | 1.1.0 | 测试工程师：独立验证，按 spec 验收清单逐条对验，green/red 结论（red 是路由事实不是失败） | `spec`,`patch` → `test-report` + `verify-code`（file，验证代码随制品收集——人审可复核） | 1200s / 800k |
 | `conflict-resolver` | 1.0.0 | 冲突解决者：在冲突现场解决合并并提交剩余分支 | `patch` → `patch`（git） | 1800s / 1M |
 | `deployer` | 1.0.0 | 部署工程师：构建打包 + 部署记录，test-report 非 green 拒部署 | `patch`,`test-report` → `deploy-record`（file） | 1800s / 1M |
 | `composer` | 1.0.0 | 组合节点：结构粒度经济决策，产图 + 决策记录 | — → `graph`,`routing-decision`（file） | 1800s / 1M |
@@ -535,26 +549,24 @@ retry:                       # 可选，每节点重试额度；on 省略 = 全�
   <节点名>: { max: 2, on: [crash, timeout, contract, budget-exhausted] }
 ```
 
-进阶样例（多节点 + fanout + 反馈环 + retry，与随包 preset 契约一致，实测 delivered）：
+进阶样例（交付环变体：多节点 + 反馈环 + retry，与随包 preset 契约一致——旗舰 code-loop 改名收紧预算的教学版）：
 
 ```yaml
-graph: mini-flow@1.0.0
+graph: review-loop@1.0.0
 nodes:
   requirement: { preset: req-analyst@1.x, produces: [spec] }
-  architecture: { preset: arch@1.x, consumes: [spec], produces: [arch] }
-  coding: { preset: coder@2.x, consumes: [spec, arch], produces: [patch], fanout: { source: arch, count: work_packages } }
-  review: { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
+  dev: { preset: implementer@1.x, consumes: [spec], produces: [patch] }
+  audit: { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
 edges:
-  - { from: requirement, to: architecture }
-  - { from: [requirement, architecture], to: coding }
-  - { from: [requirement, coding], to: review }
+  - { from: requirement, to: dev }
+  - { from: [requirement, dev], to: audit }
 failure_routes:
-  - { edge: coding->review, on: verdict:red, goto: coding, with: [test-report], max: 1 }
+  - { edge: dev->audit, on: verdict:red, goto: dev, with: [test-report], max: 1 }
 retry:
-  coding: { max: 1, on: [crash] }
+  dev: { max: 2, on: [crash, timeout] }
 ```
 
-注意 `coder@2.x` 起 `consumes` 含 `arch`——自建图若少了 `architecture` 节点会被静态验证拒绝（错误清单会逐条指出：preset 版本未命中 / 类型流缺 `arch`），按清单补节点或调版本即可。完整流水线见 `graphs/dev-flow@1.3.0.yml`；仓库测试里的内联图（`test/gate.test.ts` 等）走 fixtures 注册表（`coder@1.x`），契约以随包 `presets/` 为准。
+改动点对照旗舰：反馈预算 max 3→1（验收严的任务收紧回环成本）、retry 扩到 timeout——环形态的旋钮就这两个。注意 `implementer` 的 `consumes` 含 `spec`——自建环若少了 `requirement` 节点会被静态验证拒绝（错误清单会逐条指出：preset 版本未命中 / 类型流缺 `spec`），按清单补节点或调版本即可。旗舰原图见 `graphs/code-loop@1.0.0.yml`；`fanout` 并行声明留给 [重型] 场景自建（参考 `graphs/dev-flow@1.3.0.yml`）；仓库测试里的内联图（`test/gate.test.ts` 等）走 fixtures 注册表（`coder@1.x`），契约以随包 `presets/` 为准。
 
 用法：`dsh-orchestra run --graph /path/to/mygraph.yml …`（存在即按路径加载）。要按名引用：`dsh-orchestra graphs register /path/to/mygraph.yml` 注册进 `<home>/graphs/`，之后 `--graph mygraph` 即可（详见 [graphs](#graphs)）。
 

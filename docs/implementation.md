@@ -1346,3 +1346,13 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
    - **样本量诚实**：n=1 真跑、0 自然回环——tester 假阴性路径（该绿判红白烧回环）与自然红样本零覆盖（回环调度行为已由 FAKE 补验覆盖）；单样本零偏差统计意义弱，但 gate 语义（结论明确可裁决）满足。
    - **意外观察**：tester 的独立验证设计强于随包测试（独立脚本 + git show 基线副本逐字节比对，随包测试因不可依赖外部基线退化为 `!includes('{')` 弱代理）——预言机严格性超预期，未出现"独立性≠严格性"的宽松化倾向。
 3. **T31.3 结裁量（呈报用户）**：建议 M32 启动——偏差可控（样本零偏差 + 环调度 FAKE 验证）+ 成本效率显著（160.5k tok/714s 完成中等功能+测试+文档，对照 dev-flow 全链真跑历史 965k–2162k tok 量级，≈1/6–1/13）；真跑自然红样本列为 M32 期间持续观察项。剩余决策点（dev 节点取型 / 降级节奏 / fanout 观察窗 / M32–M33 扩排 / 插件六项并入）随 M32 拍板。
+
+### 8.78 M32 图形态重组：code-loop 旗舰化与内置清单重组（2026-11-06，feat/m32-loop-reorg，D-20/ADR-024）
+
+**背景**：M31 实测 gate 通过（§8.77）后 M32 启动，六任务推进（T32.0–T32.5）。
+
+1. **T32.1 code-loop 落地**：`presets/implementer@1.0.0`（决策点 2 收口 = 新 id，M31 夹具 pilot-dev 转正——consumes [spec] → patch + test-report 伴随，红回环按上一轮验证报告修复）+ `graphs/code-loop@1.0.0` 内置图。**FAKE 桩零改动**：verdictOutput 反查（with 末位约定）与红回环注入对环形态原生兼容（M31 已实证，桩的通用 file/git 输出路径自动覆盖新 preset）。测试：test/code-loop.test.ts 静态结构钉住（无门禁断言 = ADR-009 语义的回归锚）+ FAKE 端到端两路（干净 delivered / `--inject verify=red-first@2` 红 2 轮收敛——M31 实测形态转常驻回归）。presets.test 清单 10→11。
+2. **T32.2 纪律修法（ADR-024 决策 6）**：req-analyst@1.1.0 验收标准收紧为逐条可机检清单（编号/独立可判定/判定材料具体——判据锚定物从 spec 全文收紧为显式清单）；tester@1.1.0 新增伴随输出 `verify-code`（.dsh-outputs/verify-code.test.ts 随制品收集——假阳性事后可查）+ test-report 增 checks 数组（与清单逐条对应）。**实施发现：outputs 键 ⊋ produces 是既存合法形态**（coder 的 test-report 伴随先例）——verify-code 走伴随输出，零类型流变更、零图变更、D-8 对账（只查 consumes/produces 双向相等）不触发；评估过的替代形态"produces 加 verify-code 类型"会波及 dev-flow 图升版与全部内联图声明，弃。
+3. **T32.3 内置重组读面**：description 单源改写一次覆盖三选择面（CLI graphs list / web 图库 / 发起图下拉都读图文件 description）——compose `[机制图]`、dev-flow `[重型]`（适用条件 + 指向 code-loop 更经济）；内置区字母序天然 code-loop → compose → dev-flow（旗舰居首、dev-flow 降位，零排序代码）。mini-flow 文档示例退役，换交付环变体 review-loop（旗舰改 max/retry 的教学版）。实测 graphs list 输出确认。
+4. **T32.4 叙事重写（三面完成，官网整站子刀遗留）**：README（首段卖点改交付环叙事、快速上手/命令行示例换 code-loop、门禁教学改 dev-flow 注脚）、usage.md（快速上手四步、命令行模式、report 重跑建议改 code-loop）、插件 references 重生成（gen-skill-refs，CI 漂移校验对齐）。**官网 index.html 未动**：机制屏 dev-flow SVG 动画/终端示例/main.js 时序是重资产，半改造成站内叙事不一致——整站重写独立成子刀（含 website/README.md 红线第 2 条"dev-flow 完整形态首体验"的同步修订），需视觉验收流程。
+5. **T32.5 收口**：`npm run build` 重建 dist（数据变更后的固定动作）+ 全量回归 414 tests / 413 pass / 0 fail / 1 skip（dist 存在使 dist-smoke 3 用例实跑，与 M31 交付副本环境下的 4 skip 差异为环境性 skipIf，非行为差异）。M32 主体收口，T32.4 官网整站子刀遗留（见上）。
