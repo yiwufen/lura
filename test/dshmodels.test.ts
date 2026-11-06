@@ -1,26 +1,35 @@
 import { test, type TestContext } from 'node:test';
 import { strictEqual, deepStrictEqual, ok } from 'node:assert';
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpRoot } from './helpers.ts';
 import {
+  agentDefaultModelEntry,
   catalogIds,
   checkVisionRequirement,
+  describeDshEnvIssues,
+  dshEnvIssues,
+  dshVersionInfo,
   findDshPackageRoot,
   findPiAiDataDir,
+  profilePatchPathIn,
   readModelCatalog,
-  renderOverrideSettingsDoc,
+  readProfilePatch,
   resolveModelComposite,
   splitComposite,
 } from '../src/nodespec/dshmodels.ts';
 
-/** dsh 环境模型目录聚合（ADR-016 修订二/四）：目录 = dsh web 模型列表同源——
- *  deepseek-official（settings llm-deepseek.models 覆盖或缺省）+ llm-pi-ai providers（pi-ai 数据）。
- *  覆盖值 = <provider>/<型号> 复合；能力 = 声明（inputModalities/input，出口统一 inputModalities），
- *  未声明一律 text——判定零型号本质推断。 */
+/** dsh 环境模型目录聚合（ADR-016 修订二/四 → ADR-025 事实源迁移）：目录 = dsh web 模型列表
+ *  同源——deepseek-official（patch llm-deepseek.models 覆盖或缺省）+ llm-pi-ai providers
+ *  （patch 显式清单在场即聚合；pi-ai 内置数据补 builtin 目录与 input 声明）。
+ *  覆盖值 = <provider>/<型号> 复合；能力 = 声明（未声明一律 text），判定零型号本质推断。 */
 
-/** 搭一个最小 pi-ai 数据目录 + dsh settings 夹具 */
-function setup(t: TestContext, settingsYaml: string): { settingsFile: string; dataDir: string } {
+/** pi-ai provider 段的 config 片段（测试内拼接用） */
+const PI_AI = (providersYaml: string): string =>
+  `- id: llm-pi-ai\n  name: '@deepseek-ai/dsh-llm-pi-ai'\n  config:\n    providers:\n${providersYaml}`;
+
+/** 搭一个最小 pi-ai 数据目录 + orchestra-node profile patch 夹具 */
+function setup(t: TestContext, patchYaml: string): { profilePatch: string; dataDir: string } {
   const root = tmpRoot(t);
   const dataDir = join(root, 'pi-ai', 'data');
   mkdirSync(dataDir, { recursive: true });
@@ -35,17 +44,18 @@ function setup(t: TestContext, settingsYaml: string): { settingsFile: string; da
     }),
   );
   writeFileSync(join(dataDir, 'other.json'), JSON.stringify({ api: { 'm-1': { id: 'm-1' } } }));
-  const settingsFile = join(root, 'settings.yaml');
-  writeFileSync(settingsFile, settingsYaml);
-  return { settingsFile, dataDir };
+  const profilePatch = join(root, 'profiles', 'orchestra-node', 'cordis.patch.yml');
+  mkdirSync(join(root, 'profiles', 'orchestra-node'), { recursive: true });
+  writeFileSync(profilePatch, patchYaml);
+  return { profilePatch, dataDir };
 }
 
 test('dshmodels: 目录聚合——deepseek 缺省（无模态声明 = text）+ pi-ai provider（input 声明透传）', async (t: TestContext) => {
-  const { settingsFile, dataDir } = setup(
+  const { profilePatch, dataDir } = setup(
     t,
-    'llm-pi-ai:\n  providers:\n    zai-coding-cn:\n      apiKeyEnv: ZAI_CODING_CN_API_KEY\n',
+    PI_AI('      zai-coding-cn:\n        apiKeyEnv: ZAI_CODING_CN_API_KEY\n'),
   );
-  const cat = readModelCatalog({ settingsFile, piAiDataDir: dataDir });
+  const cat = readModelCatalog({ profilePatch, piAiDataDir: dataDir });
   deepStrictEqual(
     cat.groups[0],
     { provider: 'deepseek-official', models: [{ id: 'deepseek-v4-flash', inputModalities: ['text'] }, { id: 'deepseek-v4-pro', inputModalities: ['text'] }] },
@@ -62,38 +72,41 @@ test('dshmodels: 目录聚合——deepseek 缺省（无模态声明 = text）+ 
   ok(catalogIds(cat).includes('zai-coding-cn/glm-4.7'), '复合 id 入值域');
 });
 
-test('dshmodels: settings llm-deepseek.models 覆盖（含 inputModalities 声明）；settings 显式 models 优先于 pi-ai 数据', async (t: TestContext) => {
-  const { settingsFile, dataDir } = setup(
+test('dshmodels: patch llm-deepseek.models 覆盖（含 inputModalities 声明）；patch 显式 models 优先于 pi-ai 数据', async (t: TestContext) => {
+  const { profilePatch, dataDir } = setup(
     t,
-    'llm-deepseek:\n  models:\n    - id: deepseek-v4-flash\n    - id: deepseek-v4-flash-vision-exp\n      inputModalities: [text, image]\nllm-pi-ai:\n  providers:\n    zai-coding-cn:\n      apiKeyEnv: K\n      models:\n        - id: glm-custom\n',
+    '- id: llm-deepseek\n  name: \'@deepseek-ai/dsh-llm-deepseek-api-key\'\n  config:\n    models:\n'
+      + '      - id: deepseek-v4-flash\n'
+      + '      - id: deepseek-v4-flash-vision-exp\n        inputModalities: [text, image]\n'
+      + PI_AI('      zai-coding-cn:\n        apiKeyEnv: K\n        models:\n          - id: glm-custom\n'),
   );
-  const cat = readModelCatalog({ settingsFile, piAiDataDir: dataDir });
+  const cat = readModelCatalog({ profilePatch, piAiDataDir: dataDir });
   deepStrictEqual(
     cat.groups[0].models,
     [{ id: 'deepseek-v4-flash', inputModalities: ['text'] }, { id: 'deepseek-v4-flash-vision-exp', inputModalities: ['text', 'image'] }],
-    'settings 覆盖 deepseek 目录且声明生效',
+    'patch 覆盖 deepseek 目录且声明生效',
   );
   deepStrictEqual(
     cat.groups[1].models,
     [{ id: 'glm-custom', inputModalities: ['text'] }],
-    'settings 显式 models 优先；目录外 id 无声明回落 text',
+    'patch 显式 models 优先；目录外 id 无声明回落 text',
   );
 });
 
 test('dshmodels: pi-ai 合并链——entry.input ?? 内置按 id ?? defaultInput；modelOverrides 给内置型号补声明', async (t: TestContext) => {
-  const { settingsFile, dataDir } = setup(
+  const { profilePatch, dataDir } = setup(
     t,
-    'llm-pi-ai:\n  providers:\n    zai-coding-cn:\n      apiKeyEnv: K\n'
-      + '      defaultInput: [text, image]\n'
-      + '      models:\n'
-      + '        - id: glm-4.7\n'                                   // 无声明 → 内置按 id（text）
-      + '        - id: glm-4.7-air\n'                               // 目录外无声明 → defaultInput（text+image）
-      + '        - id: glm-5v-turbo\n'
-      + '          input: [text]\n'                                 // 显式声明压过内置 image（用户事实优先）
-      + '        - id: glm-vision-custom\n'
-      + '          input: [text, image]\n',                          // 目录外但显式声明
+    PI_AI(
+      '      zai-coding-cn:\n        apiKeyEnv: K\n'
+        + '        defaultInput: [text, image]\n'
+        + '        models:\n'
+        + '          - id: glm-4.7\n'                                      // 无声明 → 内置按 id（text）
+        + '          - id: glm-4.7-air\n'                                  // 目录外无声明 → defaultInput（text+image）
+        + '          - id: glm-5v-turbo\n            input: [text]\n'      // 显式声明压过内置 image（用户事实优先）
+        + '          - id: glm-vision-custom\n      input: [text, image]\n', // 目录外但显式声明
+    ),
   );
-  const cat = readModelCatalog({ settingsFile, piAiDataDir: dataDir });
+  const cat = readModelCatalog({ profilePatch, piAiDataDir: dataDir });
   deepStrictEqual(
     cat.groups[1].models,
     [
@@ -107,11 +120,11 @@ test('dshmodels: pi-ai 合并链——entry.input ?? 内置按 id ?? defaultInpu
 });
 
 test('dshmodels: pi-ai modelOverrides（无清单形态）给内置型号补声明——漏读会误杀合法配置', async (t: TestContext) => {
-  const { settingsFile, dataDir } = setup(
+  const { profilePatch, dataDir } = setup(
     t,
-    'llm-pi-ai:\n  providers:\n    zai-coding-cn:\n      apiKeyEnv: K\n      modelOverrides:\n        glm-4.7:\n          input: [text, image]\n',
+    PI_AI('      zai-coding-cn:\n        apiKeyEnv: K\n        modelOverrides:\n          glm-4.7:\n            input: [text, image]\n'),
   );
-  const cat = readModelCatalog({ settingsFile, piAiDataDir: dataDir });
+  const cat = readModelCatalog({ profilePatch, piAiDataDir: dataDir });
   deepStrictEqual(
     cat.groups[1].models.find((m) => m.id === 'glm-4.7'),
     { id: 'glm-4.7', name: 'GLM-4.7', inputModalities: ['text', 'image'] },
@@ -124,18 +137,112 @@ test('dshmodels: pi-ai modelOverrides（无清单形态）给内置型号补声�
   );
 });
 
-test('dshmodels: pi-ai 数据缺失的 provider 诚实缺席；坏 YAML settings = 仅 deepseek 缺省', async (t: TestContext) => {
+test('dshmodels: 清单缺席 + pi-ai 数据缺失的 provider 诚实缺席；显式清单在场 + 数据目录缺席仍聚合（ADR-025：patch 清单是事实源，数据目录只补 builtin/模态）', async (t: TestContext) => {
   const root = tmpRoot(t);
   const dataDir = join(root, 'data');
   mkdirSync(dataDir, { recursive: true });
-  const settingsFile = join(root, 'settings.yaml');
-  writeFileSync(settingsFile, 'llm-pi-ai:\n  providers:\n    no-data-provider:\n      apiKeyEnv: K\n');
-  const cat = readModelCatalog({ settingsFile, piAiDataDir: dataDir });
-  deepStrictEqual(cat.groups.map((g) => g.provider), ['deepseek-official'], '无数据 provider 跳过不造假');
+  const profilePatch = join(root, 'profiles', 'orchestra-node', 'cordis.patch.yml');
+  mkdirSync(join(root, 'profiles', 'orchestra-node'), { recursive: true });
 
-  writeFileSync(settingsFile, 'not: [yaml');
-  const bad = readModelCatalog({ settingsFile, piAiDataDir: dataDir });
-  deepStrictEqual(bad.groups.map((g) => g.provider), ['deepseek-official'], '坏 settings 降级缺省目录');
+  writeFileSync(profilePatch, PI_AI('      no-data-provider:\n        apiKeyEnv: K\n'));
+  const cat = readModelCatalog({ profilePatch, piAiDataDir: dataDir });
+  deepStrictEqual(cat.groups.map((g) => g.provider), ['deepseek-official'], '无清单无数据 provider 跳过不造假');
+
+  writeFileSync(
+    profilePatch,
+    PI_AI('      zai-coding-cn:\n        apiKeyEnv: K\n        models:\n          - id: glm-5.3\n'),
+  );
+  const noData = readModelCatalog({ profilePatch, piAiDataDir: null });
+  deepStrictEqual(
+    noData.groups.find((g) => g.provider === 'zai-coding-cn')?.models,
+    [{ id: 'glm-5.3', inputModalities: ['text'] }],
+    '显式清单在场 = 组聚合（数据目录缺席只降模态：defaultInput 缺省 text）',
+  );
+
+  writeFileSync(profilePatch, 'not: [yaml');
+  const bad = readModelCatalog({ profilePatch, piAiDataDir: dataDir });
+  deepStrictEqual(bad.groups.map((g) => g.provider), ['deepseek-official'], '坏 patch 降级缺省目录');
+});
+
+test('dshmodels: profile patch 读取矩阵——缺席/非数组/坏条目跳过；agentDefaultModelEntry 好形/坏形/缺席', async (t: TestContext) => {
+  deepStrictEqual(readProfilePatch('/nonexistent/cordis.patch.yml'), [], '缺席 = 空数组');
+
+  const tmp = join(tmpRoot(t), 'cordis.patch.yml');
+  writeFileSync(tmp, '- id: a\n  config:\n    k: v\n- bad\n- id: \n- id: b\n');
+  const parsed = readProfilePatch(tmp);
+  deepStrictEqual(parsed, [{ id: 'a', config: { k: 'v' } }, { id: 'b' }], '坏条目（非对象/空 id）跳过');
+  strictEqual(agentDefaultModelEntry(parsed), null, '无 agent-default-model entry = null');
+  deepStrictEqual(
+    agentDefaultModelEntry([{ id: 'agent-default-model', config: { provider: 'p', model: 'm', reasoningEffort: 'high' } }]),
+    { provider: 'p', model: 'm', reasoningEffort: 'high' },
+  );
+  strictEqual(agentDefaultModelEntry([{ id: 'agent-default-model', config: { provider: 'p' } }]), null, '缺 model = null');
+
+  writeFileSync(tmp, 'k: v\n');
+  deepStrictEqual(readProfilePatch(tmp), [], '非数组文档 = 空数组');
+});
+
+test('dshmodels: dshVersionInfo——包根 package.json version 窗口判定（≥0.2；1.x 视为窗口内）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const mk = (version: string): string => {
+    const pkg = join(root, `dsh-${version.replace(/[^0-9]/g, '_')}`, 'bin');
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(pkg, 'dsh'), '#!/bin/sh\n');
+    writeFileSync(join(pkg, '..', 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version }));
+    return pkg;
+  };
+  strictEqual(dshVersionInfo('/nonexistent'), null, '未装 = null');
+  const old = dshVersionInfo(mk('0.1.5-rc.1'));
+  strictEqual(old?.supported, false, '0.1.x 窗口外');
+  strictEqual(old?.version, '0.1.5-rc.1');
+  strictEqual(dshVersionInfo(mk('0.2.2-rc.1'))?.supported, true, '0.2.x 窗口内');
+  strictEqual(dshVersionInfo(mk('1.0.0'))?.supported, true, '1.x 视为窗口内（canary 负责发现 1.x 断裂）');
+
+  const badPkg = mk('0.2.0');
+  writeFileSync(join(badPkg, '..', 'package.json'), '{ not json');
+  strictEqual(dshVersionInfo(badPkg), null, '坏 package.json = null');
+});
+
+test('dshmodels: 矛盾检测矩阵——legacy settings / 迁移痕迹他 profile 配置 / 已就位无矛盾', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const dshHome = join(root, 'dshhome');
+  const patch = profilePatchPathIn(dshHome);
+  mkdirSync(join(root, 'profiles'), { recursive: true });
+  mkdirSync(join(dshHome, 'profiles', 'orchestra-node'), { recursive: true });
+
+  // 无任何痕迹 = 零 issue（干净新机器合法形态）
+  deepStrictEqual(dshEnvIssues({ profilePatch: patch, dshHomeDir: dshHome, pathEnv: '/nonexistent-dsh' }), [], '干净环境无矛盾');
+
+  // legacy settings.yaml 在场（0.1.x 世界 / dsh ≥0.2 未首启）
+  writeFileSync(join(dshHome, 'settings.yaml'), 'llm-pi-ai: {}');
+  const legacy = dshEnvIssues({ profilePatch: patch, dshHomeDir: dshHome, pathEnv: '/nonexistent-dsh' });
+  strictEqual(legacy.length, 1);
+  strictEqual(legacy[0]!.kind, 'legacy-settings');
+
+  // dsh 首启迁移后：settings.yaml.imported 痕迹 + orchestra-node patch 无 llm-pi-ai = config-elsewhere
+  renameSync(join(dshHome, 'settings.yaml'), join(dshHome, 'settings.yaml.imported'));
+  const migrated = dshEnvIssues({ profilePatch: patch, dshHomeDir: dshHome, pathEnv: '/nonexistent-dsh' });
+  strictEqual(migrated.length, 1);
+  strictEqual(migrated[0]!.kind, 'config-elsewhere', '迁移痕迹 + patch 缺段 = 配置在别处');
+  ok(migrated[0]!.kind === 'config-elsewhere' && migrated[0]!.found[0]!.includes('settings.yaml.imported'), '指认痕迹文件');
+
+  // 他 profile 有 llm-pi-ai（dsh web 配置形态）
+  rmSync(join(dshHome, 'settings.yaml.imported'), { force: true });
+  mkdirSync(join(dshHome, 'profiles', 'web'), { recursive: true });
+  writeFileSync(join(dshHome, 'profiles', 'web', 'cordis.patch.yml'), PI_AI('      zai-coding-cn:\n        apiKeyEnv: K\n'));
+  const elsewhere = dshEnvIssues({ profilePatch: patch, dshHomeDir: dshHome, pathEnv: '/nonexistent-dsh' });
+  strictEqual(elsewhere.length, 1);
+  ok(elsewhere[0]!.kind === 'config-elsewhere' && elsewhere[0]!.found.join().includes(join('profiles', 'web')), '指认 web profile');
+
+  // 配置就位（orchestra-node patch 有 llm-pi-ai）= 矛盾清零
+  writeFileSync(patch, PI_AI('      zai-coding-cn:\n        apiKeyEnv: K\n'));
+  deepStrictEqual(dshEnvIssues({ profilePatch: patch, dshHomeDir: dshHome, pathEnv: '/nonexistent-dsh' }), [], '配置就位后他 profile 不再算矛盾');
+
+  // 版本拒载项在无 dsh 的测试环境不可注入 pathEnv 短路——文案由 describeDshEnvIssues 锚
+  ok(
+    describeDshEnvIssues([{ kind: 'version-unsupported', version: '0.1.5-rc.1' }]).includes('npm install -g @deepseek-ai/dsh'),
+    '拒载文案给升级路径',
+  );
 });
 
 test('dshmodels: 复合 id 拆分——首个斜杠分隔，无斜杠/空段 = null', () => {
@@ -144,23 +251,6 @@ test('dshmodels: 复合 id 拆分——首个斜杠分隔，无斜杠/空段 = n
   strictEqual(splitComposite('plain-model'), null, '裸 id 非复合');
   strictEqual(splitComposite('/leading'), null);
   strictEqual(splitComposite('trailing/'), null);
-});
-
-test('dshmodels: 生成 settings 文档 = 用户 settings 全量透传 + agent-default-model 改写', async (t: TestContext) => {
-  const { settingsFile } = setup(
-    t,
-    'ui-onboarding:\n  welcomeNoticeVersion: 1\nllm-pi-ai:\n  providers:\n    zai-coding-cn:\n      apiKeyEnv: ZAI_CODING_CN_API_KEY\nagent-default-model:\n  provider: deepseek-official\n  model: deepseek-v4-flash\n  reasoningEffort: high\n',
-  );
-  const doc = renderOverrideSettingsDoc(
-    { provider: 'zai-coding-cn', model: 'glm-4.7', reasoningEffort: 'off' },
-    settingsFile,
-  );
-  ok(doc.includes('zai-coding-cn'), 'llm-pi-ai 插件段随文档透传（整文档替换语义下缺段 = provider 未注册）');
-  ok(doc.includes('apiKeyEnv: ZAI_CODING_CN_API_KEY'), '凭据引用段保留');
-  ok(doc.includes('model: glm-4.7'), 'agent-default-model 已改写');
-  ok(doc.includes('reasoningEffort: off'), '思考深度已改写');
-  ok(doc.includes('welcomeNoticeVersion: 1'), '无关段原样保留');
-  ok(!doc.includes('deepseek-v4-flash'), '旧缺省型号不再出现');
 });
 
 test('dshmodels: findPiAiDataDir 无 dsh 环境 = null（桩/裸环境诚实降级）', () => {
@@ -202,13 +292,14 @@ test('dshmodels: win32 npm shim 环境——shim 副本抽真身后定位包根�
   writeFileSync(join(bin, 'dsh.cmd'), `@ECHO off\r\nSET dp0=%~dp0\r\n"%dp0%\\node.exe"  "%dp0%\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js" %*\r\n`);
   strictEqual(findDshPackageRoot(bin), realpathSync(pkg), 'shim 真身上溯命中包根（修复前 realpath 停在 shim 恒 null）');
   strictEqual(findPiAiDataDir(bin), realpathSync(dataDir));
-  const settingsFile = join(root, 'settings.yaml');
-  writeFileSync(settingsFile, 'llm-pi-ai:\n  providers:\n    zai-coding-cn:\n      apiKeyEnv: ZAI_CODING_CN_API_KEY\n');
-  const cat = readModelCatalog({ settingsFile, pathEnv: bin });
+  const profilePatch = join(root, 'profiles', 'orchestra-node', 'cordis.patch.yml');
+  mkdirSync(join(root, 'profiles', 'orchestra-node'), { recursive: true });
+  writeFileSync(profilePatch, PI_AI('      zai-coding-cn:\n        apiKeyEnv: ZAI_CODING_CN_API_KEY\n'));
+  const cat = readModelCatalog({ profilePatch, pathEnv: bin });
   deepStrictEqual(
     cat.groups.find((g) => g.provider === 'zai-coding-cn')?.models,
     [{ id: 'glm-5.3', name: 'GLM-5.3', inputModalities: ['text'] }],
-    'web /api/models 同链路：settings 声明的 provider 组不再被静默丢弃',
+    'web /api/models 同链路：patch 声明的 provider 组不再被静默丢弃',
   );
 });
 
@@ -248,7 +339,7 @@ test('dshmodels: 发起期能力判定矩阵——声明事实三态（image 有
   // 覆盖三态
   deepStrictEqual(
     checkVisionRequirement([visionNode], { 'ux-eval': 'deepseek-official/deepseek-v4-flash' }, catalog, base),
-    { errors: ['node \'ux-eval\' 需要 vision（model_requires），有效型号 \'deepseek-official/deepseek-v4-flash\' 无 image 输入声明（inputModalities: [text]）——dsh 将拒绝图片输入；请改选带 image 声明的型号，或在 dsh settings 中为该型号声明 inputModalities'], warnings: [] },
+    { errors: ['node \'ux-eval\' 需要 vision（model_requires），有效型号 \'deepseek-official/deepseek-v4-flash\' 无 image 输入声明（inputModalities: [text]）——dsh 将拒绝图片输入；请改选带 image 声明的型号，或在 dsh profile patch 中为该型号声明输入模态'], warnings: [] },
     '覆盖到无 image 声明型号 = error（用户实测场景）',
   );
   deepStrictEqual(
@@ -268,7 +359,7 @@ test('dshmodels: 发起期能力判定矩阵——声明事实三态（image 有
   strictEqual(specDefault.warnings.length, 1, '放行伴随提示');
   ok(specDefault.warnings[0]!.includes("不在模型目录内"), '提示文案点名型号与原因');
 
-  // spec.model 目录内命中（settings 声明形态）= 放行
+  // spec.model 目录内命中（patch 声明形态）= 放行
   const withVisionInCatalog = { name: 'ux-eval', spec: { model: 'deepseek-v4-flash-vision-exp', model_requires: ['vision'] } };
   const catWithVision = {
     groups: [

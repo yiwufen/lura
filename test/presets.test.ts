@@ -1,19 +1,22 @@
 import { test, type TestContext } from 'node:test';
 import { strictEqual, ok, deepStrictEqual } from 'node:assert';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpRoot } from './helpers.ts';
 import {
   installPresets,
   repoPresetsDir,
-  modelSettingsPath,
-  modelPatchPath,
   nodePatchPath,
-  renderAgentDefaultModel,
-  parseAgentDefaultModel,
+  renderAgentDefaultModelPatch,
   writeNodeModelOverride,
+  agentBaseModel,
   SMOKE_MODEL,
 } from '../src/nodespec/install.ts';
+import {
+  agentDefaultModelEntry,
+  profilePatchPathIn,
+  readProfilePatch,
+} from '../src/nodespec/dshmodels.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { realNodeExecutable } from '../src/scheduler/exec.ts';
@@ -23,11 +26,13 @@ test('presets: 仓库模板三件齐且可加载', () => {
   deepStrictEqual([...registry.specs.keys()].sort(), ['arch', 'coder', 'composer', 'conflict-resolver', 'deployer', 'generalist', 'implementer', 'req-analyst', 'tester', 'ux-dev', 'ux-eval']);
 });
 
-test('presets: install 复制模板 + 写 dsh 资产，注册表与内置图可直接消费', (t: TestContext) => {
+test('presets: install 复制模板（不再物化 <home>/dsh 模型资产——ADR-025 全局档在 profile patch），注册表与内置图可直接消费', (t: TestContext) => {
   const home = tmpRoot(t);
-  const r = installPresets({ home });
+  const profilePatch = join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml');
+  const r = installPresets({ home, profilePatch });
 
   deepStrictEqual([...r.installed].sort(), ['arch', 'coder', 'composer', 'conflict-resolver', 'deployer', 'generalist', 'implementer', 'req-analyst', 'tester', 'ux-dev', 'ux-eval']);
+  strictEqual(r.migratedFrom, null, '无旧资产可迁移');
   const registry = loadRegistry(r.presetsDir);
   strictEqual(registry.specs.size, 11);
 
@@ -51,38 +56,65 @@ test('presets: install 复制模板 + 写 dsh 资产，注册表与内置图可�
     ok(existsSync(nodePatchPath(r.presetsDir, id)), `${id}/node.patch.yml`);
   }
 
-  // dsh 资产：全局缺省档 settings + 指向它的 patch
-  ok(readFileSync(modelSettingsPath(home), 'utf8').includes(SMOKE_MODEL.model));
-  const patch = readFileSync(modelPatchPath(home), 'utf8');
-  ok(patch.includes('- id: settings'));
-  ok(patch.includes(modelSettingsPath(home)));
+  // ADR-025：<home>/dsh/ 模型资产不再物化（全局档 = profile patch 的 agent-default-model entry）
+  ok(!existsSync(join(home, 'dsh')), 'dsh 资产目录整体不再生成');
+  deepStrictEqual(agentBaseModel({ profilePatch }), { provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model }, 'patch 无 entry = 读面回落冒烟档');
 
-  // ADR-016 修订：档位/变体层废弃——只物化全局缺省档，节点默认型号随 spec（ux-eval 直接声明 vision-exp 型号）
+  // ADR-016 修订：节点默认型号随 spec（ux-eval 直接声明 vision-exp 型号）
   strictEqual(loadRegistry(r.presetsDir).specs.get('ux-eval')?.model, 'deepseek-v4-flash-vision-exp', 'spec 解析节点默认型号');
   deepStrictEqual(loadRegistry(r.presetsDir).specs.get('ux-eval')?.model_requires, ['vision'], 'spec 解析能力声明（ADR-016 修订四，显式字段）');
-  ok(!existsSync(join(home, 'dsh', 'settings-pro.yaml')), '变体 settings 已废弃');
-  ok(!existsSync(join(home, 'dsh', 'settings-vision.yaml')), '变体 settings 已废弃');
+});
+
+test('presets: install 单次迁移旧 <home>/dsh/settings.yaml 进 profile patch（patch 已有同 id entry 不覆盖）', (t: TestContext) => {
+  const home = tmpRoot(t);
+  const profilePatch = join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml');
+  mkdirSync(join(home, 'dsh'), { recursive: true });
+  writeFileSync(
+    join(home, 'dsh', 'settings.yaml'),
+    'agent-default-model:\n  provider: zai-coding-cn\n  model: glm-5.3-flash\nllm-pi-ai:\n  providers:\n    zai-coding-cn:\n      apiKeyEnv: ZAI_CODING_CN_API_KEY\n',
+  );
+
+  const r = installPresets({ home, profilePatch });
+  strictEqual(r.migratedFrom, join(home, 'dsh', 'settings.yaml'), '迁移来源上报');
+  ok(existsSync(`${join(home, 'dsh', 'settings.yaml')}.migrated`), '旧文件改名 .migrated 留档');
+  const entries = readProfilePatch(profilePatch);
+  deepStrictEqual(
+    agentDefaultModelEntry(entries),
+    { provider: 'zai-coding-cn', model: 'glm-5.3-flash' },
+    'agent-default-model 段迁入 patch entry',
+  );
+  ok(entries.some((e) => e.id === 'llm-pi-ai' && typeof e.config?.['providers'] === 'object'), 'llm-pi-ai 段迁入 patch entry');
+
+  // patch 已有 entry 时用户 patch 优先，不覆盖；幂等重装不再迁移
+  writeFileSync(profilePatch, '- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-v4-flash\n');
+  const again = installPresets({ home, profilePatch });
+  strictEqual(again.migratedFrom, null, '旧文件已改名，二次安装无迁移');
+  strictEqual(readProfilePatch(profilePatch).length, 1, '既有 patch entry 不被覆盖');
 });
 
 test('presets: 重装幂等（覆盖后仍可加载）', (t: TestContext) => {
   const home = tmpRoot(t);
-  installPresets({ home });
-  installPresets({ home });
+  installPresets({ home, profilePatch: join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml') });
+  installPresets({ home, profilePatch: join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml') });
   strictEqual(loadRegistry(join(home, 'presets')).specs.size, 11);
 });
 
-test('presets: agent-default-model 渲染/解析往返；缺字段诚实 null', () => {
-  const full = renderAgentDefaultModel({ provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'off' });
-  deepStrictEqual(parseAgentDefaultModel(full), { provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'off' });
-  const minimal = renderAgentDefaultModel({ provider: 'p', model: 'm' });
-  deepStrictEqual(parseAgentDefaultModel(minimal), { provider: 'p', model: 'm' }, '无思考深度行可解析');
-  strictEqual(parseAgentDefaultModel('not: yaml: ['), null, '坏 YAML = null');
-  strictEqual(parseAgentDefaultModel('agent-default-model:\n  provider: p\n'), null, '缺 model = null');
+test('presets: agent-default-model 单 entry patch 渲染（ADR-025）——往返可解析、effort 条件行', (t: TestContext) => {
+  const full = renderAgentDefaultModelPatch({ provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'off' });
+  const tmp = join(tmpRoot(t), 'p.yml');
+  writeFileSync(tmp, full);
+  deepStrictEqual(
+    agentDefaultModelEntry(readProfilePatch(tmp)),
+    { provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'off' },
+    '渲染 → patch 解析往返',
+  );
+  const minimal = renderAgentDefaultModelPatch({ provider: 'p', model: 'm' });
+  ok(!minimal.includes('reasoningEffort'), '无思考深度 = 条件行缺席');
+  ok(minimal.includes("- id: agent-default-model"), 'patch entry 形态');
 });
 
-test('exec: 真节点 argv——双 --patch + job 文本单元素', () => {
+test('exec: 真节点 argv——[overridePatch] + node.patch + job 文本单元素（ADR-025：无全局模型 patch）', () => {
   const exe = realNodeExecutable({
-    home: '/tmp/orch-home',
     presetsDir: '/tmp/orch-home/presets',
     presetId: 'req-analyst',
     jobText: '你是节点。\n任务：X。',
@@ -92,15 +124,12 @@ test('exec: 真节点 argv——双 --patch + job 文本单元素', () => {
     '--profile',
     'headless',
     '--patch',
-    join('/tmp/orch-home', 'dsh/model.patch.yml'),
-    '--patch',
     join('/tmp/orch-home/presets', 'req-analyst', 'node.patch.yml'),
     '你是节点。\n任务：X。',
-  ]);
+  ], '无覆盖时唯一 patch = 节点组装叠加（模型继承 profile 配置）');
 
-  // ADR-016 修订：运行期生成的模型覆盖 patch 插在全局模型档与节点叠加之间
+  // ADR-025：运行期生成的模型覆盖 patch 插在节点叠加之前
   const vexe = realNodeExecutable({
-    home: '/tmp/orch-home',
     presetsDir: '/tmp/orch-home/presets',
     presetId: 'ux-eval',
     jobText: 'J',
@@ -108,65 +137,80 @@ test('exec: 真节点 argv——双 --patch + job 文本单元素', () => {
   });
   const i = vexe.args.indexOf('/wt/.node-agent/model.patch.yaml');
   ok(i > 0 && vexe.args[i - 1] === '--patch', '覆盖 patch 在 argv 中');
-  ok(
-    i > vexe.args.indexOf(join('/tmp/orch-home', 'dsh/model.patch.yml')),
-    '覆盖 patch 在全局模型档之后',
-  );
   ok(i < vexe.args.indexOf(join('/tmp/orch-home/presets', 'ux-eval', 'node.patch.yml')), '覆盖 patch 在节点叠加之前');
 });
 
-test('presets: spawn 期模型覆盖文件生成——复合 id + 用户 settings 透传 + patch 指针（ADR-016 修订二）', (t: TestContext) => {
+test('presets: spawn 期模型覆盖生成——agent-default-model 单 entry patch（无透传；ADR-025）', (t: TestContext) => {
   const home = tmpRoot(t);
-  installPresets({ home });
+  const profilePatch = join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml');
+  mkdirSync(join(home, 'dshhome', 'profiles', 'orchestra-node'), { recursive: true });
+  writeFileSync(
+    profilePatch,
+    '- id: agent-default-model\n  config:\n    provider: zai-coding-cn\n    model: glm-5.3-flash\n    reasoningEffort: high\n'
+      + '- id: llm-pi-ai\n  config:\n    providers:\n      zai-coding-cn:\n        apiKeyEnv: ZAI_CODING_CN_API_KEY\n',
+  );
   const dir = join(home, 'wt', '.node-agent');
   mkdirSync(dir, { recursive: true });
 
-  // 只改深度：型号/provider 保留全局基线，effort 覆盖生效
-  const patch1 = writeNodeModelOverride(dir, home, { effort: 'off' });
-  const s1 = parseAgentDefaultModel(readFileSync(join(dir, 'model-settings.yaml'), 'utf8'));
-  deepStrictEqual(s1, { provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model, reasoningEffort: 'off' });
-  ok(readFileSync(patch1, 'utf8').includes(join(dir, 'model-settings.yaml')), 'patch 指向实例 settings 文档');
+  // 只改深度：型号/provider 保留全局基线（patch 的 agent-default-model），effort 覆盖生效
+  const patch1 = writeNodeModelOverride(dir, { effort: 'off' }, undefined, { profilePatch });
+  deepStrictEqual(
+    agentDefaultModelEntry(readProfilePatch(patch1)),
+    { provider: 'zai-coding-cn', model: 'glm-5.3-flash', reasoningEffort: 'off' },
+    '基线来自 profile patch 的 agent-default-model',
+  );
+  ok(!readFileSync(patch1, 'utf8').includes('llm-pi-ai'), '单 entry patch 不透传（patch 层自动继承 profile 配置）');
 
   // 复合 id：provider 与型号都按 <provider>/<型号> 改写（跨 provider 覆盖的机制前提）
-  const patch2 = writeNodeModelOverride(dir, home, { model: 'zai-coding-cn/glm-4.7' });
-  const s2 = parseAgentDefaultModel(readFileSync(join(dir, 'model-settings.yaml'), 'utf8'));
-  deepStrictEqual(s2, { provider: 'zai-coding-cn', model: 'glm-4.7' });
+  const patch2 = writeNodeModelOverride(dir, { model: 'zai-coding-cn/glm-4.7' }, undefined, { profilePatch });
+  deepStrictEqual(
+    agentDefaultModelEntry(readProfilePatch(patch2)),
+    { provider: 'zai-coding-cn', model: 'glm-4.7', reasoningEffort: 'high' },
+    '无 effort 覆盖 = 深度继承 profile patch 基线',
+  );
   strictEqual(patch2, join(dir, 'model.patch.yaml'));
 
-  // 全局档不可读：回退冒烟缺省（诚实降级不崩）
-  const home2 = tmpRoot(t);
-  mkdirSync(join(home2, 'a'), { recursive: true });
-  const patch3 = writeNodeModelOverride(join(home2, 'a'), home2, { model: 'deepseek-official/deepseek-v4-pro' });
-  const s3 = parseAgentDefaultModel(readFileSync(join(home2, 'a', 'model-settings.yaml'), 'utf8'));
-  deepStrictEqual(s3, { provider: 'deepseek-official', model: 'deepseek-v4-pro' });
-  ok(patch3.endsWith('model.patch.yaml'));
+  // profile patch 无 entry：回退冒烟缺省（诚实降级不崩）
+  const emptyPatch = join(home, 'empty', 'cordis.patch.yml');
+  mkdirSync(join(home, 'empty'), { recursive: true });
+  const patch3 = writeNodeModelOverride(dir, { model: 'deepseek-official/deepseek-v4-pro' }, undefined, { profilePatch: emptyPatch });
+  deepStrictEqual(
+    agentDefaultModelEntry(readProfilePatch(patch3)),
+    { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
+  );
 });
 
 test('presets: 裸型号 id（node-spec model:）生效——目录解析 provider，目录外回落基线 provider（ADR-016 修订四修复：不再静默丢弃）', (t: TestContext) => {
   const home = tmpRoot(t);
-  installPresets({ home });
   const dir = join(home, 'wt', '.node-agent');
   mkdirSync(dir, { recursive: true });
 
   // 目录内唯一命中：裸 glm-5v-turbo 解析到 zai-coding-cn
-  writeNodeModelOverride(
+  const patch1 = writeNodeModelOverride(
     dir,
-    home,
     { model: 'glm-5v-turbo' },
     { groups: [{ provider: 'zai-coding-cn', models: [{ id: 'glm-5v-turbo', inputModalities: ['text', 'image'] }] }] },
+    { profilePatch: join(home, 'nonexistent', 'cordis.patch.yml') },
   );
   deepStrictEqual(
-    parseAgentDefaultModel(readFileSync(join(dir, 'model-settings.yaml'), 'utf8')),
+    agentDefaultModelEntry(readProfilePatch(patch1)),
     { provider: 'zai-coding-cn', model: 'glm-5v-turbo' },
     '裸 id 经目录解析出 provider 后改写',
   );
 
-  // 目录外（settings 缺省态的 vision-exp）：回落基线 provider + 裸 id——
+  // 目录外（缺省态的 vision-exp）：回落基线 provider + 裸 id——
   // 修复前此处被静默丢弃（节点实际跑全局缺省 flash），显示与运行时不一致
-  writeNodeModelOverride(dir, home, { model: 'deepseek-v4-flash-vision-exp' }, { groups: [] });
+  const patch2 = writeNodeModelOverride(dir, { model: 'deepseek-v4-flash-vision-exp' }, { groups: [] }, { profilePatch: join(home, 'nonexistent', 'cordis.patch.yml') });
   deepStrictEqual(
-    parseAgentDefaultModel(readFileSync(join(dir, 'model-settings.yaml'), 'utf8')),
+    agentDefaultModelEntry(readProfilePatch(patch2)),
     { provider: SMOKE_MODEL.provider, model: 'deepseek-v4-flash-vision-exp' },
     '目录外 = 基线 provider + 裸 id（fail-loud，配置错误由 dsh 请求期报错）',
+  );
+});
+
+test('presets: profilePatchPathIn 路径形态', () => {
+  strictEqual(
+    profilePatchPathIn(join('h', 'dsh')),
+    join('h', 'dsh', 'profiles', 'orchestra-node', 'cordis.patch.yml'),
   );
 });

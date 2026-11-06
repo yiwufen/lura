@@ -63,7 +63,7 @@ async function setup(t: TestContext): Promise<Ctx> {
   const registry = loadRegistry(PRESETS);
   const { port, close } = await startWebServer({ home, presetsDir: PRESETS, dshHome, port: 0 });
   t.after(() => close());
-  return { root: proj.root, home, repoDir: proj.repoDir, base: src.head, registry, api: `http://127.0.0.1:${port}`, src: src.path, tmp };
+  return { root: proj.root, home, dshHome, repoDir: proj.repoDir, base: src.head, registry, api: `http://127.0.0.1:${port}`, src: src.path, tmp };
 }
 
 /** 测试内 git 快捷方式（带提交身份，不依赖机器全局 git config） */
@@ -304,15 +304,15 @@ test('web 实际模型基线：/api/models 全局缺省档（型号 + 思考深�
     reasoningEffort?: string;
     groups: { provider: string; models: { id: string }[] }[];
   };
-  assert.equal(empty.default, undefined, '缺 settings.yaml = default 缺席不造假');
+  assert.equal(empty.default, undefined, '无 profile patch = default 缺席不造假');
   assert.equal(empty.reasoningEffort, undefined);
   assert.ok(empty.groups.some((g) => g.provider === 'deepseek-official' && g.models.some((m) => m.id === 'deepseek-v4-flash')), 'deepseek 缺省目录随响应');
 
-  // 种一份 install 同型的全局缺省档（agent-default-model）
-  mkdirSync(join(ctx.home, 'dsh'), { recursive: true });
+  // 种一份 profile patch 形态的全局缺省档（ADR-025：agent-default-model entry）
+  mkdirSync(join(ctx.dshHome, 'profiles', 'orchestra-node'), { recursive: true });
   writeFileSync(
-    join(ctx.home, 'dsh', 'settings.yaml'),
-    'agent-default-model:\n  provider: deepseek-official\n  model: deepseek-v4-pro\n  reasoningEffort: off\n',
+    join(ctx.dshHome, 'profiles', 'orchestra-node', 'cordis.patch.yml'),
+    '- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-v4-pro\n    reasoningEffort: off\n',
   );
   const full = (await (await j(`${ctx.api}/api/models`)).json()) as {
     default?: string;

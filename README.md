@@ -30,7 +30,7 @@ npm install -g @lihangcz/dsh-orchestra
 
 ```bash
 npm install -g @lihangcz/dsh-orchestra
-dsh-orchestra presets install          # 内置 preset（10 个）与模型配置（凭据沿用 ~/.dsh 原位）
+dsh-orchestra presets install          # 内置 preset（10 个）；模型配置在 dsh profile patch（要求 dsh ≥0.2，凭据沿用 ~/.dsh 原位）
 dsh-orchestra init /path/to/your-repo --name demo
 dsh-orchestra web
 # web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
@@ -40,7 +40,7 @@ dsh-orchestra web
 
 ## 命令行模式
 
-CLI 与 web 同一运行时、同一命令面。直跑旗舰交付环（需求 → 实现 ⇄ 独立验证红回环；节点是真实 dsh preset，模型凭据沿用 `~/.dsh` 原位配置，`presets install` 会写入冒烟档模型 `deepseek-official/deepseek-v4-flash`）：
+CLI 与 web 同一运行时、同一命令面。直跑旗舰交付环（需求 → 实现 ⇄ 独立验证红回环；节点是真实 dsh preset。要求 dsh ≥0.2（ADR-025），模型配置读 `~/.dsh/profiles/orchestra-node/cordis.patch.yml`，凭据沿用 `~/.dsh` 原位；环境异常时 `dsh-orchestra doctor` 体检指路）：
 
 ```bash
 dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-loop

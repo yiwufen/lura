@@ -48,7 +48,7 @@
 | 运行环境 | 推荐 WSL2 | 全程开发与实测的主形态。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险，暂不推荐 |
 | Node.js | ≥ 24 | 运行时基线 |
 | git | 在 PATH | 基座仓、代码制品信道、fetch/gc 全部依赖 |
-| dsh | 在 PATH | 仅真实运行需要；`--fake` 离线模式不检查 |
+| dsh | 在 PATH，**≥ 0.2** | 仅真实运行需要；`--fake` 离线模式不检查。orchestra 仅支持 dsh ≥0.2（0.2 起配置存 profile patch，旧 settings.yaml 机制已废弃——ADR-025）；更旧版本会在真跑前被显式拒载并提示升级 |
 | pnpm | 可选 | 装配节点代理增强模式 profile（插件本体已随 npm 包发布，无需本地构建）；缺失或失败仅警告并保持黑盒模式 |
 | docker | 可选 | 仅 `gc` 的镜像回收使用 |
 
@@ -419,9 +419,18 @@ zai-coding-cn
   zai-coding-cn/glm-4.7v                · vision
 ```
 
-- 全局缺省档取 `<home>/dsh/settings.yaml` 的 `agent-default-model`（`presets install` 写入；坏形/缺席回落冒烟档）——未被覆盖且无节点默认型号的节点用它。
-- 能力 = 声明（ADR-016 修订四）：`· vision` 仅在 settings/目录数据显式声明 image 输入时标注；未声明一律按 text 对待。
-- 想让某 vision 型号可选且被正确判定，在 dsh settings 里为它声明 `inputModalities`/`input`（dsh web 设置面同款）。
+- 模型目录聚合自 orchestra-node profile patch（`~/.dsh/profiles/orchestra-node/cordis.patch.yml` 的 `llm-pi-ai`/`llm-deepseek` entry）+ dsh 包内 pi-ai 内置数据（ADR-025：dsh ≥0.2 配置 per-profile，无全局 settings.yaml——在 dsh web 里配的第三方模型属于 web profile，orchestra 读不到，`doctor` 会检测并指路）。
+- 全局缺省档取同一 patch 的 `agent-default-model` entry（坏形/缺席回落冒烟档 `deepseek-official/deepseek-v4-flash`）——未被覆盖且无节点默认型号的节点用它。
+- 能力 = 声明（ADR-016 修订四）：`· vision` 仅在 patch/目录数据显式声明 image 输入时标注；未声明一律按 text 对待。
+- 想让某 vision 型号可选且被正确判定，在 profile patch 里为它声明 `inputModalities`/`input`（dsh web 设置面同款字段）。
+
+### doctor
+
+```
+usage: doctor [--verify] [--home <dir>]
+```
+
+只读体检（ADR-025）：dsh 定位与版本窗口（≥0.2）、orchestra-node profile patch 与全局缺省档、模型目录聚合结果、配置矛盾清单（0.1.x 残留 settings / 第三方配置落在其他 profile）、凭据文件原位、pi-ai 数据源。`--verify` 追加换档 patch 生效核验（跑一次 `dsh --dump-config` 文本级比对注入值，秒级、零 token）。发现红项退出码 1。
 
 ### web
 
@@ -606,8 +615,9 @@ refs/run/<id>/artifacts          # 制品树（file 信道制品 + 溯源，repo
 
 | 报错 | 含义与处置 |
 |---|---|
-| `model patch missing at …; run 'presets install' first` | 真跑前先 `presets install` |
-| `preset '<id>' missing node.patch.yml at …; run 'presets install' first` | 同上 |
+| `dsh <版本> < 0.2：orchestra 仅支持 dsh ≥0.2…` | dsh 版本窗口拒载（ADR-025）——升级 dsh（`npm install -g @deepseek-ai/dsh@latest`）或降级 dsh-orchestra |
+| `检测到 llm-pi-ai 配置在别处…` / `检测到 dsh 0.1.x 时代的 ~/.dsh/settings.yaml` | dsh ≥0.2 配置 per-profile：第三方模型配置不在 orchestra-node profile patch 里——按提示把该段加入 `~/.dsh/profiles/orchestra-node/cordis.patch.yml`（`doctor` 可复检） |
+| `preset '<id>' missing node.patch.yml at …; run 'presets install' first` | 真跑前先 `presets install` |
 | `preset '<id>' not installed (looked in <dir>)` | 图引用的 preset 不在注册表；`presets install` 或 `--presets` 指向正确目录 |
 | `graph <名>@<版本> rejected (N errors): …` | 图静态验证失败，错误全量列出（节点/边定位）：类型流缺口（`type break — …`）、环（`cycle in edges …`）、路由缺 `max`、preset 版本未命中等；按清单修图 |
 | `environment requires 'dsh' not found on PATH` | 真跑需要 dsh；或加 `--fake` 离线跑 |

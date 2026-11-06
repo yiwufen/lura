@@ -154,10 +154,11 @@ test('studio 真会话前置缺失如实拒绝；无产物工件诚实呈现', a
   const root = tmpRoot(t);
   const home = join(root, 'home');
   const registry = loadRegistry(PRESETS);
+  // ADR-025：前置收敛为节点组装叠加（全局模型档 = profile patch，无安装期物化资产）
   assert.throws(
-    () => new StudioSession({ id: 'st1', home, presetsDir: PRESETS, registry, fake: false }),
+    () => new StudioSession({ id: 'st1', home, presetsDir: join(root, 'no-presets'), registry, fake: false }),
     /presets install/,
-    '真会话前置（model patch / composer node.patch）缺失即拒',
+    '真会话前置（composer node.patch.yml）缺失即拒',
   );
   const artifact = readArtifact(join(root, 'nowhere'), registry);
   assert.equal(artifact.present, false, '无工件 = present:false');

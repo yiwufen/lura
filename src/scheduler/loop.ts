@@ -895,7 +895,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       let overridePatch: string | null = null;
       if (ovModel !== undefined || ovEffort !== undefined) {
         mkdirSync(agentDir, { recursive: true });
-        overridePatch = writeNodeModelOverride(agentDir, opts.home ?? defaultHome(), {
+        overridePatch = writeNodeModelOverride(agentDir, {
           ...(ovModel !== undefined ? { model: ovModel } : {}),
           ...(ovEffort !== undefined ? { effort: ovEffort } : {}),
         });
@@ -913,7 +913,6 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         }
       }
       exe = realNodeExecutable({
-        home: opts.home ?? defaultHome(),
         presetsDir: opts.presetsDir ?? defaultPresetsDir(),
         presetId: node.spec.id,
         jobText: job.text,

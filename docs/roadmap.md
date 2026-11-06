@@ -583,7 +583,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 > 设计依据 design ADR-025（D-21）。触发 = 新机器实测：dsh 0.2.x（npm latest 0.2.2-rc.1）废弃 settings.yaml 机制，orchestra 读侧（模型目录聚合丢第三方组）与写侧（spawn 换档 patch 静默失效）双断（隔离安装逐环复现，implementation §1 缺口标注）。三次同根因（win32 shim / pi-ai 路径 / settings 机制）触发结构收口：dsh 事实源整体迁至文档化公开契约档。
 
-### 当前状态：未开始
+### 当前状态：已收口（2026-11-06：T34.0–T34.5 全落。触发探查 + ADR-025 docs 先行（docs/adr-dsh-02x-settings）；实现六决策全落——读侧 profile patch 事实源（显式清单在场即聚合，pi-ai 数据降模态补充源）/ 写侧 agent-default-model 单 entry patch（透传机制删除，`<home>/dsh/` 资产废弃 + install 单次迁移旧资产）/ dshVersionInfo 窗口 ≥0.2 + run 前拒载 / dshEnvIssues 矛盾分级（版本外拒跑、配置在别处警告指路）/ doctor 只读命令含 --verify 换档核验 / dsh-canary.yml 每周零 token 五断言；usage/README 版本窗口声明同步。420 测试零失败（dshmodels/presets 重写 + 版本/矛盾/迁移矩阵）；隔离 0.2.2-rc.1 环境端到端验收五项（A 诚实缺席 / B 红灯指认 headless 迁移 / C 补 patch 后 glm 组回归 / C2 换档 dump-config 实证生效 / D 本机 0.1.5 拒载）。实录 implementation §8.82。观察项：node-plugin 依赖 dsh 0.1.x devDeps，0.2 机器增强模式实测留观）
 
 | 任务 | 依赖 |
 |---|---|
@@ -669,4 +669,4 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
-*文档版本：v1.28（v1.27 增 M34 扩排——dsh ≥0.2 配置面适配：profile patch 事实源/版本窗口拒载/doctor/canary，ADR-025·D-21）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§3.11/§3.12/§3.13/§3.14/§3.15/§3.16/§3.17/§3.18/§3.19/§3.20/§3.21/§3.22/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.29（v1.28 增 M34 扩排；v1.29 M34 收口——dsh ≥0.2 配置面适配全落，D-21/ADR-025，实录 §8.82）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§3.11/§3.12/§3.13/§3.14/§3.15/§3.16/§3.17/§3.18/§3.19/§3.20/§3.21/§3.22/§4 顺序推进，阶段 gate 按 §7 执行。*
