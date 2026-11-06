@@ -1356,3 +1356,10 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
 3. **T32.3 内置重组读面**：description 单源改写一次覆盖三选择面（CLI graphs list / web 图库 / 发起图下拉都读图文件 description）——compose `[机制图]`、dev-flow `[重型]`（适用条件 + 指向 code-loop 更经济）；内置区字母序天然 code-loop → compose → dev-flow（旗舰居首、dev-flow 降位，零排序代码）。mini-flow 文档示例退役，换交付环变体 review-loop（旗舰改 max/retry 的教学版）。实测 graphs list 输出确认。
 4. **T32.4 叙事重写（三面完成，官网整站子刀遗留）**：README（首段卖点改交付环叙事、快速上手/命令行示例换 code-loop、门禁教学改 dev-flow 注脚）、usage.md（快速上手四步、命令行模式、report 重跑建议改 code-loop）、插件 references 重生成（gen-skill-refs，CI 漂移校验对齐）。**官网 index.html 未动**：机制屏 dev-flow SVG 动画/终端示例/main.js 时序是重资产，半改造成站内叙事不一致——整站重写独立成子刀（含 website/README.md 红线第 2 条"dev-flow 完整形态首体验"的同步修订），需视觉验收流程。
 5. **T32.5 收口**：`npm run build` 重建 dist（数据变更后的固定动作）+ 全量回归 414 tests / 413 pass / 0 fail / 1 skip（dist 存在使 dist-smoke 3 用例实跑，与 M31 交付副本环境下的 4 skip 差异为环境性 skipIf，非行为差异）。M32 主体收口，T32.4 官网整站子刀遗留（见上）。
+
+### 8.79 M32 官网整站子刀：code-loop 交付环主叙事（2026-11-06，feat/website-code-loop，T32.4 遗留清偿）
+
+1. **hero SVG 重画**：dev-flow 六节点（fanout ×3 + resolve + deploy + 门禁徽标）→ code-loop 三节点交付环——requirement/dev/verify 横排、fan-in spec 直连 verify 的下方大弧（标注"spec 验收清单 = 独立验证的判据锚定"）、verdict 红回环上方弧（max 3）；viewBox 980×420 → 980×330。main.js 动画时序整体重编（红回环一轮收敛叙事，13 步）。legend 收窄（门禁/冲突路由徽标随形态退场）。
+2. **叙事面**：why 屏第二卡换环卖点（"一口气做完，错了才发现"→ 每轮验证即纠偏机会——原并行卖点随 ADR-024 退役）；how 屏 YAML 示例换 code-loop 全文（比 dev-flow 短一半，"图是数据"展示反而更清爽）；demo 屏终端示例换交付环 + **真实记录表加 M31 试点行**（rmw4ddp9yncyx，714s/160.5k，人工复核零偏差如实呈现，图名 code-loop-pilot 如实标注"旗舰前身"）；上手步骤 2/4 换旗舰与自动收敛（无门禁交互首体验）；footer 事实徽标更新（414 测试 / v0.4.1——顺手清偿 v0.3.2 陈旧）。
+3. **红线修订**（website/README 第 2 条随 ADR-024）：旗舰首体验 dev-flow → code-loop；"取消勾选演示模式"旧句随 web 表单早已无演示模式一并清除；待办资产的 dev-flow 录屏条目改 code-loop。
+4. **验证与限制**：文本级全过——main.js 语法、动画 id 契约 10/10（flowSvg/三节点/三边/回环）、SVG 锚点衔接核对（**修出一处 e-rd 起点悬空 40px**——req 盒右缘 204 vs 边起点 244）、叙事一致性（code-loop 主叙事 11 处；dev-flow 残留 4 处均为重型注脚与真实历史记录，如实保留）。**浏览器级视觉验收不可执行**：本机 playwright chromium 缺 libasound2/libnss3 家族 5 库且 sudo 需密码（M23 同款环境限制）——装库命令 `sudo apt install -y libasound2t64 libnss3` 后可补截图验收；未装库前官网改动的视觉面以文本级验证 + 用户人工浏览兜底。
