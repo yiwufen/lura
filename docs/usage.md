@@ -444,9 +444,9 @@ usage: web [--port <n>] [--home <dir>] [--presets <dir>]
 
 | 名字 | 版本 | 形态 |
 |---|---|---|
-| `compose` | 1.0.0 | 默认路径第一跳：composer 做结构粒度经济决策，产图制品 + 决策记录 |
+| `compose` | 1.0.0 | [机制图] 默认路径第一跳：composer 做结构粒度经济决策——不选图时自动走它，无需手动选择 |
 | `code-loop` | 1.0.0 | **旗舰**·通用代码交付环：需求 → 实现 ⇄ 独立验证红回环；惰性补丁交付，fetch/merge 即人审点（ADR-024） |
-| `dev-flow` | 1.3.0 | 完整交付流水线：需求 → 架构 → 并行编码 → 独立验证 → 部署 + 反馈环 + 冲突路由 + 部署前人工门禁 |
+| `dev-flow` | 1.3.0 | [重型] 完整流水线：需求 → 架构 → 并行编码（fanout）→ 独立验证 → 部署 + 门禁 + 冲突路由——适合大型可分解、需接口先行冻结的任务；常规交付用 code-loop 更经济 |
 | `ux-loop` | 1.0.0 | 视觉迭代环：页面改进 ⇄ 模拟用户体验（视觉验收）红回环 + `.dsh/skills/` 经验沉淀 |
 
 ### code-loop@1.0.0 细读（旗舰）
@@ -549,26 +549,24 @@ retry:                       # 可选，每节点重试额度；on 省略 = 全�
   <节点名>: { max: 2, on: [crash, timeout, contract, budget-exhausted] }
 ```
 
-进阶样例（多节点 + fanout + 反馈环 + retry，与随包 preset 契约一致，实测 delivered）：
+进阶样例（交付环变体：多节点 + 反馈环 + retry，与随包 preset 契约一致——旗舰 code-loop 改名收紧预算的教学版）：
 
 ```yaml
-graph: mini-flow@1.0.0
+graph: review-loop@1.0.0
 nodes:
   requirement: { preset: req-analyst@1.x, produces: [spec] }
-  architecture: { preset: arch@1.x, consumes: [spec], produces: [arch] }
-  coding: { preset: coder@2.x, consumes: [spec, arch], produces: [patch], fanout: { source: arch, count: work_packages } }
-  review: { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
+  dev: { preset: implementer@1.x, consumes: [spec], produces: [patch] }
+  audit: { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
 edges:
-  - { from: requirement, to: architecture }
-  - { from: [requirement, architecture], to: coding }
-  - { from: [requirement, coding], to: review }
+  - { from: requirement, to: dev }
+  - { from: [requirement, dev], to: audit }
 failure_routes:
-  - { edge: coding->review, on: verdict:red, goto: coding, with: [test-report], max: 1 }
+  - { edge: dev->audit, on: verdict:red, goto: dev, with: [test-report], max: 1 }
 retry:
-  coding: { max: 1, on: [crash] }
+  dev: { max: 2, on: [crash, timeout] }
 ```
 
-注意 `coder@2.x` 起 `consumes` 含 `arch`——自建图若少了 `architecture` 节点会被静态验证拒绝（错误清单会逐条指出：preset 版本未命中 / 类型流缺 `arch`），按清单补节点或调版本即可。完整流水线见 `graphs/dev-flow@1.3.0.yml`；仓库测试里的内联图（`test/gate.test.ts` 等）走 fixtures 注册表（`coder@1.x`），契约以随包 `presets/` 为准。
+改动点对照旗舰：反馈预算 max 3→1（验收严的任务收紧回环成本）、retry 扩到 timeout——环形态的旋钮就这两个。注意 `implementer` 的 `consumes` 含 `spec`——自建环若少了 `requirement` 节点会被静态验证拒绝（错误清单会逐条指出：preset 版本未命中 / 类型流缺 `spec`），按清单补节点或调版本即可。旗舰原图见 `graphs/code-loop@1.0.0.yml`；`fanout` 并行声明留给 [重型] 场景自建（参考 `graphs/dev-flow@1.3.0.yml`）；仓库测试里的内联图（`test/gate.test.ts` 等）走 fixtures 注册表（`coder@1.x`），契约以随包 `presets/` 为准。
 
 用法：`dsh-orchestra run --graph /path/to/mygraph.yml …`（存在即按路径加载）。要按名引用：`dsh-orchestra graphs register /path/to/mygraph.yml` 注册进 `<home>/graphs/`，之后 `--graph mygraph` 即可（详见 [graphs](#graphs)）。
 
