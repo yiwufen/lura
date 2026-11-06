@@ -227,9 +227,18 @@ zai-coding-cn
   zai-coding-cn/glm-4.7v                · vision
 ```
 
-- 全局缺省档取 `<home>/dsh/settings.yaml` 的 `agent-default-model`（`presets install` 写入；坏形/缺席回落冒烟档）——未被覆盖且无节点默认型号的节点用它。
-- 能力 = 声明（ADR-016 修订四）：`· vision` 仅在 settings/目录数据显式声明 image 输入时标注；未声明一律按 text 对待。
-- 想让某 vision 型号可选且被正确判定，在 dsh settings 里为它声明 `inputModalities`/`input`（dsh web 设置面同款）。
+- 模型目录聚合自 orchestra-node profile patch（`~/.dsh/profiles/orchestra-node/cordis.patch.yml` 的 `llm-pi-ai`/`llm-deepseek` entry）+ dsh 包内 pi-ai 内置数据（ADR-025：dsh ≥0.2 配置 per-profile，无全局 settings.yaml——在 dsh web 里配的第三方模型属于 web profile，orchestra 读不到，`doctor` 会检测并指路）。
+- 全局缺省档取同一 patch 的 `agent-default-model` entry（坏形/缺席回落冒烟档 `deepseek-official/deepseek-v4-flash`）——未被覆盖且无节点默认型号的节点用它。
+- 能力 = 声明（ADR-016 修订四）：`· vision` 仅在 patch/目录数据显式声明 image 输入时标注；未声明一律按 text 对待。
+- 想让某 vision 型号可选且被正确判定，在 profile patch 里为它声明 `inputModalities`/`input`（dsh web 设置面同款字段）。
+
+### doctor
+
+```
+usage: doctor [--verify] [--home <dir>]
+```
+
+只读体检（ADR-025）：dsh 定位与版本窗口（≥0.2）、orchestra-node profile patch 与全局缺省档、模型目录聚合结果、配置矛盾清单（0.1.x 残留 settings / 第三方配置落在其他 profile）、凭据文件原位、pi-ai 数据源。`--verify` 追加换档 patch 生效核验（跑一次 `dsh --dump-config` 文本级比对注入值，秒级、零 token）。发现红项退出码 1。
 
 ### web
 

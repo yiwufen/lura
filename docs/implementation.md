@@ -1021,7 +1021,7 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
 
 **收口后修复（同日，用户确认后开修；缺陷定类 = 实现缺陷）**：黑盒回退路径全局档漏注入——ADR-025 决策 3 的「无覆盖节点继承 profile 配置」只在 orchestra-node profile 成立，`enhancedProfileReady()` 为 false 时 spawn 走 `--profile headless` 读不到 orchestra-node patch，节点落到 dsh 组装基座默认档（读面与运行时不一致；旧机制的全局 model patch 对两 profile 均注入，迁移时此语义漏了）。修法 = loop 真节点分支**恒生成** agent-default-model patch（空覆盖 = base 档原样，黑盒/增强两路同源同档；`.node-agent/` 目录恒建随 GC 自清）。回归锚 = 空 ov 生成 base 档 patch 用例 + argv 恒在场断言；421 测试零失败。
 
-**遗留与观察项**：本机（0.1.5-rc.1）升级 dsh 前不受影响，升级后首跑 `presets install` 触发迁移；node-plugin 依赖 dsh 0.1.x devDeps（0.2.x 下插件协议兼容性未验证——增强模式在 0.2 机器的实测留观，黑盒模式不受影响）；canary 首跑在合入后由 schedule 触发（workflow_dispatch 可手动首验）。
+**遗留与观察项**：本机（0.1.5-rc.1）升级 dsh 前不受影响，升级后首跑 `presets install` 触发迁移；node-plugin 依赖 dsh 0.1.x devDeps（0.2.x 下插件协议兼容性未验证——增强模式在 0.2 机器的实测留观，黑盒模式不受影响）；canary 首跑在合入后由 schedule 触发（workflow_dispatch 可手动首验）；`skill:refs:check` 的 diff 钉子路径错位（查 `skills/` 而 gen 写 `plugins/…/references/`，v0.5.1 生成时发现——check 形同虚设，references 以 usage.md 手工对齐，脚本修复待下刀）。本机升级实录（2026-11-06 用户侧）：升级后先启动过 dsh web → 用户配置迁落 web profile、orchestra-node patch 空 → models 只剩 deepseek 组（doctor 精确指认双痕迹）→ `presets install` 迁移自有档后 glm 组回归、doctor 全绿——ADR-025 的检测-指路-修复路径用户侧首验通过。
 
 ---
 
