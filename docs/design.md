@@ -1065,6 +1065,8 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 
 7. **配置同步（web → orchestra-node）**：llm-pi-ai 的用户事实源 = 其他 profile patch（web 为主阵地）；orchestra 维护 orchestra-node patch 内的镜像——触发面 = `presets install` 自动同步 + `doctor --fix` 手动补刀（web 改配置后跑一次），**run 前置检查保持纯读**（写动作只发生在显式命令，行为可预期）。合并语义：`llm-pi-ai.providers` 按字典合并、源 profile 的 provider 覆盖同名（web 最后扫描最高优先）、orchestra-node 特有的 provider 保留（web 删 provider 不跟删——保守不误删）；`agent-default-model` **只补缺不覆盖**（orchestra patch 已有 = 用户为 orchestra 特意选过档，尊重）；无源时两者皆不动。同步后 orchestra-node patch 仍是唯一真相源，决策 2 的读面/运行时同源原则完整保留。dshEnvIssues 的 config-elsewhere 文案从「请把该段加入」升级为「跑 presets install 或 doctor --fix 自动同步」。
 
+**决策 3 凭据面核实结论（2026-11-06 用户报障实测补记）**：dsh 0.2 的 headless 组合**默认禁用 `dsh-credentials-local`**（0.1.x 启用——「凭据原位」旧事实的隐含前提），凭据文件在 `$DSH_HOME` 原位但 spawn 会话无插件读它，apiKeyEnv 引用的键环境缺席即 MISSING_CREDENTIAL（web profile 启用故 web 可用）；黑盒回退另有第二层缺口——headless profile patch 无用户模型配置，第三方 provider 路由不存在即 NO_ADAPTER。修法 = spawn 环境装配 patch 恒注入三件：agent-default-model（换档/基线）+ **credentials 插件启用行**（`disabled: false` 翻回）+ **llm-pi-ai providers 段**（orchestra-node patch 的 entry 原样，黑盒路由必需；增强模式与 profile patch 同值重复无害）——黑盒/增强两路与读面完全同源。doctor --verify 升级双断言（换档 + 凭据启用）。
+
 **演进项（记录不承诺）**：上游若提供 `dsh models list` 命令面（ADR-016 演进项同款），读侧聚合器整体替换为该事实源，出口形态不变——profile patch 读取届时降为 fallback；上游若恢复全局配置层，本修订的同步机制整体退役。
 
 ---

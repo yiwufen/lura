@@ -61,8 +61,24 @@ export function agentBaseModel(paths: { profilePatch?: string } = {}): { provide
   return adm ?? { provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model };
 }
 
-/** spawn 期模型覆盖 patch 生成（ADR-025）：agent-default-model 单 entry（provider/model/深度），
- *  写入 dir（实例 .node-agent/，随 worktree GC 自清），返回 patch 路径。
+/** spawn 环境装配 patch 的凭据插件启用行（ADR-025 决策 3 凭据面核实结论）：dsh 0.2 的
+ *  headless 组合默认禁用 dsh-credentials-local——凭据文件在 $DSH_HOME 原位但无插件读它，
+ *  apiKeyEnv 引用的键在环境缺席即 MISSING_CREDENTIAL（web profile 启用故 web 可用）。
+ *  orchestra spawn 恒注入此行翻回启用，黑盒/增强两路同源。 */
+const CREDENTIALS_ENABLE_ENTRY =
+  `- id: credentials\n  name: '@deepseek-ai/dsh-credentials-local'\n  disabled: false\n`;
+
+/** 黑盒回退（--profile headless）的 providers 路由段：headless profile patch 无用户模型配置，
+ *  第三方 provider 路由不存在即 NO_ADAPTER——orchestra-node patch 的 llm-pi-ai entry 原样
+ *  随环境 patch 注入（增强模式下与 profile patch 同值重复，无害）。 */
+function providersEntryLines(paths: { profilePatch?: string }): string {
+  const entry = readProfilePatch(paths.profilePatch ?? profilePatchPath()).find((e) => e.id === 'llm-pi-ai');
+  if (entry === undefined) return '';
+  return stringifyYaml([entry]);
+}
+
+/** spawn 期环境装配 patch 生成（ADR-025）：agent-default-model 单 entry（provider/model/深度）
+ *  + credentials 插件启用，写入 dir（实例 .node-agent/，随 worktree GC 自清），返回 patch 路径。
  *  ov.model 缺席 = 保留全局基线型号/provider。裸型号 id（node-spec `model:`，ADR-016 修订四）
  *  经目录解析 provider；目录外回落基线 provider + 裸 id（fail-loud：dsh 请求期诚实报错）。 */
 export function writeNodeModelOverride(
@@ -88,7 +104,7 @@ export function writeNodeModelOverride(
       provider,
       model,
       reasoningEffort: ov.effort ?? base.reasoningEffort,
-    }),
+    }) + CREDENTIALS_ENABLE_ENTRY + providersEntryLines(paths),
   );
   return patchFile;
 }

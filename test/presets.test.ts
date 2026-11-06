@@ -142,6 +142,10 @@ test('presets: 空 ov 生成 base 档 patch（黑盒回退修复回归锚：无�
     { provider: 'zai-coding-cn', model: 'glm-5.3', reasoningEffort: 'high' },
     '空覆盖 = base 档原样（黑盒 headless spawn 注入它，档位与读面/增强模式一致）',
   );
+  ok(
+    readFileSync(patch, 'utf8').includes("- id: credentials") && readFileSync(patch, 'utf8').includes('disabled: false'),
+    'spawn patch 恒含凭据插件启用行（dsh 0.2 headless 组合默认禁用——不启用则凭据文件无人读，MISSING_CREDENTIAL）',
+  );
 });
 
 test('presets: spawn 期模型覆盖生成——agent-default-model 单 entry patch（无透传；ADR-025）', (t: TestContext) => {
@@ -163,7 +167,10 @@ test('presets: spawn 期模型覆盖生成——agent-default-model 单 entry pa
     { provider: 'zai-coding-cn', model: 'glm-5.3-flash', reasoningEffort: 'off' },
     '基线来自 profile patch 的 agent-default-model',
   );
-  ok(!readFileSync(patch1, 'utf8').includes('llm-pi-ai'), '单 entry patch 不透传（patch 层自动继承 profile 配置）');
+  ok(
+    readFileSync(patch1, 'utf8').includes('- id: llm-pi-ai') && readFileSync(patch1, 'utf8').includes('zai-coding-cn'),
+    'providers 段随环境 patch 注入（黑盒回退的路由必需——headless profile 无用户配置，缺段 = NO_ADAPTER）',
+  );
 
   // 复合 id：provider 与型号都按 <provider>/<型号> 改写（跨 provider 覆盖的机制前提）
   const patch2 = writeNodeModelOverride(dir, { model: 'zai-coding-cn/glm-4.7' }, undefined, { profilePatch });
