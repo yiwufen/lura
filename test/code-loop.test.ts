@@ -4,10 +4,14 @@ import { execFile } from 'node:child_process';
 import { test } from 'node:test';
 import { ok, strictEqual } from 'node:assert';
 import type { TestContext } from 'node:test';
-import { makeSrcRepo, tmpRoot } from './helpers.ts';
+import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
 import { builtinGraphPath, loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { repoPresetsDir } from '../src/nodespec/install.ts';
+
+// e2e 用随包 preset 契约（environment.requires: [dsh] 真实存在）——图加载的环境检查
+// 走 PATH 探测，CI runner 无 dsh 必红（v0.5.0 首发实测撞出）；stub 顶上（dist-smoke/parallel 同款）
+stubDshOnPath();
 
 const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');
 
