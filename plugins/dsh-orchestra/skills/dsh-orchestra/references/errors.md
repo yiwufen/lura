@@ -7,7 +7,7 @@
 | 报错 | 含义与处置 |
 |---|---|
 | `dsh <版本> < 0.2：orchestra 仅支持 dsh ≥0.2…` | dsh 版本窗口拒载（ADR-025）——升级 dsh（`npm install -g @deepseek-ai/dsh@latest`）或降级 dsh-orchestra |
-| `检测到 llm-pi-ai 配置在别处…` / `检测到 dsh 0.1.x 时代的 ~/.dsh/settings.yaml` | dsh ≥0.2 配置 per-profile：第三方模型配置不在 orchestra-node profile patch 里——按提示把该段加入 `~/.dsh/profiles/orchestra-node/cordis.patch.yml`（`doctor` 可复检） |
+| `检测到 llm-pi-ai 配置在别处…` / `检测到 dsh 0.1.x 时代的 ~/.dsh/settings.yaml` | dsh ≥0.2 配置 per-profile：跑 `presets install` 或 `doctor --fix` 自动把 dsh web 等处的模型配置镜像进 orchestra-node patch（`doctor` 可复检） |
 | `preset '<id>' missing node.patch.yml at …; run 'presets install' first` | 真跑前先 `presets install` |
 | `preset '<id>' not installed (looked in <dir>)` | 图引用的 preset 不在注册表；`presets install` 或 `--presets` 指向正确目录 |
 | `graph <名>@<版本> rejected (N errors): …` | 图静态验证失败，错误全量列出（节点/边定位）：类型流缺口（`type break — …`）、环（`cycle in edges …`）、路由缺 `max`、preset 版本未命中等；按清单修图 |

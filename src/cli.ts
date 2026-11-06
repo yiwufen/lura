@@ -26,6 +26,7 @@ import {
   profilePatchPath,
   readProfilePatch,
   findPiAiDataDir,
+  syncProviderConfigFromProfiles,
 } from './nodespec/dshmodels.ts';
 import { enhancedProfileReady, setupOrchestraProfile, dshHome } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
@@ -761,7 +762,10 @@ function cmdPresetsInstall(args: Args): number {
   const profile = setupOrchestraProfile();
   process.stdout?.write?.(
     `installed: ${r.installed.join(', ')}\npresets: ${r.presetsDir}\nmodel profile patch: ${profilePatchPath()}\nnode profile: ${profile.message}\n` +
-      (r.migratedFrom !== null ? `migrated: 旧全局档 ${r.migratedFrom} → profile patch（原文件改名 .migrated 留档）\n` : ''),
+      (r.migratedFrom !== null ? `migrated: 旧全局档 ${r.migratedFrom} → profile patch（原文件改名 .migrated 留档）\n` : '') +
+      (r.sync.updatedProviders.length > 0 || r.sync.filledDefaultModel !== null
+        ? `synced: llm-pi-ai ${r.sync.updatedProviders.join(', ')}${r.sync.filledDefaultModel !== null ? ` + 全局档 ${r.sync.filledDefaultModel.provider}/${r.sync.filledDefaultModel.model}` : ''}（源：${r.sync.sources.length} 个 profile patch）\n`
+        : ''),
   );
   return 0;
 }
@@ -1390,10 +1394,11 @@ function cmdModels(args: Args): number {
 }
 
 /**
- * doctor（ADR-025 决策 5）：dsh 集成面只读体检——版本窗口 / profile patch / 模型目录 /
- * 矛盾清单 / 凭据原位 / pi-ai 数据源 / spawn 换档 patch 生效核验（--verify，文本级：
- * dump-config 输出中 agent-default-model entry 的 config 是否等于注入值）。
- * 全只读零事件零状态（models 只读命令先例）；红 = 退出码 1，提示/黄 = 0。
+ * doctor（ADR-025 决策 5 + 修订决策 7）：dsh 集成面体检——版本窗口 / profile patch /
+ * 模型目录 / 矛盾清单 / 凭据原位 / pi-ai 数据源 / spawn 换档 patch 生效核验（--verify，
+ * 文本级：dump-config 输出中 agent-default-model entry 的 config 是否等于注入值）。
+ * `--fix` 执行配置同步（web → orchestra-node 镜像；唯一的写动作，其余全只读零事件零状态）。
+ * 红 = 退出码 1，提示/黄 = 0。
  */
 function cmdDoctor(args: Args): number {
   let bad = 0;
@@ -1439,6 +1444,21 @@ function cmdDoctor(args: Args): number {
   for (const it of dshEnvIssues()) {
     if (it.kind === 'version-unsupported') continue; // 已在上方 ✗ 块报过
     say(`! ${describeDshEnvIssues([it])}`);
+  }
+
+  // ADR-025 修订决策 7：--fix = web → orchestra-node 配置同步（llm-pi-ai 镜像自动维护，
+  // 用户零手工配置；写动作只发生在显式命令——run 前置检查保持纯读）
+  if (args.flags.has('fix')) {
+    const sync = syncProviderConfigFromProfiles(profilePatchPath());
+    if (sync.sources.length === 0) {
+      say('- 无可同步源（其他 profile patch 没有 llm-pi-ai / agent-default-model）');
+    } else {
+      say(
+        sync.updatedProviders.length > 0 || sync.filledDefaultModel !== null
+          ? `✓ 已同步 ${sync.updatedProviders.length} 个 provider${sync.filledDefaultModel !== null ? ' + 补缺全局档 ' + sync.filledDefaultModel.provider + '/' + sync.filledDefaultModel.model : ''}（源：${sync.sources.length} 个 profile patch）`
+          : `- 源无变化（${sync.sources.length} 个 profile patch 已是镜像状态）`,
+      );
+    }
   }
 
   const creds = join(dshHome(), '.credentials.yaml');

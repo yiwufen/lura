@@ -10,8 +10,10 @@ import {
   resolveModelComposite,
   splitComposite,
   readModelCatalog,
+  syncProviderConfigFromProfiles,
   type ModelCatalog,
   type ProfilePatchEntry,
+  type ProviderSyncResult,
 } from './dshmodels.ts';
 import { defaultHome } from '../repo/project.ts';
 import { loadRegistry } from './registry.ts';
@@ -102,6 +104,8 @@ export interface InstallResult {
   installed: string[];
   /** 旧 <home>/dsh/settings.yaml 迁移进 profile patch 时记录（提示用户）；未迁移 = null */
   migratedFrom: string | null;
+  /** 配置同步结果（ADR-025 修订决策 7：web → orchestra-node 镜像） */
+  sync: ProviderSyncResult;
 }
 
 /** 旧形态资产单次迁移（ADR-025 前的 <home>/dsh/settings.yaml = orchestra 自有全局档）：
@@ -136,7 +140,7 @@ function migrateLegacyModelSettings(home: string, patchFile: string): string | n
   return legacy;
 }
 
-export function installPresets(opts: { home?: string; presetsDir?: string; profilePatch?: string } = {}): InstallResult {
+export function installPresets(opts: { home?: string; presetsDir?: string; profilePatch?: string; dshHomeDir?: string } = {}): InstallResult {
   const home = opts.home ?? defaultHome();
   const src = opts.presetsDir ?? repoPresetsDir();
   // 模板先自检：仓库模板必须自身可加载，防止装出坏注册表（节点默认型号不校验目录——
@@ -158,5 +162,6 @@ export function installPresets(opts: { home?: string; presetsDir?: string; profi
   const patchFile = opts.profilePatch ?? profilePatchPath();
   mkdirSync(dirname(patchFile), { recursive: true });
   const migratedFrom = migrateLegacyModelSettings(home, patchFile);
-  return { home, presetsDir, installed, migratedFrom };
+  const sync = syncProviderConfigFromProfiles(patchFile, { dshHomeDir: opts.dshHomeDir });
+  return { home, presetsDir, installed, migratedFrom, sync };
 }

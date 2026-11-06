@@ -17,6 +17,7 @@ import {
   readProfilePatch,
   resolveModelComposite,
   splitComposite,
+  syncProviderConfigFromProfiles,
 } from '../src/nodespec/dshmodels.ts';
 
 /** dsh 环境模型目录聚合（ADR-016 修订二/四 → ADR-025 事实源迁移）：目录 = dsh web 模型列表
@@ -384,4 +385,67 @@ test('dshmodels: 发起期能力判定矩阵——声明事实三态（image 有
   const globalDefault = checkVisionRequirement([noSource], undefined, catalog, base);
   strictEqual(globalDefault.errors.length, 1, 'needs-vision 节点落在 text 全局缺省 = 拒绝');
   ok(globalDefault.errors[0]!.includes('deepseek-official/deepseek-v4-flash'), '报因点名有效型号');
+});
+test('dshmodels: 配置同步矩阵（ADR-025 修订决策 7）——无源不动 / web 合入+补缺 / 已有不覆盖 / 多源 web 优先 / 特有保留 / 删不跟删 / 无变化不写', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const mkHome = (profile: string, patchYaml: string): string => {
+    const dir = join(root, profile, 'profiles', profile);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'cordis.patch.yml'), patchYaml);
+    return join(root, profile);
+  };
+  const orchestraPatch = join(root, 'orch', 'profiles', 'orchestra-node', 'cordis.patch.yml');
+  mkdirSync(join(root, 'orch', 'profiles', 'orchestra-node'), { recursive: true });
+  writeFileSync(orchestraPatch, '[]\n');
+
+  // ① 无源：不动
+  const none = syncProviderConfigFromProfiles(orchestraPatch, { dshHomeDir: join(root, 'no-such-home') });
+  deepStrictEqual(none, { sources: [], updatedProviders: [], filledDefaultModel: null }, '无源 = 空结果不写盘');
+  strictEqual(readProfilePatch(orchestraPatch).length, 0);
+
+  // ② web 有 llm-pi-ai + agent-default-model → providers 合入 + 全局档补缺
+  mkHome('web', PI_AI('      zai-coding-cn:\n        apiKeyEnv: ZAI_CODING_CN_API_KEY\n        models:\n          - id: glm-5.3\n')
+    + "- id: agent-default-model\n  config:\n    provider: zai-coding-cn\n    model: glm-5.3\n");
+  const home = join(root, 'web');
+  const first = syncProviderConfigFromProfiles(orchestraPatch, { dshHomeDir: home });
+  deepStrictEqual(first.updatedProviders, ['zai-coding-cn'], 'provider 合入');
+  deepStrictEqual(first.filledDefaultModel, { provider: 'zai-coding-cn', model: 'glm-5.3' }, '全局档补缺');
+  const synced = readProfilePatch(orchestraPatch);
+  ok(synced.some((e) => e.id === 'llm-pi-ai' && (e.config?.['providers'] as Record<string, unknown>)['zai-coding-cn'] !== undefined), 'llm-pi-ai entry 落盘');
+  deepStrictEqual(agentDefaultModelEntry(synced), { provider: 'zai-coding-cn', model: 'glm-5.3' });
+
+  // ③ 幂等重跑：源无变化 → updatedProviders 空
+  const again = syncProviderConfigFromProfiles(orchestraPatch, { dshHomeDir: home });
+  deepStrictEqual(again.updatedProviders, [], '镜像态无变化');
+  strictEqual(again.filledDefaultModel, null);
+
+  // ④ 已有 agent-default-model 不覆盖（用户为 orchestra 特意选过档）
+  writeFileSync(orchestraPatch, "- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-v4-flash\n");
+  syncProviderConfigFromProfiles(orchestraPatch, { dshHomeDir: home });
+  strictEqual(agentDefaultModelEntry(readProfilePatch(orchestraPatch))?.model, 'deepseek-v4-flash', '补缺不覆盖');
+
+  // ⑤ 多源 web 优先 + orchestra 特有保留 + 源删不跟删
+  const headlessHome = mkHome('headless', PI_AI('      zai-coding-cn:\n        apiKeyEnv: OTHER_KEY\n      kimi:\n        apiKeyEnv: K\n'));
+  // headless 与 web 同在 → dshHome 需含两个 profile：重建共享 home
+  const sharedDir = join(root, 'shared');
+  mkdirSync(join(sharedDir, 'profiles', 'web'), { recursive: true });
+  mkdirSync(join(sharedDir, 'profiles', 'headless'), { recursive: true });
+  writeFileSync(join(sharedDir, 'profiles', 'web', 'cordis.patch.yml'), PI_AI('      zai-coding-cn:\n        apiKeyEnv: ZAI_CODING_CN_API_KEY\n'));
+  writeFileSync(join(sharedDir, 'profiles', 'headless', 'cordis.patch.yml'), PI_AI('      zai-coding-cn:\n        apiKeyEnv: HEADLESS_KEY\n      kimi:\n        apiKeyEnv: K\n'));
+  writeFileSync(orchestraPatch, PI_AI('      zai-coding-cn:\n        apiKeyEnv: ZAI_CODING_CN_API_KEY\n      orchestra-only:\n        apiKeyEnv: ORCH\n'));
+  const multi = syncProviderConfigFromProfiles(orchestraPatch, { dshHomeDir: sharedDir });
+  ok(multi.updatedProviders.includes('kimi'), 'headless 特有 provider 合入');
+  strictEqual(multi.updatedProviders.includes('zai-coding-cn'), false, 'web 值与镜像一致 = 无更新');
+  const after = readProfilePatch(orchestraPatch).find((e) => e.id === 'llm-pi-ai')?.config?.['providers'] as Record<string, { apiKeyEnv?: string }>;
+  strictEqual(after['zai-coding-cn']?.apiKeyEnv, 'ZAI_CODING_CN_API_KEY', 'web 优先覆盖 headless（字母序 headless 先、web 后）');
+  strictEqual(after['orchestra-only']?.apiKeyEnv, 'ORCH', 'orchestra 特有保留');
+  strictEqual(after['kimi'] !== undefined, true, '多源合并');
+
+  // ⑥ 源删 provider → 不跟删（保守）
+  writeFileSync(join(sharedDir, 'profiles', 'headless', 'cordis.patch.yml'), '[]\n');
+  writeFileSync(join(sharedDir, 'profiles', 'web', 'cordis.patch.yml'), '[]\n');
+  const afterDel = syncProviderConfigFromProfiles(orchestraPatch, { dshHomeDir: sharedDir });
+  deepStrictEqual(afterDel.updatedProviders, [], '源清空 = 无更新动作');
+  const kept = readProfilePatch(orchestraPatch).find((e) => e.id === 'llm-pi-ai')?.config?.['providers'] as Record<string, unknown>;
+  ok(kept['kimi'] !== undefined && kept['zai-coding-cn'] !== undefined, '镜像不被源删除回收');
 });

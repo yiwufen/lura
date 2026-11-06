@@ -29,7 +29,7 @@ test('presets: 仓库模板三件齐且可加载', () => {
 test('presets: install 复制模板（不再物化 <home>/dsh 模型资产——ADR-025 全局档在 profile patch），注册表与内置图可直接消费', (t: TestContext) => {
   const home = tmpRoot(t);
   const profilePatch = join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml');
-  const r = installPresets({ home, profilePatch });
+  const r = installPresets({ home, profilePatch, dshHomeDir: join(home, 'dshhome') });
 
   deepStrictEqual([...r.installed].sort(), ['arch', 'coder', 'composer', 'conflict-resolver', 'deployer', 'generalist', 'implementer', 'req-analyst', 'tester', 'ux-dev', 'ux-eval']);
   strictEqual(r.migratedFrom, null, '无旧资产可迁移');
@@ -74,7 +74,7 @@ test('presets: install 单次迁移旧 <home>/dsh/settings.yaml 进 profile patc
     'agent-default-model:\n  provider: zai-coding-cn\n  model: glm-5.3-flash\nllm-pi-ai:\n  providers:\n    zai-coding-cn:\n      apiKeyEnv: ZAI_CODING_CN_API_KEY\n',
   );
 
-  const r = installPresets({ home, profilePatch });
+  const r = installPresets({ home, profilePatch, dshHomeDir: join(home, 'dshhome') });
   strictEqual(r.migratedFrom, join(home, 'dsh', 'settings.yaml'), '迁移来源上报');
   ok(existsSync(`${join(home, 'dsh', 'settings.yaml')}.migrated`), '旧文件改名 .migrated 留档');
   const entries = readProfilePatch(profilePatch);
@@ -87,15 +87,15 @@ test('presets: install 单次迁移旧 <home>/dsh/settings.yaml 进 profile patc
 
   // patch 已有 entry 时用户 patch 优先，不覆盖；幂等重装不再迁移
   writeFileSync(profilePatch, '- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-v4-flash\n');
-  const again = installPresets({ home, profilePatch });
+  const again = installPresets({ home, profilePatch, dshHomeDir: join(home, 'dshhome') });
   strictEqual(again.migratedFrom, null, '旧文件已改名，二次安装无迁移');
   strictEqual(readProfilePatch(profilePatch).length, 1, '既有 patch entry 不被覆盖');
 });
 
 test('presets: 重装幂等（覆盖后仍可加载）', (t: TestContext) => {
   const home = tmpRoot(t);
-  installPresets({ home, profilePatch: join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml') });
-  installPresets({ home, profilePatch: join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml') });
+  installPresets({ home, profilePatch: join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml'), dshHomeDir: join(home, 'dshhome') });
+  installPresets({ home, profilePatch: join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml'), dshHomeDir: join(home, 'dshhome') });
   strictEqual(loadRegistry(join(home, 'presets')).specs.size, 11);
 });
 
