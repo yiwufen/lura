@@ -2,7 +2,7 @@
 
 AI 端到端交付运行时：以 dsh preset 为唯一节点形态，用「制品契约 + git 统一基座 + 薄运行时」把不可靠的智能单元组装成可保证交付质量的图系统。
 
-你把一个任务交给它，它把任务组织成一张节点图（需求分析 → 架构分解 → 并行编码 → 独立验证 → 部署，小任务则收敛为单节点一杆到底），逐节点执行、按契约收集制品、合并成集成线，最后把交付主线物化进你的仓库（`run/<id>/mainline` 同名分支，本地 `merge` 或 `pr` 合入 main——每次交付是可整体回退的集成单元）。节点输出走文件与 git 提交（不是解析模型 stdout），状态由事件日志推导，验证不过关会被路由回生产节点重修——交付质量由结构保证，不靠运气。
+你把一个任务交给它，它把任务组织成一张交付环（需求 → 实现 ⇄ 独立验证的红回环——验证不过关带着证据回炉重修；小任务收敛为单节点一杆到底，大型可分解任务走带并行轨的重型流水线），逐节点执行、按契约收集制品、合并成集成线，最后把交付主线物化进你的仓库（`run/<id>/mainline` 同名分支，本地 `merge` 或 `pr` 合入 main——每次交付是可整体回退的集成单元）。节点输出走文件与 git 提交（不是解析模型 stdout），状态由事件日志推导——交付质量由结构保证，不靠运气。
 
 - npm 包：`@lihangcz/dsh-orchestra`，安装后可执行名为 `dsh-orchestra`
 - 当前版本 0.0.x（早期阶段）：命令面已稳定，文档见 [docs/usage.md](docs/usage.md)
@@ -36,19 +36,20 @@ dsh-orchestra web
 # web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
 ```
 
-浏览器里的第一次任务（真跑，耗真实 token）：工作台发起表单 → 图选 `dev-flow`（内嵌图示随之展开，点击节点可按需改模型、思考深度与 token 上限，不动 = 跟随缺省）、起点分支缺省 main → 提交后实时图监督、节点会话回放 → 部署前人工门禁「等待确认」区行内放行 → 制品审阅。最后取回交付：`dsh-orchestra fetch --project demo --into /path/to/your-repo`（物化为同名分支 `run/<id>/mainline`，不碰你的当前分支）→ `merge`（本地 `--no-ff` 合入 main，可整体 revert）或 `pr`（push + 开 PR 合入远程 main）。
+浏览器里的第一次任务（真跑，耗真实 token）：工作台发起表单 → 图选 `code-loop`（旗舰交付环：需求 → 实现 ⇄ 独立验证；内嵌图示随之展开，点击节点可按需改模型、思考深度与 token 上限，不动 = 跟随缺省）、起点分支缺省 main → 提交后实时图监督、节点会话回放 → 终态 delivered 后制品审阅（验证结论角标答方向、节点注意力卡答内容）。最后取回交付：`dsh-orchestra fetch --project demo --into /path/to/your-repo`（物化为同名分支 `run/<id>/mainline`，不碰你的当前分支）→ `merge`（本地 `--no-ff` 合入 main，可整体 revert）或 `pr`（push + 开 PR 合入远程 main）。
 
 ## 命令行模式
 
-CLI 与 web 同一运行时、同一命令面。直跑完整交付流水线（需求 → 架构 → 并行编码 → 独立验证 → 部署前人工确认；节点是真实 dsh preset，模型凭据沿用 `~/.dsh` 原位配置，`presets install` 会写入冒烟档模型 `deepseek-official/deepseek-v4-flash`）：
+CLI 与 web 同一运行时、同一命令面。直跑旗舰交付环（需求 → 实现 ⇄ 独立验证红回环；节点是真实 dsh preset，模型凭据沿用 `~/.dsh` 原位配置，`presets install` 会写入冒烟档模型 `deepseek-official/deepseek-v4-flash`）：
 
 ```bash
-dsh-orchestra run --project demo --task "实现用户登录接口" --graph dev-flow
-# …跑完 requirement/architecture/coding 并行轨与 testing 后，部署前暂停：
-# awaiting-confirm: 人工门禁：edge testing->deploy（manual-confirm）已触发…
-dsh-orchestra confirm --project demo --run <run-id>        # 放行续跑
-# dsh-orchestra confirm --project demo --run <run-id> --abort   # 或显式放弃
+dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-loop
+# 验证红则自动回炉重修（最多 3 轮），绿即交付：
+# delivered: 图 code-loop@1.0.0 全部 3 个节点成功交付
+# run: <run-id>
 ```
+
+[重型] `dev-flow`（需求 → 架构 → 并行编码 → 部署）适合大型可分解任务——它带部署前人工门禁，跑到门禁会暂停等 `confirm` 放行（或 `confirm --abort` 显式放弃），见 [docs/usage.md](docs/usage.md) 的「中断、恢复与人工门禁」。
 
 不传 `--graph` 时默认走 compose 两段式：composer 节点权衡「token 成本 × 失败面 × 归因难度」，在单节点图、内置图、现场构图之间做结构粒度决策。不耗 token 的离线试跑（`--fake`）与故障注入见 [docs/usage.md](docs/usage.md) 的「命令行模式」章节。
 

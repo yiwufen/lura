@@ -83,9 +83,9 @@ dsh-orchestra web
 浏览器里的第一次任务（真跑，耗真实 token）：
 
 1. 侧栏「＋ **添加项目**」：目录浏览器选中本地 git 仓库（标「git」的是仓库根），确认即自动注册为交付基座——项目名取目录名，工作副本不被直接触碰；或切「Git URL」形态手填远程地址（等价 CLI `init <url>`，ADR-021——拉取远程仓库作基座，此后每次 run 启动需连通该远程；登记即信任，确认文案会明示节点将执行其中的构建配置）；
-2. 工作台页首**发起表单**：填任务描述，图下拉选 `dev-flow`——完整形态：需求 → 架构 → 并行编码 → 独立验证 → 部署，带红回路由与部署前人工门禁；提交即真跑（耗真实 token，模型凭据沿用 `~/.dsh` 原位；web 表单不提供演示模式，离线试跑走 CLI `--fake`）；
-3. 提交后自动跳转 run 会话：实时图监督（节点着色、fanout 轨数、token 用量），点击节点看实例明细，可点开**节点会话**只读回放智能体的工作过程；
-4. 部署前停在人工门禁：工作台「等待确认」区行内**放行**（或放弃），run 页头部也有常驻按钮；
+2. 工作台页首**发起表单**：填任务描述，图下拉选 `code-loop`——旗舰交付环：需求 → 实现 ⇄ 独立验证红回环，验证不过关自动带证据回炉；提交即真跑（耗真实 token，模型凭据沿用 `~/.dsh` 原位；web 表单不提供演示模式，离线试跑走 CLI `--fake`）；
+3. 提交后自动跳转 run 会话：实时图监督（节点着色、验证结论角标、token 用量），点击节点看实例明细，可点开**节点会话**只读回放智能体的工作过程；
+4. 验证红回环自动收敛（最多 3 轮）——run 直达 delivered，无需值守；[重型] `dev-flow` 的部署前人工门禁除外：工作台「等待确认」区行内**放行**（或放弃）；
 5. run 会话页审阅**制品树**（逐件 `.meta` 溯源、内容就地展开），然后取回交付——delivered 页三动作「同步到本地 / 合并进本地 / 推送并开 PR」（语义与 `fetch` / `merge` / `pr` 一致，ADR-015），起点是缺省 main，产出分支合入 main 是完整主干闭环：
 
 ```bash
@@ -116,14 +116,14 @@ CLI 与 web 同一运行时、同一命令面；习惯终端的用户可全程 C
 模型配置：`presets install` 写入冒烟档模型 `deepseek-official/deepseek-v4-flash`（`<home>/dsh/settings.yaml`），凭据沿用 `~/.dsh` 原位，不在编排 home 里复制任何密钥。
 
 ```bash
-# 完整交付流水线（需求 → 架构 → 并行编码 → 独立验证 → 部署前人工确认）
-dsh-orchestra run --project demo --task "实现用户登录接口" --graph dev-flow
-# …前置节点跑完，部署前暂停（退出码 0）：
-# awaiting-confirm: 人工门禁：edge testing->deploy（manual-confirm）已触发，在跑实例已收尾…
+# 旗舰交付环（需求 → 实现 ⇄ 独立验证红回环；验证红自动回炉重修，最多 3 轮）
+dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-loop
+# delivered: 图 code-loop@1.0.0 全部 3 个节点成功交付
+# mainline: refs/heads/run/rmtmggnvcv1r8/mainline@…
 # run: rmtmggnvcv1r8
-dsh-orchestra confirm --project demo --run rmtmggnvcv1r8
-# delivered: 图 dev-flow@1.3.0 全部 6 个节点成功交付
 ```
+
+[重型] `dev-flow`（需求 → 架构 → 并行编码 → 部署，含 fanout 与冲突解决路由）适合大型可分解任务——跑到部署前人工门禁会暂停（退出码 0）等 `confirm` 放行或 `--abort` 放弃，见[中断、恢复与人工门禁](#中断恢复与人工门禁)。
 
 ### 离线试跑（--fake）
 
@@ -334,7 +334,7 @@ mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
 usage: report --project <slug> --run <id> [--home <dir>]
 ```
 
-交付报告 / 失败归因的可读文案（纯读侧，不改任何状态）：头部（任务、图、状态、总时长、图采纳、**路由决策**——composer 决策记录的选中形态、三维理由、否决项，从 run 登记树制品读出）、节点时间线（每次尝试的 ✓交付 / ✗失败类别 / 制品清单）、制品树与逐件溯源、token 成本、路由记录、失败归因（composer 选中单节点图后诚实失败时附**重跑建议**：以显式图 `--graph dev-flow` 重跑是误路由唯一补救）；未终态时提示可 `resume`。
+交付报告 / 失败归因的可读文案（纯读侧，不改任何状态）：头部（任务、图、状态、总时长、图采纳、**路由决策**——composer 决策记录的选中形态、三维理由、否决项，从 run 登记树制品读出）、节点时间线（每次尝试的 ✓交付 / ✗失败类别 / 制品清单）、制品树与逐件溯源、token 成本、路由记录、失败归因（composer 选中单节点图后诚实失败时附**重跑建议**：以显式图 `--graph code-loop` 重跑是误路由唯一补救）；未终态时提示可 `resume`。
 
 ### fetch
 
