@@ -1061,8 +1061,12 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 
 **代价（已接受）**：0.1.x dsh 用户必须升级（拒载不留后门）；pi-ai data 目录仍为内部布局依赖（影响面收缩至模态标注，目录在场性不再依赖它）；canary 为新 CI schedule 资产（依赖托管 runner 环境）；多 profile 配置分裂是 dsh 侧世界形态，orchestra 只检测不代迁；orchestra-node profile 物化在新版 dsh 下的兼容性（bundle 组装/patch 叠加）实现期核实，本 ADR 只定配置消费契约。
 
-**演进项（记录不承诺）**：上游若提供 `dsh models list` 命令面（ADR-016 演进项同款），读侧聚合器整体替换为该事实源，出口形态不变——profile patch 读取届时降为 fallback。
+**修订（2026-11-06 同日，用户拍板：配置同步机制——用户零手工配置）**：M34 落地后新机器实测暴露产品缺口——dsh 用户配置模型的习惯入口是 dsh web（图形界面），配置落 web profile patch；「检测到配置在别处 → 指路让用户手搬 YAML 段」是工程师方案不是用户方案，产品验收标准应为**真实用户零手工配置可用**。增补决策 7：
+
+7. **配置同步（web → orchestra-node）**：llm-pi-ai 的用户事实源 = 其他 profile patch（web 为主阵地）；orchestra 维护 orchestra-node patch 内的镜像——触发面 = `presets install` 自动同步 + `doctor --fix` 手动补刀（web 改配置后跑一次），**run 前置检查保持纯读**（写动作只发生在显式命令，行为可预期）。合并语义：`llm-pi-ai.providers` 按字典合并、源 profile 的 provider 覆盖同名（web 最后扫描最高优先）、orchestra-node 特有的 provider 保留（web 删 provider 不跟删——保守不误删）；`agent-default-model` **只补缺不覆盖**（orchestra patch 已有 = 用户为 orchestra 特意选过档，尊重）；无源时两者皆不动。同步后 orchestra-node patch 仍是唯一真相源，决策 2 的读面/运行时同源原则完整保留。dshEnvIssues 的 config-elsewhere 文案从「请把该段加入」升级为「跑 presets install 或 doctor --fix 自动同步」。
+
+**演进项（记录不承诺）**：上游若提供 `dsh models list` 命令面（ADR-016 演进项同款），读侧聚合器整体替换为该事实源，出口形态不变——profile patch 读取届时降为 fallback；上游若恢复全局配置层，本修订的同步机制整体退役。
 
 ---
 
-*文档版本：v10（ADR-025 增补：dsh ≥0.2 配置面迁移——settings.yaml 退役、profile patch 为事实源、版本窗口拒载，D-21/M34）· 后续讨论直接在本文档上迭代，开放决策点解决后逐项转为正式章节。*
+*文档版本：v11（ADR-025 修订：配置同步机制——web → orchestra-node 镜像，用户零手工配置，D-21 后续）· 后续讨论直接在本文档上迭代，开放决策点解决后逐项转为正式章节。*

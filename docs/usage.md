@@ -427,10 +427,13 @@ zai-coding-cn
 ### doctor
 
 ```
-usage: doctor [--verify] [--home <dir>]
+usage: doctor [--verify] [--fix] [--home <dir>]
 ```
 
-只读体检（ADR-025）：dsh 定位与版本窗口（≥0.2）、orchestra-node profile patch 与全局缺省档、模型目录聚合结果、配置矛盾清单（0.1.x 残留 settings / 第三方配置落在其他 profile）、凭据文件原位、pi-ai 数据源。`--verify` 追加换档 patch 生效核验（跑一次 `dsh --dump-config` 文本级比对注入值，秒级、零 token）。发现红项退出码 1。
+dsh 集成面体检（ADR-025）：dsh 定位与版本窗口（≥0.2）、orchestra-node profile patch 与全局缺省档、模型目录聚合结果、配置矛盾清单（0.1.x 残留 settings / 第三方配置落在其他 profile）、凭据文件原位、pi-ai 数据源。发现红项退出码 1。
+
+- `--verify`：追加换档 patch 生效核验（跑一次 `dsh --dump-config` 文本级比对注入值，秒级、零 token）。
+- `--fix`：**配置同步**（ADR-025 修订）——把其他 profile（dsh web 为主阵地）的 llm-pi-ai 配置自动镜像进 orchestra-node patch：provider 字典合并（源覆盖同名、orchestra 特有保留、源删不跟删）、全局档只补缺不覆盖。`presets install` 也会自动做同一同步；在 dsh web 里改过模型配置后跑一次 `doctor --fix` 即可跟上。
 
 ### web
 
@@ -616,7 +619,7 @@ refs/run/<id>/artifacts          # 制品树（file 信道制品 + 溯源，repo
 | 报错 | 含义与处置 |
 |---|---|
 | `dsh <版本> < 0.2：orchestra 仅支持 dsh ≥0.2…` | dsh 版本窗口拒载（ADR-025）——升级 dsh（`npm install -g @deepseek-ai/dsh@latest`）或降级 dsh-orchestra |
-| `检测到 llm-pi-ai 配置在别处…` / `检测到 dsh 0.1.x 时代的 ~/.dsh/settings.yaml` | dsh ≥0.2 配置 per-profile：第三方模型配置不在 orchestra-node profile patch 里——按提示把该段加入 `~/.dsh/profiles/orchestra-node/cordis.patch.yml`（`doctor` 可复检） |
+| `检测到 llm-pi-ai 配置在别处…` / `检测到 dsh 0.1.x 时代的 ~/.dsh/settings.yaml` | dsh ≥0.2 配置 per-profile：跑 `presets install` 或 `doctor --fix` 自动把 dsh web 等处的模型配置镜像进 orchestra-node patch（`doctor` 可复检） |
 | `preset '<id>' missing node.patch.yml at …; run 'presets install' first` | 真跑前先 `presets install` |
 | `preset '<id>' not installed (looked in <dir>)` | 图引用的 preset 不在注册表；`presets install` 或 `--presets` 指向正确目录 |
 | `graph <名>@<版本> rejected (N errors): …` | 图静态验证失败，错误全量列出（节点/边定位）：类型流缺口（`type break — …`）、环（`cycle in edges …`）、路由缺 `max`、preset 版本未命中等；按清单修图 |

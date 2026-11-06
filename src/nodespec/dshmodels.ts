@@ -7,9 +7,9 @@
  * 值表示 = `<provider>/<型号>` 复合 id（agent-default-model 需要 provider+model 两元）。
  * dsh 包定位失败（未装/桩环境）= 诚实降级为 deepseek 缺省目录，不造假数据。
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { commandEntryCandidates } from '../pathenv.ts';
 import { dshHome, ORCHESTRA_PROFILE } from './profile.ts';
 
@@ -414,9 +414,101 @@ export function describeDshEnvIssues(issues: readonly DshEnvIssue[]): string {
       );
     } else {
       lines.push(
-        `检测到 llm-pi-ai 配置在别处（${it.found.join('、')}），而 ${it.profilePatch} 没有 llm-pi-ai 段——orchestra 节点将看不到第三方模型。请把该段加入 ${it.profilePatch}`,
+        `检测到 llm-pi-ai 配置在别处（${it.found.join('、')}），而 ${it.profilePatch} 没有 llm-pi-ai 段——跑 'presets install' 或 'doctor --fix' 自动同步（ADR-025 修订：配置镜像自动维护）`,
       );
     }
   }
   return lines.join('\n');
+}
+
+/** 配置同步结果（ADR-025 修订决策 7）——presets install 输出与 doctor --fix 报告共用 */
+export interface ProviderSyncResult {
+  /** 源 profile patch 路径（有 llm-pi-ai 或 agent-default-model 可采的） */
+  sources: string[];
+  /** 合入/更新的 provider 名（源值覆盖既有同名）；空 = 无变化 */
+  updatedProviders: string[];
+  /** agent-default-model 补缺值（orchestra-node patch 已有时为 null——只补缺不覆盖） */
+  filledDefaultModel: { provider: string; model: string; reasoningEffort?: string } | null;
+}
+
+/**
+ * 配置同步（ADR-025 修订决策 7）：llm-pi-ai 的用户事实源 = 其他 profile patch（web 为主阵地，
+ * 字母序扫描、web 最后处理最高优先），orchestra 维护 orchestra-node patch 内的镜像。
+ * 合并语义：providers 字典合并、源覆盖同名、orchestra 特有 provider 保留（源删不跟删）；
+ * agent-default-model 只补缺（已有 = 用户为 orchestra 特意选过档，尊重）；无源不动。
+ * 写侧动作只发生在 install / doctor --fix 显式命令，run 前置检查保持纯读。
+ */
+export function syncProviderConfigFromProfiles(
+  patchFile: string,
+  opts: { dshHomeDir?: string } = {},
+): ProviderSyncResult {
+  const home = opts.dshHomeDir ?? dshHome();
+  const result: ProviderSyncResult = { sources: [], updatedProviders: [], filledDefaultModel: null };
+
+  const names: string[] = [];
+  try {
+    const profilesDir = join(home, 'profiles');
+    if (existsSync(profilesDir)) {
+      for (const name of readdirSync(profilesDir)) {
+        if (name === ORCHESTRA_PROFILE) continue;
+        names.push(name);
+      }
+    }
+  } catch {
+    return result; // profiles 目录不可读：无源可同步，诚实空手而归
+  }
+  names.sort();
+  const webIdx = names.indexOf('web');
+  if (webIdx >= 0) names.push(...names.splice(webIdx, 1)); // web 最后处理（同名覆盖最高优先）
+
+  const mergedProviders: Record<string, unknown> = {};
+  let mergedDefault: { provider: string; model: string; reasoningEffort?: string } | null = null;
+  for (const name of names) {
+    const file = join(home, 'profiles', name, 'cordis.patch.yml');
+    if (!existsSync(file)) continue;
+    const entries = readProfilePatch(file);
+    const piAi = entries.find((e) => e.id === 'llm-pi-ai')?.config?.['providers'];
+    const adm = agentDefaultModelEntry(entries);
+    if (piAi === undefined && adm === null) continue;
+    result.sources.push(file);
+    if (typeof piAi === 'object' && piAi !== null && !Array.isArray(piAi)) {
+      Object.assign(mergedProviders, piAi as Record<string, unknown>);
+    }
+    if (adm !== null) mergedDefault = adm;
+  }
+  if (result.sources.length === 0) return result;
+
+  const entries = readProfilePatch(patchFile);
+  const merged: ProfilePatchEntry[] = [...entries];
+  let changed = false;
+
+  const existing = merged.find((e) => e.id === 'llm-pi-ai');
+  if (Object.keys(mergedProviders).length > 0) {
+    const current = (existing?.config?.['providers'] ?? {}) as Record<string, unknown>;
+    const next: Record<string, unknown> = { ...current, ...mergedProviders };
+    for (const [k, v] of Object.entries(mergedProviders)) {
+      if (JSON.stringify(current[k]) !== JSON.stringify(v)) result.updatedProviders.push(k);
+    }
+    if (result.updatedProviders.length > 0 || existing === undefined) {
+      changed = true;
+      const config = { ...(existing?.config ?? {}), providers: next };
+      const entry: ProfilePatchEntry = { id: 'llm-pi-ai', name: '@deepseek-ai/dsh-llm-pi-ai', config };
+      const idx = merged.findIndex((e) => e.id === 'llm-pi-ai');
+      if (idx >= 0) merged[idx] = entry;
+      else merged.push(entry);
+    }
+  }
+
+  if (mergedDefault !== null && !merged.some((e) => e.id === 'agent-default-model')) {
+    changed = true;
+    result.filledDefaultModel = mergedDefault;
+    merged.push({
+      id: 'agent-default-model',
+      name: '@deepseek-ai/dsh-agent-default-model',
+      config: { ...mergedDefault },
+    });
+  }
+
+  if (changed) writeFileSync(patchFile, stringifyYaml(merged));
+  return result;
 }
