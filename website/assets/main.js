@@ -1,5 +1,5 @@
-// dsh-orchestra 官网交互 — 滚动显现、导航态、dev-flow 图动画时序。零依赖。
-// 图动画是机制示意：节点/路由规则来自真实图数据，时序为叙述性编排（逐字实录见证据区）。
+// dsh-orchestra 官网交互 — 滚动显现、导航态、code-loop 图动画时序。零依赖。
+// 图动画是机制示意：节点/路由规则来自真实图数据，时序为叙述性编排（逐字实录见示例区）。
 (function () {
   'use strict';
 
@@ -33,16 +33,16 @@
   window.addEventListener('scroll', onScroll, { passive: true });
   onScroll();
 
-  /* ---------- dev-flow 图动画 ---------- */
+  /* ---------- code-loop 交付环动画 ---------- */
   var svg = document.getElementById('flowSvg');
   if (!svg) return;
   var statusEl = document.getElementById('flowStatus');
   var dotEl = document.getElementById('flowDot');
   var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  var NODES = ['n-req', 'n-arch', 'n-cod1', 'n-cod2', 'n-cod3', 'n-test', 'n-res', 'n-dep'];
-  var EDGES = ['e-ra', 'e-ac', 'e-c1t', 'e-c2t', 'e-c3t', 'e-td', 'e-rt'];
-  var ROUTES = ['e-fb', 'e-cf'];
+  var NODES = ['n-req', 'n-dev', 'n-ver'];
+  var EDGES = ['e-rd', 'e-dv', 'e-rv'];
+  var ROUTES = ['e-fb'];
   var STATES = ['n-ready', 'n-running', 'n-done', 'n-fail'];
 
   function el(id) { return svg.getElementById(id); }
@@ -60,11 +60,6 @@
     ROUTES.forEach(function (id) { el(id).classList.remove('e-hot-r'); });
     (ids || []).forEach(function (id) { el(id).classList.add('e-hot-r'); });
   }
-  function gate(cls) {
-    var g = el('gate');
-    g.classList.remove('gate-armed', 'gate-passed');
-    if (cls) g.classList.add(cls);
-  }
   function say(text, tone) {
     if (statusEl) statusEl.textContent = text;
     if (dotEl) dotEl.className = 'dot ' + (tone || 'idle');
@@ -72,58 +67,34 @@
 
   function reset() {
     NODES.forEach(function (id) { setNode(id, null); });
-    hot([]); hotRoute([]); gate(null);
+    hot([]); hotRoute([]);
   }
 
   function finishState() {
     NODES.forEach(function (id) { setNode(id, 'n-done'); });
-    hot(['e-ra', 'e-ac', 'e-c1t', 'e-c2t', 'e-c3t', 'e-td']);
-    gate('gate-passed');
-    say('delivered · mainline 快进回你的仓库 ✓', 'ok');
+    hot(['e-rd', 'e-dv', 'e-rv']);
+    say('delivered · mainline 收回到你的仓库 ✓', 'ok');
   }
 
   // 每步 = [相对上一步的延迟 ms, 动作]
   var STEPS = [
     [400, function () { say('requirement · req-analyst 通读工作区', 'run'); setNode('n-req', 'n-ready'); }],
     [250, function () { setNode('n-req', 'n-running'); }],
-    [1450, function () { setNode('n-req', 'n-done'); hot(['e-ra']); say('产出 spec：需求规格'); }],
-    [350, function () { setNode('n-arch', 'n-ready'); }],
-    [250, function () { setNode('n-arch', 'n-running'); say('architecture · arch 冻结共享接口、拆工作包', 'run'); }],
-    [1450, function () { setNode('n-arch', 'n-done'); hot(['e-ac']); say('产出 arch：work_packages 清单'); }],
-    [350, function () { setNode('n-cod1', 'n-ready'); setNode('n-cod2', 'n-ready'); setNode('n-cod3', 'n-ready'); }],
-    [250, function () {
-      setNode('n-cod1', 'n-running'); setNode('n-cod2', 'n-running'); setNode('n-cod3', 'n-running');
-      say('coding · coder 按工作包 fanout ×3 并行轨', 'run');
+    [1500, function () { setNode('n-req', 'n-done'); hot(['e-rd']); say('产出 spec：验收清单逐条可机检'); }],
+    [350, function () { setNode('n-dev', 'n-ready'); }],
+    [250, function () { setNode('n-dev', 'n-running'); say('dev · implementer 按规格实现 + 内环测试', 'run'); }],
+    [1900, function () { setNode('n-dev', 'n-done'); hot(['e-dv', 'e-rv']); say('交付 patch（git 提交）+ test-report 伴随'); }],
+    [350, function () { setNode('n-ver', 'n-ready'); }],
+    [250, function () { setNode('n-ver', 'n-running'); say('verify · tester 独立验证：按 spec 验收清单逐条对验', 'run'); }],
+    [1900, function () {
+      setNode('n-ver', 'n-fail'); hotRoute(['e-fb']);
+      say('verdict red → 测试报告作为证据回带 dev 重修（max 3）', 'bad');
     }],
-    [1500, function () { setNode('n-cod1', 'n-done'); say('coding-1 交付 patch（git 提交）'); }],
-    [500, function () { setNode('n-cod2', 'n-done'); say('coding-2 交付 patch（git 提交）'); }],
-    [600, function () {
-      setNode('n-cod3', 'n-done'); hot(['e-c1t', 'e-c2t']);
-      say('fan-in 合并……出现冲突', 'bad');
-    }],
-    [500, function () {
-      hotRoute(['e-cf']); setNode('n-res', 'n-ready');
-      say('on: conflict → 直送 resolve 现场解决', 'run');
-    }],
-    [250, function () { setNode('n-res', 'n-running'); }],
-    [1400, function () { setNode('n-res', 'n-done'); hotRoute([]); hot(['e-rt']); say('冲突解决，重新合流'); }],
-    [500, function () { hot(['e-c3t']); setNode('n-test', 'n-ready'); }],
-    [250, function () { setNode('n-test', 'n-running'); say('testing · tester 独立验证（与 coder 不同人格与契约）', 'run'); }],
-    [1700, function () {
-      setNode('n-test', 'n-fail'); hotRoute(['e-fb']);
-      say('verdict red → 测试报告作为证据回带 coding 全轨重修（max 2）', 'bad');
-    }],
-    [1100, function () {
-      setNode('n-cod2', 'n-running'); setNode('n-cod3', 'n-running');
-      say('coding 按测试报告修复', 'run');
-    }],
-    [1400, function () { setNode('n-cod2', 'n-done'); setNode('n-cod3', 'n-done'); hot(['e-c2t', 'e-c3t']); }],
-    [500, function () { setNode('n-test', 'n-running'); say('testing 二轮独立验证', 'run'); }],
-    [1500, function () { setNode('n-test', 'n-done'); hotRoute([]); say('verdict green ✓', 'ok'); }],
-    [600, function () { gate('gate-armed'); say('awaiting-confirm：部署前人工门禁，等你放行', 'run'); }],
-    [2100, function () { gate('gate-passed'); hot(['e-td']); setNode('n-dep', 'n-ready'); }],
-    [250, function () { setNode('n-dep', 'n-running'); say('deploy · deployer 构建打包部署（test-report 非 green 拒部署）', 'run'); }],
-    [1500, function () { setNode('n-dep', 'n-done'); say('delivered · mainline 快进回你的仓库 ✓', 'ok'); }]
+    [1300, function () { setNode('n-dev', 'n-running'); say('dev 按验证报告逐条修复', 'run'); }],
+    [1600, function () { setNode('n-dev', 'n-done'); hot(['e-dv']); }],
+    [500, function () { setNode('n-ver', 'n-running'); say('verify 二轮独立验证（验证代码随制品可复核）', 'run'); }],
+    [1700, function () { setNode('n-ver', 'n-done'); hotRoute([]); say('verdict green ✓', 'ok'); }],
+    [900, function () { say('delivered · mainline 收回到你的仓库 ✓', 'ok'); }]
   ];
 
   var timers = [];
