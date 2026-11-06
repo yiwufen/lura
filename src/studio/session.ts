@@ -15,7 +15,7 @@ import { graphCatalogLines, rosterLines, type GraphCatalogEntry } from '../job/c
 import { realNodeExecutable } from '../scheduler/exec.ts';
 import { escalateKill } from '../scheduler/process.ts';
 import { spawnPlan } from '../pathenv.ts';
-import { modelPatchPath, nodePatchPath } from '../nodespec/install.ts';
+import { nodePatchPath } from '../nodespec/install.ts';
 import { packageRoot } from '../pkgroot.ts';
 import type { Registry } from '../nodespec/registry.ts';
 import { listSessionArchives, dshSessionsDir } from '../web/dshsessions-io.ts';
@@ -132,8 +132,8 @@ export class StudioSession {
     this.sessionsDir = dshSessionsDir(opts.dshHome);
     this.fake = opts.fake;
     this.fakePlan = opts.fakePlan ?? [];
-    if (!this.fake && (!existsSync(modelPatchPath(opts.home)) || !existsSync(nodePatchPath(opts.presetsDir, 'composer')))) {
-      throw new Error('真会话前置缺失（model patch / composer node.patch.yml）——先 presets install');
+    if (!this.fake && !existsSync(nodePatchPath(opts.presetsDir, 'composer'))) {
+      throw new Error('真会话前置缺失（composer node.patch.yml）——先 presets install');
     }
   }
 
@@ -186,7 +186,7 @@ export class StudioSession {
         },
       }
       : (() => {
-        const e = realNodeExecutable({ home: this.home, presetsDir: this.presetsDir, presetId: 'composer', jobText: task });
+        const e = realNodeExecutable({ presetsDir: this.presetsDir, presetId: 'composer', jobText: task });
         return { file: e.file, args: e.args, env: baseEnv };
       })();
     return new Promise((resolve) => {

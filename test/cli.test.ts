@@ -84,7 +84,7 @@ test('cli: run --graph <路径> 单节点图 --fake 端到端；presets install 
   ]);
   strictEqual(installRes.code, 0, installRes.stderr);
   ok(installRes.stdout.includes('req-analyst'), installRes.stdout);
-  ok(installRes.stdout.includes('model patch:'), installRes.stdout);
+  ok(installRes.stdout.includes('model profile patch:'), installRes.stdout);
 
   const graphFile = join(root, 'spec-only.yml');
   writeFileSync(
@@ -208,10 +208,10 @@ test('cli: 发起期能力硬拦截（ADR-016 修订四）——无 image 声明
 
   // ③ settings 声明 vision-exp（inputModalities text+image）→ 覆盖到它放行
   const dshHome2 = join(root, 'dshhome2');
-  mkdirSync(dshHome2, { recursive: true });
+  mkdirSync(join(dshHome2, 'profiles', 'orchestra-node'), { recursive: true });
   writeFileSync(
-    join(dshHome2, 'settings.yaml'),
-    'llm-deepseek:\n  models:\n    - id: deepseek-v4-flash\n    - id: deepseek-v4-flash-vision-exp\n      inputModalities: [text, image]\n',
+    join(dshHome2, 'profiles', 'orchestra-node', 'cordis.patch.yml'),
+    "- id: llm-deepseek\n  config:\n    models:\n      - id: deepseek-v4-flash\n      - id: deepseek-v4-flash-vision-exp\n        inputModalities: [text, image]\n",
   );
   const pass = await sh(process.execPath, [
     CLI, 'run', '--project', 'vgate3', '--task', 'x', '--source', src, '--graph', graphFile,
@@ -267,7 +267,7 @@ test('cli: init 显式注册项目 + 脏文件警告；status 无 --run 列全�
 test('cli: 未知命令与缺参给出用法提示（退出码 2）', async () => {
   const bad = await sh(process.execPath, [CLI, 'bogus']);
   strictEqual(bad.code, 2);
-  ok(bad.stdout.includes('commands: init | projects | run | resume | confirm | stop | fetch | merge | pr | status | report | gc | presets install | graphs | models | web'));
+  ok(bad.stdout.includes('commands: init | projects | run | resume | confirm | stop | fetch | merge | pr | status | report | gc | presets install | graphs | models | doctor | web'));
   const noTask = await sh(process.execPath, [CLI, 'run', '--project', 'x']);
   strictEqual(noTask.code, 2);
   ok(noTask.stdout.includes('usage: run'));
@@ -1129,15 +1129,12 @@ test('cli: models 值域读口——provider 分组 + vision 标注 + 全局缺�
   ok(res.stdout.includes('deepseek-official/deepseek-v4-pro'), res.stdout);
   ok(!res.stdout.includes('vision'), res.stdout); // 能力 = 声明：缺省目录未声明 image
 
-  // settings 声明 vision 型号 + home 指定缺省档 → 标注随行
+  // patch 声明 vision 型号 + agent-default-model 缺省档（ADR-025：同一 profile patch）→ 标注随行
+  mkdirSync(join(dshHome, 'profiles', 'orchestra-node'), { recursive: true });
   writeFileSync(
-    join(dshHome, 'settings.yaml'),
-    'llm-deepseek:\n  models:\n    - id: deepseek-v4-flash\n    - id: deepseek-v4-pro\n      inputModalities: [text, image]\n',
-  );
-  mkdirSync(join(home, 'dsh'), { recursive: true });
-  writeFileSync(
-    join(home, 'dsh', 'settings.yaml'),
-    'agent-default-model:\n  provider: deepseek-official\n  model: deepseek-v4-pro\n',
+    join(dshHome, 'profiles', 'orchestra-node', 'cordis.patch.yml'),
+    "- id: llm-deepseek\n  config:\n    models:\n      - id: deepseek-v4-flash\n      - id: deepseek-v4-pro\n        inputModalities: [text, image]\n"
+      + "- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-v4-pro\n",
   );
   const res2 = await sh(process.execPath, [CLI, 'models', '--home', home], { env: { DSH_HOME: dshHome } });
   strictEqual(res2.code, 0, res2.stderr);

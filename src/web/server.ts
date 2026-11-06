@@ -25,7 +25,7 @@ import { loadRegistry } from '../nodespec/registry.ts';
 import { readPresetMeta } from '../nodespec/meta.ts';
 import { readModelEnv } from './modelenv.ts';
 import { REASONING_EFFORTS, agentBaseModel } from '../nodespec/install.ts';
-import { catalogIds, checkVisionRequirement, readModelCatalog, splitComposite, userDshSettingsFile } from '../nodespec/dshmodels.ts';
+import { catalogIds, checkVisionRequirement, readModelCatalog, splitComposite, profilePatchPath, profilePatchPathIn } from '../nodespec/dshmodels.ts';
 import { filePathOf } from '../pathenv.ts';
 import { loadGraph } from '../graph/loader.ts';
 import { packageRoot } from '../pkgroot.ts';
@@ -66,7 +66,7 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
  * 深度 ∈ REASONING_EFFORTS、预算为正整数 tokens、时限为正整数秒；键合法性（节点名 ∈ 图）由 CLI 在图解析后判 */
 function parseNodeOverrides(
   b: Record<string, unknown>,
-  settingsFile: string,
+  profilePatch: string,
 ): { ok: true; models: Map<string, string>; efforts: Map<string, string>; budgets: Map<string, number>; times: Map<string, number> } | { ok: false; error: string } {
   const models = new Map<string, string>();
   const efforts = new Map<string, string>();
@@ -76,7 +76,7 @@ function parseNodeOverrides(
     if (typeof b.nodeModels !== 'object' || b.nodeModels === null || Array.isArray(b.nodeModels)) {
       return { ok: false, error: 'nodeModels must be an object of node → model' };
     }
-    const known = catalogIds(readModelCatalog({ settingsFile }));
+    const known = catalogIds(readModelCatalog({ profilePatch }));
     for (const [node, model] of Object.entries(b.nodeModels as Record<string, unknown>)) {
       if (typeof model !== 'string') return { ok: false, error: `nodeModels.${node} must be a provider/model string` };
       if (splitComposite(model) === null || !known.includes(model)) {
@@ -661,11 +661,11 @@ export function startWebServer(opts: {
     // GET /api/models —— 全局缺省档（settings.yaml agent-default-model：缺省型号 + 思考深度基线）
     // 与 dsh 环境聚合模型目录（provider 分组）：发起面板节点配置卡的下拉数据源
     if (req.method === 'GET' && parts.length === 2 && parts[1] === 'models') {
-      const env = readModelEnv(home);
+      const env = readModelEnv({ profilePatch: opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : undefined });
       return jsonResponse(res, 200, {
         ...env,
         groups: readModelCatalog({
-          settingsFile: opts.dshHome !== undefined ? join(opts.dshHome, 'settings.yaml') : userDshSettingsFile(),
+          profilePatch: opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
         }).groups,
       });
     }
@@ -749,7 +749,7 @@ export function startWebServer(opts: {
         }
         // 节点级覆盖（ADR-016 修订）：服务端封闭集合校验（诚实 400，优于 CLI 子进程秒死）；
         // 仅显式 graph 的 run 可带（与 CLI 同判）
-        const overrides = parseNodeOverrides(b, opts.dshHome !== undefined ? join(opts.dshHome, 'settings.yaml') : userDshSettingsFile());
+        const overrides = parseNodeOverrides(b, opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath());
         if (!overrides.ok) return jsonResponse(res, 400, { error: overrides.error });
         if (
           (overrides.models.size > 0 || overrides.efforts.size > 0 || overrides.budgets.size > 0 || overrides.times.size > 0) &&
@@ -771,9 +771,9 @@ export function startWebServer(opts: {
               frozen.nodes.map((n) => ({ name: n.name, spec: n.spec })),
               Object.fromEntries(overrides.models),
               readModelCatalog({
-                settingsFile: opts.dshHome !== undefined ? join(opts.dshHome, 'settings.yaml') : userDshSettingsFile(),
+                profilePatch: opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
               }),
-              agentBaseModel(home),
+              agentBaseModel(),
             );
             if (vision.errors.length > 0) {
               return jsonResponse(res, 400, { error: `模型能力拦截（model_requires）：${vision.errors.join('；')}` });

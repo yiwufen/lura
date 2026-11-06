@@ -922,6 +922,8 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 
 **演进项（记录不承诺）**：上游若提供 `dsh models list` 命令面或 dsh web 目录投影补 `inputModalities`，聚合器内部整体替换为该事实源，出口形态不变。
 
+**修订五（2026-11-06，事实源与换档机制整体迁移，见 ADR-025）**：dsh 0.2.x 废弃 settings.yaml 机制（插件删除 + 单向迁移），本 ADR 修订二的事实源（settings + pi-ai 静态聚合）与换档机制（实例 settings 文档全量透传）随之迁移：读侧主事实源 = orchestra-node profile 的 cordis.patch.yml，写侧 = agent-default-model 单 entry patch，透传约束消失；dsh 版本窗口 ≥0.2 旧版拒载。覆盖维度（node-effort/budget/time、能力拦截、覆盖纪律）不动。
+
 ### ADR-018 · merge 出口按有无 origin 分流：方向反转进产品（2026-09-08）
 
 **背景**：本机仓库实录（2026-09-08）——本地 main 与 origin/main 分叉（ahead 2 / behind 9），本地仅有的两个提交均为 `orchestra: merge run …`（merge 出口产物）；同一批 run 经 `pr` 出口推送分支走 GitHub PR 合入后，远程 main 产生**不同 SHA** 的合并提交，`git pull` 从此报 divergent branches。根因：merge commit 的 SHA 由时间戳/committer 等元数据参与决定，**同一份内容合并两次 SHA 必不相同**——只要本地 main 与远程 main 两个引用都可被写（本地 merge 出口写一次、远程 PR 合入写一次），双合并与分叉就是结构性必然，不是使用纪律问题。用户分两类：纯本地用户（`--into` 仓库无 origin，只有一个 main，merge 合入 main 本身就是集成的完成，现状无任何问题）；维护远程的用户（有 origin 走 PR 工作流，两个 main 都被动，必踩分叉）。
@@ -1042,6 +1044,25 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 
 **代价（已接受）**：大型可分解任务失去内置形态（走多 run 编排或自建 fanout 图）；dev-flow 用户记忆迁移（推广前夜为最低成本窗口）；叙事全面重写（README/官网/usage/插件 references——M32 T32.4 一并清偿）。
 
+### ADR-025 · dsh ≥0.2 配置面迁移：settings.yaml 退役、profile patch 为事实源、版本窗口拒载（2026-11-06，M34）
+
+**背景**：新机器实测（2026-11-06）——新装 dsh + 配置 glm 后 orchestra 拿不到第三方模型组。探查结论（隔离安装 0.2.2-rc.1 = 当前 npm latest 逐环对比 + 端到端复现）：dsh 0.2.x **settings 机制整体退役**——`dsh-settings-file` 插件删除（`id: settings` entry 被新 `dsh-settings` 服务占用，config 无 `path` 字段）；配置存储改为 **active profile 的 Cordis patch**（`<DSH_HOME>/profiles/<name>/cordis.patch.yml`）；旧 `~/.dsh/settings.yaml` 在首次完整启动时被**单向改名** `settings.yaml.imported` 并逐段迁移进 profile patch（段名经 `LEGACY_SECTION_ENTRIES` 重映射，如 `llm-deepseek` → `dsh-llm-deepseek-api-key`）。pi-ai 数据目录、providers 配置契约、`DSH_HOME` 布局、dsh-base 捆绑 llm-pi-ai 均未变（0.2.x 全系横扫确认）。orchestra 三断点（均实验复现）：① `readModelCatalog` 读 settings.yaml → glm 组消失只剩 deepseek 缺省；② `renderOverrideSettingsDoc` 全量透传源为空 → 生成文档缺 llm-pi-ai 段 = provider 未注册；③ spawn patch `- id: settings/config.path` 指向已删插件 entry → **静默失效**（节点默默跑全局缺省档，显示与运行时不一致）。结构收口信号成立：win32 shim（§8 已修）、pi-ai 路径（本次侥幸未碎）、settings 机制（本次碎）= 三次同根因（orchestra 读 dsh 内部布局/已废弃机制）。
+
+**决策**：
+
+1. **dsh 版本窗口 = ≥0.2.x，旧版显式拒载**（用户拍板 2026-11-06）：版本探测 = `findDshPackageRoot` 已定位包根的 `package.json` `version` 字段（零 spawn 成本）。拒载点 = run/spawn 前置检查 + doctor，报错明示「dsh X.Y < 0.2，settings 机制已变更，请升级 dsh 或降级 dsh-orchestra」，不留 0.1.x 双轨——双轨维护成本随 dsh 每次升级翻倍。
+2. **读侧主事实源 = profile patch**：`<DSH_HOME>/profiles/orchestra-node/cordis.patch.yml` 的 `- id: llm-pi-ai → config.providers`（0.2.x 文档化公开机制）+ llm-deepseek 系 entry 的 `models` 覆盖。pi-ai 内置数据目录（node_modules 内部布局）**降级**为 inputModalities 能力声明补充源——目录在场性以 patch providers 为准。多 profile 迁移分裂坑：settings.yaml 迁移发生在**首次 boot 的 active profile**（用户先跑过 dsh web 则配置落 web profile）→ 聚合以 orchestra-node patch 为主 + 跨 profile 矛盾检测（他 profile patch 有 llm-pi-ai 而 orchestra-node 缺 = 红灯指路，不代迁）。
+3. **写侧换档 = agent-default-model 单 entry patch**：spawn 期生成 `- id: agent-default-model / config: {provider, model, reasoningEffort?}`，**废弃**「实例 settings 文档全量透传 + `settings` entry path 指向」机制（ADR-016 修订二的透传约束在新机制下消失——patch 层自动继承 profile 用户配置，`缺段 = provider 未注册` 的隐蔽坑结构性消解）。换档从「集成」变「组合」，与 node-protocol 哲学同构。凭据原位原则不变（新版凭据面变化实现期核实，doctor 增查）。
+4. **矛盾红灯（静默降级收缩）**：「诚实降级为 deepseek 缺省」只保留给**无任何第三方配置痕迹**的机器；检测到迁移痕迹（`settings.yaml.imported`）或任一 profile patch 有 llm-pi-ai entry 而聚合目录缺该组 → 显式拒绝/警告。静默半死变显式红灯。
+5. **doctor 只读命令 + run 前轻检**：doctor = 独立 CLI 子命令（dsh 版本窗口 / 事实源健康度 / 凭据原位 / spawn patch 生效核验——patch 前后 `--dump-config` 对比 agent-default-model entry），全只读零新事件零新状态（`models` 只读命令先例）；run 前 = 零成本文件矛盾检查（版本窗口 + 决策 4 红灯，拒跑）。
+6. **CI canary + 版本窗口声明**：定时（schedule）对 npm 最新 dsh 跑**零 token 冒烟**——干净 `DSH_HOME` + 合成配置（含 llm-pi-ai 段）+ boot 至凭据报错退出（不调模型，覆盖 boot/profile/配置消费全链路）+ `readModelCatalog` 断言 glm 组在场 + patch 生效断言；断裂先于用户发现。版本窗口声明入 usage.md/README（本次探查方法即 canary 范式，实测可复现）。
+
+**理由**：三次同根因触发结构收口——不是再打一个补丁，而是把「dsh 事实源」全部迁到**文档化公开契约档**（profile patch 结构 / CLI 参数 / `DSH_HOME` 布局），不再依赖 npm 包内部布局与已废弃机制；dsh 尚在 0.x rc 无 semver 承诺，显式窗口 + canary 把「跟随成本」从用户侧事故变为维护侧信号。
+
+**代价（已接受）**：0.1.x dsh 用户必须升级（拒载不留后门）；pi-ai data 目录仍为内部布局依赖（影响面收缩至模态标注，目录在场性不再依赖它）；canary 为新 CI schedule 资产（依赖托管 runner 环境）；多 profile 配置分裂是 dsh 侧世界形态，orchestra 只检测不代迁；orchestra-node profile 物化在新版 dsh 下的兼容性（bundle 组装/patch 叠加）实现期核实，本 ADR 只定配置消费契约。
+
+**演进项（记录不承诺）**：上游若提供 `dsh models list` 命令面（ADR-016 演进项同款），读侧聚合器整体替换为该事实源，出口形态不变——profile patch 读取届时降为 fallback。
+
 ---
 
-*文档版本：v9（ADR-024 增补：图形态重组——交付环主形态，流水线退役与 fanout 降级，D-20/M31 实测 gate）· 后续讨论直接在本文档上迭代，开放决策点解决后逐项转为正式章节。*
+*文档版本：v10（ADR-025 增补：dsh ≥0.2 配置面迁移——settings.yaml 退役、profile patch 为事实源、版本窗口拒载，D-21/M34）· 后续讨论直接在本文档上迭代，开放决策点解决后逐项转为正式章节。*

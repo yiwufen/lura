@@ -7,15 +7,27 @@
  * confirm = 人工门禁放行/显式放弃（v4，ADR-009）。
  */
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { defaultHome, initProject, syncMirror, classifySource } from './repo/project.ts';
 import { git, gitOk, identityArgs, GitError } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
-import { installPresets, modelPatchPath, nodePatchPath, REASONING_EFFORTS, agentBaseModel } from './nodespec/install.ts';
-import { catalogIds, checkVisionRequirement, readModelCatalog, splitComposite } from './nodespec/dshmodels.ts';
-import { enhancedProfileReady, setupOrchestraProfile } from './nodespec/profile.ts';
+import { installPresets, nodePatchPath, REASONING_EFFORTS, agentBaseModel, renderAgentDefaultModelPatch } from './nodespec/install.ts';
+import {
+  catalogIds,
+  checkVisionRequirement,
+  readModelCatalog,
+  splitComposite,
+  dshVersionInfo,
+  dshEnvIssues,
+  describeDshEnvIssues,
+  profilePatchPath,
+  readProfilePatch,
+  findPiAiDataDir,
+} from './nodespec/dshmodels.ts';
+import { enhancedProfileReady, setupOrchestraProfile, dshHome } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
 import { builtinGraphNames, loadNamedGraph, registeredGraphDir, graphCatalog } from './graph/resolve.ts';
@@ -185,10 +197,20 @@ function parseFake(args: Args): { behaviors: Record<string, string> } | null {
   return args.flags.has('fake') ? { behaviors: inject ? parseInject(inject) : {} } : null;
 }
 
-/** 真跑前置检查：dsh 资产与各节点组装叠加必须已安装（fail-fast，优于派发中途失败） */
+/** 真跑前置检查（ADR-025）：dsh 版本窗口拒载 + 矛盾提示 + 各节点组装叠加必须已安装
+ *  （fail-fast，优于派发中途失败）。版本 <0.2 = 拒（orchestra 仅支持 dsh ≥0.2）；
+ *  配置在别处 = 警告不拒——覆盖值已有目录值域校验兜底（glm 不在目录即拒绝 --node-model），
+ *  不会静默跑错档；拒跑会误伤「配了第三方但本次任务用 deepseek」的机器。 */
 function checkRealAssets(home: string, registry: Registry, graph: FrozenGraph): void {
-  if (!existsSync(modelPatchPath(home))) {
-    throw new Error(`model patch missing at ${modelPatchPath(home)}; run 'presets install' first`);
+  const issues = dshEnvIssues();
+  const unsupported = issues.filter((it) => it.kind === 'version-unsupported');
+  if (unsupported.length > 0) {
+    throw new Error(`dsh 环境检查未过：\n- ${describeDshEnvIssues(unsupported).split('\n').join('\n- ')}`);
+  }
+  for (const w of issues) {
+    if (w.kind !== 'version-unsupported') {
+      process.stderr.write(`警告: ${describeDshEnvIssues([w])}\n`);
+    }
   }
   for (const n of graph.nodes) {
     const patch = nodePatchPath(registry.dir, n.preset.id);
@@ -330,7 +352,7 @@ async function cmdRun(args: Args): Promise<number> {
     graph.nodes.map((n) => ({ name: n.name, spec: n.spec })),
     nodeModels,
     readModelCatalog(),
-    agentBaseModel(home),
+    agentBaseModel(),
   );
   if (vision.errors.length > 0) {
     throw new Error(`模型能力拦截（model_requires）：\n- ${vision.errors.join('\n- ')}`);
@@ -738,7 +760,8 @@ function cmdPresetsInstall(args: Args): number {
   // v1.5：顺带装配 orchestra-node profile（协议实现插件）；失败仅警告，保持黑盒模式
   const profile = setupOrchestraProfile();
   process.stdout?.write?.(
-    `installed: ${r.installed.join(', ')}\npresets: ${r.presetsDir}\nmodel patch: ${modelPatchPath(r.home)}\nnode profile: ${profile.message}\n`,
+    `installed: ${r.installed.join(', ')}\npresets: ${r.presetsDir}\nmodel profile patch: ${profilePatchPath()}\nnode profile: ${profile.message}\n` +
+      (r.migratedFrom !== null ? `migrated: 旧全局档 ${r.migratedFrom} → profile patch（原文件改名 .migrated 留档）\n` : ''),
   );
   return 0;
 }
@@ -1348,13 +1371,12 @@ async function cmdGraphs(args: Args): Promise<number> {
 }
 
 /**
- * models（M29 修正二轮）：--node-model 值域读口——dsh 环境聚合目录（与 dsh web 模型列表
- * 同源）+ 全局缺省档标注（<home>/dsh/settings.yaml，agentBaseModel 坏形回落冒烟档）。
- * 发车前节点级细调的取值面（web GET /api/models 的 CLI 对偶）。
+ * models（M29 修正二轮；ADR-025 事实源迁移）：--node-model 值域读口——dsh 环境聚合目录
+ * （orchestra-node profile patch + pi-ai 数据）+ 全局缺省档标注（patch 的 agent-default-model
+ * entry，坏形回落冒烟档）。发车前节点级细调的取值面（web GET /api/models 的 CLI 对偶）。
  */
 function cmdModels(args: Args): number {
-  const home = args.flags.get('home') ?? defaultHome();
-  const base = agentBaseModel(home);
+  const base = agentBaseModel();
   const defaultId = `${base.provider}/${base.model}`;
   for (const g of readModelCatalog().groups) {
     process.stdout?.write?.(`${g.provider}\n`);
@@ -1365,6 +1387,104 @@ function cmdModels(args: Args): number {
     }
   }
   return 0;
+}
+
+/**
+ * doctor（ADR-025 决策 5）：dsh 集成面只读体检——版本窗口 / profile patch / 模型目录 /
+ * 矛盾清单 / 凭据原位 / pi-ai 数据源 / spawn 换档 patch 生效核验（--verify，文本级：
+ * dump-config 输出中 agent-default-model entry 的 config 是否等于注入值）。
+ * 全只读零事件零状态（models 只读命令先例）；红 = 退出码 1，提示/黄 = 0。
+ */
+function cmdDoctor(args: Args): number {
+  let bad = 0;
+  const say = (s: string): void => { process.stdout?.write?.(`${s}\n`); };
+
+  const ver = dshVersionInfo();
+  if (ver === null) {
+    say('✗ 未定位到 dsh（沿 PATH 找 name 为 @deepseek-ai/dsh 的包）——真节点将无法 spawn');
+    bad += 1;
+  } else {
+    say(`dsh: ${ver.version}（${ver.root}）`);
+    if (!ver.supported) {
+      say(`✗ ${describeDshEnvIssues([{ kind: 'version-unsupported', version: ver.version }])}`);
+      bad += 1;
+    } else {
+      say('✓ 版本窗口内（≥0.2）');
+    }
+  }
+
+  const patch = profilePatchPath();
+  const entries = readProfilePatch(patch);
+  if (entries.length === 0) {
+    say(`- ${patch} 无可读 entry（未初始化或为空）——全局档回落冒烟档，第三方模型组缺席`);
+  } else {
+    const adm = entries.find((e) => e.id === 'agent-default-model');
+    say(
+      adm === undefined
+        ? `- ${patch} 无 agent-default-model entry——读面全局档回落冒烟档（SMOKE_MODEL）`
+        : `✓ 全局缺省档: ${((): string => {
+            const a = agentBaseModel();
+            return `${a.provider}/${a.model}${a.reasoningEffort !== undefined ? ` (${a.reasoningEffort})` : ''}`;
+          })()}`,
+    );
+  }
+
+  const catalog = readModelCatalog();
+  const modelCount = catalog.groups.reduce((n, g) => n + g.models.length, 0);
+  say(
+    `模型目录: ${catalog.groups.map((g) => `${g.provider}×${g.models.length}`).join(' + ') || '（空）'}（共 ${modelCount} 型号）` +
+      (catalog.groups.length <= 1 ? '——只有 deepseek-official：若配了第三方模型，检查 patch 的 llm-pi-ai 段' : ''),
+  );
+
+  for (const it of dshEnvIssues()) {
+    if (it.kind === 'version-unsupported') continue; // 已在上方 ✗ 块报过
+    say(`! ${describeDshEnvIssues([it])}`);
+  }
+
+  const creds = join(dshHome(), '.credentials.yaml');
+  say(
+    existsSync(creds)
+      ? `✓ 凭据文件在场（${creds}，内容不校验）`
+      : `- 凭据文件缺席（${creds}）——provider 用 apiKeyEnv 环境变量或 dsh web 登录写入`,
+  );
+
+  const dataDir = findPiAiDataDir();
+  say(
+    dataDir === null
+      ? `- pi-ai 内置数据目录未定位（dsh 包内）——builtin 目录与 image 声明退化（清单在场仍聚合）`
+      : `✓ pi-ai 数据目录: ${dataDir}`,
+  );
+
+  if (args.flags.has('verify') && ver !== null && ver.supported) {
+    const probe = renderAgentDefaultModelPatch({ provider: 'doctor-probe', model: 'probe-model' });
+    const tmp = join(args.flags.get('home') ?? defaultHome(), 'doctor-probe.patch.yml');
+    writeFileSync(tmp, probe);
+    try {
+      const plan = spawnPlan('dsh', ['--profile', 'orchestra-node', '--patch', tmp, '--dump-config']);
+      const out = execFileSync(plan.file, plan.args, {
+        encoding: 'utf8',
+        timeout: 60_000,
+        windowsHide: true,
+        ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      });
+      const section = out.split('- id: agent-default-model')[1] ?? '';
+      const ok = section.includes('provider: doctor-probe') && section.includes('model: probe-model');
+      say(ok ? '✓ spawn 换档 patch 生效核验通过（dump-config 文本级）' : '✗ 换档 patch 未生效（dump-config 中 agent-default-model 与注入不符）');
+      if (!ok) bad += 1;
+    } catch (e) {
+      const err = e as { stderr?: string; message?: string };
+      const detail = `${err.stderr ?? ''}\n${err.message ?? ''}`;
+      say(
+        /profile .* does not exist/i.test(detail)
+          ? '✗ orchestra-node profile 未物化（缺 package.json/bundles）——先跑 presets install 再核验'
+          : `✗ 换档核验未能执行（dsh --dump-config 失败：${String(err.message ?? detail).slice(0, 120)}）`,
+      );
+      bad += 1;
+    } finally {
+      rmSync(tmp, { force: true });
+    }
+  }
+  return bad > 0 ? 1 : 0;
 }
 
 /** web 用户面（v6 M19，design §18）：界面层——读面 fold/git、动作面 spawn CLI；仅绑定 127.0.0.1 */
@@ -1423,10 +1543,11 @@ async function main(): Promise<void> {
   else if (cmd === 'graphs') code = await cmdGraphs(args);
   else if (cmd === 'projects') code = await cmdProjects(args);
   else if (cmd === 'models') code = cmdModels(args);
+  else if (cmd === 'doctor') code = cmdDoctor(args);
   else if (cmd === 'web') code = await cmdWeb(args);
   else {
     process.stdout?.write?.(
-      'commands: init | projects | run | resume | confirm | stop | fetch | merge | pr | status | report | gc | presets install | graphs | models | web\n',
+      'commands: init | projects | run | resume | confirm | stop | fetch | merge | pr | status | report | gc | presets install | graphs | models | doctor | web\n',
     );
     code = 2;
   }

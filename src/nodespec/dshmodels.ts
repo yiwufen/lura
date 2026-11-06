@@ -1,20 +1,21 @@
 /**
- * dsh 环境的模型目录聚合（ADR-016 修订二）：dsh web 的模型选择列表 = 全部 LLM 插件的
- * provider 目录并集——deepseek-official（llm-deepseek）+ 用户 settings 配置的 llm-pi-ai
- * providers（模型目录在 pi-ai 内置数据 <provider>.json）。orchestra 复刻同一聚合而非硬编
- * 目录（硬编必随 dsh/插件版本漂移——zai-coding-cn 缺失即实测教训）。
+ * dsh 环境的模型目录聚合（ADR-016 修订二 → ADR-025 事实源迁移）：dsh web 的模型选择列表 =
+ * 全部 LLM 插件的 provider 目录并集。dsh ≥0.2 废弃 settings.yaml，配置存 active profile 的
+ * Cordis patch（cordis.patch.yml，entry id 定位的 config 覆盖数组）——orchestra 读侧主事实源
+ * = orchestra-node profile patch（spawn 实际消费的同一配置，聚合与执行单源）；pi-ai 内置数据
+ * 目录降级为 builtin 目录与能力声明（inputModalities）补充源。
  * 值表示 = `<provider>/<型号>` 复合 id（agent-default-model 需要 provider+model 两元）。
- * dsh 包定位失败（未装/桩环境）= 诚实降级为 deepseek 缺省目录，不造 zda 假数据。
+ * dsh 包定位失败（未装/桩环境）= 诚实降级为 deepseek 缺省目录，不造假数据。
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { parse as parseYaml } from 'yaml';
 import { commandEntryCandidates } from '../pathenv.ts';
-import { dshHome } from './profile.ts';
+import { dshHome, ORCHESTRA_PROFILE } from './profile.ts';
 
-/** deepseek-official 缺省目录（llm-deepseek DEFAULT_MODELS；settings llm-deepseek.models 可覆盖）。
+/** deepseek-official 缺省目录（llm-deepseek DEFAULT_MODELS；patch llm-deepseek.models 可覆盖）。
  *  兜底常量不带模态（ADR-016 修订四）：orchestra 不复制插件内部 JS 常量里的能力声明——
- *  未声明一律 text，能力事实只认 settings / pi-ai data 的显式声明 */
+ *  未声明一律 text，能力事实只认 patch / pi-ai data 的显式声明 */
 const DEEPSEEK_DEFAULT_MODELS = ['deepseek-v4-flash', 'deepseek-v4-pro'];
 
 /** 一个 provider 的可选型号 */
@@ -30,9 +31,68 @@ export interface ModelCatalog {
   groups: ModelGroup[];
 }
 
-/** 用户 dsh settings 路径（$DSH_HOME 解析单点：nodespec/profile.ts dshHome） */
-export function userDshSettingsFile(): string {
-  return join(dshHome(), 'settings.yaml');
+/** profile patch 的一个 entry（cordis.patch.yml 数组元素；config = 该插件 entry 的配置覆盖） */
+export interface ProfilePatchEntry {
+  id: string;
+  name?: string;
+  config?: Record<string, unknown>;
+}
+
+/** 指定 dsh home 下的 profile patch 路径（web 测试缝注入用；运行时缺省走 profilePatchPath()） */
+export function profilePatchPathIn(dshHomeDir: string, profile: string = ORCHESTRA_PROFILE): string {
+  return join(dshHomeDir, 'profiles', profile, 'cordis.patch.yml');
+}
+
+/** orchestra spawn 所用 profile 的 patch 路径（读侧聚合与写侧换档的事实源单点） */
+export function profilePatchPath(profile: string = ORCHESTRA_PROFILE): string {
+  return profilePatchPathIn(dshHome(), profile);
+}
+
+/** profile patch 读取（缺席/坏形 = 空数组——上层按「无该配置」诚实降级，不重复报错） */
+export function readProfilePatch(file: string): ProfilePatchEntry[] {
+  let raw: string;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch {
+    return [];
+  }
+  try {
+    const doc = parseYaml(raw) as unknown;
+    if (!Array.isArray(doc)) return [];
+    const out: ProfilePatchEntry[] = [];
+    for (const e of doc) {
+      if (typeof e !== 'object' || e === null) continue;
+      const rec = e as Record<string, unknown>;
+      if (typeof rec['id'] !== 'string' || rec['id'].length === 0) continue;
+      out.push({
+        id: rec['id'],
+        ...(typeof rec['name'] === 'string' ? { name: rec['name'] } : {}),
+        ...(typeof rec['config'] === 'object' && rec['config'] !== null && !Array.isArray(rec['config'])
+          ? { config: rec['config'] as Record<string, unknown> }
+          : {}),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** patch 的 agent-default-model entry（全局缺省档；坏形字段缺席 = null 交上层回落） */
+export function agentDefaultModelEntry(
+  entries: readonly ProfilePatchEntry[],
+): { provider: string; model: string; reasoningEffort?: string } | null {
+  const cfg = entries.find((e) => e.id === 'agent-default-model')?.config;
+  if (cfg === undefined) return null;
+  const { provider, model, reasoningEffort } = cfg;
+  if (typeof provider !== 'string' || provider.length === 0 || typeof model !== 'string' || model.length === 0) {
+    return null;
+  }
+  return {
+    provider,
+    model,
+    ...(typeof reasoningEffort === 'string' && reasoningEffort.length > 0 ? { reasoningEffort } : {}),
+  };
 }
 
 /**
@@ -68,13 +128,10 @@ function modalityList(v: unknown): string[] | null {
   return [...v as unknown[]] as string[];
 }
 
-/** settings 的 llm-deepseek.models 覆盖（条目 = 对象 {id,...} 或裸 id；坏形条目跳过）。
+/** patch 的 llm-deepseek entry config 的 models 覆盖（条目 = 对象 {id,...} 或裸 id；坏形条目跳过）。
  *  条目可带 inputModalities 声明（ADR-016 修订四）；缺省目录条目一律 text（兜底常量不带模态） */
-function deepseekModels(settings: Record<string, unknown>): { id: string; name?: string; inputModalities: string[] }[] {
-  const section = settings['llm-deepseek'];
-  const models = typeof section === 'object' && section !== null
-    ? (section as Record<string, unknown>)['models']
-    : undefined;
+function deepseekModels(config: Record<string, unknown> | undefined): { id: string; name?: string; inputModalities: string[] }[] {
+  const models = config === undefined ? undefined : config['models'];
   if (!Array.isArray(models) || models.length === 0) {
     return DEEPSEEK_DEFAULT_MODELS.map((id) => ({ id, inputModalities: ['text'] }));
   }
@@ -97,11 +154,12 @@ function deepseekModels(settings: Record<string, unknown>): { id: string; name?:
 }
 
 /** pi-ai 内置数据里某 provider 的型号（<dataDir>/<provider>.json：{api: {id: {id, name, input,...}}}）；
- *  input = dsh 侧的输入模态声明（ADR-016 修订四事实源），坏形缺席 */
+ *  input = dsh 侧的输入模态声明（ADR-016 修订四事实源），坏形/数据目录缺席 = 空清单 */
 function builtinProviderModels(
-  dataDir: string,
+  dataDir: string | null,
   provider: string,
 ): { id: string; name?: string; input?: string[] }[] {
+  if (dataDir === null) return [];
   const file = join(dataDir, `${provider}.json`);
   if (!existsSync(file)) return [];
   try {
@@ -133,7 +191,7 @@ function builtinProviderModels(
  *  替换目录，条目能力 = entry.input ?? 内置按 id ?? 路由 defaultInput（缺省 ["text"]）。
  *  modelOverrides/defaultInput 必须照抄——漏读会把合法配置误判 text-only 导致拦截误杀 */
 function piAiProviderModels(
-  dataDir: string,
+  dataDir: string | null,
   provider: string,
   profile: unknown,
 ): { id: string; name?: string; inputModalities: string[] }[] {
@@ -171,28 +229,24 @@ function piAiProviderModels(
 }
 
 /**
- * 聚合 dsh 环境模型目录：deepseek-official（settings 覆盖或缺省）+ settings llm-pi-ai.providers
- * 各 provider（pi-ai 内置数据；dsh 包定位失败 = 该组缺席——诚实降级不造假）。
- * @param paths 覆盖注入（测试缝）：settings 文件路径 / pi-ai data 目录 / PATH
+ * 聚合 dsh 环境模型目录（ADR-025）：orchestra-node profile patch 的 llm-deepseek entry
+ * （models 覆盖或缺省）+ llm-pi-ai entry 的 providers 各 provider（models 清单在场即聚合——
+ * patch 显式清单是事实源；pi-ai 内置数据补 builtin 目录与模态，dsh 包定位失败只降模态不隐组；
+ * 清单缺席的 provider 则依赖 builtin，数据目录缺席 = 该组诚实缺席）。
+ * @param paths 覆盖注入（测试缝）：profile patch 文件路径 / pi-ai data 目录 / PATH
  */
-export function readModelCatalog(paths: { settingsFile?: string; piAiDataDir?: string | null; pathEnv?: string } = {}): ModelCatalog {
-  const settingsFile = paths.settingsFile ?? userDshSettingsFile();
-  let settings: Record<string, unknown> = {};
-  try {
-    const doc = parseYaml(readFileSync(settingsFile, 'utf8')) as unknown;
-    if (typeof doc === 'object' && doc !== null) settings = doc as Record<string, unknown>;
-  } catch {
-    settings = {};
-  }
+export function readModelCatalog(paths: { profilePatch?: string; piAiDataDir?: string | null; pathEnv?: string } = {}): ModelCatalog {
+  const entries = readProfilePatch(paths.profilePatch ?? profilePatchPath());
 
-  const groups: ModelGroup[] = [{ provider: 'deepseek-official', models: deepseekModels(settings) }];
+  const deepseekConfig = entries.find((e) => e.id === 'llm-deepseek')?.config;
+  const groups: ModelGroup[] = [{ provider: 'deepseek-official', models: deepseekModels(deepseekConfig) }];
 
-  const piAi = settings['llm-pi-ai'];
-  const providers = typeof piAi === 'object' && piAi !== null ? (piAi as Record<string, unknown>)['providers'] : undefined;
-  if (typeof providers === 'object' && providers !== null) {
+  const piAiConfig = entries.find((e) => e.id === 'llm-pi-ai')?.config;
+  const providers = piAiConfig === undefined ? undefined : piAiConfig['providers'];
+  if (typeof providers === 'object' && providers !== null && !Array.isArray(providers)) {
     const dataDir = paths.piAiDataDir !== undefined ? paths.piAiDataDir : findPiAiDataDir(paths.pathEnv);
     for (const [provider, cfg] of Object.entries(providers as Record<string, unknown>)) {
-      const models = dataDir === null ? [] : piAiProviderModels(dataDir, provider, cfg);
+      const models = piAiProviderModels(dataDir, provider, cfg);
       if (models.length > 0) groups.push({ provider, models });
     }
   }
@@ -273,28 +327,96 @@ export function checkVisionRequirement(
       errors.push(
         `node '${n.name}' 需要 vision（model_requires），有效型号 '${composite}' 无 image 输入声明` +
           `（inputModalities: [${entry.inputModalities.join(', ')}]）——dsh 将拒绝图片输入；` +
-          `请改选带 image 声明的型号，或在 dsh settings 中为该型号声明 inputModalities`,
+          `请改选带 image 声明的型号，或在 dsh profile patch 中为该型号声明输入模态`,
       );
     }
   }
   return { errors, warnings };
 }
 
-/** 生成 settings 文档（spawn 期模型覆盖）：用户 settings 全量透传（插件段如 llm-pi-ai 必须随文档——
- *  settings 换档是整文档替换，缺段 = provider 未注册）+ agent-default-model 改写 */
-export function renderOverrideSettingsDoc(base: { provider: string; model: string; reasoningEffort?: string }, settingsFile: string): string {
-  let doc: Record<string, unknown> = {};
+/** dsh 版本事实（ADR-025 决策 1：窗口 ≥0.2；探测 = 包根 package.json，零 spawn） */
+export interface DshVersionInfo {
+  root: string;
+  version: string;
+  /** 窗口内（≥0.2；0.x 看 minor，≥1 视为窗口内——1.x 碎没碎由 canary 发现） */
+  supported: boolean;
+}
+
+/** dsh 版本探测（未装/包根不可读 = null；prerelease 后缀忽略） */
+export function dshVersionInfo(pathEnv?: string): DshVersionInfo | null {
+  const root = findDshPackageRoot(pathEnv);
+  if (root === null) return null;
   try {
-    const parsed = parseYaml(readFileSync(settingsFile, 'utf8')) as unknown;
-    if (typeof parsed === 'object' && parsed !== null) doc = parsed as Record<string, unknown>;
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version?: string };
+    const m = /^(\d+)\.(\d+)/.exec(pkg.version ?? '');
+    if (m === null) return null;
+    const major = Number(m[1]);
+    const minor = Number(m[2]);
+    return { root, version: pkg.version!, supported: major > 0 || minor >= 2 };
   } catch {
-    doc = {};
+    return null;
   }
-  delete doc['agent-default-model'];
-  doc['agent-default-model'] = {
-    provider: base.provider,
-    model: base.model,
-    ...(base.reasoningEffort !== undefined ? { reasoningEffort: base.reasoningEffort } : {}),
-  };
-  return stringifyYaml(doc);
+}
+
+/** dsh 环境矛盾清单（ADR-025 决策 4：红灯项）——run 前轻检与 doctor 共用。
+ *  「配置在他处」= 迁移痕迹（settings.yaml.imported）或其他 profile patch 有 llm-pi-ai，
+ *  而 orchestra-node patch 没有——dsh ≥0.2 配置 per-profile，orchestra 读不到即如实报。 */
+export type DshEnvIssue =
+  | { kind: 'version-unsupported'; version: string }
+  | { kind: 'legacy-settings'; file: string }
+  | { kind: 'config-elsewhere'; found: string[]; profilePatch: string };
+
+/** 矛盾检测（纯读）。legacy-settings = `~/.dsh/settings.yaml` 在场（0.1.x 世界残留，dsh ≥0.2
+ *  不再消费）；version-unsupported = 装了 dsh 但 <0.2（orchestra 不支持，ADR-025 决策 1） */
+export function dshEnvIssues(paths: { profilePatch?: string; dshHomeDir?: string; pathEnv?: string } = {}): DshEnvIssue[] {
+  const issues: DshEnvIssue[] = [];
+  const ver = dshVersionInfo(paths.pathEnv);
+  if (ver !== null && !ver.supported) issues.push({ kind: 'version-unsupported', version: ver.version });
+  const home = paths.dshHomeDir ?? dshHome();
+  const legacy = join(home, 'settings.yaml');
+  if (existsSync(legacy)) issues.push({ kind: 'legacy-settings', file: legacy });
+  const patchFile = paths.profilePatch ?? profilePatchPath();
+  const hasPiAi = readProfilePatch(patchFile).some((e) => e.id === 'llm-pi-ai');
+  if (!hasPiAi) {
+    const found: string[] = [];
+    const imported = `${legacy}.imported`;
+    if (existsSync(imported)) found.push(imported);
+    try {
+      const profilesDir = join(home, 'profiles');
+      if (existsSync(profilesDir)) {
+        for (const name of readdirSync(profilesDir)) {
+          if (name === ORCHESTRA_PROFILE) continue;
+          const other = join(profilesDir, name, 'cordis.patch.yml');
+          if (existsSync(other) && readProfilePatch(other).some((e) => e.id === 'llm-pi-ai')) {
+            found.push(other);
+          }
+        }
+      }
+    } catch {
+      // profiles 目录不可读：其他 profile 的检测跳过（imported 痕迹已独立覆盖升级机场景）
+    }
+    if (found.length > 0) issues.push({ kind: 'config-elsewhere', found, profilePatch: patchFile });
+  }
+  return issues;
+}
+
+/** 矛盾红灯文案（CLI stderr / web 400 / doctor 共用单一出口） */
+export function describeDshEnvIssues(issues: readonly DshEnvIssue[]): string {
+  const lines: string[] = [];
+  for (const it of issues) {
+    if (it.kind === 'version-unsupported') {
+      lines.push(
+        `dsh ${it.version} < 0.2：orchestra 仅支持 dsh ≥0.2（0.2 起废弃 settings.yaml，配置改 profile patch）——请升级 dsh（npm install -g @deepseek-ai/dsh@latest）或降级 dsh-orchestra`,
+      );
+    } else if (it.kind === 'legacy-settings') {
+      lines.push(
+        `检测到 dsh 0.1.x 时代的 ${it.file}：dsh ≥0.2 不再读取该文件（首次启动会单向迁移走）。orchestra 的模型配置在 ${profilePatchPath()}`,
+      );
+    } else {
+      lines.push(
+        `检测到 llm-pi-ai 配置在别处（${it.found.join('、')}），而 ${it.profilePatch} 没有 llm-pi-ai 段——orchestra 节点将看不到第三方模型。请把该段加入 ${it.profilePatch}`,
+      );
+    }
+  }
+  return lines.join('\n');
 }

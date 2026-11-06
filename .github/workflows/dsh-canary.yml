@@ -1,0 +1,113 @@
+name: dsh-canary
+
+# dsh ≥0.2 集成契约 canary（ADR-025 决策 6）：对 npm 最新 dsh 跑零 token 冒烟——
+# 断裂先于用户发现。四断言：版本窗口 / 模型目录聚合（第三方组在场）/ doctor 体检 /
+# 换档 patch 生效（dump-config 文本级）。全程不调模型（boot 至凭据报错即停）。
+# 失败语义：dsh 新版破坏集成面 → 本 workflow 红 → 修复节奏由维护者定（不阻塞发布链）。
+on:
+  schedule:
+    - cron: '0 3 * * 1' # 每周一 03:00 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: 安装依赖并构建
+        run: |
+          npm ci
+          (cd packages/node-plugin && npm install --no-audit --no-fund)
+          npm run build
+
+      - name: 安装 npm 最新 dsh
+        run: npm install -g @deepseek-ai/dsh@latest
+
+      - name: 种合成 dsh 环境（含第三方 provider 配置）
+        env:
+          DSH_HOME: ${{ runner.temp }}/dsh-canary-home
+        run: |
+          mkdir -p "$DSH_HOME/profiles/orchestra-node"
+          cat > "$DSH_HOME/profiles/orchestra-node/cordis.patch.yml" <<'EOF'
+          - id: agent-default-model
+            name: '@deepseek-ai/dsh-agent-default-model'
+            config:
+              provider: zai-coding-cn
+              model: glm-5.3
+          - id: llm-pi-ai
+            name: '@deepseek-ai/dsh-llm-pi-ai'
+            config:
+              providers:
+                zai-coding-cn:
+                  apiKeyEnv: ZAI_CODING_CN_API_KEY
+                  models:
+                    - id: glm-5.3
+          EOF
+          dsh --version
+
+      - name: 断言 1：dsh 版本窗口（≥0.2）
+        env:
+          DSH_HOME: ${{ runner.temp }}/dsh-canary-home
+        run: |
+          VER="$(dsh --version)"
+          echo "dsh: $VER"
+          node -e "
+            const v = process.argv[1];
+            const m = /^(\d+)\.(\d+)/.exec(v);
+            if (!m || !(Number(m[1]) > 0 || Number(m[2]) >= 2)) {
+              console.error('dsh ' + v + ' 落到窗口外（orchestra 仅支持 >=0.2，ADR-025）');
+              process.exit(1);
+            }
+          " "$VER"
+
+      - name: 断言 2：模型目录聚合——第三方组在场（zai-coding-cn/glm-5.3）
+        env:
+          DSH_HOME: ${{ runner.temp }}/dsh-canary-home
+        run: |
+          OUT="$(node dist/cli.js models)"
+          echo "$OUT"
+          echo "$OUT" | grep -q 'zai-coding-cn/glm-5.3' || {
+            echo '::error::readModelCatalog 未见第三方模型组——dsh 新版可能改了 profile patch / pi-ai 数据布局（ADR-025 事实源断裂）'
+            exit 1
+          }
+
+      - name: 断言 3：doctor 体检零红
+        env:
+          DSH_HOME: ${{ runner.temp }}/dsh-canary-home
+        run: node dist/cli.js doctor
+
+      - name: 断言 4：换档 patch 生效（doctor --verify：dump-config 文本级核验）
+        env:
+          DSH_HOME: ${{ runner.temp }}/dsh-canary-home
+        run: |
+          node dist/cli.js doctor --verify --home "$RUNNER_TEMP"
+          rm -f "$RUNNER_TEMP/doctor-probe.patch.yml"
+
+      - name: 断言 5：真 boot 链路活着（headless 首启到凭据报错即停，零 token）
+        # 合成配置不含任何真实凭据：dsh 预期以 MISSING_CREDENTIAL 类报错退出（exit != 0）
+        # ——证明 boot/profile 初始化/插件装配/settings 消费全链路；其他错误形态（如启动即崩）= 红
+        env:
+          DSH_HOME: ${{ runner.temp }}/dsh-canary-home
+        run: |
+          set +e
+          dsh --profile headless 'reply with just: ok' > "$RUNNER_TEMP/boot.log" 2>&1
+          CODE=$?
+          set -e
+          cat "$RUNNER_TEMP/boot.log"
+          if [ "$CODE" -eq 0 ]; then
+            echo '::error::零凭据环境 headless 竟然成功（exit 0）——boot 链路形态变化，检查断言语义'
+            exit 1
+          fi
+          if ! grep -qiE 'MISSING_CREDENTIAL|no API key|no credential|api.?key' "$RUNNER_TEMP/boot.log"; then
+            echo '::error::headless 首启未到达凭据层（非 MISSING_CREDENTIAL 形态的失败）——boot/插件装配断裂'
+            exit 1
+          fi

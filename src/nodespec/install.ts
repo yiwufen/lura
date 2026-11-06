@@ -1,18 +1,27 @@
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { parse as parseYaml } from 'yaml';
+import { cpSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { packageRoot } from '../pkgroot.ts';
 import { writeManifest } from './manifest.ts';
-import { renderOverrideSettingsDoc, resolveModelComposite, splitComposite, userDshSettingsFile, readModelCatalog, type ModelCatalog } from './dshmodels.ts';
+import {
+  agentDefaultModelEntry,
+  profilePatchPath,
+  readProfilePatch,
+  resolveModelComposite,
+  splitComposite,
+  readModelCatalog,
+  type ModelCatalog,
+  type ProfilePatchEntry,
+} from './dshmodels.ts';
 import { defaultHome } from '../repo/project.ts';
 import { loadRegistry } from './registry.ts';
 
 /**
- * 节点模板安装（roadmap T3.3）：把随包模板目录复制进 <home>/presets/<id>/，
- * 并写 dsh 运行资产（模型档 settings + patch）。
+ * 节点模板安装（roadmap T3.3）：把随包模板目录复制进 <home>/presets/<id>/。
  * 模板目录同时容纳 node-spec.yml（契约侧车）与 node.patch.yml（dsh 组装叠加）——
- * T3.1 实测 headless 不组装 agent-presets roster，节点人格经 --patch 送达，
- * 故模板不再进 dsh 的 ~/.dsh/.agent-presets（roadmap T3.2 预设的回退方向）。
+ * T3.1 实测 headless 不组装 agent-presets roster，节点人格经 --patch 送达。
+ * 模型档（ADR-025）：不再物化 <home>/dsh/ 资产——全局档 = orchestra-node profile patch
+ * 的 agent-default-model entry（dsh ≥0.2 公开机制），节点覆盖在 spawn 期生成单 entry patch。
  */
 
 /** 仓库随包模板目录（presets/） */
@@ -20,82 +29,47 @@ export function repoPresetsDir(): string {
   return join(packageRoot(), 'presets');
 }
 
-/** 冒烟档模型（roadmap D-5）：凭据沿用 ~/.dsh 原位，仅覆盖默认模型选择 */
+/** 冒烟档模型（roadmap D-5）：profile patch 无 agent-default-model 时的读面回落（显示/拦截基线） */
 export const SMOKE_MODEL = { provider: 'deepseek-official', model: 'deepseek-v4-flash' } as const;
 
-/** 思考深度（dsh llm-deepseek reasoningEffort 词汇；缺省 high 由 dsh 侧解析） */
+/** 思考深度（dsh reasoningEffort 词汇；缺省 high 由 dsh 侧解析） */
 export const REASONING_EFFORTS: readonly string[] = ['off', 'high', 'max'];
 
-/** agent-default-model 文档渲染（install 与 spawn 期模型覆盖生成共用一份模板） */
-export function renderAgentDefaultModel(cfg: {
+/** agent-default-model 单 entry patch 渲染（ADR-025 决策 3：spawn 期换档 = 组合不集成——
+ *  patch 层自动继承 profile 用户配置，无整文档替换，透传约束结构性消失） */
+export function renderAgentDefaultModelPatch(cfg: {
   provider: string;
   model: string;
   reasoningEffort?: string;
 }): string {
   return (
-    `agent-default-model:\n  provider: ${cfg.provider}\n  model: ${cfg.model}\n` +
-    (cfg.reasoningEffort !== undefined ? `  reasoningEffort: ${cfg.reasoningEffort}\n` : '')
+    `- id: agent-default-model\n` +
+    `  name: '@deepseek-ai/dsh-agent-default-model'\n` +
+    `  config:\n` +
+    `    provider: ${cfg.provider}\n` +
+    `    model: ${cfg.model}\n` +
+    (cfg.reasoningEffort !== undefined ? `    reasoningEffort: ${cfg.reasoningEffort}\n` : '')
   );
 }
 
-/** agent-default-model 文档解析（坏 YAML/缺字段一律 null，交给上层诚实降级） */
-export function parseAgentDefaultModel(text: string): { provider: string; model: string; reasoningEffort?: string } | null {
-  try {
-    const doc = parseYaml(text) as unknown;
-    if (typeof doc !== 'object' || doc === null) return null;
-    const adm = (doc as Record<string, unknown>)['agent-default-model'];
-    if (typeof adm !== 'object' || adm === null) return null;
-    const { provider, model, reasoningEffort } = adm as Record<string, unknown>;
-    if (typeof provider !== 'string' || provider.length === 0 || typeof model !== 'string' || model.length === 0) {
-      return null;
-    }
-    return {
-      provider,
-      model,
-      ...(typeof reasoningEffort === 'string' && reasoningEffort.length > 0 ? { reasoningEffort } : {}),
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** <home>/dsh/：orchestra 拥有的 dsh 运行资产（settings + 模型 patch） */
-export function dshAssetsDir(home: string): string {
-  return join(home, 'dsh');
-}
-
-export function modelSettingsPath(home: string): string {
-  return join(dshAssetsDir(home), 'settings.yaml');
-}
-
-export function modelPatchPath(home: string): string {
-  return join(dshAssetsDir(home), 'model.patch.yml');
-}
-
-/** 全局缺省档（<home>/dsh/settings.yaml 的 agent-default-model；坏形/缺席回落冒烟档）。
+/** 全局缺省档（orchestra-node profile patch 的 agent-default-model entry；坏形/缺席回落冒烟档）。
  *  发起期能力拦截（ADR-016 修订四）与 spawn 期覆盖生成共用同一基线 */
-export function agentBaseModel(home: string): { provider: string; model: string; reasoningEffort?: string } {
-  try {
-    return parseAgentDefaultModel(readFileSync(modelSettingsPath(home), 'utf8'))
-      ?? { provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model };
-  } catch {
-    return { provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model };
-  }
+export function agentBaseModel(paths: { profilePatch?: string } = {}): { provider: string; model: string; reasoningEffort?: string } {
+  const adm = agentDefaultModelEntry(readProfilePatch(paths.profilePatch ?? profilePatchPath()));
+  return adm ?? { provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model };
 }
 
-/** spawn 期模型覆盖文件生成（ADR-016 修订二）：实例 settings 文档 = 用户 dsh settings 全量透传
- *  （llm-pi-ai 等插件段必须随文档——settings 换档是整文档替换，缺段 = provider 未注册）+
- *  agent-default-model 按 <provider>/<型号> 复合改写；写入 dir（实例 .node-agent/，随
- *  worktree GC 自清），返回 patch 路径。ov.model 缺席 = 保留全局基线型号/provider。
- *  裸型号 id（node-spec `model:`，ADR-016 修订四修复）经目录解析 provider——此前裸 id 被
- *  静默丢弃（节点实际跑全局缺省档）；目录外回落基线 provider + 裸 id（fail-loud）。 */
+/** spawn 期模型覆盖 patch 生成（ADR-025）：agent-default-model 单 entry（provider/model/深度），
+ *  写入 dir（实例 .node-agent/，随 worktree GC 自清），返回 patch 路径。
+ *  ov.model 缺席 = 保留全局基线型号/provider。裸型号 id（node-spec `model:`，ADR-016 修订四）
+ *  经目录解析 provider；目录外回落基线 provider + 裸 id（fail-loud：dsh 请求期诚实报错）。 */
 export function writeNodeModelOverride(
   dir: string,
-  home: string,
   ov: { model?: string; effort?: string },
   catalog: ModelCatalog = readModelCatalog(),
+  paths: { profilePatch?: string } = {},
 ): string {
-  const base = agentBaseModel(home);
+  const base = agentBaseModel(paths);
   let provider: string;
   let model: string;
   if (ov.model === undefined) {
@@ -105,18 +79,15 @@ export function writeNodeModelOverride(
     const composite = resolveModelComposite(ov.model, catalog, base.provider);
     [provider, model] = splitComposite(composite)!;
   }
-  const doc = renderOverrideSettingsDoc(
-    {
+  const patchFile = join(dir, 'model.patch.yaml');
+  writeFileSync(
+    patchFile,
+    renderAgentDefaultModelPatch({
       provider,
       model,
       reasoningEffort: ov.effort ?? base.reasoningEffort,
-    },
-    userDshSettingsFile(),
+    }),
   );
-  const settingsFile = join(dir, 'model-settings.yaml');
-  writeFileSync(settingsFile, doc);
-  const patchFile = join(dir, 'model.patch.yaml');
-  writeFileSync(patchFile, `- id: settings\n  config:\n    path: ${settingsFile}\n`);
   return patchFile;
 }
 
@@ -129,9 +100,43 @@ export interface InstallResult {
   home: string;
   presetsDir: string;
   installed: string[];
+  /** 旧 <home>/dsh/settings.yaml 迁移进 profile patch 时记录（提示用户）；未迁移 = null */
+  migratedFrom: string | null;
 }
 
-export function installPresets(opts: { home?: string; presetsDir?: string } = {}): InstallResult {
+/** 旧形态资产单次迁移（ADR-025 前的 <home>/dsh/settings.yaml = orchestra 自有全局档）：
+ *  agent-default-model / llm-pi-ai 段合入 orchestra-node profile patch（patch 已有同 id
+ *  entry 不覆盖——用户 patch 优先），旧文件改名 .migrated 留档。 */
+function migrateLegacyModelSettings(home: string, patchFile: string): string | null {
+  const legacy = join(home, 'dsh', 'settings.yaml');
+  let doc: Record<string, unknown>;
+  try {
+    doc = parseYaml(readFileSync(legacy, 'utf8')) as Record<string, unknown>;
+  } catch {
+    return null; // 缺席/坏形：无可迁移
+  }
+  if (typeof doc !== 'object' || doc === null) return null;
+  const entries = readProfilePatch(patchFile);
+  const merged: ProfilePatchEntry[] = [...entries];
+  let changed = false;
+  for (const id of ['agent-default-model', 'llm-pi-ai'] as const) {
+    const section = doc[id];
+    if (section === undefined || merged.some((e) => e.id === id)) continue;
+    merged.push({
+      id,
+      ...(id === 'agent-default-model'
+        ? { name: '@deepseek-ai/dsh-agent-default-model' }
+        : { name: '@deepseek-ai/dsh-llm-pi-ai' }),
+      config: section as Record<string, unknown>,
+    });
+    changed = true;
+  }
+  if (changed) writeFileSync(patchFile, stringifyYaml(merged));
+  renameSync(legacy, `${legacy}.migrated`);
+  return legacy;
+}
+
+export function installPresets(opts: { home?: string; presetsDir?: string; profilePatch?: string } = {}): InstallResult {
   const home = opts.home ?? defaultHome();
   const src = opts.presetsDir ?? repoPresetsDir();
   // 模板先自检：仓库模板必须自身可加载，防止装出坏注册表（节点默认型号不校验目录——
@@ -150,16 +155,8 @@ export function installPresets(opts: { home?: string; presetsDir?: string } = {}
     installed.push(name);
   }
 
-  mkdirSync(dshAssetsDir(home), { recursive: true });
-  writeFileSync(
-    modelSettingsPath(home),
-    renderAgentDefaultModel({ provider: SMOKE_MODEL.provider, model: SMOKE_MODEL.model }),
-  );
-  writeFileSync(
-    modelPatchPath(home),
-    `# dsh-orchestra 运行资产：把 settings 文档指向 orchestra 自有副本（凭据仍在 ~/.dsh 原位）\n` +
-      `- id: settings\n  config:\n    path: ${modelSettingsPath(home)}\n`,
-  );
-  // 模型档位/变体层已废弃（ADR-016 修订）：运行期覆盖在 spawn 时生成实例 settings 文档 + patch
-  return { home, presetsDir, installed };
+  const patchFile = opts.profilePatch ?? profilePatchPath();
+  mkdirSync(dirname(patchFile), { recursive: true });
+  const migratedFrom = migrateLegacyModelSettings(home, patchFile);
+  return { home, presetsDir, installed, migratedFrom };
 }

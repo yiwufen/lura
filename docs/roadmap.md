@@ -579,6 +579,25 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.22 M34 · dsh ≥0.2 配置面适配：profile patch 事实源与版本窗口拒载（离线 + FAKE + canary）——任务级扩排（2026-11-06）
+
+> 设计依据 design ADR-025（D-21）。触发 = 新机器实测：dsh 0.2.x（npm latest 0.2.2-rc.1）废弃 settings.yaml 机制，orchestra 读侧（模型目录聚合丢第三方组）与写侧（spawn 换档 patch 静默失效）双断（隔离安装逐环复现，implementation §1 缺口标注）。三次同根因（win32 shim / pi-ai 路径 / settings 机制）触发结构收口：dsh 事实源整体迁至文档化公开契约档。
+
+### 当前状态：已收口（2026-11-06：T34.0–T34.5 全落。触发探查 + ADR-025 docs 先行（docs/adr-dsh-02x-settings）；实现六决策全落——读侧 profile patch 事实源（显式清单在场即聚合，pi-ai 数据降模态补充源）/ 写侧 agent-default-model 单 entry patch（透传机制删除，`<home>/dsh/` 资产废弃 + install 单次迁移旧资产）/ dshVersionInfo 窗口 ≥0.2 + run 前拒载 / dshEnvIssues 矛盾分级（版本外拒跑、配置在别处警告指路）/ doctor 只读命令含 --verify 换档核验 / dsh-canary.yml 每周零 token 五断言；usage/README 版本窗口声明同步。420 测试零失败（dshmodels/presets 重写 + 版本/矛盾/迁移矩阵）；隔离 0.2.2-rc.1 环境端到端验收五项（A 诚实缺席 / B 红灯指认 headless 迁移 / C 补 patch 后 glm 组回归 / C2 换档 dump-config 实证生效 / D 本机 0.1.5 拒载）。实录 implementation §8.82。观察项：node-plugin 依赖 dsh 0.1.x devDeps，0.2 机器增强模式实测留观）
+
+| 任务 | 依赖 |
+|---|---|
+| T34.0 docs 先行：design ADR-025 + ADR-016 修订五指针 + implementation §1/§2 缺口标注 + 本节扩排，先行 docs commit（本节即含） | — |
+| T34.1 读侧迁移：`dshmodels.ts` 聚合主事实源改 `<DSH_HOME>/profiles/orchestra-node/cordis.patch.yml`（llm-pi-ai entry `config.providers` + llm-deepseek 系 entry models 覆盖），pi-ai data 目录降级为 inputModalities 补充源；跨 profile 矛盾检测（他 profile patch 有 llm-pi-ai 而 orchestra-node 缺 = 红灯指路不代迁）；`settings.yaml` 读取路径删除（含 `userDshSettingsFile` 消费面四调用点） | T34.0 |
+| T34.2 写侧迁移：spawn 换档改 `- id: agent-default-model` 单 entry patch（provider/model/reasoningEffort），废弃实例 settings 文档全量透传与 `settings` entry path 指向（`renderOverrideSettingsDoc` 机制删除）；orchestra-node profile 物化在 0.2.x 下的兼容性核实（bundle 组装/patch 叠加/profile 初始化）；凭据面核实（新版凭据存储位置，原位原则不变） | T34.0 |
+| T34.3 版本窗口 + 拒载 + doctor：dsh 版本探测（findDshPackageRoot 包根 `package.json` version，零 spawn）+ run/spawn 前置检查（<0.2 拒载 + 矛盾红灯拒跑）+ `doctor` 只读命令（版本窗口/事实源健康度/凭据原位/patch 生效核验——dump-config 对比）；矛盾红灯 = `settings.yaml.imported` 迁移痕迹或 llm-pi-ai 痕迹在场而聚合缺组即显式报错，静默降级只留「无任何第三方配置痕迹」机器 | T34.1/T34.2 |
+| T34.4 canary + 声明：CI schedule 对 npm 最新 dsh 跑零 token 冒烟（干净 DSH_HOME + 合成配置含 llm-pi-ai 段 + boot 至凭据报错 + readModelCatalog 断言 glm 组在场 + patch 生效断言）；usage.md/README 版本窗口声明；dist 重建 | T34.3 |
+| T34.5 收口：全量测试零回归（dshmodels 单测迁移 + 新增 profile patch 解析矩阵/版本探测矩阵/矛盾红灯矩阵）+ implementation §1/§2 回写实测结论 + roadmap 收口标记 | 全部 |
+
+**验收**：0.2.x 隔离安装环境下 models 命令/web 面板 glm 组在场；换档 patch 实际生效（dump-config 对比断言）；dsh <0.2 拒载文案正确；矛盾场景（迁移痕迹/他 profile 配置）红灯不静默；canary workflow 对 0.2.2-rc.1 全绿。gate：离线 + FAKE 级为主；canary 冒烟零 token（boot 至凭据报错即停，不调模型）。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
@@ -646,7 +665,8 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | D-19 | 读面状态统一推导：reconcile 层（2026-09-11，ADR-019） | **纯读薄层收口状态呈现**：reconcile 纯函数（fold 推导态 + 存活事实快照 → RunView，探针 Liveness 注入、CLI/web 全消费面单点消费）+ 三态探活（alive/dead/unknown——无锁与 pid 亡 dead、进程起始 ≤ acquiredAt alive、pid 复用可判死、证据不可读 unknown 呈现 stopped-unknown）+ 采样顺序契约（supervisor 探活先于日志读取、终态优先——无结局性误报）+ 词表数据化（vocabulary.ts 零依赖叶模块：run/实例两级闭集词 + 聚合优先级，载荷闭集断言钉边界）；机制侧禁消费（CQRS 读模型不回流写侧）；trueOrphans 吸收、web/orphans.ts 撤销、cmdStop 豁免（动作反馈非呈现面）。明确不做：fold 混探活/心跳租约/status 快照/第二写者/物化视图。方案全文与两轮评审记录 = docs/read-reconcile.md |
 
 | D-20 | 图形态重组方向立项 + M31 压力实测授权（2026-11-06） | **方向立项**（提案全文 = [proposal-loop-reorg.md](./proposal-loop-reorg.md)）：交付环（loop）为主形态——code-loop 新旗舰（req → dev ⇄ tester 环 + 惰性补丁交付）、dev-flow 两步退役（菜单末位 → 观察期后沉注册样例；1.4 修正案作废）、fanout 三层处置（默认形态废止 / 图语言保留为机械可分任务专用 / 机制资产观察期后 ADR 除名——六项资产叙事除名前不动）、并行新供给 = 对话层多 run + agent 编排（不进运行时）；preset 纪律修法与插件发车单六项见提案 §2.5/§2.6。**实测 gate**：M31 试点实测（code-loop 真跑，tester 预言机偏差率）过关 → M32 重组启动；不过关 → 纪律修法前置或提案回炉。其余决策点（dev 节点取型 coder@1.x 复活 vs 新 preset / 降级节奏细节 / fanout 观察窗口 / M32–M33 扩排 / 插件六项并入）待实测结论后随 M32 拍板。 |
+| D-21 | dsh ≥0.2 配置面迁移：事实源切换 + 版本窗口拒载（2026-11-06，ADR-025） | **dsh 版本窗口 = ≥0.2.x，旧版显式拒载**（用户拍板：不留 0.1.x 双轨——维护成本随 dsh 升级翻倍）；**读侧主事实源 = orchestra-node profile 的 `cordis.patch.yml`**（llm-pi-ai entry `config.providers`，pi-ai data 目录降级为模态补充源；dsh 0.2.x 废弃 settings.yaml——插件删除/单向迁移/`id: settings` entry 顶名占用，三断点隔离安装复现）；**写侧换档 = agent-default-model 单 entry patch**（废弃整文档透传，透传约束结构性消失，换档从集成变组合）；**矛盾红灯**（迁移痕迹/他 profile 配置在场而聚合缺组 = 显式拒绝，静默降级只留无痕机器）；**doctor 只读命令 + run 前轻检**；**CI canary**（npm 最新 dsh 零 token boot 冒烟 + 聚合/patch 断言）+ 版本窗口声明。三次同根因（win32 shim/pi-ai 路径/settings 机制）结构收口：dsh 事实源全部迁至文档化公开契约档。扩排 = §3.22 M34 |
 
 ---
 
-*文档版本：v1.27（v1.26 增 M32/M33 扩排 + M31 收口；v1.27 M32 主体落地——code-loop 旗舰/implementer/纪律修法/读面重组/叙事三面，实录 §8.78，官网子刀遗留）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§3.11/§3.12/§3.13/§3.14/§3.15/§3.16/§3.17/§3.18/§3.19/§3.20/§3.21/§4 顺序推进，阶段 gate 按 §7 执行。*
+*文档版本：v1.29（v1.28 增 M34 扩排；v1.29 M34 收口——dsh ≥0.2 配置面适配全落，D-21/ADR-025，实录 §8.82）· 实现按 §3/§3.5/§3.6/§3.7/§3.8/§3.9/§3.10/§3.11/§3.12/§3.13/§3.14/§3.15/§3.16/§3.17/§3.18/§3.19/§3.20/§3.21/§3.22/§4 顺序推进，阶段 gate 按 §7 执行。*
