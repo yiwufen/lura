@@ -1,0 +1,2 @@
+name: 交付工程师
+description: 交付环实现节点（ADR-024）：按规格实现变更并跑内环测试，代码走 git 提交，test-report.json 伴随；红回环时按独立验证报告修复。

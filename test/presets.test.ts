@@ -20,26 +20,29 @@ import { realNodeExecutable } from '../src/scheduler/exec.ts';
 
 test('presets: 仓库模板三件齐且可加载', () => {
   const registry = loadRegistry(repoPresetsDir());
-  deepStrictEqual([...registry.specs.keys()].sort(), ['arch', 'coder', 'composer', 'conflict-resolver', 'deployer', 'generalist', 'req-analyst', 'tester', 'ux-dev', 'ux-eval']);
+  deepStrictEqual([...registry.specs.keys()].sort(), ['arch', 'coder', 'composer', 'conflict-resolver', 'deployer', 'generalist', 'implementer', 'req-analyst', 'tester', 'ux-dev', 'ux-eval']);
 });
 
 test('presets: install 复制模板 + 写 dsh 资产，注册表与内置图可直接消费', (t: TestContext) => {
   const home = tmpRoot(t);
   const r = installPresets({ home });
 
-  deepStrictEqual([...r.installed].sort(), ['arch', 'coder', 'composer', 'conflict-resolver', 'deployer', 'generalist', 'req-analyst', 'tester', 'ux-dev', 'ux-eval']);
+  deepStrictEqual([...r.installed].sort(), ['arch', 'coder', 'composer', 'conflict-resolver', 'deployer', 'generalist', 'implementer', 'req-analyst', 'tester', 'ux-dev', 'ux-eval']);
   const registry = loadRegistry(r.presetsDir);
-  strictEqual(registry.specs.size, 10);
+  strictEqual(registry.specs.size, 11);
 
   // 模板契约经内置图整体验证（PATH 检查桩掉：离线测试不依赖本机装了 dsh）
   const graph = loadBuiltinGraph('dev-flow@1.3.0', registry, { checkEnv: () => [] });
   strictEqual(graph.nodes.length, 6);
+  // 旗舰交付环（ADR-024）：implementer 模板与 code-loop 同批通过
+  const loop = loadBuiltinGraph('code-loop@1.0.0', registry, { checkEnv: () => [] });
+  strictEqual(loop.nodes.length, 3);
   // v5 默认路径第一跳：compose@1 与 composer 模板同批通过（ADR-010 决策 6）
   const compose = loadBuiltinGraph('compose', registry, { checkEnv: () => [] });
   strictEqual(compose.id, 'compose@1.0.0');
 
   // 每个模板的组装叠加与 node-spec 同目录
-  for (const id of ['arch', 'coder', 'composer', 'conflict-resolver', 'deployer', 'generalist', 'req-analyst', 'tester', 'ux-dev', 'ux-eval']) {
+  for (const id of ['arch', 'coder', 'composer', 'conflict-resolver', 'deployer', 'generalist', 'implementer', 'req-analyst', 'tester', 'ux-dev', 'ux-eval']) {
     ok(existsSync(nodePatchPath(r.presetsDir, id)), `${id}/node.patch.yml`);
   }
 
@@ -60,7 +63,7 @@ test('presets: 重装幂等（覆盖后仍可加载）', (t: TestContext) => {
   const home = tmpRoot(t);
   installPresets({ home });
   installPresets({ home });
-  strictEqual(loadRegistry(join(home, 'presets')).specs.size, 10);
+  strictEqual(loadRegistry(join(home, 'presets')).specs.size, 11);
 });
 
 test('presets: agent-default-model 渲染/解析往返；缺字段诚实 null', () => {

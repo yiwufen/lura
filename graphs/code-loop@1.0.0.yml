@@ -1,0 +1,27 @@
+# 交付环旗舰（ADR-024，M31 实测 gate）：req → dev ⇄ verify 红回环。
+# 判据锚定：一次轻规格翻译（req）+ 独立验证环（verify verdict 路由）——每轮验证即一次计划修正机会；
+# 无门禁：无外部不可逆动作则无门禁位（ADR-009 语义），人审点 = 集成出口（fetch/merge/pr）。
+# M31 实测：run rmw4ddp9yncyx（tester 人工复核零偏差）+ 环注入补验 rmw4dyevnn60r（红 2 轮收敛）。
+graph: code-loop@1.0.0
+description: 通用代码交付环（旗舰）：需求 → 实现 ⇄ 独立验证红回环；交付为惰性补丁分支，fetch/merge 即人审点。适合需要独立验证的常规代码交付任务。
+nodes:
+  requirement:
+    preset: req-analyst@1.x
+    produces: [spec]
+  dev:
+    preset: implementer@1.x
+    consumes: [spec]
+    produces: [patch]
+  verify:
+    preset: tester@1.x
+    consumes: [spec, patch]
+    produces: [test-report]
+edges:
+  - { from: requirement, to: dev }
+  - { from: [requirement, dev], to: verify }
+failure_routes:
+  # with 顺序有约定：verdict 载体必须是 with 的末位条目（verdictOutputOf 取末位命中节点输出者）
+  - { edge: dev->verify, on: verdict:red, goto: dev, with: [test-report], max: 3 }
+retry:
+  dev: { max: 1, on: [crash] }
+  verify: { max: 1, on: [crash] }

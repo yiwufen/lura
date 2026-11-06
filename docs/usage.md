@@ -445,8 +445,21 @@ usage: web [--port <n>] [--home <dir>] [--presets <dir>]
 | 名字 | 版本 | 形态 |
 |---|---|---|
 | `compose` | 1.0.0 | 默认路径第一跳：composer 做结构粒度经济决策，产图制品 + 决策记录 |
+| `code-loop` | 1.0.0 | **旗舰**·通用代码交付环：需求 → 实现 ⇄ 独立验证红回环；惰性补丁交付，fetch/merge 即人审点（ADR-024） |
 | `dev-flow` | 1.3.0 | 完整交付流水线：需求 → 架构 → 并行编码 → 独立验证 → 部署 + 反馈环 + 冲突路由 + 部署前人工门禁 |
 | `ux-loop` | 1.0.0 | 视觉迭代环：页面改进 ⇄ 模拟用户体验（视觉验收）红回环 + `.dsh/skills/` 经验沉淀 |
+
+### code-loop@1.0.0 细读（旗舰）
+
+```
+requirement(req-analyst) → dev(implementer) ⇄ verify(tester)
+                              ↑ verdict:red 反馈环(max 3，证据回带 test-report)
+```
+
+- **交付环**（ADR-024，M31 实测 gate 通过）：一次轻规格翻译（requirement 产 spec 作为验证判据锚定物）+ 实现 ⇄ 独立验证的红回环——每轮验证即一次计划修正机会，不要求前置完美计划；
+- **红回环**：verify 交付 red 时，test-report 证据回带 dev 重修，最多 3 轮；
+- **无门禁**：无外部不可逆动作则无门禁位——人审点 = 集成出口（fetch 物化后 merge/pr，PR 形态人审 diff 为闸门）；
+- **retry**：dev/verify 各 crash 1 次。
 
 ### dev-flow@1.3.0 细读
 
@@ -479,6 +492,7 @@ dev(ux-dev) → ux(ux-eval)
 | preset | 版本 | 角色 | 消耗 → 产出 | 预算（墙钟 / token） |
 |---|---|---|---|---|
 | `req-analyst` | 1.0.0 | 需求分析师：通读工作区产需求规格 | — → `spec`（file） | 900s / 600k |
+| `implementer` | 1.0.0 | 交付工程师：交付环实现节点（ADR-024），按规格实现，git 提交交付 + test-report 伴随，红回环按报告修复 | `spec` → `patch`（git）+ test-report | 1800s / 1.2M，2 attempts |
 | `arch` | 1.1.0 | 架构师：冻结共享接口 + 工作包分解（并行分工唯一依据） | `spec` → `arch`（file） | 900s / 600k |
 | `coder` | 2.1.0 | 编码工程师：按规格实现，git 提交交付，伴随内环测试报告 | `spec`,`arch` → `patch`（git）+ test-report | 1800s / 1.2M，2 attempts |
 | `tester` | 1.0.0 | 测试工程师：独立验证，green/red 结论（red 是路由事实不是失败） | `spec`,`patch` → `test-report`（file） | 1200s / 800k |
