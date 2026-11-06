@@ -1332,3 +1332,17 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
 4. **遗留**：ZCode 旧 dsh-orchestra-dev 市场指向已退役清单，实测前需移除重加。
 
    **M30 收口（2026-11-04）**：三端 git 形态实测全过——Claude Code（`/plugin marketplace add yiwufen/dsh-orchestra-plugins`）/ Codex（`codex plugin marketplace add`）/ ZCode（git 市场形态，顺带验证其对 git 仓库市场的支持）各完成 add → install → S1 负向不触发 / S2 B 档触发进发车单。发布链经验：Claude Code 的 marketplace schema 严于 ZCode（`owner` 必填对象，且插件条目带 `author`）——一份清单双吃的摩擦点以字段超集解（对齐官方必填集 + 保留 ZCode 方言的 version/displayName/i18n，zod 非严格不拒未知键，PR #109 一轮修正）；期间 gh OAuth token 缺 `workflow` scope 拦住 workflow 文件推送（设备码流程补授权），bash 命令 hash 缓存致新装 claude 报旧路径（`hash -r` 解）——环境摩擦各一条留档。开放项后置：通道 2 官方市场提交；DSH 适配搁置。
+
+### 8.77 M31 图形态重组前置：压力实测（2026-11-06，docs/loop-reorg-proposal，D-20 授权）
+
+**背景**：D-20 立项（loop 主形态提案 = docs/proposal-loop-reorg.md），M31 只做实证不做重组——code-loop 旗舰化的 gate = tester 作为环预言机的偏差率。
+
+1. **T31.1 实测一（FAKE 级，run `rmw4daw4m9el0`）**：dev-flow@1.3.0 走到部署门禁 → `confirm --abort` → run 终态 aborted → `fetch` 诚实拒绝（`run '…' 未 delivered（aborted）——只拉取成功交付的 mainline`），工作副本零物化。**结论：deploy 尾巴论证事实成立**——门禁处只有"陪跑 deploy"或"失去正式交付出口"两条路；拒绝是诚实报错非静默（行为面无缺陷，纯属形态设计问题），随 dev-flow 退役自然消解。
+2. **T31.2 实测二（真模型 flash 档，run `rmw4ddp9yncyx`，项目 dshtest=本仓库，714s / 160.5k tok）**：夹具 = `pilot-dev@1.0.0`（coder@2.1.0 裁并行轨纪律，consumes [spec]，不预支提案决策点 2）+ 试点图 `code-loop-pilot@1.0.0`（req → dev ⇄ verify，verdict 环 max 3，无门禁）；任务 = status --json 旗标 + node:test（真实中等量级、可客观验收）。
+   - **结果**：delivered，3 节点 attempt 1 全绿（无回环触发）。
+   - **tester verdict 人工比对（核心观察点）**：verify 判 green；独立复核四步——①`npm test` 独立复跑 413 tests / 409 pass / 0 fail / 4 skip，与 tester 声称**逐字一致**；②diff 面 3 文件 +117/-2（cli.ts / test/cli.test.ts / usage.md）与 spec 范围一致，零夹带零越界；③新增测试断言严格非空壳（键序 deepStrictEqual、单 run 态共有字段逐字段比对、默认输出零 JSON 痕迹、错误面退出码 2）；④`--json` 亲跑形态正确（aborted/交付两形态记录均符契约）。**偏差 = 判定 0/1、事实声明 6/6 证实**；唯一未逐字节独立复演项 = "默认输出与基线 6b16276 逐字节一致"（tester 独立脚本有 baseline_compare 证据 + 抽查无 JSON 痕迹，采信）。
+   - **spec 失真评估**：现状梳理全部真实（cmdStatus 位置 / RunView 字段 / ADR-019 / 测试基建描述准确引用）、无夹带（spec 自设"非目标"节防越界）、规格级裁量合理（orphans 统一空数组防两类记录形态漂移）、范式定位正确（自判 D-14 读面缺口）——意图翻译忠实，失真≈无。
+   - **环路径 FAKE 补验（run `rmw4dyevnn60r`，`--inject verify=red-first@2`）**：红 2 轮 → `routed verify -> dev on verdict:red with [test-report]` ×2 → dev attempt 2/3 证据回带重跑 → 第 3 轮绿 delivered——环调度 / with 物化 / max 预算全部符合设计。
+   - **样本量诚实**：n=1 真跑、0 自然回环——tester 假阴性路径（该绿判红白烧回环）与自然红样本零覆盖（回环调度行为已由 FAKE 补验覆盖）；单样本零偏差统计意义弱，但 gate 语义（结论明确可裁决）满足。
+   - **意外观察**：tester 的独立验证设计强于随包测试（独立脚本 + git show 基线副本逐字节比对，随包测试因不可依赖外部基线退化为 `!includes('{')` 弱代理）——预言机严格性超预期，未出现"独立性≠严格性"的宽松化倾向。
+3. **T31.3 结裁量（呈报用户）**：建议 M32 启动——偏差可控（样本零偏差 + 环调度 FAKE 验证）+ 成本效率显著（160.5k tok/714s 完成中等功能+测试+文档，对照 dev-flow 全链真跑历史 965k–2162k tok 量级，≈1/6–1/13）；真跑自然红样本列为 M32 期间持续观察项。剩余决策点（dev 节点取型 / 降级节奏 / fanout 观察窗 / M32–M33 扩排 / 插件六项并入）随 M32 拍板。
