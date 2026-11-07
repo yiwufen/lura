@@ -16,7 +16,26 @@ codex plugin marketplace add yiwufen/dsh-orchestra-plugins
 # Plugin Marketplace → Add → 粘贴本仓库地址
 ```
 
-前置：`dsh-orchestra` CLI ≥ 0.5.0（`npm i -g @lihangcz/dsh-orchestra`；skill 发车前会探测版本，未装/过旧会征得同意后安装或升级）。
+前置：`dsh-orchestra` CLI ≥ 0.5.0（`npm i -g @lihangcz/dsh-orchestra`；skill 发车前会探测版本，未装/过旧会征得同意后安装或升级）；真跑还需 `dsh` ≥ 0.2 在 PATH、模型凭据在 `~/.dsh` 原位——环境拿不准跑 `dsh-orchestra doctor` 体检指路（配置在别处时 `doctor --fix` 自动镜像同步）。
+
+## 什么时候用
+
+一句话法则：**值得开一个 PR 的变更，才值得走流水线**。适合：功能+测试 / 修复 / 重构 / 页面改进等要独立验证证据的交付；大型可分解任务要并行推进；规模不确定的任务（composer 现场决策结构粒度）；无人值守的过夜交付（run 10min–1h+，验证红自动回炉，崩溃可 resume）。不适合：分钟级微变更（就地直接改更快）、问答 / 调研 / 代码审阅（不产出代码变更，agent 直接做）、非 git 仓库或任务依赖未提交内容。
+
+## 装完第一步
+
+零 token 认识交付形态（桩执行，不连真模型；需要任意一个本地 git 仓库）：
+
+```bash
+dsh-orchestra run --project demo --source /path/to/任意git仓库 --task "给仓库加一个 hello 函数" --fake
+dsh-orchestra report --project demo --run <上一步打印的 run id>   # 交付报告：时间线/制品/成本/归因
+```
+
+真交付对 agent 说一句话即可（任一形态都会触发）：
+
+> 「把这个任务端到端交付掉，要独立验证」／「交给交付流水线」／直接点名 dsh-orchestra
+
+或使用插件自带的 `dsh-orchestra` 斜杠命令。agent 按手册走发车单（任务书、图推荐、成本量级）经你确认才发车；门禁放行、合并 / 开 PR、装机升级等关键动作永远逐次等你拍板。
 
 ## 插件内容
 
