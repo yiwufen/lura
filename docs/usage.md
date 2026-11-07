@@ -16,6 +16,7 @@
 - [内置图](#内置图)
 - [内置 preset 一览](#内置-preset-一览)
 - [自建图指南](#自建图指南)
+- [自建 preset 指南](#自建-preset-指南)
 - [中断、恢复与人工门禁](#中断恢复与人工门禁)
 - [产物与目录布局](#产物与目录布局)
 - [故障排查](#故障排查)
@@ -581,6 +582,114 @@ retry:
 改动点对照旗舰：反馈预算 max 3→1（验收严的任务收紧回环成本）、retry 扩到 timeout——环形态的旋钮就这两个。注意 `implementer` 的 `consumes` 含 `spec`——自建环若少了 `requirement` 节点会被静态验证拒绝（错误清单会逐条指出：preset 版本未命中 / 类型流缺 `spec`），按清单补节点或调版本即可。旗舰原图见 `graphs/code-loop@1.0.0.yml`；`fanout` 并行声明留给 [重型] 场景自建（参考 `graphs/dev-flow@1.3.0.yml`）；仓库测试里的内联图（`test/gate.test.ts` 等）走 fixtures 注册表（`coder@1.x`），契约以随包 `presets/` 为准。
 
 用法：`dsh-orchestra run --graph /path/to/mygraph.yml …`（存在即按路径加载）。要按名引用：`dsh-orchestra graphs register /path/to/mygraph.yml` 注册进 `<home>/graphs/`，之后 `--graph mygraph` 即可（详见 [graphs](#graphs)）。
+
+## 自建 preset 指南
+
+内置 preset 覆盖「代码交付」的角色谱系（见[内置 preset 一览](#内置-preset-一览)）；要扩场景——新角色、新产出类型（文档、规格、迁移脚本……）——就自建 preset。preset = 一个目录，图节点经 `preset: <id>@<版本区间>` 引用；自建 preset 与内置同权：同一注册表解析、同一静态验证、同一契约收集与预算执法。
+
+### 目录三件套
+
+| 文件 | 必需性 | 作用 |
+|---|---|---|
+| `node-spec.yml` | **必需** | 契约侧车（身份、制品契约、预算、环境）——注册表唯一读取的文件，图静态验证与运行时执法全以它为准 |
+| `preset.yml` | 可选（建议） | 人读元数据：`name`（中文名）+ `description`（一句话职责）——web 节点契约卡「人话行」的数据源；缺席不报错，契约卡按 id 展示 |
+| `node.patch.yml` | 真跑必需 | dsh 组装叠加：`system-prompt` 人格 + 工具裁剪清单；真跑 spawn 前逐节点检查（`--fake` 不检查），缺失即拒载 |
+
+### node-spec.yml 字段（闭集，未知字段拒绝）
+
+| 字段 | 必需 | 说明 |
+|---|---|---|
+| `id` | ✓ | preset id，**必须等于目录名**，词法 `[a-z0-9][a-z0-9-]*` |
+| `version` | ✓ | semver `X.Y.Z`——图里 `@1.x` / `@1.2.x` / `@1.2.3` 区间按它命中 |
+| `consumes` | — | 消耗的制品类型清单（缺省空） |
+| `produces` | ✓ 非空 | 产出的制品类型清单 |
+| `outputs` | ✓ | 逐产出类型的收集约定：`{ channel: git }`（实例分支提交即制品，无其他字段）或 `{ channel: file, path: <工作区相对路径> }`（过安全校验：无 `..`/绝对路径/反斜杠）；file 可加 `multiple: true` = 目录形态（顶层常规文件集，不递归）；basename 互相碰撞 / 落在 multiple 目录内 = 拒绝（制品树地址必须唯一） |
+| `completion` | ✓ 非空 | 作业指令原文，逐字进节点任务文本——写给节点内模型的完成标准（见下[写好 completion 与人格](#写好-completion-与人格)） |
+| `evidence` | — | 证据伴随：`{ <产出类型>: { requires: <outputs 键> } }`——产报告必须连带产出证据（如 ux-eval 报告必伴随截图） |
+| `environment` | — | `requires`（PATH 可执行名清单）+ `daemons`（须存活守护进程，run 前探活 `<exe> info`） |
+| `budget` | ✓ | `wall_clock_s`（必填正整数秒）+ `max_tokens`（可选，ADR-017 口径：未命中输入 + 输出 + 缓存写 + 缓存读 × 0.1）+ `max_attempts`（仅解析不执法——重试权威在图 `retry`） |
+| `model` | — | 节点默认型号 id（ADR-016）；缺席走全局缺省档 |
+| `model_requires` | — | 节点所需输入能力，封闭词汇 `[vision]`——发起期对有效型号做 image 声明硬拦截 |
+
+### 最小可用 preset（实测 delivered）
+
+单目录三件套 + 一张单节点图：
+
+```yaml
+# <源目录>/doc-writer/node-spec.yml
+id: doc-writer
+version: 1.0.0
+produces: [doc]
+outputs:
+  doc: { channel: file, path: .dsh-outputs/doc.md }
+completion: |-
+  通读工作区内的代码与文档，把一份项目结构说明写入 .dsh-outputs/doc.md（Markdown，非空），
+  内容至少包含：目录结构一览、各目录职责、从哪里开始读。
+  交付 = 把文件写进 .dsh-outputs/ 即完成，不要执行 git commit——收集与登记由运行时负责。
+environment:
+  requires: [dsh]
+budget: { wall_clock_s: 900, max_tokens: 600000 }
+```
+
+```yaml
+# <源目录>/doc-writer/preset.yml——人读元数据（可选但建议）
+name: 文档撰写者
+description: 通读工作区产出项目结构说明 doc.md；无执行/网络工具。
+```
+
+```yaml
+# <源目录>/doc-writer/node.patch.yml——人格 + 工具裁剪（只读型角色按 req-analyst 保守清单）
+- id: system-prompt
+  config:
+    persona: >-
+      你是文档撰写者（doc-writer），交付流水线中的文档节点。你独立工作，不向用户提问；
+      通过读取工作区文件理解现状，产出结构化文档。你不修改业务代码、不执行命令、不访问网络。
+      所有产出必须写入任务文本指定的约定位置，完成后即结束，不要等待反馈。
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: tool-web
+  disabled: true
+# jobs/goal/ralph/workflow/subagent 系列同禁——全量清单直接抄内置 presets/req-analyst/node.patch.yml
+```
+
+```yaml
+# docs-only.yml——引用它的最小图
+graph: docs-only@1.0.0
+description: 教学样例：单文档节点一杆到底
+nodes:
+  writer: { preset: doc-writer@1.x, produces: [doc] }
+edges: []
+```
+
+```bash
+dsh-orchestra run --project demo --source /path/to/repo --task "写一份项目结构说明" \
+  --graph /path/to/docs-only.yml --fake --presets <源目录>
+# base: main@f80467a235
+# delivered: 图 docs-only@1.0.0 全部 1 个节点成功交付
+# run: rmw5y38bcky5j
+```
+
+`--fake` 桩按 node-spec 输出约定替节点写产物，零 token 全链路验证契约与图；真跑去掉 `--fake`（前置同[命令行模式](#命令行模式)：`presets install`、dsh 在 PATH、凭据在位）。
+
+### 安装：放进注册表
+
+注册表 = `<home>/presets/`（`run --presets <dir>` 可指向别的目录），**一目录一 preset，目录名 = `id`**。两点纪律：
+
+- **`presets install` 先清空注册表再复制随包模板**——自定义 preset 直接放 `<home>/presets/` 会在下次 install 被清掉。耐久做法二选一：
+  1. 自定义 preset 源放自己的目录（建议版本控制），每次 install 后重新拷入：`cp -r <源目录>/doc-writer ~/.dsh-orchestra/presets/`；
+  2. 维护**合并源目录**（内置模板 + 自定义 preset），一条命令装齐：`presets install --presets <合并源目录>`（install 以该目录为唯一安装源）。
+- 注册表下**每个子目录都必须是完整 preset**——缺 `node-spec.yml`、id 与目录名不符、字段不合法，注册表整体加载失败，所有命令当场报错（错误逐条带字段定位，按清单修）。
+
+### 做「验证者」preset（进红回环）
+
+要参与 verdict 红回环（`failure_routes` 的 `on: verdict:red`、边的 `when: verdict:green`），验证报告必须是**单文件 file 信道**输出，且 JSON 顶层带 `"verdict": "green" | "red"` 字段——运行时从该文件读结论（`checks`/`defects` 等其余字段自定）。verdict 载体类型 = 路由 `with` 清单中最后一个属于触发节点 outputs 的类型（静态验证保证存在）。内置参考实现：`tester`（`test-report.json`：verdict + summary + checks 逐条对验）与 `ux-eval`（`ux-report.json` + 截图证据伴随）。注意：图未声明任何 verdict 路由而节点交付 red = run 直接判失败——未通过的交付不能按成功处理。
+
+### 写好 completion 与人格
+
+- `completion` 是交付质量的主要杠杆，逐字对照内置 preset 是最快的上手方式。必备要素：产出路径与非空要求、内容结构、verdict 语义（red = 有效交付不是节点失败，仍必须如实写报告）、「交付 = 写进 `.dsh-outputs/` 即完成，不要执行 git commit——沙箱不允许写 git 元数据，commit 必然失败」纪律。
+- `node.patch.yml` 人格一句话说清三件事：角色、独立性（不向用户提问）、工具边界；只读分析型按 req-analyst 全禁 bash/pwsh/web，编码型保留 bash/editor 满足内环测试（参考 coder）。
 
 ## 中断、恢复与人工门禁
 
