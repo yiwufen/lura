@@ -61,11 +61,11 @@ description: >-
 
 ## 前置与首次装配（每台机一次）
 
-1. 版本探测 `dsh-orchestra --version`，三态处置（本 skill 依赖 ≥ 0.5.0 的读口
+1. 版本探测 `dsh-orchestra --version`，三态处置（本 skill 依赖 ≥ 0.6.0 的读口
    projects / graphs list / models / --version）：
-   - 输出 `dsh-orchestra <版本>` 且 ≥ 0.5.0 → 就绪；
+   - 输出 `dsh-orchestra <版本>` 且 ≥ 0.6.0 → 就绪；
    - 命令不在 PATH（`command -v` 无果）→ 未安装；
-   - 裸跑打印命令清单、退出 2（旧版无 `--version` 旗标）或版本 < 0.5.0 → 版本过旧。
+   - 裸跑打印命令清单、退出 2（旧版无 `--version` 旗标）或版本 < 0.6.0 → 版本过旧。
    未安装 / 版本过旧**都先向用户呈现检测结果**（现版本、需要的版本、缺的读口），
    **征得同意后**才执行 `npm install -g @lihangcz/dsh-orchestra@latest`（装机与升级
    同属外发动作，逐次征得同意；网络或权限失败如实转达，不自行换源、不 sudo）。
@@ -91,9 +91,11 @@ description: >-
 - 图清单现场取：`dsh-orchestra graphs list`（每行 name@version、来源、节点数、⏸门禁
   标记、description；机制图/重型图带标注）。**不要硬编码图清单**——注册图因用户而异。
 - 推荐规则（随清单标注走）：常规代码交付 → `code-loop`（旗舰交付环，实测约 160k
-  token/次——验证不对称任务的首选）；前端视觉迭代 → `ux-loop`；大型可分解且需接口
-  先行并行 → `dev-flow`（[重型]，⏸部署前人工门禁，预告用户，0.5M–1M 量级）；规模
-  不确定 / 探索性 → 缺省现场构图（compose 自动决策粒度，小任务收敛单节点）；注册图
+  token/次——验证不对称任务的首选）；影响面小的明确小改动 → `code-single`（[原子]
+  单节点直通，跳过 composer 尽调最省，无独立验证——要验证补一跳 `verify-single`，
+  见「对话层编排」）；前端视觉迭代 → `ux-loop`；大型可分解且需接口先行并行 →
+  `dev-flow`（[重型]，⏸部署前人工门禁，预告用户，0.5M–1M 量级）；规模不确定 /
+  探索性 → 缺省现场构图（compose 自动决策粒度，小任务收敛单节点）；注册图
   description 命中任务域 → 荐之。
 - **规格一跳预告**（选了含 requirement 节点的图时附一句）：run 启动几分钟后第一跳会
   产出 spec（逐条验收清单）——想在实现开始前对齐规格，可开 `web` 看一眼或让我查一次
@@ -109,9 +111,12 @@ description: >-
   **先提交，再发车**（每次 run 启动自动从源仓库同步基线，本地新提交无需手动推送）。
 - 发车：`dsh-orchestra run --project <slug> --task "<任务书>" --graph <name> --base <ref>`。
 
-## 多任务并行（对话层编排，不进运行时）
+## 对话层编排（多 run，不进运行时）
 
-大型可拆任务（互相独立的模块级变更）不选 [重型] fanout 图，用**多个 run 编排**：
+跨 run 的「边」由你持有——每个 run 各自冻结、各自独立 worktree、各自完整报告，运行时
+对「环」零感知（ADR-026）。两种形态：
+
+**并行 fan-out**——大型可拆任务（互相独立的模块级变更）不选 [重型] fanout 图：
 
 1. 发车单里给出拆分方案（N 个任务书 + 各自量级）——拆分决策人可见、可改，这是与
    图内 fanout（arch 一次性黑箱决策）的本质区别；
@@ -119,6 +124,20 @@ description: >-
 3. 全部 delivered 后逐个 `fetch` 物化 N 条 `run/<id>/mainline` 分支，合并顺序用户定
    （相互独立的可任意序；有依赖按依赖序）——merge 冲突走 CLI `merge` 出口或手工 git，
    不代决。
+
+**串行接力 + 会话持环**——coding 单发交付后基于该交付单发独立验证，verdict 决策在会话：
+
+1. 第一跳 `--graph code-single` 交付 → delivered 得 `run/<id1>/mainline`；
+2. 第二跳 `--graph verify-single --base run/<id1>/mainline`，任务书内联逐条验收标准
+   （被验代码经 base 链已在检出中）；run delivered ≠ 验证通过——`report` 读 test-report
+   的 verdict 与失败要点（red 是制品事实，不是 run 失败）；
+3. green → 集成三出口照常；red → 失败要点逐条转述进修复任务书，再发
+   `--graph code-single --base run/<id1>/mainline`（链不换头，交付链单调延伸）；也可
+   并行发多个不同视角的 verify run（发散验证，各自独立报告）。
+4. 何时持环 vs 整环（`code-loop`）：轮间需要你或用户判断/裁决、要逐轮独立审计、要发散
+   验证 → 持环（每轮零结构，代价 = 每轮固定开销 + 证据靠任务书转述的衰减）；验收可外化、
+   追求无人值守自动收敛 → 整环（图内红回环 max 3 自动回炉，零轮间注意力）。转述纪律：
+   要点逐条复述进任务书，不写「看上轮报告」这类无指针引用。
 
 ## 监控协议（通知驱动，零轮询）
 

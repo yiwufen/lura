@@ -1404,3 +1404,15 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
 **修复**：主包 0.4.1 → **0.5.0**（M32 语义变更随发：code-loop/implementer/preset 纪律修法）；插件面门槛九处 0.4.1 → 0.5.0、插件版本 0.1.2 → 0.2.0（M33 大改欠账一并清偿）；dist 重建。**防再发钉子两条**（plugins.test +2，416 全绿）：①skill 门槛四处口径同值且 ≤ 主包 version（门槛指向未随包发布的能力即红）；②SKILL.md 推荐的内置图名必须 ∈ 随包 graphs/（推荐未发布图即红）。npm publish 走人工发布（外发动作），发布后新机器重试即通。
 
 **发布实录（2026-11-06 v0.5.0，tag 触发 npm-release workflow）**：首发失败——code-loop e2e 在 CI 无 dsh runner 红（本机真 dsh 掩盖了环境依赖；e2e 用随包契约 requires dsh，dist-smoke/parallel 的 stubDshOnPath 先例没被沿用——测试缺陷，非产品缺陷）；tag 未消费前删除重打（PR #117 修复后二发成功）。发布链：v* tag → 版本一致性校验 → 离线测试 → npm publish（CI secret）→ GitHub Release（tgz + SHA256SUMS）。npm registry 已 0.5.0；报障机器验证路径 = 插件 0.2.0（快照已同步）→ skill 探测 0.4.1 < 0.5.0 门槛 → 征得同意升级 → code-loop 可用。
+
+### 8.83 M35 原子单节点图族与会话层动态派发（2026-11-10，feat/atomic-single-graphs，ADR-026）
+
+**触发**：用户两轮场景论证——①装插件的项目会话对小改动就地执行会占用主工作区、阻塞并行任务，需要「隔离 + 最小结构」的直通形态（单节点此前只能经缺省两段式获得，每次先付 composer 尽调 800k/1800s）；②会话层动态派发（coding 单发 → 基于 `--base` 叠加链单发验证 → 会话读 verdict 决策回炉）缺形态与范式支撑。尽调确认机制层几乎全通：`--base` 已显式支持叠加交付链（ADR-014）、无 failure_routes 时契约验证不解析 verdict（validate 仅在 verdictOutput 非 null 时读载体）、FAKE 桩按 outputs 声明通用产制品——缺的是出厂面（原子图 + 自足验证者 preset）与消费范式（skill/usage）。
+
+**实现**（docs-first：ADR-026 → roadmap M35 → 其余一刀）：① `presets/verifier/` 三件套（consumes []/produces [test-report] + verify-code 伴随，验收标准来自任务书——与 tester 分工：tester 吃 spec 制品（图内环判据锚定）、verifier 吃任务书（会话持环）；1200s/800k 同 tester 档）；② `graphs/code-single@1.0.0.yml` + `verify-single@1.0.0.yml`（纯图数据出厂，执行器/loader 零改动）；③ usage.md（内置图表 +2 / preset 表 +1 / 「会话层动态派发」操作节：直通、接力持环示例、整环 vs 持环判据表、转述纪律）+ README 何时用决策表 +2 行 + SKILL.md（推荐规则加原子图档、「多任务并行」节扩为「对话层编排」——并行 fan-out 与串行接力/持环两形态）+ `skill:refs` 再生成；④ 发布协调（8.81 钉子防再发）：主包 0.5.3 → 0.6.0、skill 门槛八处 0.5.0 → 0.6.0（skill 推荐了未随 0.5.x 发布的图，门槛必须随版——升门槛时序 = 同 commit 递增主包版本，npm publish 仍人工外发）。
+
+**实测**：`test/single.test.ts` 常驻回归两件——静态（两图经同一条 loader 路径：各 1 节点、0 边、0 路由、verifier consumes [] 自足）+ FAKE e2e（code-single 直通 delivered；verify-single 以 `--base run/<id1>/mainline` 接力 delivered——会话层派发关键链路首次钉进回归）；contract.test 补 ADR-026 决策 2 不变量断言（载体写 red + verdictOutput null → contract.verdict 仍 null，red 是制品事实不是失败）。全量 424 测试 423 pass / 0 fail / 1 skip（既有）；dist 重建 + dist 形态 `graphs list` 实测两新图在内置段、描述正确。
+
+**设计自洽性备注**：verify-single 的「verdict 不执法」不是新机制而是既有语义的显性化——verdict 解析本来就由图内 failure_routes 声明驱动（routing.ts verdictOutputOf），无路由即无解析；单节点图恰好把「判断在 supervisor」从图内 supervisor 上移到发起方（会话/用户），与「插件零路由」不变量同构。明确不做：跨 run 制品解析机制（file 证据靠任务书指针转述，ADR-026 决策 4）。
+
+**遗留/观察**：①真模型轮未跑（roadmap gate = 离线 + FAKE 级；真跑属授权点——首跑建议小改动直通 code-single 单发验证范式）；②npm 0.6.0 待人工发布（发布前插件市场快照若先同步，0.5.x 用户被门槛探测拦下提示升级，8.81 机制兜底）；③skill「对话层编排」范式的用户侧 dogfood（B 档触发看新推荐档/接力剧本）待自然发生。

@@ -1,0 +1,12 @@
+# 原子单节点图（ADR-026 决策 1/2）：verifier 独立验证——待验证代码经 --base 叠加交付链进工作树，
+# 验收标准内联于任务书；单节点图无 failure_routes → verdict 不解析不执法（契约验证仅读
+# verdictOutput 非 null 的载体），green/red 是 test-report 制品事实、run 照常 delivered，
+# 回炉/放行/发散多验证由发起方读 report 决策——「插件零路由、判断在 supervisor」的会话层版本。
+graph: verify-single@1.0.0
+description: '[原子] 单节点独立验证：verifier 按任务书验收标准对验当前检出——verdict 是制品事实不执法，回炉决策在发起方。'
+nodes:
+  verify:
+    preset: verifier@1.x
+    produces: [test-report]
+retry:
+  verify: { max: 1, on: [crash] }
