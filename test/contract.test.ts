@@ -79,6 +79,11 @@ test('contract: verdict 载体非 JSON / 缺 verdict 字段被拒，green/red �
   const red = await validateContract(s.repoDir, { spec: coderSpec, worktree: s.wt, branch: s.branch, baseCommit: s.base, verdictOutput: 'test-report' });
   ok(red.ok, red.problems.join('; '));
   strictEqual(red.verdict, 'red');
+
+  // ADR-026 决策 2：无路由图（原子 verify-single）不解析不执法 verdict——载体写 red 也只是制品事实
+  const noRoute = await validateContract(s.repoDir, { spec: coderSpec, worktree: s.wt, branch: s.branch, baseCommit: s.base, verdictOutput: null });
+  ok(noRoute.ok, noRoute.problems.join('; '));
+  strictEqual(noRoute.verdict, null, 'verdictOutput 为 null 时载体内容不被解析——red 是制品事实不是失败');
 });
 
 test('contract: multiple 目录输出——缺失/空/含子目录被拒，≥1 文件通过；verdict 载体 multiple 被拒', async (t: TestContext) => {

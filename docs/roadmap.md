@@ -598,6 +598,25 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.23 M35 · 原子单节点图族与会话层动态派发（离线 + FAKE）——任务级扩排（2026-11-10）
+
+> 设计依据 design ADR-026。触发 = 用户场景实证：①装插件的项目会话对小改动就地执行会占用主工作区阻塞并行任务，需要「隔离 + 最小结构」直通形态（单节点只能经缺省两段式获得，每次先付 composer 尽调 800k/1800s）；②会话层动态派发（coding 单发 → 基于 --base 叠加链单发验证 → 会话读 verdict 决策回炉）无形态与范式支撑。核心事实：运行时输入解析是图内边解析（loop.ts resolveInputs），可独立发车的原子节点必须 consumes [] 自足（generalist 先例）；无 failure_routes 时契约验证不解析 verdict（validate.ts:84），red 是制品事实、run delivered——零机制改动即成立。
+
+### 当前状态：已收口（2026-11-10：T35.0–T35.5 一刀全落（docs 与实现同 PR——纯数据与消费侧变更，无机制刀口可拆）。verifier 三件套 + 两张原子图出厂；usage/README 决策表/SKILL/refs 五面同步；发布协调随版（主包 0.6.0 + 门槛八处同升，8.81 钉子防再发）。single.test 常驻回归（静态 + FAKE e2e 含 --base 接力链）+ contract 不变量断言（verdict 不执法）；424 测试 423 绿零回归；dist 重建 + dist 形态 graphs list 实测两新图在内置段。实录 implementation §8.83。**遗留**：npm 0.6.0 人工发布；真模型首跑与 skill 范式 dogfood 待自然发生）
+
+| 任务 | 依赖 |
+|---|---|
+| T35.0 docs 先行：design ADR-026 + 本节扩排，先行 docs commit（本节即含） | — |
+| T35.1 verifier preset 三件套（consumes [] / produces [test-report, verify-code]，验收标准来自任务书，验证目标经 base 链进工作树；1200s/800k 同 tester 档） | T35.0 |
+| T35.2 原子图两张：`code-single@1.0.0`（generalist → patch）+ `verify-single@1.0.0`（verifier → test-report），纯图数据出厂零代码 | T35.1 |
+| T35.3 usage.md：内置图表 +2 行 / preset 表 +1 行 / 会话层动态派发用法（接力 + 持环示例）；`npm run skill:refs` 再生成 references | T35.2 |
+| T35.4 SKILL.md：推荐规则加原子图档（明确小改动 → code-single 直通）+「多任务并行」节扩为对话层编排（同 base 并行 / 串行接力 / 会话持环判据） | T35.3 |
+| T35.5 收口：presets.test 闭集 + 新图加载断言 + 全量回归零失败；implementation 实录回写；dist 重建 | 全部 |
+
+**验收**：`--graph code-single` / `--graph verify-single` 显式直通跳过 composer（发车即执行图）；verify-single FAKE 全链 delivered 且 red 结论经 test-report 制品可读（verdict 不执法不判失败）；graphs list 含两新图；整环/持环判据在 SKILL.md 与 usage.md 单源一致。gate：离线 + FAKE 级（涉及模型调用的测试一律不进套件）。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；

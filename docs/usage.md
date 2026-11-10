@@ -144,6 +144,46 @@ dsh-orchestra fetch --project demo --into /path/to/your-repo   # 取回与真跑
 
 不传 `--graph` 时的默认路径是**两段式**——先跑 composer 节点，它读任务与机器事实，在「单节点图 / 内置图 / 现场构图」之间做结构粒度经济决策（本例任务小，选了单节点图），产出的图制品过与内置图完全相同的静态验证后冻结为执行图，再继续执行。传 `--graph` 即跳过 composer，用户已决策。
 
+### 会话层动态派发（原子图接力与持环）
+
+原子图（`code-single` / `verify-single`）+ `--base` 叠加交付链组合使用，把「coding 完成后再验证、验证红了再修」的环拆成由你（或 agent 会话）逐轮调度的多个独立 run——每个 run 各自冻结、各自独立 worktree、各自完整报告，跨 run 的「边」由发起方持有，不进运行时（ADR-026）。两个典型用法：
+
+**直通**——影响面小的明确小改动，跳过 composer 尽调一杆到底：
+
+```bash
+dsh-orchestra run --project demo --task "把超时从 3s 调到 10s 并补一条用例" --graph code-single
+```
+
+**接力与持环**——coding 单发交付后，基于该交付单发独立验证；verdict 红，读报告要点再发一轮修复：
+
+```bash
+# 第一跳：交付
+dsh-orchestra run --project demo --task "实现 X，验收：…逐条可判定…" --graph code-single
+# delivered: mainline = run/<id1>/mainline
+
+# 第二跳：基于交付独立验证（待验证代码经 --base 进工作树；验收标准写进任务书）
+dsh-orchestra run --project demo --task "独立验证当前检出的 X 实现。验收标准：…逐条…。
+  结论必须写入 test-report，red 时逐条列失败要点" --graph verify-single --base run/<id1>/mainline
+
+# 读结论决定下一步（verdict 是制品事实，run delivered ≠ 验证通过）：
+dsh-orchestra report --project demo --run <id2>
+#   green → fetch/merge/pr 集成（人审点不变）
+#   red   → 再发一轮修复，证据转述进任务书：
+dsh-orchestra run --project demo --task "修复 <id2> 报告的失败要点：…（逐条），改完跑通相关测试"
+  --graph code-single --base run/<id1>/mainline
+```
+
+何时整环（`code-loop`）何时持环（原子图接力）：
+
+| 场景 | 选择 | 理由 |
+|---|---|---|
+| 验收可外化、追求无人值守自动收敛 | `code-loop` | 图内红回环 max 3 自动回炉，零轮间人力 |
+| 轮间要人工/智能判断、逐轮独立审计、发散多验证 | 原子图接力 | 每轮零结构、判断权在发起方；一交付可并行发多个不同视角的 verify run |
+| 影响面小的明确小改动 | `code-single` 直通 | 跳过尽调最省；需要独立验证就再补一跳 verify-single |
+| 规模不确定 | 缺省两段式 | composer 现场决策粒度 |
+
+边界：file 证据（test-report 要点、spec 摘录）跨 run 靠任务书转述，git 交付靠 `--base` 链——不建跨 run 制品解析机制（复杂性预算，ADR-026 决策 4）；轮间信息衰减由任务书撰写纪律对冲（要点逐条转述，不写「看上轮报告」这类无指针引用）。
+
 ## Web 界面
 
 `web` 命令起本机图形操作面——dsh web 同构的工作区式壳层（仅绑定 `127.0.0.1`，无认证无远程访问，本机自用）：
@@ -459,6 +499,8 @@ usage: web [--port <n>] [--home <dir>] [--presets <dir>]
 |---|---|---|
 | `compose` | 1.0.0 | [机制图] 默认路径第一跳：composer 做结构粒度经济决策——不选图时自动走它，无需手动选择 |
 | `code-loop` | 1.0.0 | **旗舰**·通用代码交付环：需求 → 实现 ⇄ 独立验证红回环；惰性补丁交付，fetch/merge 即人审点（ADR-024） |
+| `code-single` | 1.0.0 | [原子] 单节点直通：generalist 一杆到底（→ `patch`）——影响面小的明确小改动跳过 composer 尽调直通执行（ADR-026） |
+| `verify-single` | 1.0.0 | [原子] 单节点独立验证：verifier 按任务书验收标准对验当前检出（→ `test-report`）——verdict 是制品事实不执法，回炉决策权在发起方（ADR-026） |
 | `dev-flow` | 1.3.0 | [重型] 完整流水线：需求 → 架构 → 并行编码（fanout）→ 独立验证 → 部署 + 门禁 + 冲突路由——适合大型可分解、需接口先行冻结的任务；常规交付用 code-loop 更经济 |
 | `ux-loop` | 1.0.0 | 视觉迭代环：页面改进 ⇄ 模拟用户体验（视觉验收）红回环 + `.dsh/skills/` 经验沉淀 |
 
@@ -500,6 +542,18 @@ dev(ux-dev) → ux(ux-eval)
 - **经验沉淀**：项目仓库 `.dsh/skills/` 下的技能文件（dsh 原生项目级技能发现，每个节点会话开工自动广告）——ux-eval 是唯一执笔者，沉淀 = **归纳维护**：把实测中可复用的知识融入现有技能（合并去重、按读者的任务组织，不追加「本轮实测」式轮次日志）、失效当场修正、**没有可写的就零提交（稳态安静合法）**；fetch 合入后下个 run 的所有节点自动携带；
 - 首条技能建议手写 bootstrap（如「如何构建并启动本项目页面」），之后由环维护。
 
+### code-single@1.0.0 / verify-single@1.0.0 细读（原子图族）
+
+```
+code-single:   code(generalist) → patch
+verify-single: verify(verifier) → test-report
+```
+
+- **原子形态**（ADR-026）：各一个节点，无图内边、无门禁、retry crash 1 次。`code-single` = generalist 一杆到底产 `patch`；`verify-single` = verifier 独立验证产 `test-report`（+ 验证代码 `verify-code` 随制品收集，人审可复核）；
+- **直通语义**：显式 `--graph` = 调用方已决策，跳过 composer 尽调（对比缺省两段式先付 800k/1800s 档尽调）——适合调用方（用户或 agent 会话）自己就能判断「结构开销为零最经济」的任务；
+- **verify-single 的 verdict 不执法**：单节点图无 failure_routes，green/red 结论是 `test-report` 制品里的事实，run 照常 delivered——回炉、放行还是发散多验证，由发起方读 report 决定（「插件零路由、判断在 supervisor」的会话层版本）；
+- **会话层动态派发**：原子图 + `--base` 叠加交付链 = 跨 run 编排的原材料，见[会话层动态派发](#会话层动态派发原子图接力与持环)。
+
 ## 内置 preset 一览
 
 | preset | 版本 | 角色 | 消耗 → 产出 | 预算（墙钟 / token） |
@@ -513,6 +567,7 @@ dev(ux-dev) → ux(ux-eval)
 | `deployer` | 1.0.0 | 部署工程师：构建打包 + 部署记录，test-report 非 green 拒部署 | `patch`,`test-report` → `deploy-record`（file） | 1800s / 1M |
 | `composer` | 1.0.0 | 组合节点：结构粒度经济决策，产图 + 决策记录 | — → `graph`,`routing-decision`（file） | 1800s / 1M |
 | `generalist` | 1.0.0 | 通用交付工程师：单节点图一杆到底 | — → `patch`（git） | 1800s / 1.2M |
+| `verifier` | 1.0.0 | 自足验证者：按任务书验收标准独立验证当前检出（单发形态，ADR-026）——与 tester 分工：tester 吃 spec 制品（图内环），verifier 吃任务书 | — → `test-report` + `verify-code`（file，验证代码随制品收集） | 1200s / 800k |
 | `ux-dev` | 1.0.0 | 前端体验开发：按视觉验收报告改进页面 | — → `page`（git） | 1800s / 60M |
 | `ux-eval` | 1.1.0 | 视觉体验验收（vision 档）：模拟用户操作看图验收 + `.dsh/skills/` 唯一执笔 | `page` → `page`（git 传递）+ `ux-report`,`screenshot`（目录集） | 1800s / 60M |
 

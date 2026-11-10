@@ -6,6 +6,8 @@
 |---|---|---|
 | `compose` | 1.0.0 | [机制图] 默认路径第一跳：composer 做结构粒度经济决策——不选图时自动走它，无需手动选择 |
 | `code-loop` | 1.0.0 | **旗舰**·通用代码交付环：需求 → 实现 ⇄ 独立验证红回环；惰性补丁交付，fetch/merge 即人审点（ADR-024） |
+| `code-single` | 1.0.0 | [原子] 单节点直通：generalist 一杆到底（→ `patch`）——影响面小的明确小改动跳过 composer 尽调直通执行（ADR-026） |
+| `verify-single` | 1.0.0 | [原子] 单节点独立验证：verifier 按任务书验收标准对验当前检出（→ `test-report`）——verdict 是制品事实不执法，回炉决策权在发起方（ADR-026） |
 | `dev-flow` | 1.3.0 | [重型] 完整流水线：需求 → 架构 → 并行编码（fanout）→ 独立验证 → 部署 + 门禁 + 冲突路由——适合大型可分解、需接口先行冻结的任务；常规交付用 code-loop 更经济 |
 | `ux-loop` | 1.0.0 | 视觉迭代环：页面改进 ⇄ 模拟用户体验（视觉验收）红回环 + `.dsh/skills/` 经验沉淀 |
 
@@ -47,6 +49,18 @@ dev(ux-dev) → ux(ux-eval)
 - **经验沉淀**：项目仓库 `.dsh/skills/` 下的技能文件（dsh 原生项目级技能发现，每个节点会话开工自动广告）——ux-eval 是唯一执笔者，沉淀 = **归纳维护**：把实测中可复用的知识融入现有技能（合并去重、按读者的任务组织，不追加「本轮实测」式轮次日志）、失效当场修正、**没有可写的就零提交（稳态安静合法）**；fetch 合入后下个 run 的所有节点自动携带；
 - 首条技能建议手写 bootstrap（如「如何构建并启动本项目页面」），之后由环维护。
 
+### code-single@1.0.0 / verify-single@1.0.0 细读（原子图族）
+
+```
+code-single:   code(generalist) → patch
+verify-single: verify(verifier) → test-report
+```
+
+- **原子形态**（ADR-026）：各一个节点，无图内边、无门禁、retry crash 1 次。`code-single` = generalist 一杆到底产 `patch`；`verify-single` = verifier 独立验证产 `test-report`（+ 验证代码 `verify-code` 随制品收集，人审可复核）；
+- **直通语义**：显式 `--graph` = 调用方已决策，跳过 composer 尽调（对比缺省两段式先付 800k/1800s 档尽调）——适合调用方（用户或 agent 会话）自己就能判断「结构开销为零最经济」的任务；
+- **verify-single 的 verdict 不执法**：单节点图无 failure_routes，green/red 结论是 `test-report` 制品里的事实，run 照常 delivered——回炉、放行还是发散多验证，由发起方读 report 决定（「插件零路由、判断在 supervisor」的会话层版本）；
+- **会话层动态派发**：原子图 + `--base` 叠加交付链 = 跨 run 编排的原材料，见[会话层动态派发](#会话层动态派发原子图接力与持环)。
+
 ## 内置 preset 一览
 
 | preset | 版本 | 角色 | 消耗 → 产出 | 预算（墙钟 / token） |
@@ -60,6 +74,7 @@ dev(ux-dev) → ux(ux-eval)
 | `deployer` | 1.0.0 | 部署工程师：构建打包 + 部署记录，test-report 非 green 拒部署 | `patch`,`test-report` → `deploy-record`（file） | 1800s / 1M |
 | `composer` | 1.0.0 | 组合节点：结构粒度经济决策，产图 + 决策记录 | — → `graph`,`routing-decision`（file） | 1800s / 1M |
 | `generalist` | 1.0.0 | 通用交付工程师：单节点图一杆到底 | — → `patch`（git） | 1800s / 1.2M |
+| `verifier` | 1.0.0 | 自足验证者：按任务书验收标准独立验证当前检出（单发形态，ADR-026）——与 tester 分工：tester 吃 spec 制品（图内环），verifier 吃任务书 | — → `test-report` + `verify-code`（file，验证代码随制品收集） | 1200s / 800k |
 | `ux-dev` | 1.0.0 | 前端体验开发：按视觉验收报告改进页面 | — → `page`（git） | 1800s / 60M |
 | `ux-eval` | 1.1.0 | 视觉体验验收（vision 档）：模拟用户操作看图验收 + `.dsh/skills/` 唯一执笔 | `page` → `page`（git 传递）+ `ux-report`,`screenshot`（目录集） | 1800s / 60M |
 

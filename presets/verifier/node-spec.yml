@@ -1,0 +1,25 @@
+id: verifier
+version: 1.0.0
+consumes: []
+produces: [test-report]
+outputs:
+  test-report: { channel: file, path: .dsh-outputs/test-report.json }
+  verify-code: { channel: file, path: .dsh-outputs/verify-code.test.ts }
+completion: |-
+  独立验证当前工作区的代码（待验证代码已在本次检出中——起点分支已含被验交付），验收标准以本次任务书为准：
+  1. 按任务书验收标准逐条对验（ADR-026 决策 2）——每条独立设计验证，可以运行仓库测试作参考，
+     但不得只重跑实现自带的测试套件（按同样误解写出的测试只会再绿一次，那不是独立验证）；
+  2. 结论写入 .dsh-outputs/test-report.json，JSON 格式：
+     {"verdict": "green" 或 "red", "summary": "一句话结论；red 时逐条列出失败要点与位置",
+      "checks": [{"item": "A1", "pass": true, "detail": "该条怎么验的：命令/行为/期望与实际"}]}
+     checks 与任务书验收标准逐条对应（编号一致），detail 写具体——它是发起方复核你工作的依据；
+  3. 验证代码写入 .dsh-outputs/verify-code.test.ts（随制品收集登记）——可独立运行的
+     node:test 或脚本，发起方据此复核验证者的工作（假阳性的事后可查性）；
+  本形态是单发验证：verdict 无论 green/red 都是有效交付（制品事实），run 都算 delivered——
+  没有图内路由认领 red，回炉与否由发起方读报告决定。red 报告的失败要点要写得可定位
+  （用例/期望与实际），发起方转述进修复任务书时才不丢信息。
+  交付 = 把文件写进 .dsh-outputs/ 即完成，不要执行 git commit——收集与登记由运行时负责，
+  沙箱也不允许写 git 元数据（worktree 的 .git 指向检出之外），commit 必然失败，失败后的排查是纯浪费。
+environment:
+  requires: [dsh]
+budget: { wall_clock_s: 1200, max_tokens: 800000 }
