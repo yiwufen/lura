@@ -602,7 +602,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 > 设计依据 design ADR-026。触发 = 用户场景实证：①装插件的项目会话对小改动就地执行会占用主工作区阻塞并行任务，需要「隔离 + 最小结构」直通形态（单节点只能经缺省两段式获得，每次先付 composer 尽调 800k/1800s）；②会话层动态派发（coding 单发 → 基于 --base 叠加链单发验证 → 会话读 verdict 决策回炉）无形态与范式支撑。核心事实：运行时输入解析是图内边解析（loop.ts resolveInputs），可独立发车的原子节点必须 consumes [] 自足（generalist 先例）；无 failure_routes 时契约验证不解析 verdict（validate.ts:84），red 是制品事实、run delivered——零机制改动即成立。
 
-### 当前状态：已收口（2026-11-10：T35.0–T35.5 一刀全落（docs 与实现同 PR——纯数据与消费侧变更，无机制刀口可拆）。verifier 三件套 + 两张原子图出厂；usage/README 决策表/SKILL/refs 五面同步；发布协调随版（主包 0.6.0 + 门槛八处同升，8.81 钉子防再发）。single.test 常驻回归（静态 + FAKE e2e 含 --base 接力链）+ contract 不变量断言（verdict 不执法）；424 测试 423 绿零回归；dist 重建 + dist 形态 graphs list 实测两新图在内置段。实录 implementation §8.83。**遗留**：npm 0.6.0 人工发布；真模型首跑与 skill 范式 dogfood 待自然发生）
+### 当前状态：已收口（2026-11-10：T35.0–T35.5 一刀全落（docs 与实现同 PR——纯数据与消费侧变更，无机制刀口可拆）。verifier 三件套 + 两张原子图出厂；usage/README 决策表/SKILL/refs 五面同步；发布协调随版（主包 0.6.0 + 门槛八处同升，8.81 钉子防再发）。single.test 常驻回归（静态 + FAKE e2e 含 --base 接力链）+ contract 不变量断言（verdict 不执法）；424 测试 423 绿零回归；dist 重建 + dist 形态 graphs list 实测两新图在内置段。实录 implementation §8.83。**遗留**：~~npm 0.6.0 人工发布~~（已于 2026-11-10 发布，tag v0.6.0 → CI 全链绿，registry latest = 0.6.0，GitHub Release 含 tgz + SHA256SUMS）；真模型首跑与 skill 范式 dogfood 待自然发生）
 
 | 任务 | 依赖 |
 |---|---|
