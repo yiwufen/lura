@@ -26,7 +26,7 @@
     "prepublishOnly": "npm run build",
     "test": "node --test \"test/*.test.ts\"",
     "skill:refs": "node scripts/gen-skill-refs.mjs",
-    "skill:refs:check": "node scripts/gen-skill-refs.mjs && git diff --exit-code -- skills/"
+    "skill:refs:check": "node scripts/gen-skill-refs.mjs --check"
   },
   "devDependencies": {
     "@types/node": "^26.4.1",

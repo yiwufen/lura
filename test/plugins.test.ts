@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { ok, strictEqual } from 'node:assert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
 /**
@@ -82,9 +83,22 @@ test('plugins: 发布协调钉子——skill 门槛 ≤ 主包 version，四处�
 test('plugins: SKILL.md 推荐的内置图必须随包存在（推荐未发布图 = 新机器必报图未安装）', () => {
   const skill = readFileSync(join(PLUGINS, 'dsh-orchestra', 'skills', 'dsh-orchestra', 'SKILL.md'), 'utf8');
   const builtin = new Set(readdirSync(join(ROOT, 'graphs')).map((f) => f.split('@')[0]));
-  for (const name of ['code-loop', 'dev-flow', 'ux-loop', 'compose']) {
+  for (const name of ['code-loop', 'code-single', 'verify-single', 'dev-flow', 'ux-loop', 'compose']) {
     if (new RegExp(`\\b${name}\\b`).test(skill)) {
       ok(builtin.has(name), `SKILL.md 推荐图 ${name} 不在随包 graphs/——发布前先补图或改推荐`);
     }
   }
+});
+
+test('plugins: skill refs 单源钉子——references 三件与 docs/usage.md 生成内容零漂移', () => {
+  const res = spawnSync(
+    process.execPath,
+    [join(ROOT, 'scripts', 'gen-skill-refs.mjs'), '--check'],
+    { encoding: 'utf8' },
+  );
+  strictEqual(
+    res.status,
+    0,
+    `references 漂移（改 usage.md 后跑 npm run skill:refs）或生成器故障：\n${res.stdout}\n${res.stderr}`,
+  );
 });

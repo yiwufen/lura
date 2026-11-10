@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /**
  * skill references 生成器（M29 T29.3）：从 docs/usage.md 抽取对应节生成
- * skills/dsh-orchestra/references/ 三件——usage.md 是命令面唯一真理，生成件防手改双源漂移。
- * 改 usage.md 后运行 `npm run skill:refs` 重新生成；`npm run skill:refs:check`
- * 重新生成并校验零漂移（exit 1 = 提交前忘了生成）。
+ * plugins/dsh-orchestra/skills/dsh-orchestra/references/ 三件——usage.md 是命令面唯一
+ * 真理，生成件防手改双源漂移。改 usage.md 后运行 `npm run skill:refs` 重新生成；
+ * `npm run skill:refs:check` 校验磁盘与生成内容零漂移（exit 1 = 提交前忘了生成）。
+ * check 在本脚本内对比（M35 修复：原 npm script 的 git diff 路径 skills/ 未随 M30
+ * 迁移更新，恒空过——输出路径只有本脚本一处事实源，check 不再另立路径）。
  */
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -24,9 +26,31 @@ function section(fromHeading, toHeading) {
 const note = (title) =>
   `<!-- 生成自 docs/usage.md「${title}」节（scripts/gen-skill-refs.mjs）——不要手改；改 usage.md 后运行 npm run skill:refs -->\n\n`;
 
+const generated = {
+  'commands.md': note('命令参考') + section('## 命令参考', '## 退出码') + '\n',
+  'errors.md': note('故障排查') + section('## 故障排查', '## 高级：故障注入（--inject）') + '\n',
+  'graphs.md': note('内置图 + 内置 preset 一览') + section('## 内置图', '## 自建图指南') + '\n',
+};
+
 const outDir = join(root, 'plugins', 'dsh-orchestra', 'skills', 'dsh-orchestra', 'references');
-mkdirSync(outDir, { recursive: true });
-writeFileSync(join(outDir, 'commands.md'), note('命令参考') + section('## 命令参考', '## 退出码') + '\n');
-writeFileSync(join(outDir, 'errors.md'), note('故障排查') + section('## 故障排查', '## 高级：故障注入（--inject）') + '\n');
-writeFileSync(join(outDir, 'graphs.md'), note('内置图 + 内置 preset 一览') + section('## 内置图', '## 自建图指南') + '\n');
-console.log('generated: plugins/dsh-orchestra/skills/dsh-orchestra/references/{commands,errors,graphs}.md');
+
+if (process.argv.includes('--check')) {
+  const drifted = Object.entries(generated).filter(([name, content]) => {
+    try {
+      return readFileSync(join(outDir, name), 'utf8') !== content;
+    } catch {
+      return true; // 文件缺失 = 漂移
+    }
+  });
+  if (drifted.length > 0) {
+    console.error(`skill refs 漂移（usage.md 变更后未重新生成，跑 npm run skill:refs）：${drifted.map(([n]) => n).join(', ')}`);
+    process.exit(1);
+  }
+  console.log('skill refs 零漂移（references 与 docs/usage.md 单源一致）');
+} else {
+  mkdirSync(outDir, { recursive: true });
+  for (const [name, content] of Object.entries(generated)) {
+    writeFileSync(join(outDir, name), content);
+  }
+  console.log('generated: plugins/dsh-orchestra/skills/dsh-orchestra/references/{commands,errors,graphs}.md');
+}
