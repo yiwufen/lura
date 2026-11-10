@@ -24,14 +24,7 @@ codex plugin marketplace add yiwufen/dsh-orchestra-plugins
 
 ## 装完第一步
 
-零 token 认识交付形态（桩执行，不连真模型；需要任意一个本地 git 仓库）：
-
-```bash
-dsh-orchestra run --project demo --source /path/to/任意git仓库 --task "给仓库加一个 hello 函数" --fake
-dsh-orchestra report --project demo --run <上一步打印的 run id>   # 交付报告：时间线/制品/成本/归因
-```
-
-真交付对 agent 说一句话即可（任一形态都会触发）：
+对 agent 说一句话即可（任一形态都会触发）：
 
 > 「把这个任务端到端交付掉，要独立验证」／「交给交付流水线」／直接点名 dsh-orchestra
 
