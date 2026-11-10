@@ -1,0 +1,35 @@
+# 拍摄用门禁演示图（R2 素材的 run 载体）：dev-flow 尾部的迷你版——去掉架构/fanout/冲突路由，
+# 只保留 req → dev ⇄ audit 红回环 + 部署前人工门禁。preset 契约全部随包内置，静态验证同源。
+# 用法：dsh-orchestra graphs register video-kit/gate-graph.yml && dsh-orchestra run --graph release-gate …
+graph: release-gate@1.0.0
+description: 需求 → 实现 → 独立验证 → 部署，部署前人工门禁——gate 演示/教学版交付环（常规交付用 code-loop）。
+nodes:
+  requirement:
+    preset: req-analyst@1.x
+    produces: [spec]
+  dev:
+    preset: implementer@1.x
+    consumes: [spec]
+    produces: [patch]
+  audit:
+    preset: tester@1.x
+    consumes: [spec, patch]
+    produces: [test-report]
+  release:
+    preset: deployer@1.x
+    consumes: [patch, test-report]
+    produces: [deploy-record]
+edges:
+  - { from: requirement, to: dev }
+  - { from: [requirement, dev], to: audit }
+  - { from: [dev, audit], to: release, when: verdict:green }
+failure_routes:
+  # 红回环保底（拍摄任务应一轮绿，这里 max 1 只作安全网）
+  - { edge: dev->audit, on: verdict:red, goto: dev, with: [test-report], max: 1 }
+interrupts:
+  # 人工门禁：audit->release 挂 manual-confirm——部署前 run 暂停等 confirm（R2 承二素材的「停」）
+  - { edge: audit->release, on: manual-confirm }
+retry:
+  dev: { max: 1, on: [crash] }
+  audit: { max: 1, on: [crash] }
+  release: { max: 1, on: [crash] }
