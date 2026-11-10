@@ -1415,4 +1415,6 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
 
 **设计自洽性备注**：verify-single 的「verdict 不执法」不是新机制而是既有语义的显性化——verdict 解析本来就由图内 failure_routes 声明驱动（routing.ts verdictOutputOf），无路由即无解析；单节点图恰好把「判断在 supervisor」从图内 supervisor 上移到发起方（会话/用户），与「插件零路由」不变量同构。明确不做：跨 run 制品解析机制（file 证据靠任务书指针转述，ADR-026 决策 4）。
 
-**遗留/观察**：①真模型轮未跑（roadmap gate = 离线 + FAKE 级；真跑属授权点——首跑建议小改动直通 code-single 单发验证范式）；②npm 0.6.0 待人工发布（发布前插件市场快照若先同步，0.5.x 用户被门槛探测拦下提示升级，8.81 机制兜底）；③skill「对话层编排」范式的用户侧 dogfood（B 档触发看新推荐档/接力剧本）待自然发生。
+**收口后修复（PR #125，2026-11-10 同日）**：M35 呈报的钉子失效单开一刀——`skill:refs:check` 的 git diff 路径 `skills/` 未随 M30 迁移更新，恒空过（实现缺陷，双源漂移）；修法 = check 逻辑收进 `gen-skill-refs.mjs --check` 单咽喉（内存对比三件，漂移 exit 1），plugins.test 补常驻钉子（spawnSync 跑 --check）+ 「推荐图随包」钉子名单补 code-single/verify-single（#124 漏更的覆盖面）。实测干净态 0 / 人为漂移 1。
+
+**遗留/观察**：①真模型轮未跑（roadmap gate = 离线 + FAKE 级；真跑属授权点——首跑建议小改动直通 code-single 单发验证范式）；②npm 0.6.0 已发布（2026-11-10：PR #124/#125 合入 → tag v0.6.0 → CI 版本一致性校验 + 离线测试 + publish + Release 全链绿；registry 元数据传播约 2 分钟后 latest = 0.6.0，GitHub Release 附 tgz + SHA256SUMS）；③skill「对话层编排」范式的用户侧 dogfood（B 档触发看新推荐档/接力剧本）待自然发生。
