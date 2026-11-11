@@ -19,16 +19,16 @@
 ## 任务表
 
 ### T2 红回环微动 ｜ ★必做（页 7–8 主镜头）｜ 图生视频
-- 上传：`uploads/T2-redloop.png`
+- 上传：`uploads/REF-06-redloop.png`
 - 提示词：
 ```
 镜头缓慢推近画面中央的流程图区域，红色连线微微发光呼吸，其余完全静止，无新元素出现，画面不变形，5秒
 ```
 
 ### T3 红→绿过渡 ｜ ▲实验（成了可替换 T2）｜ 图生视频·首尾帧
-- 先手工裁两块小图（Windows 截图工具框选 `uploads/T2-redloop.png` 即可）：
-  - 首帧：红色回环边线区域特写 → 存 `uploads/T3-first-red.png`
-  - 尾帧：实例时间线四行 succeeded 区域 → 存 `uploads/T3-last-green.png`
+- 先手工裁两块小图（Windows 截图工具框选 `uploads/REF-06-redloop.png` 即可）：
+  - 首帧：红色回环边线区域特写 → 存 `uploads/REF-F7-red-edge.png`
+  - 尾帧：实例时间线四行 succeeded 区域 → 存 `uploads/REF-F8-timeline.png`
 - 图生视频，同时传首帧+尾帧，提示词：
 ```
 镜头缓慢拉远，红色连线逐渐变为绿色并归于平静，界面布局与文字保持不变，无新元素，8秒
@@ -42,7 +42,7 @@
 琥珀版：同上，把「红色」换「琥珀色」；绿版：换「绿色」。
 
 ### T4 会话微动 ｜ ○可选（页 1 中央窗口）｜ 图生视频
-- 上传：`uploads/T4a-session-busy.png`（或 `T4b-session-decision.png`）
+- 上传：`uploads/REF-04-session-issue-fix.png`（或 `REF-03-session-decision.png`）
 - 提示词：
 ```
 镜头极缓慢拉远，窗口位置与内容完全静止，仅屏幕光轻微呼吸，无新元素出现，画面不变形，8秒

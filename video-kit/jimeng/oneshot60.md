@@ -3,10 +3,24 @@
 ## 操作
 
 1. 即梦选择支持**长时长/一次性生成**的入口（60s 档）
-2. **上传参考素材**（生成框的参考图/素材位，能传几张传几张）：
-   - `uploads/T2-redloop.png` —— 服务镜头 7/8（红回环）
-   - `uploads/T4a-session-busy.png` —— 服务镜头 1–3（会话场景）
-   - `uploads/T4b-session-decision.png` —— 备用
+2. **上传参考素材**（生成框的参考图/素材位，能传几张传几张；有数量上限时按下表优先级取前排）：
+
+| 优先 | 文件 | 服务镜头 | 状态 |
+|---|---|---|---|
+| ① | `uploads/REF-06-redloop.png` | 7/8（红回环，唯一真实红证据） | ✅ 现成 |
+| ② | `uploads/REF-F6-dispatch-table.png` | 6（发车成功表格） | ⬜ 你截取 |
+| ③ | `uploads/REF-F13-delivered.png` | 13（delivered 全绿页） | ⬜ 你截取 |
+| ④ | `uploads/REF-F10-prlist.png` | 10/11（4 PR 列表） | ⬜ 你截取 |
+| ⑤ | `uploads/REF-F13-workbench.png` | 13（4 run 进行中） | ⬜ 你截取 |
+| ⑥ | `uploads/REF-F7-red-edge.png` / `REF-F8-timeline.png` | 7/8 备用裁片 | ⬜ 你裁 |
+| ⑦ | `uploads/REF-01…05-session-*.png` | 1–3（会话场景） | ✅ 现成 ×5 |
+
+   **⬜ 三项的截取方法**（Windows 播放器打开 `screen/demo-dispatch-22s.mp4`，暂停在目标画面 → `Win+Shift+S` 框选 → 存入 `uploads/`，文件名照上表）：
+   - `REF-F6-dispatch-table.png`：暂停在 **0:10**（「✅ 4 个 run 全部发车成功」表格）
+   - `REF-F13-delivered.png`：暂停在 **0:17**（code-loop delivered 全绿页）
+   - `REF-F10-prlist.png`：暂停在 **0:19**（GitHub 4 个 PR 列表）
+   - （可选）`REF-F13-workbench.png`：0:12（侧栏进行中 4 run）
+   - （可选）红图裁片 `REF-F7-red-edge.png`（中央流程图红边区域）/ `REF-F8-timeline.png`（实例时间线四行）
 3. **整段粘贴**下方提示词 → 生成
 
 ## 提示词（整段粘贴）
