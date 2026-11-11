@@ -46,7 +46,7 @@ dsh-orchestra：AI 端到端交付运行时。把一批 GitHub issues 交给 age
 「它等的，是你的判断——不是你的时间。」
 「你出题的速度，才是唯一的上限。」
 「机器接管交付，人，去开创。」
-落版：「dsh-orchestra」＋「交付，不再占用你的注意力。」＋「npm install -g @lihangcz/dsh-orchestra」
+落版：「dsh-orchestra」＋「交付，不再占用你的注意力。」＋「https://github.com/yiwufen/dsh-orchestra-plugins」
 
 【基调与约束】
 - 明亮、干净、现代、有高级感，避免大面积深色背景

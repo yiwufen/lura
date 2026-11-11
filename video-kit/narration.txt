@@ -15,4 +15,4 @@
 〔合 · 落版〕
 机器接管交付，人，去开创。
 dsh-orchestra——交付，不再占用你的注意力。
-npm install -g @lihangcz/dsh-orchestra
+https://github.com/yiwufen/dsh-orchestra-plugins

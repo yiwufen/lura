@@ -16,7 +16,7 @@
 
 1. 品牌名：`dsh-orchestra` —— 主字号，白色，粗体
 2. 主题句：`交付，不再占用你的注意力。` —— 次字号（主字号的 ~1/2），白色
-3. 命令行：`npm install -g @lihangcz/dsh-orchestra` —— 等宽字体，弱灰 `#9CA3AF`，四周留白充分
+3. 产品链接：`https://github.com/yiwufen/dsh-orchestra-plugins` —— 等宽字体，弱灰 `#9CA3AF`，四周留白充分
 
 声音：音乐收在品牌名出现后，命令行浮现时全静，静一拍后黑场收束。
 
