@@ -90,6 +90,7 @@ video-kit/
 ├── narration.txt  # 屏上文字全集（= 无旁白版字幕卡点稿）
 ├── assets.md      # 素材任务单（录制对照）
 ├── screen/        # 真录素材（见 assets.md 编号）
+├── jimeng/        # 即梦生成工作区（playbook = 提示词与上传素材输入包；outputs/ = 生成产物）
 ├── audio/         # 音乐 + 音效
 └── brand/         # 落版文字
 ```
