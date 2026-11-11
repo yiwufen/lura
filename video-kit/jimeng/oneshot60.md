@@ -3,24 +3,20 @@
 ## 操作
 
 1. 即梦选择支持**长时长/一次性生成**的入口（60s 档）
-2. **上传参考素材**（生成框的参考图/素材位，能传几张传几张；有数量上限时按下表优先级取前排）：
+2. **上传参考素材**（`uploads/` 全部 12 张已就位，按叙事顺序编号；有数量上限时按「优先」列取前排）：
 
-| 优先 | 文件 | 服务镜头 | 状态 |
+| 优先 | 文件 | 内容 | 服务镜头 |
 |---|---|---|---|
-| ① | `uploads/REF-06-redloop.png` | 7/8（红回环，唯一真实红证据） | ✅ 现成 |
-| ② | `uploads/REF-F6-dispatch-table.png` | 6（发车成功表格） | ⬜ 你截取 |
-| ③ | `uploads/REF-F13-delivered.png` | 13（delivered 全绿页） | ⬜ 你截取 |
-| ④ | `uploads/REF-F10-prlist.png` | 10/11（4 PR 列表） | ⬜ 你截取 |
-| ⑤ | `uploads/REF-F13-workbench.png` | 13（4 run 进行中） | ⬜ 你截取 |
-| ⑥ | `uploads/REF-F7-red-edge.png` / `REF-F8-timeline.png` | 7/8 备用裁片 | ⬜ 你裁 |
-| ⑦ | `uploads/REF-01…05-session-*.png` | 1–3（会话场景） | ✅ 现成 ×5 |
+| ① | `REF-06-redloop.png` | 红回环图（唯一真实红证据） | 7/8 |
+| ② | `REF-09-f6-dispatch-table.png` | 「✅ 4 个 run 全部发车成功」表格 | 6 |
+| ③ | `REF-11-f13-delivered.png` | code-loop delivered 全绿页 | 13 |
+| ④ | `REF-12-f10-prlist.png` | GitHub 4 PR 列表等审 | 10/11 |
+| ⑤ | `REF-10-f13-running.png` | ux-loop run 页 running | 13 |
+| ⑥ | `REF-08-f6-send.png` | 键入任务 + 发送悬停 | 6 |
+| ⑦ | `REF-07-f6-issues.png` | GitHub Issues 出题页 | 6 前置 |
+| ⑧ | `REF-01…05-session-*.png` | 会话场景 ×5 | 1–3 |
 
-   **⬜ 三项的截取方法**（Windows 播放器打开 `screen/demo-dispatch-22s.mp4`，暂停在目标画面 → `Win+Shift+S` 框选 → 存入 `uploads/`，文件名照上表）：
-   - `REF-F6-dispatch-table.png`：暂停在 **0:10**（「✅ 4 个 run 全部发车成功」表格）
-   - `REF-F13-delivered.png`：暂停在 **0:17**（code-loop delivered 全绿页）
-   - `REF-F10-prlist.png`：暂停在 **0:19**（GitHub 4 个 PR 列表）
-   - （可选）`REF-F13-workbench.png`：0:12（侧栏进行中 4 run）
-   - （可选）红图裁片 `REF-F7-red-edge.png`（中央流程图红边区域）/ `REF-F8-timeline.png`（实例时间线四行）
+   可选备用（未裁，需要再补）：红图两块裁片 `REF-F7-red-edge.png` / `REF-F8-timeline.png`（7/8 的红→绿插值用）
 3. **整段粘贴**下方提示词 → 生成
 
 ## 提示词（整段粘贴）
