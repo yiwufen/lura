@@ -93,8 +93,9 @@ test('dshsessions: parseSessionLog 头行解析 + chunk 打包行展开不破坏
 });
 
 test('dshsessions: 头行形状守卫与版本常量（拒读门禁的上游依据）', () => {
-  deepStrictEqual([...KNOWN_SESSION_FORMAT_VERSIONS], [0, 3], 'v0（0.1.5-rc.1 前）与 v3（rc.1 起）双格式放行');
+  deepStrictEqual([...KNOWN_SESSION_FORMAT_VERSIONS], [0, 3, 4], 'v0（0.1.5-rc.1 前）/v3（rc.1 起）/v4（0.2.2-rc.1 起）三代放行');
   strictEqual(parseSessionHeader(JSON.parse('{"type":"session","version":0,"id":"x","createdAt":1,"delegationDepth":0}'))?.id, 'x');
+  strictEqual(parseSessionHeader(JSON.parse('{"type":"session","version":4,"id":"s4","createdAt":1,"delegationDepth":0,"isSeeded":false}'))?.id, 's4', 'v4 头行新增 isSeeded 字段宽容过闸（宽容头解析只挑消费字段）');
   strictEqual(parseSessionHeader(JSON.parse('{"type":"user/message"}')), null);
   throws(() => parseSessionLog('{"type":"user/message"}\n'), /not a session header/);
   throws(() => parseSessionLog(`${HEADER}\n{broken json`), /unparsable line 2/);

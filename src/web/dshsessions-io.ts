@@ -1,8 +1,8 @@
 /**
  * dsh 会话档只读 IO（M20 T20.2，ADR-012 决策 3）：定位、快照、增长尾读——dshsessions.ts 纯函数的 fs 侧消费。
  * 事实修正（§8.35）：dsh JSONL 后端不写 worktree 内明文文件，运行态也直写
- * `~/.dsh/sessions/<projectKey>/<sessionId>/session[.v3].jsonl.zstd`（每次 flush 追加一个完整可独立解码的帧；
- * 版本段命名自 dsh 0.1.5-rc.1 起，旧档无版本段，读面双格式兼容）——
+ * `~/.dsh/sessions/<projectKey>/<sessionId>/session[.vN].jsonl.zstd`（每次 flush 追加一个完整可独立解码的帧；
+ * 版本段命名自 dsh 0.1.5-rc.1 起（v3）、0.2.2-rc.1 起升 v4，旧档无版本段，读面多格式兼容）——
  * 运行态尾读 = 追增长中的多帧档案，只消费结构完整帧。
  * 只读：server 对会话档零写入；`$DSH_HOME || ~/.dsh` 与 dsh 同一约定。
  */
@@ -52,7 +52,7 @@ export function listSessionArchives(sessionsDir: string, worktreePath: string): 
   return hits;
 }
 
-/** 会话档文件名：版本段可选——dsh 0.1.5-rc.1 起写 `session.v3.jsonl.zstd`，此前写 `session.jsonl.zstd`。 */
+/** 会话档文件名：版本段可选——dsh 0.1.5-rc.1 起写 `session.v3.jsonl.zstd`、0.2.2-rc.1 起写 `session.v4.jsonl.zstd`，最早已无版本段（`session.jsonl.zstd`）。 */
 const SESSION_ARCHIVE_RE = /^session(?:\.v\d+)?\.jsonl(?:\.zstd)?$/;
 
 /** 文件名版本段：`session.v3.jsonl.zstd` → 3，无版本段（旧命名）→ 0。 */
