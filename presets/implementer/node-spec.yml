@@ -18,4 +18,4 @@ evidence:
   patch: { requires: test-report }
 environment:
   requires: [dsh]
-budget: { wall_clock_s: 1800, max_attempts: 2, max_tokens: 1200000 }
+budget: { wall_clock_s: 3600, max_attempts: 2, max_tokens: 60000000 }  # 3600/60M：2026-11-10 rmwafw58ntkic 撞 1800 墙钟（任务未竟非故障），用户拍板放宽（plugins#4）
