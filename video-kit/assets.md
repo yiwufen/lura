@@ -82,11 +82,12 @@
 | 掐断版通知音 | 页 7 | 完整通知音剪辑掐断即得，不必单独找 |
 | 回车键重音 | 页 6 | 全片最重要的一音，选干脆的 |
 | 鼠标单击 | 页 11 | 轻而清晰 |
-| 机器低鸣 ambience | 页 6 起铺底 | 长时间可循环，音量极低 |
+| 机器低鸣 ambience | 页 6 起铺底 | ✓ 已生成 `audio/ambience-machine-hum.wav`（Node 合成 20s 无缝循环，音量极低可叠加；生成器在 `tools/gen-hum.ts`） |
 | 音乐 | 全片 | 按 script.md 设计规范提示词生成，65s |
 
 ## 落版文字（brand/）
 
+✓ 已建 `brand/end-cards.md`——页 16/17 落版与全部文字卡（页 4/5/9/12/14）的文本、高亮词与色值、字号与动效规格。
 页 16：「机器接管交付，人，去开创。」
 页 17：`dsh-orchestra` 大字 +「交付，不再占用你的注意力。」+ 小字 `npm install -g @lihangcz/dsh-orchestra`
 
