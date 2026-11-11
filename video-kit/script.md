@@ -77,7 +77,7 @@
 
 - **背景**：纯黑 `#0A0A0A`，无纹理无空间感；情绪色（暗红/琥珀/绿）只用于关键词高亮与背景 3–5% 亮度微光，不做大面积色块
 - **字体**：现代无衬线（思源黑体 / HarmonyOS Sans 系）；主字号占屏宽 60–75%；全片不超过两种字号级
-- **UI 嵌入**：真录素材一律圆角窗口 + 1px 细边框 + 微弱外发光，占屏 60–70%，可左右偏移制造版面节奏；禁止全屏铺满
+- **UI 嵌入**：真录素材一律**浅色窗口亮卡**（与 R-1 一致——一致性在「窗口彼此同色」，黑底上的亮卡对比即「发光体」语法）+ 圆角 + 1px 细边框 + **柔和投影**（不用外发光，防浅色卡在黑底上过曝），占屏 60–70%，可左右偏移制造版面节奏；禁止全屏铺满
 - **动效词汇表**（收敛为三种）：逐字浮现、整行滑入、关键词变色；切页仅两种：闪切、平推
 - **音乐**：电子极简。生成提示词：`minimal electronic, 65s, opening builds tense staccato ticks that accelerate, hard stop at 0:11, then calm confident pulse, half-cut notification blip at 0:20, near silence at 0:32, build to peak at 0:48, typing texture at 0:54, ends on silence`
 
