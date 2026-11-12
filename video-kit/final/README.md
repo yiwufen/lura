@@ -2,6 +2,38 @@
 
 成片：`dsh-orchestra-launch.mp4`（39MB，v4 脚本，明亮风格委托即梦设计）。
 
+## 公开直链（已验证：公开可达 · video/mp4 · 支持 Range 拖动）
+
+```
+https://github.com/user-attachments/assets/6705a631-da9d-452d-9694-ab2cca2d0dcd
+```
+
+## 三段嵌入（粘贴即用）
+
+**① GitHub README 内嵌播放（主仓 / 插件仓 markdown 通用）**——裸链接独占一行即自动渲染为内嵌播放器：
+
+```markdown
+## ▶ 60s 看懂 dsh-orchestra
+
+https://github.com/user-attachments/assets/6705a631-da9d-452d-9694-ab2cca2d0dcd
+```
+
+**② 官网 / 任意网页 HTML**：
+
+```html
+<video
+  src="https://github.com/user-attachments/assets/6705a631-da9d-452d-9694-ab2cca2d0dcd"
+  controls playsinline preload="metadata"
+  style="width:100%;max-width:960px;border-radius:8px">
+</video>
+```
+
+## 落点指引
+
+- **插件 README**：编辑落在公开仓 `yiwufen/dsh-orchestra-plugins`（网页直接编辑或那边走 PR）——本分支的 plugins/ 编辑到不了公开仓
+- **主仓 README**：本分支不合并主线，主 README 的更新需另开最小分支走 PR（或 GitHub 网页直接编辑 main）
+- 以上嵌入段随时从本文件复制
+
 ## 分发架构（2026-11-12 裁决）
 
 - **存档**：本私有仓 `video-kit/final/`——原件在私有侧留档，分支 `docs/video-launch-kit` 不合并主线
