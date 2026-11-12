@@ -1447,3 +1447,11 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
 **验证**：presets.test.ts 钉「谁产/谁不产」边界（6 解题型产 / composer+deployer+req-analyst+tester+ux-eval+verifier 不产——评估者独立验证角色、机械执行无方案空间、composer 的 routing-decision 即思路同构物）；report.test.ts 渲染用例（主仓 registry + builtin code-loop FAKE 全链：思路节含 dev 首行摘要与登记树指针，requirement/verify 不在节内）。全量 426 测试 425 绿 / 0 红 / 1 既有 skip；`skill:refs:check` 零漂移（usage.md 变更后已再生成）。开发期教训一次：渲染用例初版漏传 `fake: {}` 跑了真节点（本机 dsh 环境恰好跑通，烧约 60k token）——「涉及模型调用的测试不进套件」纪律的自证用例，已修。
 
 **真跑冒烟（2026-11-12，用户拍板，run `rmwdcc9mtlavr`）**：临时 home + 玩具仓（calc 模块加 gcd）+ 分支态 preset（implementer 1.1.0 经 `presets install` 装入）、全节点 `--node-model zai-coding-cn/glm-5.3-flash`、源态 CLI 直跑 code-loop。结果 **delivered**（123s / 26.1k tok），四判据全过：① 契约执法生效——dev 未写 approach.md 会 contract 红，实际绿即真写真验；② dev-1/approach.md 内容三维度齐（任务理解含歧义采纳「迭代 vs 递归」、方案选择与理由、已知限制诚实自曝「负数路径无显式断言」）；③ 报告「── 解决思路 ──」节渲染真模型首行摘要 + 登记树指针；④ 制品树 dev-1/approach.md 溯源 implementer@1.1.0。读侧容错顺带实证：模型首行用 `##`（非 H1），`^#+` 剥前缀逻辑正确处理。
+
+### 8.87 插件发车单影响交代：确认后动作 + 节点模型具名（2026-11-12，feat/skill-dispatch-impact，用户问询拍板）
+
+**触发**：用户问询「发车单需要交代影响——将启动 dsh 执行任务、选择的模型是 xxx」。核查暴露两缺口：① 确认点不自含动作语义——发车单通篇无「确认后会发生什么」（成本量级隐含消耗，但启动 run 这个动作本身从未出现）；② 模型行不具名且归因错误——「节点配置：全部跟随缺省（preset 契约的节点默认型号与预算档）」中，预算档归因 preset 正确，型号归因错误：有效模型解析链 = `--node-model` 覆盖 > preset `model:` 声明 > 全局缺省档（loop.ts 单点），12 个内置 preset 仅 ux-eval 声明型号，其余节点实际继承用户 `~/.dsh` 的全局缺省档（因机而异，非 preset 契约事实）；且「跟随缺省」不具名 = 用户对看不见的东西点头。定性：契约缺口（发车单「收齐影响交付质量的输入」原则未覆盖确认动作与模型具名维）。
+
+**改动面**（纯 skill 层，零 CLI 改动零新读口零新机制）：SKILL.md 发车单两处——新增首行「确认后动作：启动 dsh-orchestra run（后台任务，节点由 dsh 真跑、消耗真实 token）」；「节点配置」行改「节点模型：<provider/model>——要细调可说一声」（具名，删归因括号——取值口径属 agent 指令区不进用户面）。指令区补「节点模型行取值」bullet：跑一次 `models` 填「（全局缺省档）」标注型号（值域读口既有，cli.ts 标注位），细调时填收集到的覆盖值；ux-loop 评估节点为 preset 声明 vision 档——发车前无精确读口（graphs list 不含型号），按此粒度如实说明（残留小缺口，升格 graphs list 属 CLI 面 enhancement 后置）。同步面：slash command 受理行、plugins/README 两处（v0.2.1 + 发车单字段列举）、插件版本 0.2.0 → 0.2.1（双 manifest + claude 市场清单 + plugins.test 两字面量，skill-only bump 先例 = M29 修正二轮）；门槛 ≥ 0.7.0 不动（models 读口 0.4.1 起在场，无新依赖）。
+
+**验证**：`npm test` 全量绿（plugins.test 一致性/门槛钉/推荐图存在性/refs 零漂移全过——usage.md 未动，references 无再生成）；用户侧场景验收（B 档触发看发车单两新行）待自然发生。
