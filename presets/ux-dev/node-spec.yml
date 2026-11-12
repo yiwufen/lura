@@ -1,9 +1,10 @@
 id: ux-dev
-version: 1.1.0
+version: 1.2.0
 consumes: []
 produces: [page]
 outputs:
   page: { channel: git }
+  approach: { channel: file, path: .dsh-outputs/approach.md }
 completion: |-
   前端体验改进执行者：本次检出的页面代码就是你的工作对象。按任务文本改进页面；
   若 inputs/ 里有 ux-report（上一轮视觉验收报告），只修报告 defects 点名的问题——
@@ -14,7 +15,10 @@ completion: |-
   ② 只读探索任务点名的页面与相关代码，把每个待修问题对应到具体文件与改法，
   用 todo 列表写下改动计划（按文件分组，每条注明怎么验证）；
   ③ 按计划实现；④ 跑构建或可用检查自验，逐条核对 todo 全部收口；⑤ 提交交付。
-  交付 = 把页面改动提交到当前分支（git add 相关文件后 git commit）。
+  交付 = 把页面改动提交到当前分支（git add 相关文件后 git commit），
+  同时把改动思路落盘 .dsh-outputs/approach.md（Markdown，首行一句话摘要）：
+  逐条写你对每个待修问题的理解与改法理由（预期效果），改动计划有取舍时说明理由
+  ——它把②中的会话计划落盘为人审依据，各维度有则必述，无则不硬凑。
   提交保持纯净——inputs/ 与 .dsh-outputs/ 是流水线内部目录，永不进分支；
   不要写 .dsh/skills/（经验执笔归 ux-eval，你只消费）。
 environment:

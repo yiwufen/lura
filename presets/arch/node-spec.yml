@@ -1,9 +1,10 @@
 id: arch
-version: 1.1.0
+version: 1.2.0
 consumes: [spec]
 produces: [arch]
 outputs:
   arch: { channel: file, path: .dsh-outputs/arch.yml }
+  approach: { channel: file, path: .dsh-outputs/approach.md }
 completion: |-
   架构与工作包分解完成并交付：通读 inputs/ 中的需求规格与工作区现有代码结构，做两件事——
   1) 接口先行：确定并行实现必须共享的接口/类型/数据形态，写进架构文档的 interfaces 字段
@@ -25,6 +26,9 @@ completion: |-
      仅当共享基础被多个包依赖、合并会明显扭曲需求结构时，允许保留包间前提依赖，
      但前提内容必须经 interfaces 值级完全冻结（下游实例按借用契约验证，见 coder 纪律），
      且不得为凑并行而改写方案形态（如拆散单一事实来源）。
+  同时在 .dsh-outputs/approach.md 写分解思路（Markdown，首行一句话摘要）：
+  为什么这样拆（并行度与序依赖的权衡）、保留包间前提依赖时为什么（仅当有）、
+  interfaces 为什么这样冻结——它是人审判断分解合理性的依据，各维度有则必述，无则不硬凑。
   交付 = 把文件写进 .dsh-outputs/ 即完成，不要执行 git commit——收集与登记由运行时负责，
   沙箱也不允许写 git 元数据（worktree 的 .git 指向检出之外），commit 必然失败，失败后的排查是纯浪费。
 environment:

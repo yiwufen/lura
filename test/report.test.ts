@@ -5,6 +5,7 @@ import { ok, strictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadBuiltinGraph } from '../src/graph/builtin.ts';
+import { repoPresetsDir } from '../src/nodespec/install.ts';
 import { loadV2Graph } from './helpers.ts';
 import { runGraph, type RunResult } from '../src/scheduler/loop.ts';
 import { EventLog } from '../src/events/log.ts';
@@ -180,4 +181,25 @@ test('report M24: 验证结论上浮——collectVerdicts 图反查载体 + 登�
   strictEqual(none, null);
   const textBare = await buildRunReport({ repoDir: p.repoDir, runId: result.runId, events });
   ok(!textBare.includes('── 验证结论 ──'), 'verdicts 缺省时报告不出现空节');
+});
+
+test('report: 解决思路上浮——生产者 approach 制品按统一文件名渲染首行摘要与指针（design §13.1 2026-11-12）', async (t: TestContext) => {
+  const p = await setup(t);
+  const registry = loadRegistry(repoPresetsDir());
+  const result = await runGraph({
+    root: p.root, repoDir: p.repoDir, base: p.base,
+    graph: loadBuiltinGraph('code-loop@1.0.0', registry, { checkEnv: () => [] }),
+    task: '思路上浮演示', registry, fake: {},
+  });
+  strictEqual(result.status, 'delivered', result.why);
+
+  const text = await reportOf(p, result);
+  ok(text.includes('── 解决思路 ──'), text.slice(0, 400));
+  // 首行摘要去 # 前缀（FAKE 桩产物首行 = "# fake artifact (implementer@…)"）+ 登记树指针
+  ok(/dev dev-1：fake artifact \(implementer@/.test(text), text);
+  ok(text.includes('全文：dev-1/approach.md'), text);
+  // 生产者边界在节内成立：req-analyst/tester 不产思路，不出现
+  const section = text.split('── 解决思路 ──')[1]!.split('──')[0]!;
+  ok(!section.includes('requirement'), 'req 节点不在思路节');
+  ok(!section.includes('verify'), '验证节点不在思路节');
 });
