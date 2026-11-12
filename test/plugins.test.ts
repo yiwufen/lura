@@ -41,7 +41,7 @@ test('plugins: 市场面自包含于 plugins/，清单 name/version 一致、sou
   ].map(readJson);
   for (const m of manifests) {
     strictEqual(m.name, 'dsh-orchestra');
-    strictEqual(m.version, '0.2.0');
+    strictEqual(m.version, '0.2.1');
     strictEqual(m.skills, './skills');
     ok(existsSync(join(PLUGINS, 'dsh-orchestra', 'skills', 'dsh-orchestra', 'SKILL.md')));
     ok(existsSync(join(PLUGINS, 'dsh-orchestra', 'commands', 'dsh-orchestra.md')));
@@ -52,7 +52,7 @@ test('plugins: 市场面自包含于 plugins/，清单 name/version 一致、sou
   const claudeMarket = readJson(join(PLUGINS, '.claude-plugin', 'marketplace.json'));
   const e0 = (claudeMarket.plugins as Record<string, unknown>[])[0]!;
   strictEqual(e0.name, 'dsh-orchestra');
-  strictEqual(e0.version, '0.2.0');
+  strictEqual(e0.version, '0.2.1');
   ok(existsSync(join(PLUGINS, String(e0.source))));
 
   const codexMarket = readJson(join(PLUGINS, '.agents', 'plugins', 'marketplace.json'));
