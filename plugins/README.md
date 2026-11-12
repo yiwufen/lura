@@ -18,6 +18,12 @@ codex plugin marketplace add yiwufen/dsh-orchestra-plugins
 
 前置：`dsh-orchestra` CLI ≥ 0.6.0（`npm i -g @lihangcz/dsh-orchestra`；skill 发车前会探测版本，未装/过旧会征得同意后安装或升级）；真跑还需 `dsh` ≥ 0.2 在 PATH、模型凭据在 `~/.dsh` 原位——环境拿不准跑 `dsh-orchestra doctor` 体检指路（配置在别处时 `doctor --fix` 自动镜像同步）。
 
+## ▶ 60s 看懂它
+
+https://github.com/user-attachments/assets/6705a631-da9d-452d-9694-ab2cca2d0dcd
+
+片里就是这条链路：issue 交给 agent → 调本插件发车 → 流水线交付 → PR 回来等你审。
+
 ## 什么时候用
 
 一句话法则：**值得开一个 PR 的变更，才值得走流水线**。适合：功能+测试 / 修复 / 重构 / 页面改进等要独立验证证据的交付；大型可分解任务要并行推进；规模不确定的任务（composer 现场决策结构粒度）；无人值守的过夜交付（run 10min–1h+，验证红自动回炉，崩溃可 resume）。不适合：分钟级微变更（就地直接改更快）、问答 / 调研 / 代码审阅（不产出代码变更，agent 直接做）、非 git 仓库或任务依赖未提交内容。
