@@ -319,3 +319,6 @@ a.case-card { display: block; color: inherit; text-decoration: none; cursor: poi
 .case-card .case-meta { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
 .case-card .case-cta { display: inline-block; margin-top: 8px; font-size: 14px; color: var(--blue); font-weight: 600; }
 .case-card:hover .case-cta { text-decoration: underline; }
+
+/* 发布视频卡（示例区首卡）：视频自托管 assets/video/launch.mp4 */
+.term.video-card video { width: 100%; display: block; background: #000; }
