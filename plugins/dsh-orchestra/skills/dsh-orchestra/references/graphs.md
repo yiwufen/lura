@@ -66,16 +66,16 @@ verify-single: verify(verifier) → test-report
 | preset | 版本 | 角色 | 消耗 → 产出 | 预算（墙钟 / token） |
 |---|---|---|---|---|
 | `req-analyst` | 1.1.0 | 需求分析师：通读工作区产需求规格（验收标准 = 逐条可机检清单，ADR-024） | — → `spec`（file） | 900s / 600k |
-| `implementer` | 1.0.0 | 交付工程师：交付环实现节点（ADR-024），按规格实现，git 提交交付 + test-report 伴随，红回环按报告修复 | `spec` → `patch`（git）+ test-report | 1800s / 1.2M，2 attempts |
+| `implementer` | 1.0.0 | 交付工程师：交付环实现节点（ADR-024），按规格实现，git 提交交付 + test-report 伴随，红回环按报告修复 | `spec` → `patch`（git）+ test-report | 3600s / 60M，2 attempts |
 | `arch` | 1.1.0 | 架构师：冻结共享接口 + 工作包分解（并行分工唯一依据） | `spec` → `arch`（file） | 900s / 600k |
-| `coder` | 2.1.0 | 编码工程师：按规格实现，git 提交交付，伴随内环测试报告 | `spec`,`arch` → `patch`（git）+ test-report | 1800s / 1.2M，2 attempts |
-| `tester` | 1.1.0 | 测试工程师：独立验证，按 spec 验收清单逐条对验，green/red 结论（red 是路由事实不是失败） | `spec`,`patch` → `test-report` + `verify-code`（file，验证代码随制品收集——人审可复核） | 1200s / 800k |
+| `coder` | 2.1.0 | 编码工程师：按规格实现，git 提交交付，伴随内环测试报告 | `spec`,`arch` → `patch`（git）+ test-report | 3600s / 60M，2 attempts |
+| `tester` | 1.1.0 | 测试工程师：独立验证，按 spec 验收清单逐条对验，green/red 结论（red 是路由事实不是失败） | `spec`,`patch` → `test-report` + `verify-code`（file，验证代码随制品收集——人审可复核） | 3600s / 60M |
 | `conflict-resolver` | 1.0.0 | 冲突解决者：在冲突现场解决合并并提交剩余分支 | `patch` → `patch`（git） | 1800s / 1M |
 | `deployer` | 1.0.0 | 部署工程师：构建打包 + 部署记录，test-report 非 green 拒部署 | `patch`,`test-report` → `deploy-record`（file） | 1800s / 1M |
 | `composer` | 1.0.0 | 组合节点：结构粒度经济决策，产图 + 决策记录 | — → `graph`,`routing-decision`（file） | 1800s / 1M |
 | `generalist` | 1.0.0 | 通用交付工程师：单节点图一杆到底 | — → `patch`（git） | 1800s / 1.2M |
-| `verifier` | 1.0.0 | 自足验证者：按任务书验收标准独立验证当前检出（单发形态，ADR-026）——与 tester 分工：tester 吃 spec 制品（图内环），verifier 吃任务书 | — → `test-report` + `verify-code`（file，验证代码随制品收集） | 1200s / 800k |
-| `ux-dev` | 1.0.0 | 前端体验开发：按视觉验收报告改进页面 | — → `page`（git） | 1800s / 60M |
+| `verifier` | 1.0.0 | 自足验证者：按任务书验收标准独立验证当前检出（单发形态，ADR-026）——与 tester 分工：tester 吃 spec 制品（图内环），verifier 吃任务书 | — → `test-report` + `verify-code`（file，验证代码随制品收集） | 3600s / 60M |
+| `ux-dev` | 1.0.0 | 前端体验开发：按视觉验收报告改进页面 | — → `page`（git） | 3600s / 60M |
 | `ux-eval` | 1.1.0 | 视觉体验验收（vision 档）：模拟用户操作看图验收 + `.dsh/skills/` 唯一执笔 | `page` → `page`（git 传递）+ `ux-report`,`screenshot`（目录集） | 1800s / 60M |
 
 全部 preset `requires: [dsh]`（`--fake` 模式不消费该检查）。

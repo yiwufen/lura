@@ -1418,3 +1418,11 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
 **收口后修复（PR #125，2026-11-10 同日）**：M35 呈报的钉子失效单开一刀——`skill:refs:check` 的 git diff 路径 `skills/` 未随 M30 迁移更新，恒空过（实现缺陷，双源漂移）；修法 = check 逻辑收进 `gen-skill-refs.mjs --check` 单咽喉（内存对比三件，漂移 exit 1），plugins.test 补常驻钉子（spawnSync 跑 --check）+ 「推荐图随包」钉子名单补 code-single/verify-single（#124 漏更的覆盖面）。实测干净态 0 / 人为漂移 1。
 
 **遗留/观察**：①真模型轮未跑（roadmap gate = 离线 + FAKE 级；真跑属授权点——首跑建议小改动直通 code-single 单发验证范式）；②npm 0.6.0 已发布（2026-11-10：PR #124/#125 合入 → tag v0.6.0 → CI 版本一致性校验 + 离线测试 + publish + Release 全链绿；registry 元数据传播约 2 分钟后 latest = 0.6.0，GitHub Release 附 tgz + SHA256SUMS）；③skill「对话层编排」范式的用户侧 dogfood（B 档触发看新推荐档/接力剧本）待自然发生。
+
+### 8.84 交付主链 preset 预算放宽：3600s/60M 档位重校准（2026-11-11，fix/preset-budget-relax，用户 issue 拍板，plugins#4/#2）
+
+**触发**：code-loop 真跑 `rmwafw58ntkic`（2026-11-10，web 发起，节点模型 glm-5.3，常规体量编码任务）31m43s 后 dev 节点（implementer）第 1 次尝试撞 1800 墙钟判超时——exit=0 非失控，token 456.4k 远未触 1.2M 顶（真约束是墙钟非 token），图 retry 只声明 crash，timeout 直接终局失败，整 run 白烧 489.2k token。与 ux-dev 2026-09-09 放宽（`rmttt5jernjsc`，1800→3600）完全同型：任务未竟非故障。用户以 issue 明示放宽清单（plugins#4，#2 同诉求），档位值属设计定稿面 → docs-first。
+
+**改动面**（ADR-009 修订段 + design §13.1 成本档位行增补 → 其余一刀）：implementer/coder 墙钟 1800s→3600s、max_tokens 1.2M→60M；tester/verifier 墙钟 1200s→3600s、800k→60M（node-spec 注释沿用 ux-dev 撞钟实录格式）；usage.md 内置 preset 表预算列同步（连带修 ux-dev 行陈旧漂移——7548a95 放宽时漏更，双源漂移首例，暂记观察：同类再现即升格 usage 表 ↔ presets/ 同源校验钉子）；`skill:refs` 再生成（graphs.md 摘录含预算列）。执法机制零改动：ADR-017 折算口径、软线 inject/硬限 cancel、墙钟 SIGTERM 序列、run 级覆盖通道（`--node-time`/`--node-budget`）全不动。版本不 bump（ux-dev 先例；ADR-023 清单随 `presets install` 重装刷新，已同步本机）。其余 preset 档位不动（req/arch 900s/600k、conflict-resolver/deployer/composer 1800s/1M、generalist 1800s/1.2M——留实测驱动）。issue 诉求二「发起面预算档位一键预设」不做：产品层新机制超复杂性预算，且 run 级覆盖通道已覆盖该场景（ADR-016 修订一撤销档位制先例）。
+
+**验证**：全量 425 测试 424 绿 / 0 红 / 1 既有 skip（档位值无钉值用例——真 presets 不进测试读取面，fixtures 独立）；`skill:refs:check` 零漂移；`presets install` 本机重装后四件安装副本值核对一致。
