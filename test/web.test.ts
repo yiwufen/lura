@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { platform } from 'node:os';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
@@ -759,7 +759,7 @@ test('web 会话读面：归档快照（mode/折叠行）+ cwd 精确匹配 + �
   assert.equal(plain.rows.length, 2);
 });
 
-test('web 会话读面：dsh v3 档与 v0 旧档并存各归各位（0.1.5-rc.1 双格式兼容），未来版本段显式拒读', async (t) => {
+test('web 会话读面：v4/v3/v0 三代档各归各位，同目录 v3+v4 并存选高版不回退，未来版本段显式拒读', async (t) => {
   const ctx = await setup(t);
   const runId = await gatedRun(ctx);
   const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
@@ -770,7 +770,7 @@ test('web 会话读面：dsh v3 档与 v0 旧档并存各归各位（0.1.5-rc.1 
   t.after(() => close());
   const api = `http://127.0.0.1:${port}`;
 
-  // v3 档（session.v3.jsonl.zstd + header version 3）：dsh 0.1.5-rc.1 起的现役格式
+  // v3 档（session.v3.jsonl.zstd + header version 3）：dsh 0.1.5-rc.1 起的格式
   const wt1 = detail.insts.find((i) => i.inst === 'requirement-1')!.worktree!;
   await plantSession(
     dshHome, wt1,
@@ -781,13 +781,34 @@ test('web 会话读面：dsh v3 档与 v0 旧档并存各归各位（0.1.5-rc.1 
   const wt2 = detail.insts.find((i) => i.inst === 'architecture-1')!.worktree!;
   await plantSession(dshHome, wt2, SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', JSON.stringify(wt2).slice(1, -1)) : l)));
 
-  const snapOf = async (inst: string): Promise<{ available: boolean; reason?: string; rows?: { kind: string }[] }> =>
+  const snapOf = async (inst: string): Promise<{ available: boolean; reason?: string; rows?: { kind: string }[]; header?: { version: number } }> =>
     (await (await j(`${api}/api/projects/demo/runs/${runId}/insts/${inst}/session`)).json());
   for (const inst of ['requirement-1', 'architecture-1']) {
     const s = await snapOf(inst);
     assert.equal(s.available, true, `${inst}（${inst === 'requirement-1' ? 'v3' : 'v0'} 档）可读${s.reason ?? ''}`);
     assert.deepEqual(s.rows!.map((r) => r.kind), ['user', 'assistant']);
   }
+
+  // 升级时刻同一会话目录 v3+v4 两代并存（issue #3 边界）：版本段高者优先选中 v4（真身）且放行——
+  // 不因 v4 拒读而回退 v3 旧档（截断内容冒充完整是误导），也不双计
+  const tester = detail.insts.find((i) => i.inst.startsWith('testing-'))!;
+  const v3File = await plantSession(
+    dshHome, tester.worktree!,
+    SESSION_LINES.map((l, i) => (i === 0 ? l.replace('PLACEHOLDER', JSON.stringify(tester.worktree!).slice(1, -1)) : l)),
+    { version: 3, versionedName: true },
+  );
+  const { zstdCompressSync } = await import('node:zlib');
+  const v4Lines = SESSION_LINES.map((l, i) => {
+    if (i !== 0) return l;
+    return l.replace('PLACEHOLDER', JSON.stringify(tester.worktree!).slice(1, -1))
+      .replace('"version":0', '"version":4')
+      .replace('"delegationDepth":0', '"delegationDepth":0,"isSeeded":false');
+  });
+  writeFileSync(join(dirname(v3File), 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(`${v4Lines.join('\n')}\n`)));
+  const coexist = await snapOf(tester.inst);
+  assert.equal(coexist.available, true, `v3+v4 并存选高版 v4 可读${coexist.reason ?? ''}`);
+  assert.equal(coexist.header?.version, 4, '选中的是 v4 档（版本段高者优先，不回退旧档）');
+  assert.deepEqual(coexist.rows!.map((r) => r.kind), ['user', 'assistant']);
 
   // 未来版本段名（session.v9.jsonl.zstd + header version 9）：档存在但门禁显式拒读——
   // 宽模式命名的意义所在：拒读为 unsupported-version 而非静默 session-not-found

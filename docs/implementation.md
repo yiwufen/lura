@@ -53,7 +53,7 @@ dsh --profile headless "<job>"     # 在调用目录作为 workspace 根
 
 来源：`dsh-session-persistence-jsonl/README.zh.md`。
 
-- 每会话一个仅追加 JSONL（默认 zstd 压缩），布局 `<root>/<规范化cwd>/<会话id>/session[.vN].jsonl(.zstd)`——版本段命名自 dsh 0.1.5-rc.1 起（`session.v3.jsonl.zstd` + header version 3），此前无版本段（`session.jsonl.zstd` + version 0）；事件词汇两代兼容（§8.61 实测）；header 含 id、cwd、createdAt、parentSession、delegationDepth、agentPreset；
+- 每会话一个仅追加 JSONL（默认 zstd 压缩），布局 `<root>/<规范化cwd>/<会话id>/session[.vN].jsonl(.zstd)`——版本段命名自 dsh 0.1.5-rc.1 起（`session.v3.jsonl.zstd` + header version 3）、dsh 0.2.2-rc.1 起升 v4（`session.v4.jsonl.zstd` + header version 4；header 新增布尔 `isSeeded`，词表增 log-only `session/end-seed` 播种继承边界，折叠面消费词汇与打包行编码不变——§8.85 实测），更早无版本段（`session.jsonl.zstd` + version 0）；事件词汇三代兼容（§8.61/§8.85 实测）；header 含 id、cwd、createdAt、parentSession、delegationDepth、agentPreset（v4 另有 isSeeded）；
 - 仅追加、fsync、崩溃安全（保留有效尾部）；
 - **不删除会话文件**，无删除接口——累积由外部管理（正好符合我们"审计不可变"的立场，但 GC 章节要注意它只管自己的目录）。
 
@@ -804,7 +804,7 @@ usage.md/README web 用户面同步 + §8.27-7 备忘项落地，M19 收口；ga
    - 归档态：`~/.dsh/sessions/<projectKey>--/<sessionId>/session[.vN].jsonl(.zstd)`（版本段自 dsh 0.1.5-rc.1 起，§8.61）。首行为 header（`{type:'session', version, id, createdAt, cwd?, parentSession?, delegationDepth, agentPreset?}`）；**projectKey 规则**（`packages/session/session-persistence-jsonl/src/format.ts`，T20.1 复刻依据）：`/ \ :` 连续分隔符折叠为单个 `-`、`[A-Za-z0-9._-]` 外字符（含 `~`）按 `~XXXX` 大写十六进制转义、前导 `-` 剥离（空 = `root`）、`--` 包裹、**251 截断（有损，可碰撞）**——因此反查必须解出首帧 header 后按 `header.cwd` 与 worktree 路径**精确匹配**，禁止目录名前缀近似。会话按规范化 cwd 分目录 ⇒ run 的 worktree 路径（事件日志 `worktree_added.path`，fold 已有、run 详情 JSON 未序列化——T20.2 补）即反查键；worktree 终态被删不影响（路径字符串留存事件历史）。
    - 运行态与终态同一直写档案（**§8.35 实测修正：dsh JSONL 后端不写 worktree 内明文文件——rc.5 源码 session-persistence-jsonl/index.ts 直写 sessions 根，logPath 唯一落点；§8.32 初记「运行态 worktree 内明文 *-session.jsonl」有误，已并档修正**）：每次 flush 追加一个完整可独立解码的 zstd 帧 ⇒ 运行态尾读 = 追增长档案、只消费结构完整帧（ArchiveTail：帧边界记忆 + 新帧增量解压 + 明文残段拼接）。
    - **zstd 多帧**：每次 flush 追加一帧，档案 = 帧拼接；Node ≥24 `node:zlib` 的 `zstdDecompressSync` 只解首帧（**§8.34 实测修正：本机无 `node:z`，dsh 用 `node:zlib` zstd API**）——按帧结构游走切分（magic + 帧头位段 + 块头游走 + 校验和跳过，dsh 参考实现 `session-persistence-jsonl/src/zstd.ts` scanZstdFrames）逐帧解压再拼接。零依赖纪律不破（node 内置）。
-   - **事件词表（渲染子集）**：surface 事件仅三类 `user/message`、`assistant/message`、`tool/result`（携带 `surfaceOp: append | {op:'replace'…}` 与 `sourceEventSeqs`）；非 surface 事件（`request/header`、`request/context`、`session/end-seed`、chunk 行等）为 log-only。chunk 打包形态：delta 连跑可打包为 `text-chunks`/`reasoning-chunks`/`tool-call-chunks` 存储行（`packChunkRuns`），读取布局无关（一律 decode）——T20.1 折叠器需处理。事件行有 `seq` 连续性约束（gap = corrupt）；header `version` ∉ 已知格式版本集（0 与 3，§8.61）= 拒读提示（不静默）。
+   - **事件词表（渲染子集）**：surface 事件仅三类 `user/message`、`assistant/message`、`tool/result`（携带 `surfaceOp: append | {op:'replace'…}` 与 `sourceEventSeqs`）；非 surface 事件（`request/header`、`request/context`、`session/end-seed`、chunk 行等）为 log-only。chunk 打包形态：delta 连跑可打包为 `text-chunks`/`reasoning-chunks`/`tool-call-chunks` 存储行（`packChunkRuns`），读取布局无关（一律 decode）——T20.1 折叠器需处理。事件行有 `seq` 连续性约束（gap = corrupt）；header `version` ∉ 已知格式版本集（0/3/4，§8.61/§8.85）= 拒读提示（不静默）。
 3. **与机制层的分工（ADR-012 决策 3 边界）**：`.node-agent/events.jsonl`（hello/turn/usage/tool，随 worktree 回收销毁）保持机制层观测流不动，**不**为 web 持久化它；web 会话查看 = 展示层只读 `~/.dsh/sessions`。FAKE 节点无 dsh 会话（诚实降级占位）；用户清理过 sessions 目录 = 诚实不可用。
 4. **遗留拍板项状态（2026-09-04 用户拍板，D-12）**：构图会话执行路径 = **A 直接调 dsh 轻路径**（design §16-10 已定稿）；§8.27-6 compose-flow 漂移 = **处置① 桩随发行版契约更新**（落地见 §8.33）。
 
@@ -1426,3 +1426,14 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
 **改动面**（ADR-009 修订段 + design §13.1 成本档位行增补 → 其余一刀）：implementer/coder 墙钟 1800s→3600s、max_tokens 1.2M→60M；tester/verifier 墙钟 1200s→3600s、800k→60M（node-spec 注释沿用 ux-dev 撞钟实录格式）；usage.md 内置 preset 表预算列同步（连带修 ux-dev 行陈旧漂移——7548a95 放宽时漏更，双源漂移首例，暂记观察：同类再现即升格 usage 表 ↔ presets/ 同源校验钉子）；`skill:refs` 再生成（graphs.md 摘录含预算列）。执法机制零改动：ADR-017 折算口径、软线 inject/硬限 cancel、墙钟 SIGTERM 序列、run 级覆盖通道（`--node-time`/`--node-budget`）全不动。版本不 bump（ux-dev 先例；ADR-023 清单随 `presets install` 重装刷新，已同步本机）。其余 preset 档位不动（req/arch 900s/600k、conflict-resolver/deployer/composer 1800s/1M、generalist 1800s/1.2M——留实测驱动）。issue 诉求二「发起面预算档位一键预设」不做：产品层新机制超复杂性预算，且 run 级覆盖通道已覆盖该场景（ADR-016 修订一撤销档位制先例）。
 
 **验证**：全量 425 测试 424 绿 / 0 红 / 1 既有 skip（档位值无钉值用例——真 presets 不进测试读取面，fixtures 独立）；`skill:refs:check` 零漂移；`presets install` 本机重装后四件安装副本值核对一致。
+
+### 8.85 会话读面 dsh v4 档同步：版本集放行 + 并存不回退口径显性化（2026-11-11，fix/dsh-v4-session-archive，issue yiwufen/dsh-orchestra-plugins#3）
+
+**现象**：dsh 升 0.2.2-rc.1（2026-11-06）后 web 节点会话查看对升级时刻起写出的全部档整体拒读——`unsupported-version：会话格式 4 ∉ 已知 0/3（dsh 升级后读面需同步）`（fin-trace run `rmwafw58ntkic` requirement-1/dev-1 实报）；升级前存量 v3/v0 档不受影响。§8.61 教训「上游升版无金丝雀即击穿展示层」复现，但形态如期：宽模式枚举已命中档并解出 header，断点停在版本门禁而非静默 session-not-found（M20 宽模式设计的兑现）。
+
+1. **根因（契约缺口：机制在、事实缺位）**：dsh 0.2.2-rc.1 会话档升 v4——档名 `session.v4.jsonl.zstd`、header version 4、header 新增布尔 `isSeeded`（播种会话标记：会话可继承前驱事件）、词表增 log-only `session/end-seed`（继承前缀边界标记，§8.32-2 词表本已备案）——打包行编码（text/reasoning/tool-call-chunks）与折叠面消费词汇（user/message、assistant/message、tool/call、tool/result、turn/end）不变。读面版本门禁 `KNOWN_SESSION_FORMAT_VERSIONS = [0, 3]` 未含 4，同步动作缺失；§2.3/§8.32 版本事实停在 v3。构图会话（studio）快照路径本就无版本门禁（宽容呈现语义），v4 未击穿。
+2. **实证（放行依据，一手）**：dsh 0.2.2-rc.1 源码 `@deepseek-ai/dsh-session` `SESSION_FORMAT_VERSION = 4`、`isSeeded` 为 header 必填布尔；本仓读面自己的解码器对本机升级后全部 14 个真实 v4 档（含报障 run 两节点档与 v3+v4 并存档）全量解码——4030 行 0 坏行，parseSessionLog/foldChatRows/readSessionSnapshot/ArchiveTail 四路全通；`session/end-seed` 出现 2 次按「未知类型宽容过闸」忽略（log-only 无呈现语义）；`parseSessionHeader` 对含 `isSeeded` 的 v4 头行照常通过（宽容头解析只挑消费字段）。
+3. **修复（版本集放行，单咽喉单行）**：`KNOWN_SESSION_FORMAT_VERSIONS = [0, 3, 4]`（唯一门禁位点 src/web/dshsessions.ts，server degrade 文案由数组拼装自动随动）；§2.3/§8.32 版本事实回写 v4。参照系：dsh 读侧自身是严格等值门禁（version ≠ 4 即拒且无旧档升级路径），本仓读面维持集合门禁宽于上游——存量 v0/v3 档继续可读（§8.61 的设计选择不变）。
+4. **并存口径（显性化，行为零变；issue 期望 2）**：同一会话目录多版本档并存（升级时刻 v3+v4 两代同 id 实证在案）时**不回退**——版本段高者优先选档：高版是会话延续的真身，回退旧档会把截断的陈旧内容当完整呈现误导监督；未知高版显式 unsupported-version 拒读（读面同步信号）而非静默降级到旧档。口径 §8.61 宽模式设计已含，本刀实测钉进回归断言（并存选高版 v4 且可读）。
+5. **测试**：`web-dshsessions.test.ts` 版本集钉子 [0,3] → [0,3,4] + v4 头行（含 isSeeded）解析用例；`web.test.ts` 并存用例扩 v4——同目录 v3+v4 并存选中 v4 且可读（header.version=4 断言）。全量 425 测试 424 pass / 0 fail / 1 skip（既有 skip）。端到端实测（复现路径）：修复后的 web server 只读指向真实 home，issue 报障 run `rmwafw58ntkic` 两节点 `available=true`、header.version=4，折叠行 15（requirement-1）/143（dev-1）与离线全量解码一致。
+6. **教训与另案候选（不本刀做）**：版本门禁的同步点在上游版本常量，run 前置版本窗口（≥0.2 只检下界）不触发展示层版本集自检。候选：doctor/run 前置顺带探测 PATH 上 dsh 的 SESSION_FORMAT_VERSION，超出读面已知集即预警「dsh 升级后 web 会话读面需同步」——把 §8.61 教训的复现周期从「用户报障」缩到「发车前自检」。
