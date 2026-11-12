@@ -9,6 +9,7 @@ import { artifactsRef } from '../repo/refs.ts';
 import { lsArtifacts } from '../repo/artifacts/materialize.ts';
 import { gitBuffer } from '../repo/git.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
+import { basename } from 'node:path';
 import type { Envelope } from '../events/types.ts';
 import type { InstVerdict } from './verdicts.ts';
 
@@ -109,6 +110,27 @@ export async function buildRunReport(opts: {
     }
   }
   if (state.terminal?.mainline) out.push(`mainline：${state.terminal.mainline}`);
+
+  // ── 解决思路（design §13.1 2026-11-12 思路制品增补）：生产者 approach 制品按统一文件名
+  //    从登记树上浮——零图反查零硬编码节点名（图不可回读亦有效）；首行摘要 = 全链唯一格式硬约定
+  const items = await lsArtifacts(repoDir, ref).catch(() => []);
+  const approaches = items.filter((it) => !it.path.startsWith('.meta/') && basename(it.path) === 'approach.md');
+  if (approaches.length > 0) {
+    out.push('── 解决思路 ──');
+    for (const a of approaches) {
+      const inst = a.path.split('/')[0]!;
+      const node = state.insts.get(inst)?.node ?? '?';
+      const head = await gitBuffer(['show', `${ref}:${a.path}`], { gitDir: repoDir })
+        .then((buf) => {
+          const first = new TextDecoder().decode(buf).split('\n').find((l) => l.trim() !== '') ?? '';
+          return first.replace(/^#+\s*/, '').trim();
+        })
+        .catch(() => '');
+      out.push(`  ${node} ${inst}：${head || '(首行不可读)'}`);
+      out.push(`    全文：${a.path}`);
+    }
+    out.push('');
+  }
   // ── 验证结论（D-14 裁决依据面）：合入决策的信任支点，置于报告头部——
   //    verdict 比特来自事件，summary 全文来自登记树 verdict 制品（collectRunVerdicts 纯读）
   if (opts.verdicts !== undefined && opts.verdicts !== null && opts.verdicts.length > 0) {
@@ -151,7 +173,6 @@ export async function buildRunReport(opts: {
   out.push('');
 
   // ── 制品树 + 溯源：tip 的 ls-tree；.meta 展开生产者与输入指针（搬运工写的，非生产者自述）
-  const items = await lsArtifacts(repoDir, ref).catch(() => []);
   if (items.length > 0) {
     out.push(`── 制品树（${ref}）──`);
     for (const it of items) {

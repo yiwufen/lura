@@ -1,9 +1,10 @@
 id: implementer
-version: 1.0.0
+version: 1.1.0
 consumes: [spec]
 produces: [patch]
 outputs:
   patch: { channel: git }
+  approach: { channel: file, path: .dsh-outputs/approach.md }
   test-report: { channel: file, path: .dsh-outputs/test-report.json }
 completion: |-
   按 inputs/spec.md 的规格实现变更：修改或新增代码与测试，运行仓库可用的测试或检查并使其通过；
@@ -11,6 +12,10 @@ completion: |-
   若本次检出带有 inputs/ 中上一轮的 test-report 且结论为 red，优先按其失败要点逐条修复再交付；
   代码改动必须提交到当前分支（代码产出走 git 提交，即本节点的 git 信道），提交保持纯净——
   inputs/ 与 .dsh-outputs/ 是流水线内部目录，永远不要把它们提交进分支。
+  同时在 .dsh-outputs/approach.md 写解决思路（Markdown，首行一句话摘要）：
+  你把任务理解成什么（歧义处采纳了哪种解读）、方案选择与理由（有备选时为什么选这个）、
+  已知限制或未覆盖项；红回轮次另写本轮修正了什么、为什么——各维度有则必述，无则不硬凑。
+  它是人审判断交付合理性的依据，与代码同等是交付物的一部分。
   同时在 .dsh-outputs/test-report.json 写入内环测试结论，JSON 格式：
   {"verdict": "green" 或 "red", "summary": "一句话结论"}
   test-report.json 是代码变更的伴随证据，git 提交与该文件两处都不可缺。
