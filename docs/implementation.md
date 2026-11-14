@@ -103,7 +103,7 @@ dsh-orchestra run "任务" --graph dev-flow
       └─ events.jsonl append / fold
 ```
 
-- **spawn 细节（T3.4 实测形态，M4 修订 env）**：`dsh --profile headless --patch <home>/dsh/model.patch.yml --patch <home>/presets/<id>/node.patch.yml <job>`，spawn `{ cwd: worktree, detached: true }`；env 继承父进程，仅 git 信道节点注入 `DSH_PERMISSION_MODE=danger-full-access`——sandbox-policy 的 workspace-write 每会话只有一个可写根（session cwd），而 git 多 worktree 元数据在 repo.git（cwd 外），不放开则 commit 必败（§8.5-1；R5：编排变量不走 `.env` 走进程 env）；job 仍是单个 argv 元素（无 shell，免注入；Linux ARG_MAX ≈2MB，指针纪律远小于此）。
+- **spawn 细节（T3.4 实测形态，M4 修订 env → §8.18 翻案后记修订 argv）**：`dsh --profile headless --patch <home>/presets/<id>/node.patch.yml <job>`，spawn `{ cwd: worktree, detached: true }`；env 继承父进程、零沙箱注入——git 信道节点（按输出信道判定）argv 追加 `--add-dir <repoDir>`（dsh 0.2.2 起 headless profile 支持该旗标，可重复 → sandbox-policy `additionalWritableRoots`），把运行时镜像仓 git 目录（objects/refs/worktrees 元数据）授权为额外可写根：sandbox-policy 的 workspace-write 每会话只有一个可写根（session cwd），git 多 worktree 元数据在 repo.git（cwd 外），不加根则 commit 必败（§8.5-1 及其翻案后记；R5：编排变量不走 `.env` 走进程 env）；file 信道节点 argv 不含 `--add-dir`，行为不变；增强（orchestra-node）与黑盒回退（headless）两路径由同一 spawn argv 覆盖，`--add-dir` 透传一致；job 仍是单个 argv 元素（无 shell，免注入；Linux ARG_MAX ≈2MB，指针纪律远小于此）。
 - **预算与终止**：每节点 attempt 墙钟上限（图里声明，默认按 preset 成本档位）；超时 `process.kill(-pid, SIGTERM)`，宽限期后 SIGKILL——进程组 kill 才能带走 dsh 的 bash 子进程。
 - **supervisor 崩溃恢复**：事件日志是唯一权威；`resume <run>` 重放 fold 重建调度态；在事件日志里是 `spawned` 但无 `exited` 的 attempt，检查进程组是否存活（dsh 会话自身持久，进程死了会话日志完整）——孤儿 attempt 按崩溃处理，可重试。web 读侧同一探测收窄呈现口径（`web/orphans.ts`）：fold 的 orphans 含健康在跑实例（spawned 无 exited 恒真），呈现层只把进程组确死的标为真孤儿——在跑 run 不误亮「孤儿」徽标，resume 指引只在真中断现场出现（§8.53）。
 - **run 级单写者锁（2026-09-10，§6.11）**：写者入口（run / resume / confirm / confirm --abort）触碰事件日志前先取 `locks/<run>.lock`（O_EXCL + pid 探活，死锁自动接管、活锁诚实拒绝）——每 run 至多一个 supervisor 由构造强制，不再依赖约定；先锁后读，孤儿收敛的"重放过期快照"窗口随之关闭。
@@ -461,7 +461,7 @@ M3 已收口：84 个离线测试全绿（M2 79 + M3 5），单节点真跑 deli
 
 M4 已收口：96 个离线测试全绿（M3 84 + M4 12），真模型 dev-flow 全绿一轮 delivered。交付 `src/scheduler/resume.ts`、`src/report/run.ts`、`src/gc.ts`、CLI 七命令面（init/run/resume/status[+列表]/report/gc/presets install）、`package.json` bin、`run --inject <node>=<mode>`（fake 注入面）。实测固化的结论：
 
-1. **dsh 沙箱锁死 git 信道（本阶段最大发现）**：headless 组装的 sandbox-policy 为 `workspace-write`，且**每会话只有一个可写根 = session cwd（worktree）**（插件 README "Known Limitations" 明示无额外可写根）。git 多 worktree 的元数据（index.lock、objects、refs）必然在 `repo.git/worktrees/<inst>/`（cwd 外）→ git 信道节点 commit 必败。会话日志实证：模型正确执行了 `git add … && git commit`，推理原文自述 "index.lock creation was denied — read-only file system"。M3 单节点真跑（req 纯 file 信道）未暴露此面。修复 = dispatch 时按节点注入 `DSH_PERMISSION_MODE=danger-full-access`（进程 env，与 FAKE_NODE_PLAN 同先例；§4 spawn 细节已同步）。危险面：文件沙箱全放开（模型可写任意路径）——玩具场景接受，**v4 生产化必须收敛**（期待 dsh 支持多可写根后改为精确白名单）。（处置定稿 2026-09-03：实测 dsh 0.1.1-rc.2 不支持多可写根，用户拍板维持 danger-full-access + 风险面记录，见 §8.18。）
+1. **dsh 沙箱锁死 git 信道（本阶段最大发现）**：headless 组装的 sandbox-policy 为 `workspace-write`，且**每会话只有一个可写根 = session cwd（worktree）**（插件 README "Known Limitations" 明示无额外可写根）。git 多 worktree 的元数据（index.lock、objects、refs）必然在 `repo.git/worktrees/<inst>/`（cwd 外）→ git 信道节点 commit 必败。会话日志实证：模型正确执行了 `git add … && git commit`，推理原文自述 "index.lock creation was denied — read-only file system"。M3 单节点真跑（req 纯 file 信道）未暴露此面。修复 = dispatch 时按节点注入 `DSH_PERMISSION_MODE=danger-full-access`（进程 env，与 FAKE_NODE_PLAN 同先例；§4 spawn 细节已同步）。危险面：文件沙箱全放开（模型可写任意路径）——玩具场景接受，**v4 生产化必须收敛**（期待 dsh 支持多可写根后改为精确白名单）。（处置定稿 2026-09-03：实测 dsh 0.1.1-rc.2 不支持多可写根，用户拍板维持 danger-full-access + 风险面记录，见 §8.18。**翻案后记（2026-09-12）**：dsh 升级 0.2.2-rc.1 后前置条件满足——headless profile 支持 `--add-dir`（可重复）→ sandbox-policy `additionalWritableRoots`，README 明示支持「授权共享 Git 目录以允许暂存/提交/执行仓库钩子，而不授予父检出目录源文件写权限」。原临时处置废止：git 信道节点不再注入 `DSH_PERMISSION_MODE`，改为 argv 追加 `--add-dir <repoDir>` 精确白名单（session cwd + repoDir）；风险面从「文件系统任意路径可写」收窄为「worktree + 仓库元数据可写」。见 §8.18 翻案后记。）
 2. **修复即验证**：同任务沙箱修复后重跑一轮全绿（对照：修复前 3 次 contract 失败全部空 diff、修复后 1 次通过且 diff 真实）。
 3. **真跑数据（flash，dev-flow 全绿轮 `rmti6gzq4162a`）**：总墙钟 173s——requirement 37.3s / coding 42.5s / testing 92.6s，各 1 次尝试。tester verdict=green 是真实独立验证（require 导入检查、自测脚本跑通、破坏性验证断言改错、四则回归）；mainline 单 commit、repo 级 git 身份兜底生效。
 4. **交付纯度（coder completion 修正）**：真跑实测 coder 把 `inputs/`（运行时物化副本）与 `.dsh-outputs/test-report.json`（file 信道输出副本）一并 commit 进 mainline——交付污染。completion 措辞修正（"提交保持纯净——inputs/ 与 .dsh-outputs/ 永不进分支"）后两节点验证轮实证：mainline 树根仅 README/scripts/src。
@@ -637,6 +637,12 @@ M12 已收口：主包 138 离线测试全绿（M11 136 + CLI 级 gate demo 2）
 2. **已评估并放弃的设计变量**：可写根判定为 canonical 前缀包含 ⇒ 理论上把 spawn cwd 上移到 worktree 与 repo.git 的公共祖先，两者落入同一单根，git 信道可在 workspace-write 下 commit。放弃理由：会话 cwd 不再是 worktree（job 文本相对路径语义变化，节点以 worktree 为工作目录的全部人格假设需重写）+ 可写面从「worktree + repo.git 元数据」扩到 home 全域（events 日志、其他 run 的 worktree 与 refs 全部暴露给会话）——收敛收益为负。
 3. **处置定稿（用户拍板）：维持 `danger-full-access` + 风险面记录**。风险面：git 信道节点（`src/scheduler/loop.ts` 按输出信道判定注入）文件沙箱全放开——模型可写文件系统任意路径（含 home 外）、可写 run 存储区（events/refs/worktrees）、可执行任意进程。接受理由：本机单用户运行场景；节点产物仍经收集契约验证 + 制品登记 + mainline 集成线，破坏面不进交付历史；git 信道节点结构性需要 cwd 外写（§8.5-1，worktree 元数据物理位置决定，非配置可解）。
 4. **开放跟踪项**：dsh 上游 `SandboxExecutionPolicy` 增多可写根字段后，注入改为精确白名单（worktree + `repo.git/worktrees/<inst>`）并移除 env 注入。探测方法：dsh 升级时复核 `P/dsh-sandbox/lib/types/index.d.ts` 的 policy 结构即可。
+
+**翻案后记（2026-09-12，翻案条件满足，§8.5-1 同步废止原处置）**：
+
+- **能力事实**：本机 dsh 已升级至 0.2.2-rc.1——headless profile 支持 `--add-dir`（可重复）→ sandbox-policy `additionalWritableRoots`；README 明确支持「授权共享 Git 目录以允许暂存/提交/执行仓库钩子，而不授予父检出目录源文件写权限」。上文第 4 条开放跟踪项的解冻条件达成。
+- **决策变更**：git 信道节点文件沙箱从 `DSH_PERMISSION_MODE=danger-full-access`（全放开）收敛为精确白名单 `--add-dir <repoDir>`（session cwd + 仓库元数据目录，覆盖 objects/refs/worktrees）——env 注入移除，判定点不变（仍按输出信道），增强（orchestra-node）与黑盒回退（headless）两 spawn 路径同一 argv 覆盖、透传一致。
+- **风险面收窄**：从「文件系统任意路径可写（含 home 外、run 存储区 events/refs/worktrees）」收窄为「worktree（session cwd）+ repoDir 仓库元数据可写」。
 
 ### 8.19 M13 收口实测结论（2026-09-03）——interrupt 人工门禁 + resume 断电硬化
 
