@@ -49,7 +49,7 @@
 
 - **契约验证**：信任边界在 supervisor 的登记时刻，节点内自证没有证据价值（design.md §8）；
 - **图语义**（调度/路由/重试判断）：插件自身必须可降级，故不能承担任何路由决策——N1–N3 全部是"上报事实、接受指令"，**零决策**；
-- **preset 语义 / 工具注册**：dsh 已有；节点定义的另一半在 Node Spec sidecar；
+- **preset 语义 / 工具注册**：dsh 已有；节点定义的另一半在 Node Spec sidecar——preset 契约面的演进（如 tester@1.2.0 的环境事实纪律：项目级 `.dsh/skills/verify-*.md` 为准不重复试错、新事实经 test-report notes 回写）是 preset 数据变更，经 completion 文本送达节点，插件与协议两侧零感知；
 - **制品搬运**：文件系统与 git 的事，与进程语义无关。
 
 ### 1.5 必要性的诚实分层与回退定理

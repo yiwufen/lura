@@ -1455,3 +1455,11 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
 **改动面**（纯 skill 层，零 CLI 改动零新读口零新机制）：SKILL.md 发车单两处——新增首行「确认后动作：启动 dsh-orchestra run（后台任务，节点由 dsh 真跑、消耗真实 token）」；「节点配置」行改「节点模型：<provider/model>——要细调可说一声」（具名，删归因括号——取值口径属 agent 指令区不进用户面）。指令区补「节点模型行取值」bullet：跑一次 `models` 填「（全局缺省档）」标注型号（值域读口既有，cli.ts 标注位），细调时填收集到的覆盖值；ux-loop 评估节点为 preset 声明 vision 档——发车前无精确读口（graphs list 不含型号），按此粒度如实说明（残留小缺口，升格 graphs list 属 CLI 面 enhancement 后置）。同步面：slash command 受理行、plugins/README 两处（v0.2.1 + 发车单字段列举）、插件版本 0.2.0 → 0.2.1（双 manifest + claude 市场清单 + plugins.test 两字面量，skill-only bump 先例 = M29 修正二轮）；门槛 ≥ 0.7.0 不动（models 读口 0.4.1 起在场，无新依赖）。
 
 **验证**：`npm test` 全量绿（plugins.test 一致性/门槛钉/推荐图存在性/refs 零漂移全过——usage.md 未动，references 无再生成）；用户侧场景验收（B 档触发看发车单两新行）待自然发生。
+
+### 8.88 tester 环境事实沉淀纪律：引用 + 回写接通项目级 skill（2026-11-12，preset 纪律修法）
+
+**触发**：code-loop 8 run verify 轨迹复盘——tester 每轮重复发现同一批环境装配事实（nvm 需 source、npm cache 指向、worktree 无 node_modules 需先 npm install、esbuild 需手动 install 等），5/8 run 各重复消耗 2–5 分钟墙钟，1 run verify 因环境装配烧死预算。沉淀通道已存在（`<repo>/.dsh/skills` 是 design ADR-023 承认的 dsh/项目领地，worktree 检出自动送达节点上下文），缺的只是 preset 纪律把「环境事实引用」与「新事实回写」接上。缺陷定类（按分流表）：**契约缺口**——文档对「tester 如何消费/回写项目级环境事实」沉默，docs-first，与功能同规格；不改运行时。
+
+**改动面**（纯 preset/文档/测试，`src/` 与 package.json 零改动，零新增依赖/事件/状态/节点类型）：tester@1.1.0 → 1.2.0，completion 增补两条环境事实纪律——(a) 工作区存在 `.dsh/skills/verify-*.md` 时环境装配类事实以其为准、不重复试错；(b) test-report 增可选 `notes` 约定，本轮新学到的环境装配事实写入 notes，措辞供人审直接固化进 `.dsh/skills/`。既有纪律（含「不得只重跑生产节点自带的测试套件」「不要执行 git commit」）原文保留。**边界**：只沉淀环境/项目事实，验证判断与配方（怎么验、桩怎么搭）不写进 preset 文本也不进项目级 skill——tester 与生产者去相关是环判别力的来源，沉淀边界成文于 design ADR-023 增补。版本引用同步：usage.md 与插件 references/graphs.md 的 preset 表 tester 行（references 经 `skill:refs` 再生成，零漂移）；`tester@1.x` 图引用不破（1.2.0 ∈ 1.x，graphs 零改动）；test/presets.test.ts 钉版本字面量同步。
+
+**验证**：presets.test.ts 增不变量层断言——completion 含 `.dsh/skills/verify-` 引用纪律与 notes 回写约定（存在性断言，不钉措辞全文）、tester version = 1.2.0、全仓无版本漂移（usage.md / references/graphs.md 表中 tester 行版本与 node-spec 一致，graphs 中 `tester@1.x` 引用保持）。`npm test` 全量绿 + `skill:refs:check` 零漂移。

@@ -69,7 +69,7 @@ verify-single: verify(verifier) → test-report
 | `implementer` | 1.0.0 | 交付工程师：交付环实现节点（ADR-024），按规格实现，git 提交交付 + test-report 伴随，红回环按报告修复 | `spec` → `patch`（git）+ test-report | 3600s / 60M，2 attempts |
 | `arch` | 1.1.0 | 架构师：冻结共享接口 + 工作包分解（并行分工唯一依据） | `spec` → `arch`（file） | 900s / 600k |
 | `coder` | 2.1.0 | 编码工程师：按规格实现，git 提交交付，伴随内环测试报告 | `spec`,`arch` → `patch`（git）+ test-report | 3600s / 60M，2 attempts |
-| `tester` | 1.1.0 | 测试工程师：独立验证，按 spec 验收清单逐条对验，green/red 结论（red 是路由事实不是失败） | `spec`,`patch` → `test-report` + `verify-code`（file，验证代码随制品收集——人审可复核） | 3600s / 60M |
+| `tester` | 1.2.0 | 测试工程师：独立验证，按 spec 验收清单逐条对验，green/red 结论（red 是路由事实不是失败）；环境事实纪律：项目级 `.dsh/skills/verify-*.md` 为准不重复试错，新事实经 test-report notes 回写供人审固化 | `spec`,`patch` → `test-report` + `verify-code`（file，验证代码随制品收集——人审可复核） | 3600s / 60M |
 | `conflict-resolver` | 1.0.0 | 冲突解决者：在冲突现场解决合并并提交剩余分支 | `patch` → `patch`（git） | 1800s / 1M |
 | `deployer` | 1.0.0 | 部署工程师：构建打包 + 部署记录，test-report 非 green 拒部署 | `patch`,`test-report` → `deploy-record`（file） | 1800s / 1M |
 | `composer` | 1.0.0 | 组合节点：结构粒度经济决策，产图 + 决策记录 | — → `graph`,`routing-decision`（file） | 1800s / 1M |

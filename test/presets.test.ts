@@ -26,6 +26,33 @@ test('presets: 仓库模板三件齐且可加载', () => {
   deepStrictEqual([...registry.specs.keys()].sort(), ['arch', 'coder', 'composer', 'conflict-resolver', 'deployer', 'generalist', 'implementer', 'req-analyst', 'tester', 'ux-dev', 'ux-eval', 'verifier']);
 });
 
+test('presets: tester 环境事实沉淀纪律（引用 + 回写）成文于 completion（design ADR-023 增补）', () => {
+  const tester = loadRegistry(repoPresetsDir()).specs.get('tester')!;
+  // 存在性断言（不变量层）：引用纪律（项目级环境事实 skill 为准）与回写约定（notes 供人审固化）
+  ok(tester.completion.includes('.dsh/skills/verify-'), 'completion 含项目级环境事实 skill 引用纪律');
+  ok(tester.completion.includes('notes'), 'completion 含 test-report notes 回写约定');
+  // 边界成文：验证判断与配方不进 preset 文本沉淀面
+  ok(tester.completion.includes('不写进') || tester.completion.includes('不进'), '沉淀边界（验证配方不沉淀）在 completion 成文');
+});
+
+test('presets: tester 版本全仓无漂移（node-spec / usage 表 / 插件 references 表 / 图引用）', () => {
+  const repoRoot = join(import.meta.dirname, '..');
+  const tester = loadRegistry(repoPresetsDir()).specs.get('tester')!;
+  // preset 表行版本与 node-spec 一致（usage.md 与经 skill:refs 生成的 references/graphs.md 同源）
+  for (const rel of ['docs/usage.md', join('plugins', 'dsh-orchestra', 'skills', 'dsh-orchestra', 'references', 'graphs.md')]) {
+    const row = readFileSync(join(repoRoot, rel), 'utf8')
+      .split('\n')
+      .find((l) => l.startsWith('| `tester` |'));
+    ok(row, `${rel} 含 tester 表行`);
+    strictEqual(row!.match(/^\| `tester` \| (\S+) \|/)![1], tester.version, `${rel} tester 行版本与 node-spec 一致`);
+  }
+  // 图引用语义不破：tester 以 1.x range 被内置图引用（minor bump ⊆ 1.x）
+  const graphRefs = [join(repoRoot, 'graphs', 'dev-flow@1.3.0.yml'), join(repoRoot, 'graphs', 'code-loop@1.0.0.yml')]
+    .map((p) => readFileSync(p, 'utf8'))
+    .every((t) => t.includes('preset: tester@1.x'));
+  ok(graphRefs, '内置图 tester@1.x 引用保持');
+});
+
 test('presets: install 复制模板（不再物化 <home>/dsh 模型资产——ADR-025 全局档在 profile patch），注册表与内置图可直接消费', (t: TestContext) => {
   const home = tmpRoot(t);
   const profilePatch = join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml');
@@ -43,8 +70,9 @@ test('presets: install 复制模板（不再物化 <home>/dsh 模型资产——
   const loop = loadBuiltinGraph('code-loop@1.0.0', registry, { checkEnv: () => [] });
   strictEqual(loop.nodes.length, 3);
   // 纪律修法（ADR-024 决策 6）：tester 伴随输出 verify-code（outputs ⊋ produces 的伴随先例，零类型流变更）
+  // 环境事实沉淀纪律（design ADR-023 增补 2026-11-12）：tester@1.2.0
   const tester = registry.specs.get('tester')!;
-  strictEqual(tester.version, '1.1.0');
+  strictEqual(tester.version, '1.2.0');
   strictEqual(tester.outputs['verify-code']?.path, '.dsh-outputs/verify-code.test.ts');
   strictEqual(registry.specs.get('req-analyst')?.version, '1.1.0');
   // 思路制品增补（design §13.1 2026-11-12）：解题型生产者声明 approach 伴随输出；
