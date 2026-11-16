@@ -18,6 +18,9 @@ export function realNodeExecutable(opts: {
   profile?: 'headless' | 'orchestra-node';
   /** 运行期生成的模型覆盖 patch（agent-default-model 单 entry）：插在节点叠加之前 */
   overridePatch?: string;
+  /** git 信道节点的额外可写根（dsh 0.2.2 --add-dir → additionalWritableRoots）：
+   * 仓库镜像仓 git 目录（objects/refs/worktrees 元数据），调用方按输出信道判定后传入 */
+  addDirs?: string[];
 }): NodeExecutable {
   return {
     file: 'dsh',
@@ -27,6 +30,7 @@ export function realNodeExecutable(opts: {
       ...(opts.overridePatch !== undefined ? ['--patch', opts.overridePatch] : []),
       '--patch',
       nodePatchPath(opts.presetsDir, opts.presetId),
+      ...(opts.addDirs ?? []).flatMap((d) => ['--add-dir', d]),
       opts.jobText,
     ],
   };

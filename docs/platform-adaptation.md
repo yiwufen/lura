@@ -91,7 +91,7 @@ git（≥2.34，唯一出口 repo/git.ts，execFile 无 shell、单 argv 传参�
 3. **Windows 在 dsh 是一等公民**：有 Wine 阻断 CI + 自有原生 Windows runner 双轨测试，pwsh 工具栈替代 bash。
 
 **保留项核验结果（2026-09-11，P1 文档刀；实测底账 implementation.md §8.58）**：
-- windows-acl 强制级别 `partial` 影响评估：**仍开放，进刀 C C0 ADR 正式评估**（预期影响有限的论据不变——git 信道节点注入 `DSH_PERMISSION_MODE=danger-full-access` 绕过沙箱写限制，主链路不敏感）；
+- windows-acl 强制级别 `partial` 影响评估：**仍开放，进刀 C C0 ADR 正式评估**（预期影响有限的论据按 §8.18 翻案后记更新口径——git 信道节点沙箱已收敛为 `--add-dir` 精确白名单且白名单覆盖 git 元数据写，主链路在白名单内自足，不再以「env 注入绕过沙箱」为论据；白名单 × windows-acl 方言交互如实待实测）；
 - preset × bash/pwsh 门控：**已核验，零改造**——只读型（arch/req-analyst）自 M3 起同关 `tool-bash`+`tool-pwsh`，执行型不动 `tool-pwsh`（Windows 上放行 pwsh 等价物），与上游 `dsh-base/cordis.patch.yml` win32 门控（`tool-bash` disabled on win32 / `tool-pwsh` disabled unless win32）吻合；
 - 版本对账：**已对账**——历史记载 0.1.1-rc.2（T3.1 时代）/ 0.1.0-rc.7（本文调研时）均为当时事实，现行实装 `@deepseek-ai/dsh@0.1.5-rc.1`（子包 0.1.5-rc.2，含 sandbox-windows-acl / pwsh-sandbox 在列），后续以实装为准。
 

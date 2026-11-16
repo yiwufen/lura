@@ -127,7 +127,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 **验收**：即 §1 v1 行的验收。
 
-**收口备注（实测改写认知）**：T4.5 真跑发现 dsh 沙箱（workspace-write 单可写根）锁死 git 信道节点的 worktree 外 commit——按节点注入 `DSH_PERMISSION_MODE` 修复（v4 生产化收敛）；coder completion 补交付纯度约束（inputs/ 与 .dsh-outputs/ 永不进分支）；dev-flow 图给 requirement/testing 补 crash 一轮重试（无 retry 节点被中断收敛即判死 run）。gc 收窄为 worktree 层（非终态 run 一律保留）。详见 implementation.md §8.5。
+**收口备注（实测改写认知）**：T4.5 真跑发现 dsh 沙箱（workspace-write 单可写根）锁死 git 信道节点的 worktree 外 commit——按节点注入 `DSH_PERMISSION_MODE` 修复（v4 生产化收敛；史实实录——该 env 注入已于 §8.18 翻案后记废止，现行态为 `--add-dir <repoDir>` 精确白名单）；coder completion 补交付纯度约束（inputs/ 与 .dsh-outputs/ 永不进分支）；dev-flow 图给 requirement/testing 补 crash 一轮重试（无 retry 节点被中断收敛即判死 run）。gc 收窄为 worktree 层（非终态 run 一律保留）。详见 implementation.md §8.5。
 
 ---
 

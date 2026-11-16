@@ -911,20 +911,18 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
           );
         }
       }
+      // git 信道节点（按输出信道判定，判定点不变）：commit 的 worktree 元数据在 repo.git
+      // （cwd 外），dsh 0.2.2 起 --add-dir 可加额外可写根——精确白名单 = session cwd + repoDir，
+      // 不再做任何沙箱放开 env 注入（§8.5-1 翻案后记，implementation §8.18）
+      const gitChannel = Object.values(node.spec.outputs).some((o) => o.channel === 'git');
       exe = realNodeExecutable({
         presetsDir: opts.presetsDir ?? defaultPresetsDir(),
         presetId: node.spec.id,
         jobText: job.text,
         profile: !opts.noPlugin && enhancedProfileReady() ? 'orchestra-node' : 'headless',
         overridePatch,
+        ...(gitChannel ? { addDirs: [opts.repoDir] } : {}),
       });
-      // git 信道节点必须在 worktree 内 commit，而 worktree 的 git 元数据在 repo.git（cwd 外）；
-      // dsh sandbox-policy 的 workspace-write 每会话只有一个可写根（session cwd），
-      // 无法加第二个根——按节点注入 DSH_PERMISSION_MODE 放开文件沙箱（T4.5 真跑实测发现，
-      // 玩具场景接受；v4 生产化再收敛）
-      if (Object.values(node.spec.outputs).some((o) => o.channel === 'git')) {
-        env = { DSH_PERMISSION_MODE: 'danger-full-access' };
-      }
     }
     // fanout 命名空间注入（ADR-008 决策 9）：并行实例的端口等固定资源按 index 错开
     if (s.slot !== undefined) {
