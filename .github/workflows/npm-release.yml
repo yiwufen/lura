@@ -54,8 +54,17 @@ jobs:
       - name: 测试（节点代理插件套件）
         run: pnpm -C packages/node-plugin test
 
+      # prerelease 版本号（x.y.z-<channel>.n）发同名 dist-tag，latest 只归正式版——
+      # 内测/候选版不占 latest，用户 npm install 零影响，仅 @<channel> 可装。
       - name: 发布到 npm
-        run: npm publish
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          if [[ "$V" == *-* ]]; then
+            CH="${V#*-}"; CH="${CH%%.*}"
+            npm publish --tag "$CH"
+          else
+            npm publish
+          fi
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -65,4 +74,6 @@ jobs:
         run: |
           npm pack
           sha256sum *.tgz > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME" *.tgz SHA256SUMS.txt
+          PRE=""
+          if [[ "${GITHUB_REF_NAME#v}" == *-* ]]; then PRE="--prerelease"; fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $PRE --title "$GITHUB_REF_NAME" *.tgz SHA256SUMS.txt
