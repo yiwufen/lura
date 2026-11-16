@@ -97,7 +97,10 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-
 | `gc --project` | 回收 worktree / ref / 缓存 / 镜像（`--dry-run` 先行） |
 | `graphs list\|register\|save` | 图注册处：列可用图（内置 + 注册，含节点数/门禁/description）/ 注册本地图 / 沉淀 run 采纳图（`<home>/graphs/` 命名资产） |
 | `models` | 列 dsh 环境聚合模型目录（`--node-model` 值域，provider 分组 + 全局缺省档/vision 标注） |
+| `doctor` | dsh 集成面体检（版本窗口 / 配置矛盾 / 凭据；`--verify` 核验换档，`--fix` 配置同步） |
 | `web` | 本机图形界面（工作台落地页 + 工作区栏 + 交互图监督 + 节点会话回放 + 图库 + 门禁交互 + 制品审阅 + 交付报告/交付出口三动作） |
+
+帮助与版本：`dsh-orchestra -h`（或 `--help`）打印使用说明；`-v` / `--version` 打印版本；`<cmd> -h` 查看单命令用法。
 
 各命令的完整参数、默认值、退出码与故障排查见 **[docs/usage.md](docs/usage.md)**。
 

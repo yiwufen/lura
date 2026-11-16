@@ -2,7 +2,7 @@
 
 面向使用者视角。命令行为以源码为准（`src/cli.ts` 及各模块），本文所有示例输出均为实测。
 
-> CLI 没有 `--help` 旗标：裸调用 `dsh-orchestra` 或输入未知命令会打印一行命令清单（退出码 2）；各命令缺必填参数时打印各自的 usage 行。`--version` 打印 `dsh-orchestra <版本>` 后退出 0。
+> CLI 帮助与版本入口：`-v` / `--version` 打印 `dsh-orchestra <版本>`（退出码 0）；`-h` / `--help` 打印多行使用说明（全部子命令各一行说明 + 常用示例，退出码 0）；裸调用或输入未知命令打印同一份使用说明（退出码 2）；`<cmd> -h`（或 `<cmd> --help`）打印单命令用法（`graphs -h` 为子子命令清单），退出码 0。各命令缺必填参数时仍打印各自的 usage 行（退出码 2）。
 
 ## 目录
 
@@ -235,7 +235,7 @@ dsh-orchestra web
 
 ## 命令参考
 
-usage 行即源码原文；缺必填参数时 CLI 打印同一行并退出 2。
+usage 行即源码原文；缺必填参数时 CLI 打印同一行并退出 2；`<cmd> -h` 打印该命令的单命令帮助（含 usage 行与说明，退出码 0）。
 
 ### init
 
@@ -488,9 +488,9 @@ usage: web [--port <n>] [--home <dir>] [--presets <dir>]
 
 | 码 | 含义 |
 |---|---|
-| 0 | `delivered`；`awaiting-confirm`（门禁暂停是预期暂停）；`aborted`；status/report/gc/presets install/init/fetch 物化成功/merge 成功或已是最新/pr 成功开 PR/projects/graphs list/models/--version/stop 已停止或状态报告 |
+| 0 | `delivered`；`awaiting-confirm`（门禁暂停是预期暂停）；`aborted`；status/report/gc/presets install/init/fetch 物化成功/merge 成功或已是最新/pr 成功开 PR/projects/graphs list/models/--version 与 -v/-h/--help 及 `<cmd> -h`/stop 已停止或状态报告 |
 | 1 | `failed`；运行时异常（输出 `error: <原因>`）；merge 冲突停摆（不代决，附手工指引）；pr 缺件/失败停摆（附手工等价命令）；fetch 同名分支冲突拒绝；stop 30 秒内 supervisor 未退出 |
-| 2 | usage 错误 / 未知命令 |
+| 2 | usage 错误 / 未知命令（裸跑与未知命令打印使用说明，见引言） |
 | 130 / 143 | SIGINT / SIGTERM 中断（run 未终态，可 resume） |
 
 ## 内置图
