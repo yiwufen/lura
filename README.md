@@ -106,7 +106,7 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-
 
 ## 作为 agent 插件使用
 
-`plugins/` 目录是一个自包含插件市场，**快照自动发布**到公开仓 [yiwufen/dsh-orchestra-plugins](https://github.com/yiwufen/dsh-orchestra-plugins)（本仓为唯一源）——装上后你的 agent（Claude Code / Codex / ZCode）获得 dsh-orchestra 操作手册 skill（仅显式委托触发：发车单确认、通知驱动监控、门禁与集成授权）：
+`plugins/` 目录是一个自包含插件市场，**快照自动发布**到公开仓 [yiwufen/dsh-orchestra-plugins](https://github.com/yiwufen/dsh-orchestra-plugins)（本仓为唯一源）——装上后你的 agent（Claude Code / Codex / ZCode / dsh）获得 dsh-orchestra 操作手册 skill（仅显式委托触发：发车单确认、通知驱动监控、门禁与集成授权）：
 
 ```bash
 # Claude Code（Codex desktop 兼容同一份清单）
@@ -116,9 +116,14 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-
 codex plugin marketplace add yiwufen/dsh-orchestra-plugins
 
 # ZCode：Plugin Marketplace → Add → 粘贴 yiwufen/dsh-orchestra-plugins 仓库地址
+
+# dsh（委托操作面原生插件，git 子路径安装；<profile> = 你启动会话用的 profile 名，如 web）
+dsh plugin --profile <profile> add github:yiwufen/dsh-orchestra-plugins#path:plugins/dsh-delegate
 ```
 
-前置：`dsh-orchestra` CLI ≥ 0.4.1（`npm i -g @lihangcz/dsh-orchestra`；skill 发车前会探测并征得同意后安装/升级）。本仓未公开，`plugins/**` 变更合入 main 即自动同步公开市场仓（workflow：plugins-marketplace）。
+dsh 形态把 skill 注册进 dsh 会话目录（`ctx.skills.register`），触发语义与其余宿主同一单源；防递归三道闸（节点 spawn env 恒注入 `ORCH_NODE`、前言红线行、doctor 对账）使 orchestra 节点侧永不触发，详见 [plugins/README.md](plugins/README.md)。
+
+前置：`dsh-orchestra` CLI ≥ 0.7.0（`npm i -g @lihangcz/dsh-orchestra`；skill 发车前会探测并征得同意后安装/升级；与 plugins/README 门槛口径同值）。本仓未公开，`plugins/**` 变更合入 main 即自动同步公开市场仓（workflow：plugins-marketplace）。
 
 ## 文档
 

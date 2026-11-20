@@ -886,6 +886,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       exe = { file: process.execPath, args: [FAKE_SCRIPT] };
       env = { FAKE_NODE_PLAN: JSON.stringify(plan) };
     } else {
+      // ORCH_NODE 恒注入（提案防递归闸 1）：真节点本身是 dsh 会话，节点侧 delegate 见此即不注册
+      env = { ...env, ORCH_NODE: '1' };
       // T3.4 真节点：dsh headless + 双 --patch；env 继承父环境（R5：编排变量不走 .env 走进程 env）
       // v1.5 增强探测：协议实现已在 orchestra-node profile 装配即切换（认协议不认包，缺席即黑盒）
       // 模型覆盖（ADR-016 修订 → ADR-025）：run 覆盖 > spec 声明的节点默认型号；spawn 期恒生成

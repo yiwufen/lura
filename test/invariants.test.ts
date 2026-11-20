@@ -38,7 +38,7 @@ const EVENT_KINDS_FROZEN = [
 const DEV_DEPENDENCIES_FROZEN = ['@types/node', 'esbuild', 'typescript', 'yaml'];
 
 /** 无 shell 的扫描面：运行时与插件都不许有（git 调用全 execFile） */
-const NO_SHELL_ROOTS = ['src', 'packages/node-plugin/src'];
+const NO_SHELL_ROOTS = ['src', 'packages/node-plugin/src', 'packages/delegate/src'];
 
 /**
  * 禁令只锁「shell 解释器形态」——exec/execSync 的语义就是交给 shell 解释命令串。

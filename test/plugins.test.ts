@@ -1,5 +1,5 @@
 import { test } from 'node:test';
-import { ok, strictEqual } from 'node:assert';
+import { deepStrictEqual, ok, strictEqual } from 'node:assert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -101,4 +101,81 @@ test('plugins: skill refs 单源钉子——references 三件与 docs/usage.md �
     0,
     `references 漂移（改 usage.md 后跑 npm run skill:refs）或生成器故障：\n${res.stdout}\n${res.stderr}`,
   );
+});
+
+test('plugins: dsh-delegate 产物钉子——纯产物零脚本、四宿主单源拼装零漂移、不进市场清单（M36）', () => {
+  const DELEGATE = join(PLUGINS, 'dsh-delegate');
+  const SRC = join(ROOT, 'packages', 'delegate');
+  const SKILL_DIR = join(PLUGINS, 'dsh-orchestra', 'skills', 'dsh-orchestra');
+
+  // 纯产物：构建面全在源包 packages/delegate——产物 manifest 无 scripts、零依赖声明
+  const pkg = readJson(join(DELEGATE, 'package.json'));
+  strictEqual(pkg.name, '@dsh-orchestra/delegate');
+  ok(!('scripts' in pkg), '产物 package.json 不得有 scripts（纯产物零构建脚本，git #path: 安装即用）');
+  ok(!('dependencies' in pkg) && !('devDependencies' in pkg), '产物不得有依赖声明（dist 经 tsup 自包含）');
+
+  // cordis.patch.yml insert 行 name = import 说明符 = 包名（含 scope）
+  const patchName = /^ {2,}name:[ \t]*'([^']+)'$/m.exec(readFileSync(join(DELEGATE, 'cordis.patch.yml'), 'utf8'));
+  ok(patchName, 'cordis.patch.yml 缺 insert name 行');
+  strictEqual(patchName![1], pkg.name);
+
+  // skill.md = 前言唯一源 + 四宿主 SKILL.md 原文（逐字节，frontmatter 保留供 resourceBase 解析）
+  ok(
+    Buffer.compare(
+      readFileSync(join(DELEGATE, 'assets', 'skill.md')),
+      Buffer.concat([
+        readFileSync(join(SRC, 'assets-src', 'preamble-dsh.md')),
+        readFileSync(join(SKILL_DIR, 'SKILL.md')),
+      ]),
+    ) === 0,
+    'assets/skill.md 必须等于 preamble-dsh.md + 四宿主 SKILL.md 逐字节拼接',
+  );
+
+  // references 与四宿主单源逐字节一致（文件集闭集对账，多一件少一件都算漂移）
+  const refNames = readdirSync(join(SKILL_DIR, 'references')).sort();
+  deepStrictEqual(
+    readdirSync(join(DELEGATE, 'assets', 'references')).sort(),
+    refNames,
+    'assets/references 与四宿主 references 文件集漂移',
+  );
+  for (const f of refNames) {
+    ok(
+      Buffer.compare(
+        readFileSync(join(DELEGATE, 'assets', 'references', f)),
+        readFileSync(join(SKILL_DIR, 'references', f)),
+      ) === 0,
+      `references/${f} 与四宿主单源漂移`,
+    );
+  }
+
+  // skill.json：name/description 从四宿主 frontmatter 构建时抽取（不手写第二份）。
+  // 折叠规则与 packages/delegate/src/build-assets.mjs 同步：YAML 折叠块逐行 trim、
+  // 空行丢弃、单空格连接、空白串收口。
+  const skillJson = readJson(join(DELEGATE, 'assets', 'skill.json'));
+  const fm = /^---\n([\s\S]*?)\n---\n/.exec(readFileSync(join(SKILL_DIR, 'SKILL.md'), 'utf8'))!;
+  strictEqual(skillJson.name, /^name:[ \t]*(\S+)[ \t]*$/m.exec(fm[1]!)![1]);
+  const descBlock = /^description:[ \t]*(?:[>|][^\n]*)?\n((?:[ \t]+\S[^\n]*\n?)+)/m.exec(fm[1]!)!;
+  const folded = descBlock[1]!
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ');
+  strictEqual(
+    skillJson.description,
+    folded,
+    'skill.json description 必须等于 SKILL.md frontmatter 折叠（构建时抽取，不手写第二份）',
+  );
+  ok(folded.length <= 500, `description 超出会话目录渲染上限 500：${folded.length}`);
+  ok(folded.includes('显式委托'), 'description 缺正向触发锚「显式委托」');
+  ok(folded.includes('不要在普通编码请求'), 'description 缺负向触发锚「不要在普通编码请求」');
+
+  // 明确不做项：dsh-delegate 不登记进任何市场清单（分发只走 git #path: 安装）
+  for (const p of [
+    join(PLUGINS, '.claude-plugin', 'marketplace.json'),
+    join(PLUGINS, '.agents', 'plugins', 'marketplace.json'),
+  ]) {
+    const names = (readJson(p).plugins as Record<string, unknown>[]).map((e) => String(e.name));
+    ok(!names.includes('dsh-delegate'), `${p} 不得登记 dsh-delegate（提案 §6 明确不做）`);
+  }
 });

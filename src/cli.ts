@@ -28,7 +28,7 @@ import {
   findPiAiDataDir,
   syncProviderConfigFromProfiles,
 } from './nodespec/dshmodels.ts';
-import { enhancedProfileReady, setupOrchestraProfile, dshHome } from './nodespec/profile.ts';
+import { enhancedProfileReady, setupOrchestraProfile, dshHome, orchestraProfileDir } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
 import { builtinGraphNames, loadNamedGraph, registeredGraphDir, graphCatalog } from './graph/resolve.ts';
@@ -1432,6 +1432,26 @@ function cmdDoctor(args: Args): number {
             return `${a.provider}/${a.model}${a.reasoningEffort !== undefined ? ` (${a.reasoningEffort})` : ''}`;
           })()}`,
     );
+  }
+
+  // 提案防递归闸 3（doctor 对账）：orchestra-node profile 误装 delegate = 节点会话内 skill
+  // 再次委托发车的无限递归——只读检查；profile 缺席/坏形 = 无基线跳过（既有缺席语义）
+  const profilePkgPath = join(orchestraProfileDir(), 'package.json');
+  if (existsSync(profilePkgPath)) {
+    try {
+      const bundles = (
+        JSON.parse(readFileSync(profilePkgPath, 'utf8')) as { dsh?: { profile?: { bundles?: unknown } } }
+      ).dsh?.profile?.bundles;
+      if (Array.isArray(bundles) && bundles.includes('@dsh-orchestra/delegate')) {
+        say(
+          '✗ orchestra-node profile 误装 @dsh-orchestra/delegate——节点即 dsh 会话，skill 会再次委托发车形成无限递归；' +
+            '卸载：dsh plugin --profile orchestra-node remove @dsh-orchestra/delegate',
+        );
+        bad += 1;
+      }
+    } catch {
+      // 坏形 = 无基线，跳过
+    }
   }
 
   const catalog = readModelCatalog();
