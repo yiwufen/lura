@@ -59,10 +59,10 @@ npm install -g @lihangcz/dsh-orchestra
 
 安装物四块：`dist/`（编译产物）、`graphs/`（内置图）、`presets/`（preset 模板）、`packages/node-plugin/`（节点代理插件，增强模式用）。
 
-在 dsh 会话里还可装**委托操作面原生插件**（dsh-orchestra skill 注册进 dsh 会话目录，触发语义与四宿主单源一致；不走 npm、不进市场清单，git 子路径安装——详见 [plugins/README.md](../plugins/README.md) 的 dsh 安装节）：
+在 dsh 会话里还可装**委托操作面原生插件**（dsh-orchestra skill 注册进 dsh 会话目录，触发语义与四宿主单源一致；不走 npm、不进市场清单，git 子路径安装——`<profile>` 换成你启动会话用的 profile 名，详见 [plugins/README.md](../plugins/README.md) 的 dsh 安装节）：
 
 ```bash
-dsh plugin --profile default add github:yiwufen/dsh-orchestra-plugins#path:plugins/dsh-delegate
+dsh plugin --profile <profile> add github:yiwufen/dsh-orchestra-plugins#path:plugins/dsh-delegate
 ```
 
 ## 快速上手（Web 模式）

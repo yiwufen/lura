@@ -108,10 +108,10 @@ plugins/dsh-delegate/
     references/*.md   # 四宿主 references 三件原样拷贝（commands/errors/graphs）
 ```
 
-安装命令（进 plugins/README.md dsh 节）：
+安装命令（进 plugins/README.md dsh 节；`<profile>` = 用户启动 dsh 会话用的 profile 名——dsh 的 profile 是 `$DSH_HOME/profiles/` 下的组合单元、无 "default" 隐式回退，dogfood 实测定论，见 implementation §8.89）：
 
 ```bash
-dsh plugin --profile default add github:yiwufen/dsh-orchestra-plugins#path:plugins/dsh-delegate
+dsh plugin --profile <profile> add github:yiwufen/dsh-orchestra-plugins#path:plugins/dsh-delegate
 ```
 
 不登记 marketplace.json（明确不做）；市场仓快照机制（M30）自然携带本目录。
