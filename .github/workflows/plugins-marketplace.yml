@@ -4,10 +4,11 @@ name: plugins-marketplace
 # 只含当前文件快照、不带源仓历史，可随时删除重建。快照式（而非 git subtree split）
 # 的理由：零历史暴露面——未来 plugins/ 下误提交的内容 revert 即从下次快照消失。
 # 触发语义：仅 plugins/** 变更的 main push；workflow_dispatch 供手动首发/重发。
+# packages/delegate/** 也触发：plugins/dsh-delegate 是其构建产物，源变更同样要发快照。
 on:
   push:
     branches: [main]
-    paths: ['plugins/**']
+    paths: ['plugins/**', 'packages/delegate/**']
   workflow_dispatch:
 
 permissions:
@@ -21,6 +22,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1 # 快照：不需要历史
+
+      # 产物零漂移校验（M36，提案 §4.5）：plugins/dsh-delegate 是纯产物——源
+      # （packages/delegate + 四宿主 SKILL.md）变更未重建提交即漂移。发布前当场
+      # 重建对账，git status 非空 = 产物与源不一致，先重建提交再发快照。
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.23.0 # 与 npm-release.yml 一致
+
+      - name: 产物零漂移校验（重建 plugins/dsh-delegate 对账）
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -C packages/delegate build
+          drift="$(git status --porcelain plugins/dsh-delegate)"
+          if [ -n "$drift" ]; then
+            echo "::error::plugins/dsh-delegate 与源漂移（重建后 git status 非空）：${drift}——先跑 pnpm -C packages/delegate build 并提交产物"
+            exit 1
+          fi
+
       - name: 快照发布 plugins/ → yiwufen/dsh-orchestra-plugins
         run: |
           dir="$(mktemp -d)"

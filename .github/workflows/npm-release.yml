@@ -54,6 +54,10 @@ jobs:
       - name: 测试（节点代理插件套件）
         run: pnpm -C packages/node-plugin test
 
+      # delegate 不进 npm 发布物（git #path: 安装），但套件同把关——与 node-plugin 并列。
+      - name: 测试（delegate 插件套件）
+        run: pnpm -C packages/delegate test
+
       # prerelease 版本号（x.y.z-<channel>.n）发同名 dist-tag，latest 只归正式版——
       # 内测/候选版不占 latest，用户 npm install 零影响，仅 @<channel> 可装。
       - name: 发布到 npm
