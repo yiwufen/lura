@@ -14,7 +14,12 @@ codex plugin marketplace add yiwufen/dsh-orchestra-plugins
 
 # ZCode
 # Plugin Marketplace → Add → 粘贴本仓库地址
+
+# dsh（委托操作面原生插件，git 子路径安装；前置同下）
+dsh plugin --profile default add github:yiwufen/dsh-orchestra-plugins#path:plugins/dsh-delegate
 ```
+
+dsh 形态：dsh 会话里的模型由此获得 dsh-orchestra 操作手册 skill；防递归三道闸（节点 spawn env 恒注入 `ORCH_NODE`、前言红线行、doctor 对账红灯）使 orchestra 节点侧永不触发。
 
 前置：`dsh-orchestra` CLI ≥ 0.7.0（`npm i -g @lihangcz/dsh-orchestra`；skill 发车前会探测版本，未装/过旧会征得同意后安装或升级）；真跑还需 `dsh` ≥ 0.2 在 PATH、模型凭据在 `~/.dsh` 原位——环境拿不准跑 `dsh-orchestra doctor` 体检指路（配置在别处时 `doctor --fix` 自动镜像同步）。
 
@@ -39,3 +44,5 @@ https://github.com/user-attachments/assets/6705a631-da9d-452d-9694-ab2cca2d0dcd
 ## 插件内容
 
 **dsh-orchestra**（v0.2.1）——端到端交付运行时的 agent 操作手册 skill：把代码任务委托给多节点流水线（需求 → 架构 → 并行编码 → 独立验证 → 部署），产出经独立验证、可审阅可回退的 mainline 分支。**仅显式委托触发**（点名产品或明确委托语义）；agent 按手册走发车单确认、通知驱动监控、门禁与集成授权全流程。红线：永不代用户确认门禁、永不自动重跑、外发动作逐次征得同意。
+
+**dsh-delegate**（v0.1.0）——`@dsh-orchestra/delegate` 函数插件（仅 dsh 形态，git `#path:` 安装）：把 dsh-orchestra skill 注册进 dsh 会话目录（`ctx.skills.register`），仅显式委托触发语义与四宿主单源一致；防递归三道闸 = 节点 spawn env 恒注入 `ORCH_NODE` 使节点侧静默失效 + doctor 对账红灯 + 前言红线行。纯产物目录（无构建脚本），随源仓重建发布。

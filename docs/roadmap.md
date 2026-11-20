@@ -617,6 +617,25 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 ---
 
+## 3.24 M36 · DSH 适配重启：委托操作面 dsh 原生插件（离线 + FAKE + 进程内集成）——任务级扩排（2026-11-20）
+
+> 设计依据 [proposal-dsh-plugin.md](./proposal-dsh-plugin.md)（定稿：发车单即拍板，本节为扩排）。背景：M30 搁置的「DSH 适配」重启——搁置根因是防递归红线（orchestra 的节点本身就是 dsh 会话，节点侧误装委托 skill = 无限套娃），本阶段把红线从「搁置回避」翻成「三道闸显式设防」后放行：闸 1 = supervisor 真节点 spawn env 恒注入 `ORCH_NODE='1'` 使 delegate 在节点侧静默失效（闸在 supervisor 与插件两端各持一半）、闸 2 = 宿主前言红线行（兜底手工装配）、闸 3 = doctor 对 orchestra-node profile bundles 对账红灯。形态：新源包 `packages/delegate`（`@dsh-orchestra/delegate`，cordis 函数插件）把四宿主单源 skill 注册进 dsh 会话（`ctx.skills.register`），产物目录 `plugins/dsh-delegate/` 纯产物零构建脚本、git `#path:` 安装——不走 npm 发布、不登记 marketplace.json；SKILL.md 正文零改动（单源纪律），dsh 差异全部收敛进一段构建时前言，description 从 frontmatter 构建时抽取（不手写第二份）。
+
+### 当前状态：进行中（2026-11-20：本 PR 落地 T36.0–T36.5；收口行由 Lead 终审时更新）
+
+| 任务 | 依赖 |
+|---|---|
+| T36.0 docs 先行：proposal-dsh-plugin.md 定稿 + 本节扩排，先行 docs commit（本节即含） | — |
+| T36.1 delegate 源包（A 层）：`packages/delegate` 工程件（tsup/tsconfig，devDeps 钉死 cordis 4.1.0 + dsh-skill/dsh-tool-skill 0.2.2-rc.1）+ `src/index.ts` apply()（ORCH_NODE 闸 + 服务缺席静默 + 读包内资产注册）+ `assets-src/preamble-dsh.md` 前言唯一源 + description 单源抽取 + A 层单测（mock ctx，提案 §4.1–4.3/§5.1） | T36.0 |
+| T36.2 B 层进程内集成：真 cordis Context + 真 dsh-skill + 真 dsh-tool-skill 手动驱动 `agent/pre-step` waterfall，正负两用例（装 delegate 目录有条目 / 不装无条目——防递归断言的因果面），零 LLM 零 token（提案 §5.2） | T36.1 |
+| T36.3 产物目录与 CI 漂移：`plugins/dsh-delegate/` 纯产物组装（dist + assets + 无 scripts 的 package.json + cordis.patch.yml）+ plugins-marketplace 触发面扩 `packages/delegate/**` 与发布前产物零漂移校验步 + npm-release 增 delegate 套件步 + test/plugins.test.ts 仓内静态钉子（提案 §4.4/4.5/§5.5） | T36.2 |
+| T36.4 运行时两闸：`src/scheduler/loop.ts` 真节点分支 env 恒注入 `ORCH_NODE='1'`（FAKE 分支不注入）+ 根套件 spawn env 断言（黑盒/增强双路）；`cmdDoctor` orchestra-node profile bundles 误含 delegate → 红灯 + 卸载指引 + 夹具用例两枚（提案 §4.6/4.7/§5.3/5.4） | T36.0 |
+| T36.5 收口：全量测试零回归（根套件 + node-plugin 套件 + delegate 套件）+ implementation §8 实录回写 + roadmap 收口标记 | 全部 |
+
+**验收**：提案 §5 六条全过——A 层单测（注册载荷/闸 1 插件半边/服务缺席静默）、B 层进程内集成（目录条目在场与负向不在场）、spawn env 断言（黑盒/增强两路恒含 `ORCH_NODE=1`）、doctor 夹具（误含红灯 + 指引 / 不含无报错）、产物校验（CI 重建零漂移 + 仓内静态钉子全绿、包内无 prepare/build 脚本、package.json 与 patch 行 name 一致）、全量零回归。红线：`plugins/dsh-orchestra/` 四宿主单源零改动；npm 不发布、marketplace.json 不登记（明确不做项）。gate：离线 + FAKE + 进程内集成级，涉及模型调用的测试一律不进套件。
+
+---
+
 ## 4. v1.5–v5 实现要点（到段即扩排任务）
 
 - **v1.5（M5/M6）**：已扩排任务级分解，见 §3.5；协议契约独立成文 [node-protocol.md](./node-protocol.md)（约束式接入，M5 先于代码定稿）；
