@@ -6,6 +6,9 @@ node_modules/
 *.log
 packages/node-plugin/dist/
 dist/
+# plugins/dsh-delegate 是纯产物目录（dist 为提交物，git #path: 安装即用）——例外须在通配之后
+!plugins/dsh-delegate/dist/
 *.tgz
+.tools/
 
 website/docs/

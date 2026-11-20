@@ -55,9 +55,10 @@ packages/delegate/
   cordis.patch.yml      # - insert: [{ id: dsh-delegate, name: '@dsh-orchestra/delegate' }]（name = import 说明符 = 包名）
   tsup.config.ts        # node-plugin 同款：entry src/index.ts, esm, dts, clean, sourcemap, target node22
   tsconfig.json         # node-plugin 同款
-  src/index.ts          # named exports: name / apply（函数插件，无 default export）
+  src/index.ts          # named exports: name / inject / apply（函数插件，无 default export）
   src/build-*.mjs 资产   # 构建脚本：tsup 后组装产物目录（见 4.4）
   assets-src/preamble-dsh.md   # 宿主前言唯一源（4.2）
+  assets/               # 构建物化（源包开发/测试运行面；与产物 assets 同字节——apply 按同相对深度读）
   test/apply.test.ts    # A 层单测
   test/integration.test.ts     # B 层进程内集成
 ```
@@ -67,10 +68,10 @@ devDependencies（钉死，无 `^`）：`@deepseek-ai/cordis: 4.1.0`、`@deepsee
 `apply(ctx)` 行为序列（全 try-catch 隔离，永不拖垮宿主）：
 
 1. `process.env.ORCH_NODE` 在场 → return（闸 1 插件半边）；
-2. `ctx.skills?.register` 非 函数 → return（服务缺席静默不激活）；
+2. `ctx.skills?.register` 非 函数 → return（服务缺席静默不激活；正常路径由 named export `inject = ['skills']` 保证——cordis 4 无 inject 声明读服务属性即抛错，且服务缺席时 apply 永不执行，天然静默；apply 内 duck-typed 兜底保留供 A 层直驱与非标准宿主）；
 3. 读包内资产（相对 `import.meta.url` 上溯包根）：`assets/skill.json`（name/description）、`assets/skill.md`（前言 + SKILL.md 原文，构建时已拼）；读失败 → return（残包静默，不半注册）；
-4. `ctx.skills.register({ name, description, content, invocation: { modelInvocable: true, userInvocable: true }, resourceBase: { kind: 'directory', path: <包内 assets 绝对路径> } })`；
-5. 注册返回 disposer 经 `ctx.effect?.(() => disposer)`（在场时）挂载，随 fiber 卸载反注册。
+4. `ctx.skills.register({ name, description, content, source: 'bundled', invocation: { modelInvocable: true, userInvocable: true }, resourceBase: { kind: 'directory', path: <包内 assets 绝对路径> } })`——`source: 'bundled'` 为实现定稿补充：dsh-skill 0.2.2-rc.1 的 `register()` 不校验 source 但 `get()`（模型 skill 工具加载路径）校验 string，缺省会注册出「目录可见、加载即抛」的坏 skill（B 层以 get() 断言钉住）；
+5. 注册返回 disposer 经 `ctx.effect?.(() => dispose)`（在场时）挂载——cordis 语义：effect 回调立即执行、其**返回值**才是 disposer，必须返回而非调用。
 
 宿主接触面收窄为 `MinimalCtx`（duck-typing：`skills?.register` / `effect?`）——A 层 mock 驱动零 cordis 运行时（node-plugin apply.test 同款测试面）。
 
