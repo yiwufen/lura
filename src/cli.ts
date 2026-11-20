@@ -1549,12 +1549,134 @@ function cliVersion(): string {
   return pkg.version;
 }
 
+/** 顶层使用说明（-h/--help 与裸跑/未知命令共用同一份输出；帮助文本为纯静态字符串） */
+const SUBCOMMANDS: readonly (readonly [string, string])[] = [
+  ['init', '注册项目：把源仓克隆为 <home>/projects/<slug>/repo.git'],
+  ['projects', '只读列出全部已注册项目与最近 run 状态'],
+  ['run', '发起一次交付 run（缺省走 compose 两段式构图）'],
+  ['resume', '续跑未终态 run（重放 + 孤儿收敛）'],
+  ['confirm', '人工门禁放行续跑；--abort 显式放弃'],
+  ['stop', '向在跑 run 的 supervisor 转发停止信号（Ctrl-C 语义）'],
+  ['fetch', '把已交付 run 的 mainline 物化为用户仓库分支'],
+  ['merge', '把 mainline 合入用户仓库（本地集成出口）'],
+  ['pr', '推送 run 分支并开 PR（托管集成出口）'],
+  ['status', '查看项目 / run 状态（纯事件日志推导）'],
+  ['report', '输出交付报告 / 失败归因（纯读侧）'],
+  ['gc', '回收 worktree / ref / 缓存 / 镜像（--dry-run 先行）'],
+  ['presets', 'preset 安装（presets install）'],
+  ['graphs', '图注册处（list / register / save）'],
+  ['models', '列出 dsh 环境聚合模型目录（--node-model 值域）'],
+  ['doctor', 'dsh 集成面体检（--verify / --fix）'],
+  ['web', '起本机 web 界面（默认 127.0.0.1:8787）'],
+];
+
+function usageText(): string {
+  return [
+    'dsh-orchestra —— AI 端到端交付运行时',
+    '',
+    'usage: dsh-orchestra <command> [args]',
+    '',
+    'commands:',
+    ...SUBCOMMANDS.map(([name, desc]) => `  ${name.padEnd(9)} ${desc}`),
+    '',
+    'examples:',
+    'dsh-orchestra init <git-url|本地路径> --name my-proj',
+    "dsh-orchestra run --project my-proj --task '修复登录 bug'",
+    'dsh-orchestra status --project my-proj',
+    'dsh-orchestra fetch --project my-proj --into ~/code/my-proj',
+    '',
+    'dsh-orchestra -v | --version    打印版本',
+    'dsh-orchestra -h | --help       打印本使用说明',
+    '',
+    '<cmd> -h 查看单命令用法',
+    '',
+  ].join('\n');
+}
+
+/** <cmd> -h 单命令帮助：usage 行与各命令执法点的 usage 行同源同义（改变量须两处同改） */
+const COMMAND_HELP: Record<string, string> = {
+  init:
+    'usage: init <git-url|本地路径> [--name <slug>] [--home <dir>]\n' +
+    '注册项目：把源仓克隆为 bare 镜像 <home>/projects/<slug>/repo.git。\n' +
+    '--name 缺省取路径/URL 尾段去 .git；源仓未提交变更默认不参与交付（列警告清单）。\n',
+  projects:
+    'usage: projects [--home <dir>]\n' +
+    '只读，列全部已注册项目（slug、源、run 数、最近 run 状态），按最近活跃排序。\n',
+  run:
+    'usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<off|high|max>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n' +
+    '发起一次交付 run。缺省走 compose 两段式构图（composer 制订初始计划）；--graph 显式选图。\n' +
+    '--fake = 桩跑（不调模型）；节点级覆盖（--node-*）仅显式 --graph 可用。\n',
+  resume:
+    'usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n' +
+    '续跑未终态 run：重放事件日志 + 收敛孤儿实例后续跑。fake 身份缺省跟随 run_started 记录。\n',
+  confirm:
+    'usage: confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n' +
+    '人工门禁放行并续跑（与 resume 同一条续跑路径）；--abort = 显式放弃（run 终态 aborted）。\n',
+  stop:
+    'usage: stop --project <slug> --run <id> [--home <dir>]\n' +
+    '向在跑 run 的 supervisor 转发 SIGINT 优雅停止（Ctrl-C 语义）；停止后可 resume 续跑或 confirm --abort 放弃。\n',
+  fetch:
+    'usage: fetch --project <slug> --into <本地仓库路径> [--run <id>] [--home <dir>]\n' +
+    '把 run 的 mainline 物化为 --into 仓库的同名分支 run/<id>/mainline；当前分支与工作区零触碰。\n' +
+    '--run 缺省取最新 delivered run。集成（合到哪、怎么合）归用户：merge / pr 出口或自行 git。\n',
+  merge:
+    'usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch main] [--home <dir>]\n' +
+    '本地集成出口：无 origin 仓库检出目标分支 --no-ff 合入 run 分支；有 origin 仓库方向反转\n' +
+    '（检出 run 分支、main 合进来，测试集成在 run 分支上，推送开 PR 走 pr 出口）。\n' +
+    '冲突 = git merge --abort 滚回 + 手工指引诚实停摆，运行时不代决。\n',
+  pr:
+    'usage: pr --project <slug> [--into <本地仓库路径>] [--run <id>] [--base main] [--gh <path>] [--home <dir>]\n' +
+    '托管集成出口：推送 run 分支并 gh pr create。URL 源项目免 --into（镜像直推）；\n' +
+    '本地路径源项目需 --into。缺 gh / 推送失败 / 开 PR 失败 = 诚实报错并附等价手工命令。\n',
+  status:
+    'usage: status --project <slug> [--run <id>] [--home <dir>]\n' +
+    '无 --run：列项目全部 run 摘要；有 --run：单 run 明细（实例相位、用量、路由、门禁、终态）。\n' +
+    '状态是事件日志 fold 推导 + 进程探活对账（ADR-019），非存储字段。\n',
+  report:
+    'usage: report --project <slug> --run <id> [--home <dir>]\n' +
+    '输出交付报告 / 失败归因的 C 端可读文案（纯读侧；验证结论与 web detail 同一数据路径）。\n',
+  gc:
+    'usage: gc --project <slug> [--dry-run] [--cache-limit <MiB>] [--home <dir>]\n' +
+    '四层回收：终态 run 的 worktree → 实例 ref（保留 mainline/artifacts）→ 缓存 LRU → 带 run label 的镜像。\n' +
+    '--dry-run 只报不动；实清后压实对象库。\n',
+  presets:
+    'usage: presets install [--home <dir>] [--presets <src-dir>]\n' +
+    '安装内置 preset 到 <home>/presets 并装配 orchestra-node profile（节点代理协议实现；\n' +
+    '失败仅警告，保持黑盒模式）。顺带执行配置同步（doctor --fix 同一动作）。\n',
+  graphs:
+    'usage: graphs list [--home <dir>]\n' +
+    'usage: graphs register <file.yml> [--home <dir>] [--presets <dir>]\n' +
+    'usage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]\n' +
+    '图注册处 <home>/graphs/ 的读口与写入口：list 并列枚举注册图与内置图；register 注册本地图文件\n' +
+    '（过与运行时相同的静态验证，内置名保留、同 id 拒重名）；save 把 run 采纳图制品沉淀为命名资产。\n' +
+    '删除 = 删文件。\n',
+  models:
+    'usage: models [--home <dir>]\n' +
+    '只读，列 dsh 环境聚合模型目录（--node-model 的值域）：按 provider 分组的 <provider>/<型号> 复合 id，\n' +
+    '标注全局缺省档与 vision（image 输入声明）。\n',
+  doctor:
+    'usage: doctor [--verify] [--fix] [--home <dir>]\n' +
+    'dsh 集成面体检：版本窗口 / profile patch / 模型目录 / 配置矛盾 / 凭据 / pi-ai 数据源。\n' +
+    '--verify 追加换档 patch 生效核验（dsh --dump-config 文本级）；--fix 执行配置同步。红项退出码 1。\n',
+  web:
+    'usage: web [--port <n>] [--home <dir>] [--presets <dir>]\n' +
+    '起本机 web 界面：默认端口 8787，仅绑定 127.0.0.1。读侧从事件日志 fold；\n' +
+    '发起/门禁/resume/fetch 动作 spawn CLI 子进程（CLI 是唯一写路径）。Ctrl-C 优雅关闭。\n',
+};
+
 async function main(): Promise<void> {
   const [cmd, ...rest] = process.argv.slice(2);
   const args = parseArgs(rest);
   let code: number;
-  if (cmd === '--version') {
+  if (cmd === '--version' || cmd === '-v') {
     process.stdout?.write?.(`dsh-orchestra ${cliVersion()}\n`);
+    code = 0;
+  } else if (cmd === '-h' || cmd === '--help') {
+    process.stdout?.write?.(usageText());
+    code = 0;
+  } else if (cmd !== undefined && (rest[0] === '-h' || rest[0] === '--help') && COMMAND_HELP[cmd] !== undefined) {
+    // <cmd> -h 单命令帮助：分发前拦截，不影响任何正常调用路径
+    process.stdout?.write?.(COMMAND_HELP[cmd]!);
     code = 0;
   } else if (cmd === 'init') code = await cmdInit(args);
   else if (cmd === 'run') code = await cmdRun(args);
@@ -1574,9 +1696,8 @@ async function main(): Promise<void> {
   else if (cmd === 'doctor') code = cmdDoctor(args);
   else if (cmd === 'web') code = await cmdWeb(args);
   else {
-    process.stdout?.write?.(
-      'commands: init | projects | run | resume | confirm | stop | fetch | merge | pr | status | report | gc | presets install | graphs | models | doctor | web\n',
-    );
+    // 裸跑与未知命令：同一份使用说明（F3）；退出码保持 2
+    process.stdout?.write?.(usageText());
     code = 2;
   }
   process.exit(code);

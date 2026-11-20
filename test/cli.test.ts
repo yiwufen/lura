@@ -264,13 +264,60 @@ test('cli: init 显式注册项目 + 脏文件警告；status 无 --run 列全�
   ok(listRes.stdout.includes('3/3 inst'), listRes.stdout);
 });
 
-test('cli: 未知命令与缺参给出用法提示（退出码 2）', async () => {
-  const bad = await sh(process.execPath, [CLI, 'bogus']);
-  strictEqual(bad.code, 2);
-  ok(bad.stdout.includes('commands: init | projects | run | resume | confirm | stop | fetch | merge | pr | status | report | gc | presets install | graphs | models | doctor | web'));
+test('cli: 裸跑/未知命令打印使用说明（退出码 2）；缺参仍给单命令 usage', async () => {
+  const help = await sh(process.execPath, [CLI, '-h']);
+  strictEqual(help.code, 0, help.stderr);
+  const bogus = await sh(process.execPath, [CLI, 'bogus']);
+  strictEqual(bogus.code, 2);
+  strictEqual(bogus.stdout, help.stdout, '未知命令与 -h 同一份使用说明');
+  const bare = await sh(process.execPath, [CLI]);
+  strictEqual(bare.code, 2);
+  strictEqual(bare.stdout, help.stdout, '裸跑与 -h 同一份使用说明');
   const noTask = await sh(process.execPath, [CLI, 'run', '--project', 'x']);
   strictEqual(noTask.code, 2);
   ok(noTask.stdout.includes('usage: run'));
+});
+
+test('cli: -v/--version 与 -h/--help 入口（A1–A4/A9）', async () => {
+  const pkg = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as { version: string };
+  const v1 = await sh(process.execPath, [CLI, '--version']);
+  strictEqual(v1.code, 0, v1.stderr);
+  ok(new RegExp(`^dsh-orchestra ${pkg.version}\\n?$`).test(v1.stdout), v1.stdout);
+  const v2 = await sh(process.execPath, [CLI, '-v']);
+  strictEqual(v2.code, 0, v2.stderr);
+  strictEqual(v2.stdout, v1.stdout, '-v 与 --version 等价');
+
+  const help = await sh(process.execPath, [CLI, '-h']);
+  strictEqual(help.code, 0, help.stderr);
+  const longHelp = await sh(process.execPath, [CLI, '--help']);
+  strictEqual(longHelp.code, 0, longHelp.stderr);
+  strictEqual(longHelp.stdout, help.stdout, '--help 与 -h 等价');
+  for (const c of [
+    'init', 'projects', 'run', 'resume', 'confirm', 'stop', 'fetch', 'merge',
+    'pr', 'status', 'report', 'gc', 'presets', 'graphs', 'models', 'doctor', 'web',
+  ]) {
+    ok(help.stdout.includes(c), `帮助含子命令 ${c}`);
+  }
+  ok(help.stdout.split('\n').filter((l) => l.startsWith('dsh-orchestra ')).length >= 2, '帮助含示例命令行');
+  ok(help.stdout.includes('<cmd> -h'), '帮助含单命令用法提示');
+});
+
+test('cli: <cmd> -h 单命令帮助（A7/A9）', async () => {
+  for (const c of [
+    'init', 'projects', 'run', 'resume', 'confirm', 'stop', 'fetch', 'merge',
+    'pr', 'status', 'report', 'gc', 'presets', 'graphs', 'models', 'doctor', 'web',
+  ]) {
+    const res = await sh(process.execPath, [CLI, c, '-h']);
+    strictEqual(res.code, 0, `${c} -h: ${res.stderr}${res.stdout}`);
+    ok(res.stdout.includes(`usage: ${c}`), `${c} -h 含 usage 行: ${res.stdout}`);
+    const long = await sh(process.execPath, [CLI, c, '--help']);
+    strictEqual(long.code, 0, long.stderr);
+    strictEqual(long.stdout, res.stdout, `${c} --help 与 -h 等价`);
+  }
+  const presets = await sh(process.execPath, [CLI, 'presets', '-h']);
+  ok(presets.stdout.includes('install'), presets.stdout);
+  const graphs = await sh(process.execPath, [CLI, 'graphs', '-h']);
+  ok(graphs.stdout.includes('list') && graphs.stdout.includes('register') && graphs.stdout.includes('save'), graphs.stdout);
 });
 
 test('cli: SIGINT 中断 → resume 命令续跑 delivered（T4.2 端到端）', async (t: TestContext) => {
