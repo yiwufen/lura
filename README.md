@@ -6,7 +6,7 @@ AI 端到端交付运行时：以 dsh preset 为唯一节点形态，用「制�
 
 ## ▶ 60s 看懂 dsh-orchestra
 
-https://github.com/user-attachments/assets/6705a631-da9d-452d-9694-ab2cca2d0dcd
+https://github.com/user-attachments/assets/c1783166-0eb6-4616-8cc3-9a487ba55f54
 
 - npm 包：`@lihangcz/dsh-orchestra`，安装后可执行名为 `dsh-orchestra`
 - 当前版本 0.0.x（早期阶段）：命令面已稳定，文档见 [docs/usage.md](docs/usage.md)

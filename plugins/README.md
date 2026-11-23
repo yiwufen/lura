@@ -26,7 +26,7 @@ dsh 形态：装进哪个 profile，哪个 profile 的会话获得 dsh-orchestra
 
 ## ▶ 60s 看懂它
 
-https://github.com/user-attachments/assets/6705a631-da9d-452d-9694-ab2cca2d0dcd
+https://github.com/user-attachments/assets/c1783166-0eb6-4616-8cc3-9a487ba55f54
 
 片里就是这条链路：issue 交给 agent → 调本插件发车 → 流水线交付 → PR 回来等你审。
 
