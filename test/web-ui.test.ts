@@ -23,6 +23,7 @@ import type { ChatRow } from '../src/web/dshsessions.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
 import type { RunDetail } from '../src/web/ui/api.ts';
 import type { Integration } from '../src/repo/integration.ts';
+import { evidenceRows, parseVerdictEvidence } from '../src/report/evidence.ts';
 
 /** 前端纯函数单测（M19 刀 2/刀 3）：只 import 零 DOM 依赖模块——DOM 交互由浏览器验收覆盖 */
 
@@ -1202,4 +1203,32 @@ test('web-ui layoutGraph：decross 重心扫荡消交叉（吸收 d3-dag decross
   const dfPos = layoutGraph(df);
   assert.equal(dfPos.resolve!.row, 1, '无数据边节点（resolve）保持声明序位');
   assert.equal(dfPos.requirement!.row, 0, '主链节点重心归位');
+});
+
+test('web-ui 验证证据行（ADR-027 报而不红）：计数 → 失败明细 → 保留项 → 未验证项；没有证据不出行；坏形字段宽容缺席', () => {
+  assert.deepEqual(evidenceRows({}), []);
+  assert.deepEqual(evidenceRows(parseVerdictEvidence(null)), []);
+  assert.deepEqual(evidenceRows(parseVerdictEvidence('not an object')), []);
+  const full = parseVerdictEvidence({
+    checks: [{ item: 'A1', pass: true, detail: '命令 x 退出 0' }, { item: 'A2', pass: false, detail: '期望 y 实际 z' }, { item: '坏行', pass: 'yes' }, null],
+    reservations: ['A3 字面不符但实质成立', '', 42],
+    unverified: ['提交信息在沙箱内不可核验'],
+  });
+  assert.deepEqual(full, {
+    checks: [{ item: 'A1', pass: true, detail: '命令 x 退出 0' }, { item: 'A2', pass: false, detail: '期望 y 实际 z' }],
+    reservations: ['A3 字面不符但实质成立'],
+    unverified: ['提交信息在沙箱内不可核验'],
+  });
+  assert.deepEqual(evidenceRows(full), [
+    { kind: 'count', text: '验收明细：2 条，1 过 1 败' },
+    { kind: 'fail', text: 'A2：期望 y 实际 z' },
+    { kind: 'reservation', text: 'A3 字面不符但实质成立' },
+    { kind: 'unverified', text: '提交信息在沙箱内不可核验' },
+  ]);
+  // 只有保留项、没有 checks：不出计数行（只带了新字段的制品）
+  assert.deepEqual(evidenceRows({ reservations: ['r'] }), [{ kind: 'reservation', text: 'r' }]);
+  // 失败条目没有 detail：不留悬空的冒号
+  assert.equal(evidenceRows(parseVerdictEvidence({ checks: [{ item: 'A9', pass: false }] }))[1]!.text, 'A9');
+  // checks 为空数组视为没有明细
+  assert.deepEqual(evidenceRows(parseVerdictEvidence({ checks: [] })), []);
 });

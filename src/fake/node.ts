@@ -64,8 +64,25 @@ function composeDecisionOf(plan: FakePlan): string {
 }
 
 function contentFor(plan: FakePlan, name: string): string {
+  // verdict 载体与 ADR-027 报而不红契约同构：checks 与 verdict 一致（red 轮次带一条失败），
+  // reservations / unverified 各带一条样例——读面上浮的常驻回归样本
   if (name === plan.verdictOutput) {
-    return `${JSON.stringify({ verdict: verdictOf(plan), summary: `fake ${plan.node}#${plan.attempt}` }, null, 2)}\n`;
+    const verdict = verdictOf(plan);
+    const tag = `${plan.node}#${plan.attempt}`;
+    return `${JSON.stringify(
+      {
+        verdict,
+        summary: `fake ${tag}`,
+        checks: [
+          { item: 'A1', pass: verdict === 'green', detail: `fake check A1 (${tag})` },
+          { item: 'A2', pass: true, detail: `fake check A2 (${tag})` },
+        ],
+        reservations: [`fake reservation (${tag})`],
+        unverified: [`fake unverified (${tag})`],
+      },
+      null,
+      2,
+    )}\n`;
   }
   // v3：fanout source 桩——结构化工作包清单（运行时解析 N 的唯一来源，ADR-008 决策 1）
   if (plan.mode === 'arch-plan') {
@@ -84,7 +101,16 @@ function contentFor(plan: FakePlan, name: string): string {
   } catch {
     // 无 inputs 目录 = 根节点，正常
   }
-  return `# fake artifact (${plan.preset})\nnode: ${plan.node} attempt: ${plan.attempt}${inputs}`;
+  const base = `# fake artifact (${plan.preset})\nnode: ${plan.node} attempt: ${plan.attempt}${inputs}`;
+  // 思路制品（ADR-027 固定两节）：标题原样使用，读面按标题上浮
+  if (name === 'approach') {
+    return `${base}\n\n## 歧义解读\n- fake ambiguity: ${plan.node}#${plan.attempt}\n\n## 已知限制\n- fake limitation: ${plan.node}#${plan.attempt}\n`;
+  }
+  // 规格制品（ADR-027 判据对账两节）：同上
+  if (name === 'spec') {
+    return `${base}\n\n## 任务原文对账表\n- fake reconcile: ${plan.node}#${plan.attempt}\n\n## 歧义与假设\n- fake assumption: ${plan.node}#${plan.attempt}\n`;
+  }
+  return base;
 }
 
 /** 协议行 writer：fd 常开 + 每行 fsync；IO 失败静默（黑盒降级路径） */

@@ -24,4 +24,6 @@ failure_routes:
   - { edge: dev->verify, on: verdict:red, goto: dev, with: [test-report], max: 3 }
 retry:
   dev: { max: 1, on: [crash] }
-  verify: { max: 1, on: [crash] }
+  # verify crash 重试 2 次（ADR-027）：验证节点首次尝试的崩溃率高——服务端限流、连接错误、
+  # 模型吐出格式坏的工具调用参数都会让 dsh 以错误结束整轮；dev 产出已登记，多重试一次只多付一次 verify。
+  verify: { max: 2, on: [crash] }

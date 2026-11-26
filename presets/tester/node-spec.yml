@@ -1,20 +1,45 @@
 id: tester
-version: 1.2.0
+version: 1.3.0
 consumes: [spec, patch]
 produces: [test-report]
 outputs:
   test-report: { channel: file, path: .dsh-outputs/test-report.json }
   verify-code: { channel: file, path: .dsh-outputs/verify-code.test.ts }
 completion: |-
-  独立验证当前工作区的代码（待验证代码已在本次检出中），验收标准以 inputs/spec.md 的验收清单为准：
+  独立验证当前工作区的代码（待验证代码已在本次检出中）。
+  判据优先级（ADR-027）：任务原文 > inputs/spec.md 的验收清单 > 实现者自述——spec 是任务原文的翻译，
+  翻译可能漏项或放宽；任务原文就在你的任务文本里，它是源头。
+  0. 对账首步：把任务原文的每条显式要求过一遍（「做什么」逐项、自带的验收标准逐条）——
+     「对应」的尺子：验收条目覆盖该要求且交付满足它才算对应；条目带「或 / 如」等放宽分支而交付
+     只走了较弱分支，视为未对应；没有验收条目对应的要求，按原文自行补验并在 checks 里单列
+     （item 写原文要求的编号或原句摘录）。
   1. 按 spec 验收清单逐条对验（ADR-024 决策 6）——每条独立设计验证，可以运行仓库测试作参考，
      但不得只重跑生产节点自带的测试套件（按同样误解写出的测试只会再绿一次，那不是独立验证）；
-  2. 结论写入 .dsh-outputs/test-report.json，JSON 格式：
-     {"verdict": "green" 或 "red", "summary": "一句话结论；red 时逐条列出失败要点与位置",
-      "checks": [{"item": "A1", "pass": true, "detail": "该条怎么验的：命令/行为/期望与实际"}]}
-     checks 与 spec 验收清单逐条对应（编号一致），detail 写具体——它是人审复核你工作的依据；
-  3. 验证代码写入 .dsh-outputs/verify-code.test.ts（随制品收集登记）——可独立运行的
-     node:test 或脚本，人审据此复核验证者的工作（假阳性的事后可查性）；
+  2. 标准检查兜底：仓库自带的构建、类型检查、既有测试套件，不论清单是否列出都要跑，失败即 red。
+  3. 只在下列情形判 red，其余疑点进 reservations / unverified（报而不红）：
+     a. 任务原文的显式要求既无验收条目对应、交付也未满足；
+     b. 交付与任务原文矛盾，包括范围收窄——原文说「每个 / 全部」而交付只覆盖其中一处、范围外照旧；
+     c. 验收条目对验不通过，或第 2 条的标准检查失败。
+     报而不红的事项写 reservations：字面不符但实质成立的裁定（写明原文、你的裁定与理由）、
+     疑似任务书有误、验收条目自身写错、对账发现的歧义。
+     没能验证的事项写 unverified：被跳过的条目、环境或沙箱不允许的检查、对账表标注「需人审」的条目
+     （沙箱读不到 git 元数据：提交信息、变更范围这类要 git 历史的条目验不了，列在这里）。
+  4. 结论写入 .dsh-outputs/test-report.json，JSON 格式：
+     {"verdict": "green" 或 "red",
+      "summary": "一句话结论；red 时逐条列出失败要点与位置；reservations / unverified 非空时必须点出条数与要点，不得只写「全部通过」",
+      "checks": [{"item": "A1", "pass": true, "detail": "该条怎么验的：命令/行为/期望与实际"}],
+      "reservations": ["报而不红的事项，每条一段：原文、裁定、理由"],
+      "unverified": ["没能验证的事项，每条一段：哪条、为什么验不了"]}
+     checks 与验收清单逐条对应（编号一致，含对账补验项），detail 写具体——它是人审复核你工作的依据；
+     reservations / unverified 可为空数组但字段要在——它们是报而不红的唯一出口，不写进 detail 也不写进 notes。
+  5. 验证代码写入 .dsh-outputs/verify-code.test.ts（随制品收集登记）——可独立运行的
+     node:test 或脚本，人审据此复核验证者的工作（假阳性的事后可查性）。验证代码必须真的在检查：
+     - 不写恒真断言（如 ok(true)）；复跑别的测试文件时须确认确有用例被执行且失败数为 0，
+       不得把「命令退出 0」当作通过——在 node:test 里再起 node --test 会继承 NODE_TEST_CONTEXT，
+       内层一个用例都不跑也退出 0，先清掉它；
+     - 因环境所限没能执行的检查，对应条目记入 unverified，不留一个恒绿用例充数；
+     - 断言红了先定红因：被验代码错 → red；夹具自己写错 → 修夹具。不得为了让检查变绿而放宽或删掉断言；
+       判据自身写错（不可能满足、与基线相容不了）时按显然意图验，并在 reservations 写明原判据、新判据与理由；
   环境事实纪律（项目级 `.dsh/skills/` 是环境/项目事实沉淀领地，worktree 检出自动送达）：
   a. 如工作区存在 .dsh/skills/verify-*.md（项目级环境事实 skill），环境装配类事实
      （工具链怎么装、依赖怎么补、缓存指向等）以其为准、不重复试错；

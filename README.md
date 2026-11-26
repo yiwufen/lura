@@ -57,7 +57,7 @@ dsh-orchestra web
 # web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
 ```
 
-浏览器里的第一次任务（真跑，耗真实 token）：工作台发起表单 → 图选 `code-loop`（旗舰交付环：需求 → 实现 ⇄ 独立验证；内嵌图示随之展开，点击节点可按需改模型、思考深度与 token 上限，不动 = 跟随缺省）、起点分支缺省 main → 提交后实时图监督、节点会话回放 → 终态 delivered 后制品审阅（验证结论角标答方向、节点注意力卡答内容）。最后取回交付：`dsh-orchestra fetch --project demo --into /path/to/your-repo`（物化为同名分支 `run/<id>/mainline`，不碰你的当前分支）→ `merge`（本地 `--no-ff` 合入 main，可整体 revert）或 `pr`（push + 开 PR 合入远程 main）。
+浏览器里的第一次任务（真跑，耗真实 token）：工作台发起表单 → 图选 `code-loop`（旗舰交付环：需求 → 实现 ⇄ 独立验证；内嵌图示随之展开，点击节点可按需改模型、思考深度与 token 上限，不动 = 跟随缺省）、起点分支缺省 main → 提交后实时图监督、节点会话回放 → 终态 delivered 后制品审阅（验证结论角标答方向、节点注意力卡答内容——逐条验收明细、保留项与未验证项也在卡上，带保留的 green 不等于全绿）。最后取回交付：`dsh-orchestra fetch --project demo --into /path/to/your-repo`（物化为同名分支 `run/<id>/mainline`，不碰你的当前分支）→ `merge`（本地 `--no-ff` 合入 main，可整体 revert）或 `pr`（push + 开 PR 合入远程 main）。
 
 ## 命令行模式
 

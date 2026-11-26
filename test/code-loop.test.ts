@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { test } from 'node:test';
-import { ok, strictEqual } from 'node:assert';
+import { ok, strictEqual, deepStrictEqual } from 'node:assert';
 import type { TestContext } from 'node:test';
 import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
 import { builtinGraphPath, loadBuiltinGraph } from '../src/graph/builtin.ts';
@@ -38,6 +38,13 @@ test('code-loop: 内置图经同一条 loader 路径通过（3 节点交付环�
   ok(route.on.kind === 'verdict' && route.on.value === 'red' && route.goto === 'dev', 'verdict 红回环指向 dev');
   strictEqual(route.max, 3, '反馈预算 max 3');
   ok(route.with.length > 0 && route.with[route.with.length - 1] === 'test-report', 'verdict 载体必须是 with 末位条目');
+  // verify 的 crash 重试宽于 dev（ADR-027）：验证节点首次尝试崩溃率高（限流 / 连接错误 / 坏格式的工具调用），
+  // dev 产出已登记——verify 多一次重试只多付一次 verify；回环红不是节点失败，不进重试白名单
+  const retryOf = (name: string): { max: number; on: readonly string[] } | undefined =>
+    g.nodes.find((n) => n.name === name)?.retry;
+  strictEqual(retryOf('verify')?.max, 2, 'verify crash 重试 2 次');
+  deepStrictEqual([...retryOf('verify')!.on], ['crash'], 'verify 只重试 crash');
+  strictEqual(retryOf('dev')?.max, 1, 'dev crash 重试 1 次');
   strictEqual(g.nodes.find((n) => n.name === 'dev')?.spec.id, 'implementer');
   strictEqual(g.nodes.find((n) => n.name === 'verify')?.spec.id, 'tester');
 });
