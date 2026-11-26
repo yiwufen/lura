@@ -86,4 +86,19 @@ test('code-loop: FAKE 端到端——干净路径 delivered；红回环注入收
   strictEqual(routed.length, 2, `红回环应触发 2 次：\n${loopStatus.stdout}`);
   ok(loopStatus.stdout.includes('dev-3: succeeded (attempt 3)'), loopStatus.stdout);
   ok(loopStatus.stdout.includes('verify-3: succeeded (attempt 3)'), loopStatus.stdout);
+
+  // 验证节点崩溃重试（ADR-027：verify crash 重试 2 次）——行为层回归，不只钉静态值：
+  // 首次崩溃后重试救回（dev 产出不因验证节点的一次崩溃报废）；持续崩溃在额度用尽后诚实失败
+  const rescued = await run(['--inject', 'verify=crash-first']);
+  strictEqual(rescued.code, 0, rescued.stdout);
+  ok(rescued.stdout.includes('delivered'), rescued.stdout);
+  const rescuedId = /run: (r\S+)/.exec(rescued.stdout)?.[1]!;
+  const rescuedStatus = await sh(process.execPath, [CLI, 'status', '--project', 'loopsmoke', '--run', rescuedId, '--home', home]);
+  ok(rescuedStatus.stdout.includes('verify-2: succeeded (attempt 2)'), `首次崩溃后第 2 次尝试交付：\n${rescuedStatus.stdout}`);
+  ok(rescuedStatus.stdout.includes('dev-1: succeeded (attempt 1)'), 'dev 不因验证节点崩溃而重跑');
+
+  const exhausted = await run(['--inject', 'verify=crash']);
+  strictEqual(exhausted.code, 1, exhausted.stdout);
+  ok(exhausted.stdout.includes('failed'), exhausted.stdout);
+  ok(exhausted.stdout.includes("节点 'verify' 第 3 次尝试失败"), `重试 2 次 = 至多 3 次尝试，之后诚实地板：\n${exhausted.stdout}`);
 });
