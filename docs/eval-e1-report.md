@@ -47,12 +47,14 @@ node eval/cli.ts assets verify                             # 探针的树与任�
 node eval/cli.ts run seeds --real --seed csv-quoted-fields  # 金丝雀：先跑一道，核对行完整再放行
 node eval/cli.ts run seeds --real                           # 种子段（已有有效结果的跳过）
 node eval/cli.ts run probe --real --graph chain --seed chain-m36 --seed chain-ft \
-     --seed chain-clean-help --seed chain-clean-preset      # 判据链探针
+     --seed chain-clean-help --seed chain-clean-preset      # 判据链探针：4 棵链树
+node eval/cli.ts run probe --real --graph chain --origin m37-negctl --dir <同上>   # 追加：15 棵负对照树
+node eval/cli.ts run probe twin --dir ~/.dsh-orchestra-eval/runs/e1-probe           # 孪生树回放（零 token）
 node eval/cli.ts report --dir ~/.dsh-orchestra-eval/runs/e1-seeds
 node eval/cli.ts run probe confirm --dir <结果目录> --unit <单元> --true-red yes|no   # 真红由人确认
 ```
 
-锚点段（等裁决）：`node eval/cli.ts run anchor --anchor <id>` → `anchors build --home <结果目录>/home --run-source replay` → `verdict`。
+验收集的首批回放：`node eval/cli.ts run anchor --real --anchor <id>...` → `anchors build --home <结果目录>/home --run-source replay` → `verdict`。
 加题：见 `eval/seeds/README.md`。
 
 ## 2. 调优集 · 种子 9 道 × code-loop
