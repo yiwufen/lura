@@ -28,10 +28,12 @@ function workDir(t: TestContext, tag: string): string {
   return dir;
 }
 
+// 日期取今天：准入按本机日历日算，写死日期的用例过了当天就红
+const TODAY = localDay(new Date());
 const row = (unit: string, folded: number | null, extra: Partial<LedgerRow> = {}): LedgerRow => ({
   unit,
-  day: '2026-11-27',
-  at: '2026-11-27T10:00:00.000Z',
+  day: TODAY,
+  at: new Date().toISOString(),
   set: 'anchor:a',
   folded,
   raw: null,
@@ -44,13 +46,13 @@ test('eval ledger: 单价取同集近期中位数，无历史取 M31 先例；�
   assert.equal(estimateFor(rows, 'anchor:a'), 200);
   assert.equal(estimateFor(rows, 'seed:x'), PRIOR_FOLDED);
   // u4 没有读数：按同集估计值 200 记
-  assert.equal(spentOn(rows, '2026-11-27', 'anchor:a'), 100 + 300 + 200 + 200);
-  assert.equal(spentOn(rows, '2026-11-26', 'anchor:a'), 0);
+  assert.equal(spentOn(rows, TODAY, 'anchor:a'), 100 + 300 + 200 + 200);
+  assert.equal(spentOn(rows, '1999-01-01', 'anchor:a'), 0);
   assert.equal(DAILY_CAP_TOKENS, 100_000_000);
 });
 
 test('eval ledger: 准入——日限内放行；用尽、发起后会超、熔断触发都拒绝并给出理由', () => {
-  const day = '2026-11-27';
+  const day = TODAY;
   const fresh = [row('u1', 1000)];
   assert.equal(admit(fresh, { set: 'anchor:a', day, cap: 10_000 }).ok, true);
 
@@ -73,7 +75,7 @@ test('eval ledger: 准入——日限内放行；用尽、发起后会超、熔�
   assert.equal(admit(tripped.slice(0, 3), { set: 'anchor:a', day, cap: 10_000 }).ok, true);
   assert.equal(consecutiveLimited([...tripped, row('u5', 1)], day), 0);
   // 前一天的限流不计入今天
-  assert.equal(consecutiveLimited([row('x', 1, { limited: true, day: '2026-11-26' })], day), 0);
+  assert.equal(consecutiveLimited([row('x', 1, { limited: true, day: '1999-01-01' })], day), 0);
 });
 
 test('eval ledger: 限流签名——M37 实测的 429 与 1310', () => {

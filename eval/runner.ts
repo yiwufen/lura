@@ -50,6 +50,8 @@ export interface UnitInput {
   ledgerFile?: string;
   /** 真跑必带：备好料的隔离 dsh home（`isolate` 命令的产物），逐单元克隆进 <workDir>/home/dsh */
   dshHome?: string;
+  /** 透传给产品 run 的其余旗标（成对给出，如 ['--node-model', 'dev=a/b']） */
+  extraArgs?: readonly string[];
 }
 
 export interface UnitResult {
@@ -61,6 +63,10 @@ export interface UnitResult {
   exitCode: number | null;
   /** 未交付为 null */
   truth: Truth | null;
+  /** 红到底没交付时末轮生产者提交的真值（按轮回放）：它决定归因是验证误杀还是实现未收敛 */
+  lastRoundTruth: Truth | null;
+  /** 该单元是否因服务端限流类原因失败（与台账行同判据） */
+  limited: boolean;
   judge: JudgeResult | null;
   attribution: AttributionCard;
   levels: LevelsResult | null;
@@ -120,6 +126,26 @@ export function devTestsOf(touched: readonly TouchedFile[], protectedPaths: read
   return touched.filter((t) => t.status !== 'D' && isTestPath(t.path) && !(t.status === 'M' && under(t.path, protectedPaths))).map((t) => t.path);
 }
 
+/** 没跑起来或读面不可靠的单元：不出真值、不出归因卡，原因原样带上 */
+export function invalidUnit(unit: string, reasons: string[]): UnitResult {
+  return {
+    unit,
+    invalid: reasons,
+    facts: emptyFacts(),
+    wallS: 0,
+    exitCode: null,
+    truth: null,
+    lastRoundTruth: null,
+    limited: false,
+    judge: null,
+    attribution: { invalid: true, clean: false, root: null, missed: null, node: null, reasons },
+    levels: null,
+    artifacts: [],
+    interception: NOT_APPLICABLE,
+    interceptReason: null,
+  };
+}
+
 export async function runUnit(input: UnitInput): Promise<UnitResult> {
   const home = join(input.workDir, 'home');
   mkdirSync(home, { recursive: true });
@@ -134,6 +160,8 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
       wallS: 0,
       exitCode: null,
       truth: null,
+      lastRoundTruth: null,
+      limited: false,
       judge: null,
       attribution: { invalid: true, clean: false, root: null, missed: null, node: null, reasons: [refused] },
       levels: null,
@@ -155,6 +183,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
     presets: input.presets,
     fake: input.fake,
     inject: input.inject,
+    extraArgs: input.extraArgs,
     cwd: input.workDir,
     timeoutMs: input.fake ? 120_000 : 3 * 3600_000,
   });
@@ -167,6 +196,8 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
       wallS: 0,
       exitCode: launch.exitCode,
       truth: null,
+      lastRoundTruth: null,
+      limited: false,
       judge: null,
       attribution: { invalid: true, clean: false, root: null, missed: null, node: null, reasons },
       levels: null,
@@ -176,9 +207,10 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
     };
   }
   const facts = readEventLog(launch.eventsFile);
+  const reasons = facts.nodes.map((n) => n.exitReason ?? '').join(' ');
+  const limited = looksLimited(`${launch.stderrTail} ${launch.stdoutTail} ${reasons}`);
   // 台账先记：后面的读面即使判 invalid，这次真跑的消耗也已经发生
   if (!input.fake && input.ledgerFile !== undefined) {
-    const reasons = facts.nodes.map((n) => n.exitReason ?? '').join(' ');
     const row: LedgerRow = {
       unit: input.unit,
       day: localDay(),
@@ -186,7 +218,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
       set,
       folded: facts.tokens?.folded ?? null,
       raw: rawTotal(facts.tokens?.raw),
-      limited: looksLimited(`${launch.stderrTail} ${launch.stdoutTail} ${reasons}`),
+      limited,
     };
     appendFileSync(input.ledgerFile, `${JSON.stringify(row)}\n`);
   }
@@ -231,6 +263,12 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
       workDir: input.workDir,
     });
   }
+  // 红到底没交付：末轮 dev 提交的真值决定归因是「验证误杀」还是「实现未收敛」——不回放就一律错归成未收敛
+  let lastRoundTruth: Truth | null = null;
+  if (facts.status === 'failed' && facts.redLoops > 0 && facts.runId) {
+    const rounds = await roundTruths({ mirror, run: facts.runId, facts, oracle: input.oracle, workDir: input.workDir });
+    lastRoundTruth = rounds.at(-1)?.truth ?? null;
+  }
 
   return {
     unit: input.unit,
@@ -239,8 +277,10 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
     wallS: wallSeconds(facts),
     exitCode: launch.exitCode,
     truth,
+    lastRoundTruth,
+    limited,
     judge: judgeResult,
-    attribution: attribute({ facts, finalTruth: truth, expect: input.expect, interceptBefore }),
+    attribution: attribute({ facts, finalTruth: truth, lastRoundTruth, expect: input.expect, interceptBefore }),
     levels,
     artifacts,
     interception,

@@ -2,7 +2,7 @@
  * dsh-orchestra 评估流水线入口（ADR-028）。不做产品子命令——那会进 dist 发布物。
  * 用法：node eval/cli.ts <command> [args]
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +23,12 @@ import {
 } from './anchors.ts';
 import { buildSeed, loadSeeds, validateSeed, type SeedCase } from './seeds.ts';
 import { DEFAULT_EVAL_HOME, prepareIsolation, realDshHome } from './isolate.ts';
+import { dshHomeOf } from './launch.ts';
+import { graphNodes } from './graphs.ts';
+import { readRows, runSuite, type SuiteItem, type SuiteRow } from './suite.ts';
+import { renderReport, summarize } from './report.ts';
 import { harvest, renderHarvest } from './harvest.ts';
+import { homedir } from 'node:os';
 import { runUnit, type UnitResult } from './runner.ts';
 
 export const PRODUCT_REPO = join(import.meta.dirname, '..');
@@ -67,6 +72,12 @@ commands:
   isolate [--home <dir>] [--repo <path>] [--presets <dir>] [--dsh-home <real>] [--skip-credentials]
                                真跑前备料三个 home（零 token）：注册表与 profile 由产品装进隔离 home，provider 配置与凭据从
                                真实 dsh home 只读拷入，再由产品的 doctor --verify 体检；--home 缺省 ~/.dsh-orchestra-eval/home
+  run seeds [--graph <name>] [--arm <name>] [--rep <n>] [--seed <id>] [--concurrency <n>] [--dir <dir>] [--rerun]
+            [--real [--model <provider/model>] [--dsh-home <dir>]] [--inject <node>=<mode>[,...]]
+                               种子集 × 图：编排出单元、并发跑、结果落盘可续跑，末尾出报告。缺省 FAKE（零 token）；
+                               --real 真模型（须先 isolate；逐节点钉参考档，缺省 glm-5.3-flash；过日限台账，熔断即停）
+  report [--dir <dir>]
+                               把结果目录里的 results.jsonl 聚合成 k/N、归因分布与成本；--dir 缺省取最近一次 run
   anchors build --home <dir> [--anchors <dir>] [--prefill <jsonl>] [--graph <前缀>] [--include-fake]
                                通道 A：从真实 home 建锚点、归并任务、推断处置（只读；提案不等于真值）
                                --include-fake 只供 FAKE 桩搭的合成使用史，真实使用不带
@@ -185,6 +196,114 @@ async function cmdIsolate(args: Args, out: Out): Promise<number> {
   return r.ok ? 0 : 1;
 }
 
+/** 参考模型档（ADR-028 决策 9）：真跑逐节点钉死，不依赖被拷入的 provider 配置里的全局缺省档 */
+export const REFERENCE_MODEL = 'zai-coding-cn/glm-5.3-flash';
+export const DEFAULT_RUNS_DIR = join(homedir(), '.dsh-orchestra-eval', 'runs');
+
+function rowLine(row: SuiteRow): string {
+  const attr = row.attribution.root === null ? '-' : `${row.attribution.root}${row.attribution.missed ? '+漏检' : ''}`;
+  const folded = row.tokens.folded === null ? '-' : `${Math.round(row.tokens.folded / 1000)}k`;
+  return (
+    `${row.unit.padEnd(40)} ${String(row.status).padEnd(9)} truth=${String(row.truth).padEnd(5)} last=${String(row.lastRoundTruth).padEnd(5)} ` +
+    `attr=${attr} intercept=${row.interception.outcome} loops=${row.redLoops} folded=${folded} wall=${Math.round(row.wallS)}s` +
+    `${row.invalid.length > 0 ? ` invalid=${row.invalid.length}` : ''}\n`
+  );
+}
+
+/** 最近一次有结果文件的 run 目录 */
+function newestRunDir(): string | null {
+  if (!existsSync(DEFAULT_RUNS_DIR)) return null;
+  const hit = readdirSync(DEFAULT_RUNS_DIR)
+    .filter((name) => existsSync(join(DEFAULT_RUNS_DIR, name, 'results.jsonl')))
+    .map((name) => ({ name, m: statSync(join(DEFAULT_RUNS_DIR, name, 'results.jsonl')).mtimeMs }))
+    .sort((a, b) => b.m - a.m)[0];
+  return hit === undefined ? null : join(DEFAULT_RUNS_DIR, hit.name);
+}
+
+async function cmdRun(args: Args, out: Out): Promise<number> {
+  if (args.positional[0] !== 'seeds') {
+    out(USAGE);
+    return 2;
+  }
+  const real = args.flags.has('real');
+  const graph = single(args, 'graph') ?? 'code-loop';
+  const arm = single(args, 'arm') ?? 'current';
+  const rep = Number(single(args, 'rep') ?? 1);
+  if (!Number.isInteger(rep) || rep < 1) {
+    out('--rep 须为正整数\n');
+    return 2;
+  }
+  const seeds = await selectSeeds(single(args, 'seed'));
+  if (seeds.length === 0) {
+    out(`no seed matched: ${single(args, 'seed')}\n`);
+    return 2;
+  }
+  const model = single(args, 'model') ?? REFERENCE_MODEL;
+  const extraArgs = real ? graphNodes(PRODUCT_REPO, graph).flatMap((node) => ['--node-model', `${node}=${model}`]) : undefined;
+  if (real && (extraArgs === undefined || extraArgs.length === 0)) {
+    out(`读不到图 ${graph} 的节点名，钉不了参考模型档\n`);
+    return 2;
+  }
+  const inject = single(args, 'inject');
+  const items: SuiteItem[] = seeds.flatMap((seed) =>
+    Array.from({ length: rep }, (_, i) => ({
+      unit: `eval-${seed.id}-${arm}-r${i + 1}`,
+      set: `seed:${seed.id}`,
+      build: async (workDir: string) => {
+        const built = await buildSeed(seed, workDir);
+        return {
+          repo: PRODUCT_REPO,
+          task: seed.task,
+          graph,
+          expect: seed.expect,
+          interceptBefore: seed.intercept.before.length > 0 ? seed.intercept.before : undefined,
+          issueKeywords: seed.intercept.issueKeywords,
+          oracle: seed.oracle,
+          source: built.src,
+          baseSha: built.baseSha,
+          negatives: built.mutantShas.map((m) => ({ name: m.name, repoDir: built.ref, sha: m.sha })),
+          inject,
+          extraArgs,
+        };
+      },
+    })),
+  );
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+  const dir = single(args, 'dir') ?? join(DEFAULT_RUNS_DIR, `${stamp}-seeds-${arm}${real ? '' : '-fake'}`);
+  const dshHome = dshHomeOf(single(args, 'dsh-home') ?? DEFAULT_EVAL_HOME);
+  out(`结果目录 ${dir}\n${real ? `真模型 · 参考档 ${model} · 隔离 dsh home ${dshHome}\n` : 'FAKE 桩（零 token）\n'}`);
+  const outcome = await runSuite(items, {
+    dir,
+    fake: !real,
+    dshHome: real ? dshHome : undefined,
+    concurrency: Number(single(args, 'concurrency') ?? 1),
+    rerun: args.flags.has('rerun'),
+    onRow: (row) => out(rowLine(row)),
+  });
+  if (outcome.stopped !== null) out(`提前停下：${outcome.stopped}——之后的单元没有发起；解除后原命令重跑即续\n`);
+  out(`本次落盘 ${outcome.launched}，跳过已有有效结果 ${outcome.skipped}\n`);
+  out(renderReport(summarize(readRows(join(dir, 'results.jsonl')))));
+  return outcome.stopped === null ? 0 : 1;
+}
+
+async function cmdReport(args: Args, out: Out): Promise<number> {
+  const dir = single(args, 'dir') ?? newestRunDir();
+  if (dir === null) {
+    out(`没有可报告的结果目录（${DEFAULT_RUNS_DIR} 下找不到 results.jsonl）\n`);
+    return 2;
+  }
+  const rows = readRows(join(dir, 'results.jsonl'));
+  if (rows.length === 0) {
+    out(`${dir} 里还没有结果行\n`);
+    return 1;
+  }
+  out(`结果目录 ${dir}（${rows.length} 行）\n`);
+  out(renderReport(summarize(rows)));
+  out('逐单元：\n');
+  for (const row of rows) out(`  ${rowLine(row)}`);
+  return 0;
+}
+
 const ACTION_COUNTS = (anchor: Anchor): string =>
   [...latestVerdicts(anchor).values()]
     .reduce<Map<string, number>>((m, v) => m.set(v.action, (m.get(v.action) ?? 0) + 1), new Map())
@@ -284,6 +403,8 @@ export async function main(argv: readonly string[], out: Out = (s) => process.st
   if (args.cmd === 'validate') return cmdValidate(args, out);
   if (args.cmd === 'seeds' && args.positional[0] === 'fake') return cmdSeedsFake(args, out);
   if (args.cmd === 'isolate') return cmdIsolate(args, out);
+  if (args.cmd === 'run') return cmdRun(args, out);
+  if (args.cmd === 'report') return cmdReport(args, out);
   if (args.cmd === 'anchors' && (args.positional[0] === 'build' || args.positional[0] === 'list')) return cmdAnchors(args, out);
   if (args.cmd === 'verdict') return cmdVerdict(args, out);
   if (args.cmd === 'harvest') {
