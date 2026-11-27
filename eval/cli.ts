@@ -31,6 +31,7 @@ import { graphNodes } from './graphs.ts';
 import { assetPresence, assetVerify, DEFAULT_ASSET_STORE, loadProbeSeeds, loadTrueRed, probeItems, recordTrueRed, twinReplayOf } from './probe.ts';
 import { checkManifest, fingerprintTree, readManifest, writeManifest } from './assets.ts';
 import { deriveChecks, renderDerived } from './checks.ts';
+import { loadMutants, MUTANTS_DIR, networkIsolation, readMutantResults, renderMutants, replayMutant, summarizeMutants, type Mutant } from './mutants.ts';
 import { readRows, runSuite, type SuiteItem, type SuiteRow } from './suite.ts';
 import { anchorItems } from './anchorReplay.ts';
 import { renderReport, summarize } from './report.ts';
@@ -106,6 +107,9 @@ commands:
   checks derive [--anchors <dir>] [--anchor <id>] [--home <dir>] [--work <dir>] [--run]
                                从锚点库机械导出检查（零 token）：需求条款草稿（等人确认）、回归检查草稿（仓库标准检查）、
                                来自已确认裁决的缺陷检查、反例矩阵的行列；--run 才在行树上执行回归检查
+  mutants replay [--store <dir>] [--run <run>] [--id <id>] [--deps-from <工作副本>] [--dir <dir>]
+                               变异库回放（零 token）：往已交付的树里植入貌似合理的实现错误，离线重放当场的验证代码；
+                               断网、HOME / DSH_HOME 重定向；读数与 M37 当时的记录对账；--deps-from 从一份现成的工作副本拷依赖
   anchors build --home <dir> [--anchors <dir>] [--prefill <jsonl>] [--graph <前缀>] [--include-fake]
                                通道 A：从真实 home 建锚点、归并任务、推断处置（只读；提案不等于真值）
                                --include-fake 只供 FAKE 桩搭的合成使用史，真实使用不带
@@ -246,6 +250,57 @@ function newestRunDir(): string | null {
     .map((name) => ({ name, m: statSync(join(DEFAULT_RUNS_DIR, name, 'results.jsonl')).mtimeMs }))
     .sort((a, b) => b.m - a.m)[0];
   return hit === undefined ? null : join(DEFAULT_RUNS_DIR, hit.name);
+}
+
+/**
+ * 变异库回放（零 token）：往已交付的树里植入貌似合理的实现错误，离线重放当场的验证代码——变红 = 抓住，仍全绿 = 漏。
+ * 变异体是资产库里的补丁（由归档的 M37 变异引擎一次性导出）；读数与 M37 当时的记录对账。
+ */
+async function cmdMutants(args: Args, out: Out): Promise<number> {
+  if (args.positional[0] !== 'replay') {
+    out(USAGE);
+    return 2;
+  }
+  const store = single(args, 'store') ?? DEFAULT_ASSET_STORE;
+  let mutants: Mutant[];
+  try {
+    mutants = loadMutants(store);
+  } catch (err) {
+    out(`读不到变异清单（${join(store, ...MUTANTS_DIR, 'manifest.json')}）：${(err as Error).message}\n先运行归档在资产库里的导出脚本 m37/mutation/export-mutants.py\n`);
+    return 2;
+  }
+  const run = single(args, 'run');
+  const id = single(args, 'id');
+  const selected = mutants.filter((m) => (run === undefined || m.run === run) && (id === undefined || m.id === id));
+  if (selected.length === 0) {
+    out('没有选中任何变异体\n');
+    return 2;
+  }
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+  const dir = single(args, 'dir') ?? join(DEFAULT_RUNS_DIR, `${stamp}-mutants`);
+  const file = join(dir, 'results.jsonl');
+  // 续跑：抓住 / 漏 / 打不上都是关于这份补丁的事实，不重放；只有回放本身无效（环境）的才重来
+  const settled = new Set(
+    readMutantResults(file)
+      .filter((r) => r.outcome !== 'invalid')
+      .map((r) => `${r.run}/${r.id}`),
+  );
+  const work = join(dir, 'work');
+  mkdirSync(work, { recursive: true });
+  const depsFrom = single(args, 'deps-from');
+  const isolated = networkIsolation();
+  out(`结果目录 ${dir}\n变异体 ${selected.length} 个，已回放过 ${selected.filter((m) => settled.has(`${m.run}/${m.id}`)).length} 个 · 断网：${isolated ? '是' : '否（unshare 不可用；HOME / DSH_HOME 仍重定向）'} · 依赖：${depsFrom === undefined ? '按锁文件装配' : `从 ${depsFrom} 拷`}\n`);
+  for (const m of selected) {
+    if (settled.has(`${m.run}/${m.id}`)) continue;
+    const r = await replayMutant(m, { store, workDir: work, depsFrom, isolate: isolated });
+    appendFileSync(file, `${JSON.stringify(r)}\n`);
+    out(
+      `${`${m.run}/${m.id}`.padEnd(22)} ${r.outcome.padEnd(11)} 应${m.expect} M37=${String(r.m37 ?? '-').padEnd(8)} ${r.agree === null ? '    ' : r.agree ? '一致' : '不一致'} ${String(Math.round(r.secs)).padStart(4)}s  ${r.killedBy.slice(0, 2).join(' | ').slice(0, 110)}${r.note ? `  · ${r.note.slice(0, 120)}` : ''}  | ${m.desc.slice(0, 50)}\n`,
+    );
+  }
+  const s = summarizeMutants(readMutantResults(file));
+  out(renderMutants(s));
+  return s.invalid > 0 ? 1 : 0;
 }
 
 /** 检查蒸馏的机械部分：需求条款草稿、回归检查草稿、来自已确认裁决的缺陷检查、反例矩阵 */
@@ -768,6 +823,7 @@ export async function main(argv: readonly string[], out: Out = (s) => process.st
   if (args.cmd === 'report') return cmdReport(args, out);
   if (args.cmd === 'assets') return cmdAssets(args, out);
   if (args.cmd === 'checks') return cmdChecks(args, out);
+  if (args.cmd === 'mutants') return cmdMutants(args, out);
   if (args.cmd === 'anchors' && (args.positional[0] === 'build' || args.positional[0] === 'list')) return cmdAnchors(args, out);
   if (args.cmd === 'verdict') return cmdVerdict(args, out);
   if (args.cmd === 'harvest') {
