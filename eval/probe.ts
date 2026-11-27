@@ -265,12 +265,14 @@ export async function twinReplayOf(
   source: string,
   workDir: string,
   dest?: string,
+  /** 给出时从这份现成的工作副本拷依赖（锁文件装不出来的包级依赖也在里面） */
+  depsFrom?: string,
 ): Promise<{ outcome: ReplayOutcome; note: string | null }> {
   const tree = dest ?? join(workDir, 'tree-twin');
   await checkout(source, seed.twinSha!, tree);
   mkdirSync(join(tree, FILE_OUTPUT_DIR), { recursive: true });
   writeFileSync(join(tree, VERIFY_CODE), code);
-  const prep = await prepareTree(tree, join(workDir, '.env-cache'));
+  const prep = await prepareTree(tree, join(workDir, '.env-cache'), { depsFrom });
   const what = prep.steps.map((s) => `${s.cmd.split(' ').slice(0, 2).join(' ')}→${s.exitCode ?? '?'}(${s.seconds}s)`).join('，');
   if (!prep.ok) return { outcome: 'unknown', note: `孪生树环境装配失败：${prep.note}（${what || '无装配步骤'}）` };
   const replay = await replayFile(tree, VERIFY_CODE, { timeoutMs: 900_000 });

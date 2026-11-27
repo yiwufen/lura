@@ -5,7 +5,7 @@
  * 回放时断网、HOME / DSH_HOME / TMPDIR 全部重定向——调不了模型，也碰不到真实的 home。
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fixtureEnv, git } from './git.ts';
 import { prepareTree } from './env.ts';
@@ -101,15 +101,6 @@ export function networkIsolation(): boolean {
   return isolationKnown;
 }
 
-/** 从一份现成的工作副本拷依赖（只读源） */
-export function copyDeps(tree: string, source: string): void {
-  for (const dep of ['node_modules', 'packages/delegate/node_modules', 'packages/node-plugin/node_modules']) {
-    const from = join(source, dep);
-    const to = join(tree, dep);
-    if (existsSync(from) && !existsSync(to) && existsSync(dirname(to))) cpSync(from, to, { recursive: true });
-  }
-}
-
 export async function replayMutant(m: Mutant, opts: ReplayOptions): Promise<MutantResult> {
   const store = opts.store ?? DEFAULT_ASSET_STORE;
   const result: MutantResult = {
@@ -142,11 +133,8 @@ export async function replayMutant(m: Mutant, opts: ReplayOptions): Promise<Muta
   if (!existsSync(code)) return { ...result, note: `缺当场验证代码：${code}` };
   mkdirSync(join(tree, '.dsh-outputs'), { recursive: true });
   copyFileSync(code, join(tree, '.dsh-outputs', 'verify-code.test.ts'));
-  if (opts.depsFrom !== undefined) copyDeps(tree, opts.depsFrom);
-  else {
-    const prep = await prepareTree(tree, join(opts.workDir, '.env-cache'));
-    if (!prep.ok) return { ...result, note: `环境装配失败：${prep.note}` };
-  }
+  const prep = await prepareTree(tree, join(opts.workDir, '.env-cache'), { depsFrom: opts.depsFrom });
+  if (!prep.ok) return { ...result, note: `环境装配失败：${prep.note}` };
   const h = join(opts.workDir, 'home', `${m.run}-${m.id}`);
   mkdirSync(join(h, 'tmp'), { recursive: true });
   mkdirSync(join(h, '.dsh'), { recursive: true });

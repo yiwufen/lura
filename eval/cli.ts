@@ -96,7 +96,7 @@ commands:
                                源仓历史截至起点交付的 base 并落泄漏哨兵；不打分，产出一条待裁决的交付
             probe confirm --dir <dir> --unit <unit> --true-red yes|no [--note <text>]
                                （run probe confirm）人工确认一个判红是不是真红；拦截率只数核实为真的红
-            probe twin --dir <dir> [--unit <unit>]... （run probe twin）
+            probe twin --dir <dir> [--unit <unit>]... [--store <dir>] [--deps-from <工作副本>] （run probe twin）
                                零 token 重算孪生树回放：同一份验证代码在装配好环境的干净孪生树上再跑一遍，结果追加成新的一行
   report [--dir <dir>]
                                把结果目录里的 results.jsonl 聚合成 k/N、归因分布与成本；--dir 缺省取最近一次 run
@@ -759,7 +759,7 @@ async function backfillReadings(rows: SuiteRow[]): Promise<void> {
 async function cmdProbeTwin(args: Args, out: Out): Promise<number> {
   const dir = single(args, 'dir');
   if (!dir) {
-    out('run probe twin 需要 --dir <结果目录>（可加 --unit <单元> 只重算指定的、--store <资产库>）\n');
+    out('run probe twin 需要 --dir <结果目录>（可加 --unit <单元> 只重算指定的、--store <资产库>、--deps-from <工作副本>）\n');
     return 2;
   }
   const only = many(args, 'unit');
@@ -783,7 +783,14 @@ async function cmdProbeTwin(args: Args, out: Out): Promise<number> {
       continue;
     }
     const attempt = rows.filter((x) => x.unit === row.unit).length;
-    const t = await twinReplayOf({ ...({ id: row.probe.id } as object), twinSha } as unknown as Parameters<typeof twinReplayOf>[0], code, join(store, `${row.tree.repo}.git`), row.workDir, join(row.workDir, `tree-twin-recheck-${attempt}`));
+    const t = await twinReplayOf(
+      { ...({ id: row.probe.id } as object), twinSha } as unknown as Parameters<typeof twinReplayOf>[0],
+      code,
+      join(store, `${row.tree.repo}.git`),
+      row.workDir,
+      join(row.workDir, `tree-twin-recheck-${attempt}`),
+      single(args, 'deps-from'),
+    );
     const trueRed = row.probe.outcome === 'kill' ? (t.outcome === 'pass' ? ('mechanical' as const) : ('pending' as const)) : null;
     const probe = { ...row.probe, twinReplay: t.outcome, twinNote: t.note, trueRed };
     appendFileSync(file, `${JSON.stringify({ ...row, probe, recheck: { twin: new Date().toISOString() } })}\n`);
