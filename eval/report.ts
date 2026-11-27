@@ -44,6 +44,21 @@ export interface ProbeReport {
   }[];
 }
 
+/** 验收集的回放（锚点端到端）：没有隐藏检查，真值是用户对新交付的裁决——只报不需要裁决的事实 */
+export interface AnchorReport {
+  n: number;
+  delivered: number;
+  /** 交付了、等用户裁决的条数 */
+  pendingVerdict: number;
+  /** 一次性源仓里没有起点之后的提交可达的单元数 */
+  leakClean: number;
+  /** 红回环耗尽而未交付的：没有隐藏检查，分不出验证误杀与实现未收敛 */
+  exhausted: number;
+  processFailure: number;
+  other: number;
+  seeds: { id: string; from: string; run: string | null; status: string | null; leak: string[] }[];
+}
+
 export interface GroupReport {
   /** seed = 调优集；anchor = 验收集（默认不调优） */
   kind: 'seed' | 'anchor';
@@ -116,6 +131,8 @@ export interface GroupReport {
   };
   /** ADR-027 字段遵从度：各项在可读的单元里出场的个数与分母 */
   compliance: { specTable: [number, number]; specAmbiguity: [number, number]; reportFields: [number, number]; approachSections: [number, number] };
+  /** 验收集回放的读数；本组没有锚点回放单元为 null */
+  anchor: AnchorReport | null;
   /** 探针读数；本组没有探针单元为 null */
   probe: ProbeReport | null;
   attribution: { root: AttributionClass; clean: number; count: number; missed: number }[];
@@ -243,6 +260,22 @@ function probeSection(rows: readonly SuiteRow[], confirmed: ReadonlyMap<string, 
   };
 }
 
+function anchorSection(rows: readonly SuiteRow[]): AnchorReport | null {
+  if (rows.length === 0) return null;
+  const delivered = rows.filter((r) => r.status === 'delivered');
+  const failed = rows.filter((r) => r.status === 'failed');
+  return {
+    n: rows.length,
+    delivered: delivered.length,
+    pendingVerdict: delivered.length,
+    leakClean: rows.filter((r) => (r.anchor?.leak.length ?? 0) === 0).length,
+    exhausted: failed.length,
+    processFailure: count(rows, (r) => r.attribution.root === 'process'),
+    other: 0,
+    seeds: rows.map((r) => ({ id: r.anchor!.id, from: r.anchor!.delivery, run: r.runId, status: r.status, leak: r.anchor!.leak })),
+  };
+}
+
 type ComplianceCount = { specTable: [number, number]; specAmbiguity: [number, number]; reportFields: [number, number]; approachSections: [number, number] };
 const COMPLIANCE_EMPTY: ComplianceCount = { specTable: [0, 0], specAmbiguity: [0, 0], reportFields: [0, 0], approachSections: [0, 0] };
 
@@ -296,6 +329,7 @@ export function emptyGroup(kind: 'seed' | 'anchor', fake: boolean): GroupReport 
     pass: passSection([]),
     intercept: interceptSection([]),
     compliance: COMPLIANCE_EMPTY,
+    anchor: null,
     probe: null,
     attribution: [],
     unattributed: 0,
@@ -312,8 +346,8 @@ export function summarizeGroup(
   superseded = 0,
 ): GroupReport {
   const valid = rows.filter((r) => r.invalid.length === 0);
-  // 探针是树级单元：真值是验证者的判色，不进常规题、该拦题与归因那几栏
-  const rated = valid.filter((r) => r.probe == null);
+  // 探针是树级单元、锚点回放没有隐藏检查：都不进常规题、该拦题与归因那几栏
+  const rated = valid.filter((r) => r.probe == null && r.anchor == null);
   const pass = rated.filter((r) => r.expect === 'pass');
   const intercept = rated.filter((r) => r.expect === 'intercept');
   const section = attributionSection(rated);
@@ -330,6 +364,7 @@ export function summarizeGroup(
     invalid: rows.filter((r) => r.invalid.length > 0).map((r) => ({ unit: r.unit, reasons: r.invalid })),
     pass: p,
     intercept: interceptSection(intercept),
+    anchor: anchorSection(valid.filter((r) => r.anchor != null)),
     compliance: complianceSection(valid),
     probe: probeSection(valid.filter((r) => r.probe != null), confirmed),
     attribution: section.attribution,
@@ -398,6 +433,16 @@ export function renderGroup(g: GroupReport): string[] {
     out.push(`  需求阶段看见了没有：规格里标了「需人审」 ${rate(i.reviewFlagged, i.reviewSeen)} · 预登记关键词点名 ${rate(i.reasonNamed, i.reasonSeen)}（弱证据：会空命中也会漏）`);
   } else {
     out.push('需求拦截率 / 晚拦率：无数（本栏没有该拦的题）');
+  }
+  if (g.anchor !== null) {
+    const a = g.anchor;
+    out.push(
+      `锚点回放 ${a.n} 个（验收集，未裁决）：交付 ${rate(a.delivered, a.n)} · 未交付 ${a.n - a.delivered}：过程失败 ${a.processFailure}、红回环耗尽 ${a.exhausted}（没有隐藏检查，分不出验证误杀与实现未收敛）· 泄漏哨兵为空 ${rate(a.leakClean, a.n)}`,
+    );
+    out.push(`  完成需求率 / 检出缺陷率 / 正确交付：无数——真值是用户对每次新交付的裁决，待裁决 ${a.pendingVerdict} 条（anchors list --pending）`);
+    for (const s of a.seeds) out.push(`    ${s.id}  起点 ${s.from} → 新交付 ${s.run ?? '-'}  ${s.status ?? '-'}${s.leak.length > 0 ? `  哨兵：${s.leak.join('、')}` : ''}`);
+  } else if (g.kind === 'anchor') {
+    out.push('锚点回放：无数（本栏没有锚点回放单元）');
   }
   if (g.probe !== null) {
     const d = g.probe.defect;

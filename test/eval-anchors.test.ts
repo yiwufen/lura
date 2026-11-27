@@ -361,6 +361,10 @@ test('eval anchors: 端到端回放——一次性源仓只到起点交付的 ba
     ['回放交付待裁决'],
   );
   assert.match(text, /anchors build --home .* --run-source replay/);
+  // 报告：锚点回放单列，不进常规题的完成需求率
+  assert.match(text, /锚点回放 1 个（验收集，未裁决）：交付 1\/1/);
+  assert.match(text, /完成需求率 \/ 检出缺陷率 \/ 正确交付：无数——真值是用户对每次新交付的裁决，待裁决 1 条/);
+  assert.match(text, /交付率 \/ 完成需求率 \/ 检出缺陷率：无数（本栏没有常规题单元）/);
 });
 
 test('eval anchors: 端到端回放的泄漏哨兵——一次性源仓里出现起点之后的引用就报出来', async (t) => {
