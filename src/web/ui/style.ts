@@ -571,6 +571,10 @@ pre {
 /* 注意力卡结论区（D-14）：verdict 徽标 + summary 原文同行，证据按钮跟排 */
 .verdictLine { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
 .verdictLine button { margin-top: 0; }
+/* 验证证据行（ADR-027 报而不红）：验收计数 / 未过条目 / 保留项 / 未验证项；长文本折行不撑破右栏 */
+.verdictEvidence { align-items: flex-start; margin: 2px 0; }
+.verdictEvidence .veText { flex: 1 1 240px; min-width: 0; white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 20px; }
+.gvbadge.bv-note { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l1); }
 .drawerArts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .drawerArts .artJump { margin-top: 0; padding: 1px 8px; font-size: 12px; }
 /* 抽屉内联查看区（D-14 视觉实测修正）：点开的制品在卡内就地展开，内容不出右栏 */

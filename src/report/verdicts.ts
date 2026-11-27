@@ -8,15 +8,16 @@
 import { fold } from '../events/fold.ts';
 import { loadGraph } from '../graph/loader.ts';
 import { resolveGraphFile, registeredGraphDir, builtinGraphDir } from '../graph/resolve.ts';
-import { verdictOutputOf } from '../scheduler/routing.ts';
+import { verdictCarrierOf, verdictOutputOf } from '../scheduler/routing.ts';
 import { artifactsRef } from '../repo/refs.ts';
 import { gitBuffer } from '../repo/git.ts';
 import { loadRegistry } from '../nodespec/registry.ts';
 import { basename } from 'node:path';
 import { readFileSync } from 'node:fs';
 import type { Envelope } from '../events/types.ts';
+import { parseVerdictEvidence, type VerdictEvidence } from './evidence.ts';
 
-export interface InstVerdict {
+export interface InstVerdict extends VerdictEvidence {
   inst: string;
   node: string;
   verdict: 'green' | 'red';
@@ -69,29 +70,54 @@ export async function collectVerdicts(opts: {
   }
   const state = fold(events);
   const ref = artifactsRef(runId);
+
+  /** 登记树 verdict 制品 → summary + 验证证据（ADR-027）；不可读 / 坏 JSON = 诚实缺席 */
+  const readReport = async (path: string): Promise<{ summary: string | null; verdict: 'green' | 'red' | null } & VerdictEvidence> => {
+    const out: { summary: string | null; verdict: 'green' | 'red' | null } & VerdictEvidence = { summary: null, verdict: null };
+    if (path === '') return out;
+    await gitBuffer(['show', `${ref}:${path}`], { gitDir: repoDir })
+      .then((buf) => {
+        const parsed = JSON.parse(new TextDecoder().decode(buf)) as { summary?: unknown; verdict?: unknown };
+        out.summary = typeof parsed.summary === 'string' ? parsed.summary : null;
+        out.verdict = parsed.verdict === 'green' || parsed.verdict === 'red' ? parsed.verdict : null;
+        // checks / reservations / unverified 同一份制品里上浮，坏形字段宽容缺席
+        Object.assign(out, parseVerdictEvidence(parsed));
+      })
+      .catch(() => undefined);
+    return out;
+  };
+
   const out: InstVerdict[] = [];
+  const seen = new Set<string>();
+  // ① 路由型载体（D-14）：verdict 比特取自 contract_checked 事件——v2 起路由推导源，不重读制品求值
   for (const ev of events) {
     if (ev.type !== 'contract_checked' || ev.verdict === undefined) continue;
     const s = state.insts.get(ev.inst);
-    if (s === undefined) continue;
-    const node = g.nodes.find((n) => n.name === s.node);
-    if (node === undefined) continue;
-    const carrier = verdictOutputOf(g, node);
-    if (carrier === null) continue;
+    const node = s !== undefined ? g.nodes.find((n) => n.name === s.node) : undefined;
+    const carrier = node !== undefined ? verdictOutputOf(g, node) : null;
+    if (s === undefined || node === undefined || carrier === null) continue;
     const o = node.spec.outputs[carrier];
     // 登记树条目 = <inst>/<输出声明路径的 basename>（loop.ts 登记时的拼法，design §8.3 实例命名空间）
     const rel = o !== undefined && o.channel === 'file' && o.path !== undefined ? basename(o.path) : undefined;
     const path = rel !== undefined ? `${ev.inst}/${rel}` : '';
-    let summary: string | null = null;
-    if (path !== '') {
-      summary = await gitBuffer(['show', `${ref}:${path}`], { gitDir: repoDir })
-        .then((buf) => {
-          const parsed = JSON.parse(new TextDecoder().decode(buf)) as { summary?: unknown };
-          return typeof parsed.summary === 'string' ? parsed.summary : null;
-        })
-        .catch(() => null);
-    }
-    out.push({ inst: ev.inst, node: s.node, verdict: ev.verdict, path, summary });
+    const { verdict: _artifact, ...report } = await readReport(path);
+    out.push({ inst: ev.inst, node: s.node, verdict: ev.verdict, path, ...report });
+    seen.add(ev.inst);
+  }
+  // ② 单发验证形态（ADR-026）：无 verdict 路由 → 运行时不解析 verdict（事件里没有结论比特），
+  //    结论是制品事实——从登记树读 test-report 的 verdict / summary / 证据（不执法，只呈现）。
+  //    载体按类型流回查：produces 含 test-report 的节点即验证节点；生产者的 test-report 只是伴随输出
+  for (const [inst, s] of state.insts) {
+    if (seen.has(inst) || s.phase !== 'succeeded') continue;
+    const node = g.nodes.find((n) => n.name === s.node);
+    if (node === undefined || verdictOutputOf(g, node) !== null) continue; // 路由型载体已在上面入列
+    const carrier = verdictCarrierOf(g, node);
+    const o = carrier !== null ? node.spec.outputs[carrier] : undefined;
+    if (carrier === null || o === undefined || o.channel !== 'file' || o.path === undefined) continue;
+    const path = `${inst}/${basename(o.path)}`;
+    const report = await readReport(path);
+    if (report.verdict === null) continue;
+    out.push({ inst, node: s.node, verdict: report.verdict, path, summary: report.summary, ...parseVerdictEvidence(report) });
   }
   return out;
 }

@@ -12,6 +12,8 @@ import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { basename } from 'node:path';
 import type { Envelope } from '../events/types.ts';
 import type { InstVerdict } from './verdicts.ts';
+import { APPROACH_SECTIONS, SPEC_SECTIONS, fixedSection } from './sections.ts';
+import { evidenceRows } from './evidence.ts';
 
 type ExitedEv = Extract<Envelope, { type: 'exited' }>;
 type ContractEv = Extract<Envelope, { type: 'contract_checked' }>;
@@ -114,20 +116,51 @@ export async function buildRunReport(opts: {
   // ── 解决思路（design §13.1 2026-11-12 思路制品增补）：生产者 approach 制品按统一文件名
   //    从登记树上浮——零图反查零硬编码节点名（图不可回读亦有效）；首行摘要 = 全链唯一格式硬约定
   const items = await lsArtifacts(repoDir, ref).catch(() => []);
+
+  // ── 规格对账（ADR-027）：规格制品的任务原文对账表与歧义假设两节原文——判据是否忠于任务原文。
+  //    需求制品登记后即可读（实现开始前发车方据此判断要不要停），终态后收车人也读它；标题缺席不出现
+  const specs = items.filter((it) => !it.path.startsWith('.meta/') && basename(it.path) === 'spec.md');
+  let specShown = false;
+  for (const sp of specs) {
+    const text = await gitBuffer(['show', `${ref}:${sp.path}`], { gitDir: repoDir })
+      .then((buf) => new TextDecoder().decode(buf))
+      .catch(() => '');
+    const bodies: { name: string; body: string }[] = [];
+    for (const name of SPEC_SECTIONS) {
+      const body = fixedSection(text, name);
+      if (body !== null) bodies.push({ name, body });
+    }
+    if (bodies.length === 0) continue;
+    if (!specShown) {
+      out.push(`── 规格对账（${sp.path}）──`);
+      specShown = true;
+    }
+    for (const { name, body } of bodies) {
+      out.push(`  ${name}：`);
+      for (const line of (body.length > 0 ? body : '（空）').split('\n')) out.push(`    ${line}`);
+    }
+  }
+  if (specShown) out.push('');
   const approaches = items.filter((it) => !it.path.startsWith('.meta/') && basename(it.path) === 'approach.md');
   if (approaches.length > 0) {
     out.push('── 解决思路 ──');
     for (const a of approaches) {
       const inst = a.path.split('/')[0]!;
       const node = state.insts.get(inst)?.node ?? '?';
-      const head = await gitBuffer(['show', `${ref}:${a.path}`], { gitDir: repoDir })
-        .then((buf) => {
-          const first = new TextDecoder().decode(buf).split('\n').find((l) => l.trim() !== '') ?? '';
-          return first.replace(/^#+\s*/, '').trim();
-        })
+      const text = await gitBuffer(['show', `${ref}:${a.path}`], { gitDir: repoDir })
+        .then((buf) => new TextDecoder().decode(buf))
         .catch(() => '');
+      const head = (text.split('\n').find((l) => l.trim() !== '') ?? '').replace(/^#+\s*/, '').trim();
       out.push(`  ${node} ${inst}：${head || '(首行不可读)'}`);
       out.push(`    全文：${a.path}`);
+      // 两节原文上浮（ADR-027）：裁决者据此判断「是否建对了东西」——tester 按设计拦不住的那一类；
+      // 标题缺席（旧制品 / 角色不写该节）不出现
+      for (const name of APPROACH_SECTIONS) {
+        const body = fixedSection(text, name);
+        if (body === null) continue;
+        out.push(`    ${name}：`);
+        for (const line of (body.length > 0 ? body : '（空）').split('\n')) out.push(`      ${line}`);
+      }
     }
     out.push('');
   }
@@ -138,6 +171,17 @@ export async function buildRunReport(opts: {
     for (const v of opts.verdicts) {
       const sum = v.summary !== null ? `——${v.summary}` : '';
       out.push(`  ${v.node} ${v.inst} ${v.verdict}${sum}`);
+      // 验证证据上浮（ADR-027）：逐条验收计数 + 失败明细 + 保留项（报而不红）+ 未验证项；
+      // 行的取舍在 evidenceRows 单点（web 节点卡同一份判定），没有证据（旧制品）不出空行
+      let open = '';
+      for (const row of evidenceRows(v)) {
+        const heading = row.kind === 'reservation' ? '保留项（报而不红）：' : row.kind === 'unverified' ? '未验证项：' : '';
+        if (heading !== '' && open !== heading) {
+          out.push(`    ${heading}`);
+          open = heading;
+        }
+        out.push(row.kind === 'count' ? `    ${row.text}` : row.kind === 'fail' ? `      ✗ ${row.text}` : `      - ${row.text}`);
+      }
     }
   }
   out.push('');

@@ -1636,11 +1636,19 @@ test('web M24：detail 载荷透出验证结论（verdict+summary 上浮）+ rep
   assert.equal(testing[0]!.verdict, 'green');
   assert.equal(testing[0]!.summary, 'fake testing#1');
   assert.equal(testing[0]!.path, 'testing-1/test-report.json');
+  // 验证证据（ADR-027 报而不红）随同一载荷透出：节点卡据此渲染逐条验收 / 保留项 / 未验证项
+  const ev = testing[0]! as unknown as { checks?: { item: string; pass: boolean }[]; reservations?: string[]; unverified?: string[] };
+  assert.equal(ev.checks?.length, 2, '逐条验收明细透出');
+  assert.ok(ev.checks!.every((c) => c.pass), '绿轮次的 checks 全过');
+  assert.deepEqual(ev.reservations, ['fake reservation (testing#1)']);
+  assert.deepEqual(ev.unverified, ['fake unverified (testing#1)']);
 
   // report 端点同一数据路径：头部验证结论一节
   const rep = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/report`)).json()) as { report: string };
   assert.ok(rep.report.includes('── 验证结论 ──'), '报告头部 verdict 一节');
   assert.ok(rep.report.includes('testing testing-1 green——fake testing#1'), rep.report.slice(0, 300));
+  assert.ok(rep.report.includes('    验收明细：2 条，2 过 0 败'), '报告头部逐条验收计数（ADR-027）');
+  assert.ok(rep.report.includes('    保留项（报而不红）：') && rep.report.includes('    未验证项：'), '保留项与未验证项上浮');
 });
 
 test('web 添加项目：目录浏览（/api/fs/list）+ POST /api/projects spawn init（选择目录 → 自动注册）', async (t) => {

@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { test } from 'node:test';
-import { ok, strictEqual } from 'node:assert';
+import { ok, strictEqual, deepStrictEqual } from 'node:assert';
 import type { TestContext } from 'node:test';
 import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
 import { builtinGraphPath, loadBuiltinGraph } from '../src/graph/builtin.ts';
@@ -38,6 +38,13 @@ test('code-loop: 内置图经同一条 loader 路径通过（3 节点交付环�
   ok(route.on.kind === 'verdict' && route.on.value === 'red' && route.goto === 'dev', 'verdict 红回环指向 dev');
   strictEqual(route.max, 3, '反馈预算 max 3');
   ok(route.with.length > 0 && route.with[route.with.length - 1] === 'test-report', 'verdict 载体必须是 with 末位条目');
+  // verify 的 crash 重试宽于 dev（ADR-027）：验证节点首次尝试崩溃率高（限流 / 连接错误 / 坏格式的工具调用），
+  // dev 产出已登记——verify 多一次重试只多付一次 verify；回环红不是节点失败，不进重试白名单
+  const retryOf = (name: string): { max: number; on: readonly string[] } | undefined =>
+    g.nodes.find((n) => n.name === name)?.retry;
+  strictEqual(retryOf('verify')?.max, 2, 'verify crash 重试 2 次');
+  deepStrictEqual([...retryOf('verify')!.on], ['crash'], 'verify 只重试 crash');
+  strictEqual(retryOf('dev')?.max, 1, 'dev crash 重试 1 次');
   strictEqual(g.nodes.find((n) => n.name === 'dev')?.spec.id, 'implementer');
   strictEqual(g.nodes.find((n) => n.name === 'verify')?.spec.id, 'tester');
 });
@@ -79,4 +86,19 @@ test('code-loop: FAKE 端到端——干净路径 delivered；红回环注入收
   strictEqual(routed.length, 2, `红回环应触发 2 次：\n${loopStatus.stdout}`);
   ok(loopStatus.stdout.includes('dev-3: succeeded (attempt 3)'), loopStatus.stdout);
   ok(loopStatus.stdout.includes('verify-3: succeeded (attempt 3)'), loopStatus.stdout);
+
+  // 验证节点崩溃重试（ADR-027：verify crash 重试 2 次）——行为层回归，不只钉静态值：
+  // 首次崩溃后重试救回（dev 产出不因验证节点的一次崩溃报废）；持续崩溃在额度用尽后诚实失败
+  const rescued = await run(['--inject', 'verify=crash-first']);
+  strictEqual(rescued.code, 0, rescued.stdout);
+  ok(rescued.stdout.includes('delivered'), rescued.stdout);
+  const rescuedId = /run: (r\S+)/.exec(rescued.stdout)?.[1]!;
+  const rescuedStatus = await sh(process.execPath, [CLI, 'status', '--project', 'loopsmoke', '--run', rescuedId, '--home', home]);
+  ok(rescuedStatus.stdout.includes('verify-2: succeeded (attempt 2)'), `首次崩溃后第 2 次尝试交付：\n${rescuedStatus.stdout}`);
+  ok(rescuedStatus.stdout.includes('dev-1: succeeded (attempt 1)'), 'dev 不因验证节点崩溃而重跑');
+
+  const exhausted = await run(['--inject', 'verify=crash']);
+  strictEqual(exhausted.code, 1, exhausted.stdout);
+  ok(exhausted.stdout.includes('failed'), exhausted.stdout);
+  ok(exhausted.stdout.includes("节点 'verify' 第 3 次尝试失败"), `重试 2 次 = 至多 3 次尝试，之后诚实地板：\n${exhausted.stdout}`);
 });

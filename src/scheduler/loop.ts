@@ -31,6 +31,7 @@ import {
   exitHolds,
   isAbandoned,
   routeFiredCount,
+  verdictCarrierOf,
   verdictOutputOf,
   verdictRouteOf,
 } from './routing.ts';
@@ -876,7 +877,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         mode: behavior.mode,
         ...(behavior.redRounds !== undefined ? { redRounds: behavior.redRounds } : {}),
         ...(behavior.pkgCount !== undefined ? { pkgCount: behavior.pkgCount } : {}),
-        verdictOutput: verdictOutputOf(g, node) ?? undefined,
+        verdictOutput: verdictCarrierOf(g, node) ?? undefined,
         plugin: opts.fake.plugins?.[node.name],
         ...(s.slot !== undefined
           ? { slot: s.slot, fanoutTotal: fanoutSlots(state, node.name).length }

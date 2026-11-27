@@ -8,6 +8,7 @@ import { hrefGraphsId, hrefSession } from './router.ts';
 import { renderMarkdown } from './markdown.ts';
 import { integrationChips, exitLabels, type ExitKind } from './integration.ts';
 import type { Integration } from '../../repo/integration.ts';
+import { evidenceRows } from '../../report/evidence.ts';
 import type { ChatRow } from '../dshsessions.ts';
 import { onRunArchivedChanged, readArchivedRunKeys, runArchiveKey, setRunArchived } from './runArchive.ts';
 
@@ -966,6 +967,16 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
                     })()]
                   : []),
               ]),
+              // 验证证据行（ADR-027 报而不红）：逐条验收计数 / 失败明细 / 保留项 / 未验证项——
+              // 行的取舍在 evidenceRows 单点（CLI 报告同一份判定），旧制品没有证据就不出空行
+              ...evidenceRows(v).map((row) => {
+                const label = { count: '验收', fail: '未过', reservation: '保留', unverified: '未验证' }[row.kind];
+                const badge = row.kind === 'fail' ? 'gvbadge bv-red' : 'gvbadge bv-note';
+                return el('div', { class: 'kv verdictEvidence' }, [
+                  el('span', { class: badge }, [label]),
+                  el('span', { class: 'veText' }, [row.text]),
+                ]);
+              }),
             ]
           : [];
       // 制品区：该实例登记的制品（arts 异步到达，null 时留空行——refreshArts 回来会重绘抽屉）

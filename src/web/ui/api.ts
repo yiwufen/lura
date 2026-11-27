@@ -80,13 +80,17 @@ export interface RunDetail {
   } | null;
   adopted: { graph: string; inst: string; path: string } | null;
   decision: unknown;
-  /** 验证结论（D-14 裁决依据面）：逐 verdict 载体实例；null = 图不可回读诚实缺席 */
+  /** 验证结论（D-14 裁决依据面）：逐 verdict 载体实例；null = 图不可回读诚实缺席。
+   *  checks / reservations / unverified（ADR-027 报而不红）为可选证据——旧制品缺席 */
   verdicts: {
     inst: string;
     node: string;
     verdict: 'green' | 'red';
     path: string;
     summary: string | null;
+    checks?: { item: string; pass: boolean; detail: string }[];
+    reservations?: string[];
+    unverified?: string[];
   }[] | null;
   gates: { from: string; to: string; on: string; seq: number }[];
   routes: { from: string; to: string; on: string; with: string[]; seq: number }[];

@@ -27,6 +27,18 @@ export function verdictOutputOf(g: FrozenGraph, node: FrozenGraphNode): string |
 }
 
 /**
+ * 结论载体的呈现口径（FAKE 桩写结论与读面收集结论共用；契约执法仍只认路由——上面那个函数）：
+ * 有 verdict 路由 = 路由反查（D-14）；无路由的单发验证形态（ADR-026，verdict 不执法、结论是制品事实）
+ * = 按类型流回查——produces 含 test-report 的节点即验证节点，生产者的 test-report 只是伴随输出。
+ */
+export function verdictCarrierOf(g: FrozenGraph, node: FrozenGraphNode): string | null {
+  const routed = verdictOutputOf(g, node);
+  if (routed !== null) return routed;
+  const o = node.spec.outputs['test-report'];
+  return node.spec.produces.includes('test-report') && o !== undefined && o.channel === 'file' ? 'test-report' : null;
+}
+
+/**
  * 升级路由（failAttemptNow 的查表）：kind:<k> 特异路由优先于 exhausted 泛化路由
  * （ADR-007：升级是单查表点，不与 retry 白名单竞争）。
  */

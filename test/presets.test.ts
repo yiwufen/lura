@@ -20,6 +20,7 @@ import {
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { realNodeExecutable } from '../src/scheduler/exec.ts';
+import { APPROACH_SECTIONS, SPEC_SECTIONS } from '../src/report/sections.ts';
 
 test('presets: 仓库模板三件齐且可加载', () => {
   const registry = loadRegistry(repoPresetsDir());
@@ -35,22 +36,53 @@ test('presets: tester 环境事实沉淀纪律（引用 + 回写）成文于 com
   ok(tester.completion.includes('不写进') || tester.completion.includes('不进'), '沉淀边界（验证配方不沉淀）在 completion 成文');
 });
 
-test('presets: tester 版本全仓无漂移（node-spec / usage 表 / 插件 references 表 / 图引用）', () => {
+test('presets: 交付主链版本全仓无漂移（node-spec / usage 表 / 插件 references 表 / 图引用）', () => {
   const repoRoot = join(import.meta.dirname, '..');
-  const tester = loadRegistry(repoPresetsDir()).specs.get('tester')!;
-  // preset 表行版本与 node-spec 一致（usage.md 与经 skill:refs 生成的 references/graphs.md 同源）
-  for (const rel of ['docs/usage.md', join('plugins', 'dsh-orchestra', 'skills', 'dsh-orchestra', 'references', 'graphs.md')]) {
-    const row = readFileSync(join(repoRoot, rel), 'utf8')
-      .split('\n')
-      .find((l) => l.startsWith('| `tester` |'));
-    ok(row, `${rel} 含 tester 表行`);
-    strictEqual(row!.match(/^\| `tester` \| (\S+) \|/)![1], tester.version, `${rel} tester 行版本与 node-spec 一致`);
+  const registry = loadRegistry(repoPresetsDir());
+  // preset 表行版本与 node-spec 一致（usage.md 与经 skill:refs 生成的 references/graphs.md 同源）；
+  // M37 起覆盖交付主链三件——此前只盯 tester，implementer 的 usage 行落后两个版本无人察觉
+  for (const id of ['req-analyst', 'implementer', 'tester']) {
+    const version = registry.specs.get(id)!.version;
+    for (const rel of ['docs/usage.md', join('plugins', 'dsh-orchestra', 'skills', 'dsh-orchestra', 'references', 'graphs.md')]) {
+      const row = readFileSync(join(repoRoot, rel), 'utf8')
+        .split('\n')
+        .find((l) => l.startsWith(`| \`${id}\` |`));
+      ok(row, `${rel} 含 ${id} 表行`);
+      strictEqual(row!.match(new RegExp(`^\\| \`${id}\` \\| (\\S+) \\|`))![1], version, `${rel} ${id} 行版本与 node-spec 一致`);
+    }
   }
-  // 图引用语义不破：tester 以 1.x range 被内置图引用（minor bump ⊆ 1.x）
-  const graphRefs = [join(repoRoot, 'graphs', 'dev-flow@1.3.0.yml'), join(repoRoot, 'graphs', 'code-loop@1.0.0.yml')]
-    .map((p) => readFileSync(p, 'utf8'))
-    .every((t) => t.includes('preset: tester@1.x'));
-  ok(graphRefs, '内置图 tester@1.x 引用保持');
+  // 图引用语义不破：交付主链三件以 1.x range 被内置图引用（minor bump ⊆ 1.x）
+  const refsOf = (graph: string, id: string): boolean =>
+    readFileSync(join(repoRoot, 'graphs', graph), 'utf8').includes(`preset: ${id}@1.x`);
+  ok(refsOf('dev-flow@1.3.0.yml', 'tester') && refsOf('dev-flow@1.3.0.yml', 'req-analyst'), 'dev-flow 的 tester / req-analyst 1.x 引用保持');
+  for (const id of ['req-analyst', 'implementer', 'tester']) {
+    ok(refsOf('code-loop@1.0.0.yml', id), `code-loop 的 ${id}@1.x 引用保持`);
+  }
+});
+
+test('presets: 判据对账纪律成文（ADR-027）——req-analyst 对账、tester 任务原文优先与报而不红、implementer 思路两节', () => {
+  const registry = loadRegistry(repoPresetsDir());
+  // 存在性断言（不变量层，不钉措辞全文）
+  const req = registry.specs.get('req-analyst')!.completion;
+  for (const anchor of ['不得放宽', '落点', '需人审', '标准检查']) {
+    ok(req.includes(anchor), `req-analyst completion 含「${anchor}」`);
+  }
+  // 规格制品固定两节：标题原样使用（报告读面按同一常量上浮）
+  for (const name of SPEC_SECTIONS) {
+    ok(req.includes(`## ${name}`), `req-analyst completion 含固定小节「## ${name}」`);
+  }
+  ok(req.includes('行为要求不得降级'), '行为要求不降级为字符串存在性检查');
+  const tester = registry.specs.get('tester')!.completion;
+  // 判据优先级：任务原文排在 spec 验收清单之前
+  ok(/任务原文\s*>\s*inputs\/spec\.md/.test(tester), '判据优先级：任务原文 > spec 验收清单');
+  for (const anchor of ['reservations', 'unverified', '标准检查', '范围收窄', '落点被换掉', '恒真断言', '不得只重跑生产节点自带的测试套件']) {
+    ok(tester.includes(anchor), `tester completion 含「${anchor}」`);
+  }
+  // 思路制品固定两节：标题原样使用（报告读面按同一常量上浮）
+  const impl = registry.specs.get('implementer')!.completion;
+  for (const name of APPROACH_SECTIONS) {
+    ok(impl.includes(`## ${name}`), `implementer completion 含固定小节「## ${name}」`);
+  }
 });
 
 test('presets: install 复制模板（不再物化 <home>/dsh 模型资产——ADR-025 全局档在 profile patch），注册表与内置图可直接消费', (t: TestContext) => {
@@ -71,10 +103,12 @@ test('presets: install 复制模板（不再物化 <home>/dsh 模型资产——
   strictEqual(loop.nodes.length, 3);
   // 纪律修法（ADR-024 决策 6）：tester 伴随输出 verify-code（outputs ⊋ produces 的伴随先例，零类型流变更）
   // 环境事实沉淀纪律（design ADR-023 增补 2026-11-12）：tester@1.2.0
+  // 判据对账纪律（ADR-027 2026-11-27）：tester@1.3.0、req-analyst@1.2.0、implementer@1.2.0
   const tester = registry.specs.get('tester')!;
-  strictEqual(tester.version, '1.2.0');
+  strictEqual(tester.version, '1.3.0');
   strictEqual(tester.outputs['verify-code']?.path, '.dsh-outputs/verify-code.test.ts');
-  strictEqual(registry.specs.get('req-analyst')?.version, '1.1.0');
+  strictEqual(registry.specs.get('req-analyst')?.version, '1.2.0');
+  strictEqual(registry.specs.get('implementer')?.version, '1.2.0');
   // 思路制品增补（design §13.1 2026-11-12）：解题型生产者声明 approach 伴随输出；
   // 验证/评估者与机械执行节点不产（独立验证角色/无方案选择空间）；composer 例外（routing-decision 即思路同构物）
   for (const id of ['arch', 'coder', 'conflict-resolver', 'generalist', 'implementer', 'ux-dev']) {

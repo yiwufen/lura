@@ -21,7 +21,8 @@ requirement(req-analyst) → dev(implementer) ⇄ verify(tester)
 - **交付环**（ADR-024，M31 实测 gate 通过）：一次轻规格翻译（requirement 产 spec 作为验证判据锚定物）+ 实现 ⇄ 独立验证的红回环——每轮验证即一次计划修正机会，不要求前置完美计划；
 - **红回环**：verify 交付 red 时，test-report 证据回带 dev 重修，最多 3 轮；
 - **无门禁**：无外部不可逆动作则无门禁位——人审点 = 集成出口（fetch 物化后 merge/pr，PR 形态人审 diff 为闸门）；
-- **retry**：dev/verify 各 crash 1 次。
+- **判据对账**（ADR-027）：req-analyst 的 spec 必带任务原文对账表与歧义假设两节（`report` 的「规格对账」节可读）；tester 以任务原文为上位判据，只在原文要求未满足、交付与原文矛盾（含范围收窄）、验收不过或仓库标准检查（构建 / 既有测试）失败时判红，其余疑点进 test-report 的保留项 / 未验证项（报而不红，`report` 原样上浮）；
+- **retry**：dev crash 1 次；verify crash 2 次（ADR-027——验证节点首次尝试的崩溃率高：服务端限流、连接错误、模型吐出格式坏的工具调用参数都会让 dsh 以错误结束整轮；dev 产出已登记，多重试一次只多付一次 verify）。
 
 ### dev-flow@1.3.0 细读
 
@@ -65,11 +66,11 @@ verify-single: verify(verifier) → test-report
 
 | preset | 版本 | 角色 | 消耗 → 产出 | 预算（墙钟 / token） |
 |---|---|---|---|---|
-| `req-analyst` | 1.1.0 | 需求分析师：通读工作区产需求规格（验收标准 = 逐条可机检清单，ADR-024） | — → `spec`（file） | 900s / 600k |
-| `implementer` | 1.0.0 | 交付工程师：交付环实现节点（ADR-024），按规格实现，git 提交交付 + test-report 伴随，红回环按报告修复 | `spec` → `patch`（git）+ test-report | 3600s / 60M，2 attempts |
+| `req-analyst` | 1.2.0 | 需求分析师：通读工作区产需求规格（验收标准 = 逐条可机检清单，ADR-024；附任务原文对账表与歧义假设两节，ADR-027） | — → `spec`（file） | 900s / 600k |
+| `implementer` | 1.2.0 | 交付工程师：交付环实现节点（ADR-024），按规格实现，git 提交交付 + test-report 伴随 + 思路制品（固定「歧义解读」「已知限制」两节，ADR-027），红回环按报告修复 | `spec` → `patch`（git）+ test-report | 3600s / 60M，2 attempts |
 | `arch` | 1.1.0 | 架构师：冻结共享接口 + 工作包分解（并行分工唯一依据） | `spec` → `arch`（file） | 900s / 600k |
 | `coder` | 2.1.0 | 编码工程师：按规格实现，git 提交交付，伴随内环测试报告 | `spec`,`arch` → `patch`（git）+ test-report | 3600s / 60M，2 attempts |
-| `tester` | 1.2.0 | 测试工程师：独立验证，按 spec 验收清单逐条对验，green/red 结论（red 是路由事实不是失败）；环境事实纪律：项目级 `.dsh/skills/verify-*.md` 为准不重复试错，新事实经 test-report notes 回写供人审固化 | `spec`,`patch` → `test-report` + `verify-code`（file，验证代码随制品收集——人审可复核） | 3600s / 60M |
+| `tester` | 1.3.0 | 测试工程师：独立验证——任务原文为上位判据，按 spec 验收清单逐条对验并对账原文，仓库标准检查失败即 red，其余疑点进保留项 / 未验证项（报而不红，ADR-027）；green/red 结论（red 是路由事实不是失败）；环境事实纪律：项目级 `.dsh/skills/verify-*.md` 为准不重复试错，新事实经 test-report notes 回写供人审固化 | `spec`,`patch` → `test-report` + `verify-code`（file，验证代码随制品收集——人审可复核） | 3600s / 60M |
 | `conflict-resolver` | 1.0.0 | 冲突解决者：在冲突现场解决合并并提交剩余分支 | `patch` → `patch`（git） | 1800s / 1M |
 | `deployer` | 1.0.0 | 部署工程师：构建打包 + 部署记录，test-report 非 green 拒部署 | `patch`,`test-report` → `deploy-record`（file） | 1800s / 1M |
 | `composer` | 1.0.0 | 组合节点：结构粒度经济决策，产图 + 决策记录 | — → `graph`,`routing-decision`（file） | 1800s / 1M |
