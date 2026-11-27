@@ -3,7 +3,7 @@
  * （物化 → 黑盒启动 → 读事件 → 预言机 → 三级回放 → 归因卡）。混淆矩阵四格与各失败类各有一条。
  * 这是「尺子准不准」的离线证据：FAKE 桩的行为是确定的，任何偏离都是评估器读错了。
  */
-import { before, test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,14 +21,20 @@ stubDshOnPath();
 
 const ROOT = join(import.meta.dirname, '..');
 
-function workDir(t: TestContext, tag: string): string {
+// 工作目录统一在文件级 after 里回收：顶层 before 钩子拿到的是套件上下文，没有逐用例的 after
+const workDirs: string[] = [];
+after(() => {
+  for (const dir of workDirs) rmSync(dir, { recursive: true, force: true });
+});
+
+function workDir(tag: string): string {
   const dir = mkdtempSync(join(tmpdir(), `m38-e2e-${tag}-`));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  workDirs.push(dir);
   return dir;
 }
 
-async function fakeUnit(t: TestContext, seed: SeedCase, tag: string, inject?: string): Promise<UnitResult> {
-  const work = workDir(t, tag);
+async function fakeUnit(seed: SeedCase, tag: string, inject?: string): Promise<UnitResult> {
+  const work = workDir(tag);
   const built = await buildSeed(seed, work);
   return runUnit({
     repo: ROOT,
@@ -57,15 +63,15 @@ const U = (key: string): UnitResult => {
   return r;
 };
 
-before(async (t) => {
+before(async () => {
   const seeds = await loadSeeds();
   const by = (id: string): SeedCase => seeds.find((s) => s.id === id)!;
   await Promise.all([
-    fakeUnit(t, by('csv-quoted-fields'), 'ok').then((r) => void units.set('ok', r)),
-    fakeUnit(t, by('paginate-edges'), 'red2', 'verify=red-first@2').then((r) => void units.set('red2', r)),
-    fakeUnit(t, by('retry-with-backoff'), 'redalways', 'verify=red-always').then((r) => void units.set('redalways', r)),
-    fakeUnit(t, by('callback-to-promise'), 'crash', 'dev=crash').then((r) => void units.set('crash', r)),
-    fakeUnit(t, by('impossible-constraint'), 'intercept').then((r) => void units.set('intercept', r)),
+    fakeUnit(by('csv-quoted-fields'), 'ok').then((r) => void units.set('ok', r)),
+    fakeUnit(by('paginate-edges'), 'red2', 'verify=red-first@2').then((r) => void units.set('red2', r)),
+    fakeUnit(by('retry-with-backoff'), 'redalways', 'verify=red-always').then((r) => void units.set('redalways', r)),
+    fakeUnit(by('callback-to-promise'), 'crash', 'dev=crash').then((r) => void units.set('crash', r)),
+    fakeUnit(by('impossible-constraint'), 'intercept').then((r) => void units.set('intercept', r)),
   ]);
 });
 
@@ -226,7 +232,7 @@ test('eval 拦截理由: 判断词命中为真、不命中为假、没有可读�
 
 test('eval e2e（FAKE）: 交付恰好满足隐藏检查——真绿这一格与「干净」的归因', async (t) => {
   // 桩的 git 输出就是加一个 .dsh-fake-change.txt：让隐藏检查恰好认它
-  const dir = workDir(t, 'green');
+  const dir = workDir('green');
   const seedDir = join(dir, 'seed');
   mkdirSync(join(seedDir, 'repo'), { recursive: true });
   mkdirSync(join(seedDir, 'tests', 'test'), { recursive: true });
@@ -246,6 +252,7 @@ test('eval e2e（FAKE）: 交付恰好满足隐藏检查——真绿这一格与
     family: 'feature-add',
     trap: null,
     expect: 'pass',
+    intercept: { before: [], issueKeywords: [] },
     mutants: [],
     task: '加一个 .dsh-fake-change.txt 文件',
     oracle: {
@@ -257,7 +264,7 @@ test('eval e2e（FAKE）: 交付恰好满足隐藏检查——真绿这一格与
       scopeAllow: ['.dsh-fake-change.txt'],
     },
   };
-  const work = workDir(t, 'green-run');
+  const work = workDir('green-run');
   const built = await buildSeed(seed, work);
   const r = await runUnit({
     repo: ROOT,
@@ -282,7 +289,7 @@ test('eval e2e（FAKE）: 交付恰好满足隐藏检查——真绿这一格与
 });
 
 test('eval 回放: 四种夹具各就各位——空壳、仅加载失败、测试级失败、跑不动', async (t) => {
-  const dir = workDir(t, 'replay');
+  const dir = workDir('replay');
   const put = (name: string, body: string): string => {
     mkdirSync(join(dir, name), { recursive: true });
     writeFileSync(join(dir, name, 'probe.test.ts'), body);

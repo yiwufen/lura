@@ -22,6 +22,7 @@ import {
   type Prefill,
 } from './anchors.ts';
 import { buildSeed, loadSeeds, validateSeed, type SeedCase } from './seeds.ts';
+import { DEFAULT_EVAL_HOME, prepareIsolation, realDshHome } from './isolate.ts';
 import { harvest, renderHarvest } from './harvest.ts';
 import { runUnit, type UnitResult } from './runner.ts';
 
@@ -63,6 +64,9 @@ commands:
   validate [seed]              种子自校验：base 必败、参考解必过且不违纪、mutant 被隐藏检查抓到（零 token）
   seeds fake [--seed <id>] [--inject <node>=<mode>[,...]] [--graph <name>]
                                用 FAKE 桩跑种子集并出单元读数——评估器自身的已知答案巡检（零 token）
+  isolate [--home <dir>] [--repo <path>] [--presets <dir>] [--dsh-home <real>] [--skip-credentials]
+                               真跑前备料三个 home（零 token）：注册表与 profile 由产品装进隔离 home，provider 配置与凭据从
+                               真实 dsh home 只读拷入，再由产品的 doctor --verify 体检；--home 缺省 ~/.dsh-orchestra-eval/home
   anchors build --home <dir> [--anchors <dir>] [--prefill <jsonl>] [--graph <前缀>] [--include-fake]
                                通道 A：从真实 home 建锚点、归并任务、推断处置（只读；提案不等于真值）
                                --include-fake 只供 FAKE 桩搭的合成使用史，真实使用不带
@@ -165,6 +169,22 @@ async function cmdSeedsFake(args: Args, out: Out): Promise<number> {
   return invalid === 0 ? 0 : 1;
 }
 
+async function cmdIsolate(args: Args, out: Out): Promise<number> {
+  const real = single(args, 'dsh-home') ?? realDshHome();
+  const r = await prepareIsolation({
+    home: single(args, 'home') ?? DEFAULT_EVAL_HOME,
+    repo: single(args, 'repo') ?? PRODUCT_REPO,
+    presets: single(args, 'presets'),
+    realDshHome: real,
+    skipCredentials: args.flags.has('skip-credentials'),
+  });
+  out(`home ${r.home}\ndsh home ${r.dshHome}（真实 dsh home 只读：${real}）\n`);
+  for (const line of r.log) out(`  ${line}\n`);
+  for (const issue of r.issues) out(`  ✗ ${issue}\n`);
+  out(`${r.ok ? 'ok' : 'BAD'} 隔离 home ${r.ok ? '就绪' : '有缺口'}\n`);
+  return r.ok ? 0 : 1;
+}
+
 const ACTION_COUNTS = (anchor: Anchor): string =>
   [...latestVerdicts(anchor).values()]
     .reduce<Map<string, number>>((m, v) => m.set(v.action, (m.get(v.action) ?? 0) + 1), new Map())
@@ -263,6 +283,7 @@ export async function main(argv: readonly string[], out: Out = (s) => process.st
   const args = parseArgs(argv);
   if (args.cmd === 'validate') return cmdValidate(args, out);
   if (args.cmd === 'seeds' && args.positional[0] === 'fake') return cmdSeedsFake(args, out);
+  if (args.cmd === 'isolate') return cmdIsolate(args, out);
   if (args.cmd === 'anchors' && (args.positional[0] === 'build' || args.positional[0] === 'list')) return cmdAnchors(args, out);
   if (args.cmd === 'verdict') return cmdVerdict(args, out);
   if (args.cmd === 'harvest') {

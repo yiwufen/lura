@@ -74,12 +74,22 @@ export function newestEventFile(dir: string): { runId: string; file: string } | 
   return { runId: newest.f.slice(0, -'.jsonl'.length), file: join(dir, newest.f) };
 }
 
+/** 评估起的每个产品进程都带隔离的 dsh home：会话档、profile 读取与装配全落在 <编排 home>/dsh，绝不继承调用方的 DSH_HOME */
+export function dshHomeOf(home: string): string {
+  return join(home, 'dsh');
+}
+
+export function isolatedEnv(home: string, base?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...(base ?? process.env), DSH_HOME: dshHomeOf(home) };
+}
+
+/** 产品 CLI 的 argv（无 shell）；input.env 里即使带了 DSH_HOME 也被隔离值覆盖 */
 export async function launchProduct(input: LaunchInput): Promise<LaunchResult> {
   // 隔离 home 由启动器保证存在：产品的 run 不会替调用方建 home
   mkdirSync(input.home, { recursive: true });
   const run = await runProcess([process.execPath, ...productArgv(input)], {
     cwd: input.cwd,
-    env: input.env,
+    env: isolatedEnv(input.home, input.env),
     timeoutMs: input.timeoutMs ?? 3 * 3600_000,
   });
   const found = newestEventFile(eventsDir(input.home, input.project));

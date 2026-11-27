@@ -136,11 +136,12 @@ export function normalizeOrigin(url: string | null): string | null {
  */
 export async function repoIdentity(mirror: string, override?: string | null): Promise<{ identity: string | null; origin: string | null; source: string | null }> {
   if (override) return { identity: normalizeOrigin(override), origin: override, source: null };
-  let remote = (await gitTry(['config', '--get', 'remote.origin.url'], { gitDir: mirror }))?.trim() ?? null;
+  let remote: string | null = (await gitTry(['config', '--get', 'remote.origin.url'], { gitDir: mirror }))?.trim() ?? null;
   if (!remote) return { identity: null, origin: null, source: null };
   const first = remote;
   for (let hop = 0; hop < 3 && remote && existsSync(remote); hop++) {
-    const next = (await gitTry(['remote', 'get-url', 'origin'], { cwd: remote }))?.trim();
+    // 显式标注：remote 的收窄依赖上一次迭代赋的 next，next 又依赖 remote——不标就成环
+    const next: string | undefined = (await gitTry(['remote', 'get-url', 'origin'], { cwd: remote }))?.trim();
     // 链到顶（这个副本没有 origin）：停在最后一环，不清空
     if (!next || next === remote) break;
     remote = next;

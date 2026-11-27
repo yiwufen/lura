@@ -2,13 +2,13 @@
  * 单元执行：物化 → 黑盒启动产品 → 读事件 → 预言机 → 三级回放 → 归因卡。
  * E0 只走 --fake（零 token，已知答案进 npm test）；真跑在日限台账（T38.6）之后才放开。
  */
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { attribute, type AttributionCard } from './attribute.ts';
 import { readJsonl } from './anchors.ts';
 import { judgeInterception, reasonHit, type Interception } from './intercept.ts';
 import { admit, looksLimited, localDay, rawTotal, type LedgerRow } from './ledger.ts';
-import { launchProduct, reconcile } from './launch.ts';
+import { dshHomeOf, launchProduct, reconcile } from './launch.ts';
 import { isTestPath, judge, under, type CheckSpec, type JudgeResult, type TouchedFile, type Truth } from './oracle.ts';
 import { readEventLog, type RunFacts, wallSeconds } from './reader.ts';
 import { listArtifacts, mirrorDir, refSha, showArtifact } from './refs.ts';
@@ -48,6 +48,8 @@ export interface UnitInput {
   set?: string;
   /** 日限台账（追加式 JSONL）。真跑必带：发起前过准入，结束后记一行 */
   ledgerFile?: string;
+  /** 真跑必带：备好料的隔离 dsh home（`isolate` 命令的产物），逐单元克隆进 <workDir>/home/dsh */
+  dshHome?: string;
 }
 
 export interface UnitResult {
@@ -74,11 +76,15 @@ const NOT_APPLICABLE: Interception = { expected: false, before: [], crossed: [],
 /** 文件信道制品在节点工作区里的落点（node-spec 的输出约定）：验证代码靠这个相对位置 import 源码 */
 const FILE_OUTPUT_DIR = '.dsh-outputs';
 
-/** 真跑准入（ADR-028 决策 9）：没有台账、日限用尽、熔断触发——都拒绝发起。返回 null = 放行 */
+/** 真跑准入（ADR-028 决策 9）：没有台账、日限用尽、熔断触发、没带隔离 dsh home——都拒绝发起。返回 null = 放行 */
 function gateRealRun(input: UnitInput, set: string): string | null {
   if (input.ledgerFile === undefined) return '真跑必须带日限台账（ledgerFile）：没有台账的发起一律拒绝';
   const decision = admit(readJsonl<LedgerRow>(input.ledgerFile), { set });
-  return decision.ok ? null : decision.reason;
+  if (!decision.ok) return decision.reason;
+  if (input.dshHome === undefined || !existsSync(join(input.dshHome, 'profiles', 'orchestra-node'))) {
+    return '真跑必须带备好料的隔离 dsh home（dshHome，先跑 isolate）：没有它节点会话无 profile 可用';
+  }
+  return null;
 }
 
 function emptyFacts(): RunFacts {
@@ -136,6 +142,8 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
       interceptReason: null,
     };
   }
+  // 备好料的 dsh home 逐单元克隆：每个单元的会话档各归各的隔离目录，不共用也不外溢
+  if (!input.fake && input.dshHome !== undefined) cpSync(input.dshHome, dshHomeOf(home), { recursive: true });
   const launch = await launchProduct({
     repo: input.repo,
     home,

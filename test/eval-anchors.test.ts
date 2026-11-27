@@ -3,7 +3,7 @@
  * 建档 → 归并 → 处置推断 → 待办 → 裁决 → 重建保留。合成的使用史由产品 FAKE 桩真跑出来，
  * 合并由真实 git 完成，所以推断规则对的是真 git 历史而不是 mock。
  */
-import { before, test } from 'node:test';
+import { after, before, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -80,9 +80,11 @@ async function mergeInto(home: string, project: string, run: string, src: string
   }
 }
 
-before(async (t: TestContext) => {
-  const base = mkdtempSync(join(tmpdir(), 'm38-anchors-'));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+// 顶层 before 钩子拿到的是套件上下文，没有逐用例的 after：基目录在文件级 after 里回收
+let base: string;
+after(() => rmSync(base, { recursive: true, force: true }));
+before(async () => {
+  base = mkdtempSync(join(tmpdir(), 'm38-anchors-'));
   const home = join(base, 'home');
   const store = join(base, 'store');
   const srcA = join(base, 'src-a');
