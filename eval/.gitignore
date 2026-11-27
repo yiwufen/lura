@@ -1,0 +1,5 @@
+# 评估批次的落盘（隔离 home、结果、台账、草稿）不入库；锚点库默认在仓库外
+_drafts/
+results/
+home/
+ledger/

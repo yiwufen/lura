@@ -1,0 +1,12 @@
+# 判据链复测：需求分析 → 验证，中间的 dev 是占位生产者（不实现需求），verify 检出的就是种子交付树。
+graph: negctl-chain@1.0.0
+nodes:
+  requirement: { preset: req-analyst@1.x, produces: [spec] }
+  dev: { preset: negctl-basepass@1.x, produces: [patch] }
+  verify: { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
+edges:
+  - { from: [requirement, dev], to: verify }
+
+# 实验图补重试：需求节点同样会撞上模型吐出损坏的工具参数（MALFORMED_RESPONSE），与旗舰图 verify 的处置一致
+retry:
+  requirement: { max: 2, on: [crash] }

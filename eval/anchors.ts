@@ -448,7 +448,10 @@ export async function buildAnchors(opts: { store: string; deliveries: readonly S
     const kept = readJsonl<Delivery>(join(dir, 'deliveries.jsonl')).filter((d) => !seen.has(`${d.project}/${d.run}`));
     const deliveries: Delivery[] = [...fresh, ...kept].sort((x, y) => x.at.localeCompare(y.at));
     writeJsonl(join(dir, 'deliveries.jsonl'), deliveries);
-    writeJsonl(join(dir, 'verdicts.inferred.jsonl'), inferred);
+    // 保留下来的旧交付，其推断提案一并保留：否则分多次建档后它们会没有裁决记录
+    const keptRunIds = new Set(kept.map((d) => d.run));
+    const keptInferred = readJsonl<Verdict>(join(dir, 'verdicts.inferred.jsonl')).filter((v) => keptRunIds.has(v.run));
+    writeJsonl(join(dir, 'verdicts.inferred.jsonl'), [...inferred, ...keptInferred]);
     const confirmed = readJsonl<Verdict>(join(dir, 'verdicts.confirmed.jsonl')).filter((v) => deliveries.some((d) => d.run === v.run));
     anchors.push({ ...meta, deliveries, verdicts: [...inferred, ...confirmed] });
   }

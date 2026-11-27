@@ -273,6 +273,10 @@ test('eval anchors: 分多次建档是累加的——后一次扫描没覆盖到
   // 没被这次扫描碰到的锚点原样不动
   assert.equal(loadAnchors(store).length, 3);
   assert.equal(loadAnchors(store).find((a) => a.task === T2)!.deliveries.length, 1);
+  // 保留下来的旧交付，其推断提案也在——否则它们会没有裁决记录
+  const again = loadAnchors(store).find((a) => a.task === T1)!;
+  for (const d of again.deliveries) assert.ok(again.verdicts.some((v) => v.run === d.run), `${d.run} 没有裁决记录`);
+  assert.equal(latestVerdicts(again).get(S.runs.r1)?.action, 'merged-as-is');
 });
 
 test('eval anchors: 身份上溯——镜像 → 实验 clone → 本地仓 → 远端，链到顶不清空', async (t) => {

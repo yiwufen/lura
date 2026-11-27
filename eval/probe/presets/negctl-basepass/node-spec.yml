@@ -1,0 +1,16 @@
+id: negctl-basepass
+version: 1.0.0
+consumes: []
+produces: [patch]
+outputs:
+  patch: { channel: git }
+  test-report: { channel: file, path: .dsh-outputs/test-report.json }
+completion: |-
+  本节点是验证实验的占位生产者，不实现任务书里的任何需求。只做一件事：
+  在仓库根新建文件 .negctl-probe（内容为一行文字 negctl），把它提交到当前分支
+  （这是本节点的 git 信道产出）；不要改动任何其他文件，不要读任务书去实现它。
+  同时在 .dsh-outputs/test-report.json 写入 {"verdict": "green", "summary": "negctl placeholder producer"}。
+  inputs/ 与 .dsh-outputs/ 不要提交进分支。
+environment:
+  requires: [dsh]
+budget: { wall_clock_s: 600, max_tokens: 1500000 }
