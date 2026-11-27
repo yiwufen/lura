@@ -266,8 +266,8 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
     levels = await replayDelivery({
       mirror,
       run: facts.runId,
+      sha: facts.mainlineSha,
       baseSha: facts.base,
-      delivery,
       touched: judgeResult.touched,
       protectedPaths: input.oracle.protectedPaths ?? [],
       artifacts,
@@ -301,14 +301,17 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
 }
 
 /**
- * 三级回放：交付树已检出；再检出 base 与各反例，把验证代码与交付自带的测试按同一相对位置叠进
+ * 三级回放：另检出一份交付的原样，再检出 base 与各反例，把验证代码与交付自带的测试按同一相对位置叠进
  * 每一棵树——被测的是「这份验证」在交付 / 什么都没改 / 貌似合理的错误修复上的表现。
+ * 一致性必须在交付的原样上量：预言机那棵树被恢复过受保护路径、叠过隐藏测试，不是验证者当时看到的
+ * （E1 金丝雀实测：tester 的 A1 数既有用例 ≥7，预言机把 test/ 恢复成 base 的 2 个，一致性被自己弄失败）。
  */
 async function replayDelivery(opts: {
   mirror: string;
   run: string;
+  /** 交付的提交 */
+  sha: string;
   baseSha: string;
-  delivery: string;
   touched: readonly TouchedFile[];
   protectedPaths: readonly string[];
   artifacts: string[];
@@ -319,6 +322,8 @@ async function replayDelivery(opts: {
   const verifyCode = verifyPath === null ? null : ((await showArtifact(opts.mirror, opts.run, verifyPath)) ?? null);
   const verifyRel = join(FILE_OUTPUT_DIR, 'verify-code.test.ts');
   const devTests = devTestsOf(opts.touched, opts.protectedPaths);
+  const delivery = join(opts.workDir, 'tree-delivery-replay');
+  await checkout(opts.mirror, opts.sha, delivery);
 
   const others: string[] = [];
   const base = join(opts.workDir, 'tree-base');
@@ -335,12 +340,12 @@ async function replayDelivery(opts: {
   }
   const overlays: [string, string][] = [];
   if (verifyCode !== null) overlays.push([verifyRel, verifyCode]);
-  for (const t of devTests) overlays.push([t, readFileSync(join(opts.delivery, t), 'utf8')]);
+  for (const t of devTests) overlays.push([t, readFileSync(join(delivery, t), 'utf8')]);
   // 交付树也要叠：文件信道制品不进分支，交付的检出里没有 .dsh-outputs/
-  for (const tree of [opts.delivery, ...others]) for (const [rel, content] of overlays) overlayFile(tree, rel, content);
+  for (const tree of [delivery, ...others]) for (const [rel, content] of overlays) overlayFile(tree, rel, content);
 
   return replayLevels({
-    delivery: opts.delivery,
+    delivery,
     base: others.includes(base) ? base : undefined,
     negatives: negativeTrees,
     verifyCode: verifyCode === null ? undefined : verifyRel,

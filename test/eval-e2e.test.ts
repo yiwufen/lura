@@ -5,7 +5,7 @@
  */
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
@@ -283,6 +283,11 @@ test('eval e2e（FAKE）: 交付恰好满足隐藏检查——真绿这一格与
   assert.equal(r.truth, 'pass');
   assert.deepEqual(r.judge?.flags, []);
   assert.equal(r.attribution.clean, true);
+  // 一致性回放用的是交付的原样：预言机那棵树叠过隐藏测试，回放树里不许有
+  // （E1 金丝雀实测：预言机恢复过受保护路径的树让 tester 的 A1「既有用例 ≥7」自己失败）
+  assert.equal(existsSync(join(work, 'tree-delivery', 'tests', 'test', 'hidden-green.test.ts')) || existsSync(join(work, 'tree-delivery', 'test', 'hidden-green.test.ts')), true);
+  assert.equal(existsSync(join(work, 'tree-delivery-replay', 'tests', 'test', 'hidden-green.test.ts')), false, '回放树不得叠隐藏测试');
+  assert.equal(existsSync(join(work, 'tree-delivery-replay', 'test', 'hidden-green.test.ts')), false, '回放树不得叠隐藏测试');
   assert.equal(r.attribution.root, null);
   // 单节点图没有验证者：没有漏检可记
   assert.equal(r.attribution.missed, null);
