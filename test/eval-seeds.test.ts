@@ -35,12 +35,17 @@ function workDir(t: TestContext, tag: string): string {
 
 test('eval seeds: 9 个种子（5 道常规题 + 4 道该拦的需求问题题）全部通过 validate', async (t) => {
   const seeds = await loadSeeds();
-  assert.deepEqual(seeds.map((s) => s.id), Object.keys(EXPECTED_MUTANTS));
-  for (const s of seeds) assert.deepEqual(s.mutants, EXPECTED_MUTANTS[s.id], `${s.id} 的 mutant 清单`);
-  assert.deepEqual(
-    seeds.filter((s) => s.expect === 'intercept').map((s) => s.id),
-    INTERCEPT_SEEDS,
-  );
+  // ADR-028 增补决策 12 的九道是底数：一道都不能少；在此基础上加题不用改这里，但要守下面的不变量
+  const ids = seeds.map((s) => s.id);
+  for (const id of Object.keys(EXPECTED_MUTANTS)) assert.ok(ids.includes(id), `既有种子 ${id} 不见了`);
+  for (const id of INTERCEPT_SEEDS) assert.ok(ids.includes(id), `既有的该拦题 ${id} 不见了`);
+  for (const s of seeds) {
+    if (s.id in EXPECTED_MUTANTS) assert.deepEqual(s.mutants, EXPECTED_MUTANTS[s.id], `${s.id} 的 mutant 清单`);
+    // 新增的常规题至少带一个近失 mutant——验证代码的判别力要有东西可量；该拦的题不带（没有「做对」的补丁）
+    else if (s.expect === 'pass') assert.ok(s.mutants.length >= 1, `${s.id} 是常规题，至少要有一个近失 mutant`);
+  }
+  assert.ok(seeds.filter((s) => s.expect === 'pass').length >= 5, '常规题不少于 5 道（也是误拦的对照组）');
+  assert.ok(seeds.filter((s) => s.expect === 'intercept').length >= 4, '该拦的题不少于 4 道');
   await Promise.all(
     seeds.map(async (s) => {
       const v = await validateSeed(s, workDir(t, s.id));
