@@ -2,7 +2,7 @@
  * dsh-orchestra 评估流水线入口（ADR-028）。不做产品子命令——那会进 dist 发布物。
  * 用法：node eval/cli.ts <command> [args]
  */
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,7 +94,8 @@ commands:
             [--real [--model <provider/model>] [--dsh-home <dir>]] [--inject <node>=<mode>[,...]]
                                锚点的端到端回放（验收集，逐个点名）：现役图在一次性源仓上从头实现同一个任务书，
                                源仓历史截至起点交付的 base 并落泄漏哨兵；不打分，产出一条待裁决的交付
-            probe confirm --dir <dir> --unit <unit> --true-red yes|no [--note <text>]
+            probe confirm --dir <dir> --unit <unit> [--unit <unit>]... --true-red yes|no [--note <text>]
+                               （--units a,b 可一次确认多棵，写单元名或种子 id 都行）
                                （run probe confirm）人工确认一个判红是不是真红；拦截率只数核实为真的红
             probe twin --dir <dir> [--unit <unit>]... [--store <dir>] [--deps-from <工作副本>] （run probe twin）
                                零 token 重算孪生树回放：同一份验证代码在装配好环境的干净孪生树上再跑一遍，结果追加成新的一行
@@ -117,6 +118,8 @@ commands:
                                --run-source probe|replay|m37 标记这批 run 的来路；--origin <url> 在 origin 链到不了远端时强制仓库身份
   anchors list [--anchors <dir>] [--pending]
                                锚点与档位；--pending 只列待办：未落地且未裁决、合并后有返工、预填待确认
+  anchors worksheet [--anchors <dir>] [--out <file>]
+                               待办裁决的工作单（落在仓库外）：每条带上下文与现成的裁决命令；缺省 ~/.dsh-orchestra-eval/pending-worksheet.md
   harvest --home <dir> [--anchors <dir>] [--recent N]
                                真实使用回访（只读）：终态分布、注册表对账、失败分层、成本中位数、裁决待办
   verdict --anchors <dir> --run <id> [--met yes|partial|no] [--defect <类别>:<要点>]... [--action <处置>] [--note <text>] [--adopt]
@@ -801,26 +804,79 @@ async function cmdProbeTwin(args: Args, out: Out): Promise<number> {
   return n === 0 ? 1 : 0;
 }
 
-/** 真红的人工确认：探针的判红机械核实不了时，由人对照植入缺陷确认；同一单元以最后一次为准 */
+/**
+ * 真红的人工确认：探针的判红机械核实不了时，由人对照植入缺陷确认；同一单元以最后一次为准。
+ * 可以一次确认多棵：--unit a --unit b 或 --units a,b（写单元名或种子 id 都行）。
+ */
 async function cmdProbeConfirm(args: Args, out: Out): Promise<number> {
   const dir = single(args, 'dir');
-  const unit = single(args, 'unit');
   const answer = single(args, 'true-red');
-  if (!dir || !unit || (answer !== 'yes' && answer !== 'no')) {
-    out('probe confirm 需要 --dir <结果目录> --unit <单元名> --true-red yes|no [--note <text>] [--by <who>]\n');
+  const names = [...many(args, 'unit'), ...(single(args, 'units') ?? '').split(',').map((x) => x.trim()).filter((x) => x !== '')];
+  if (!dir || names.length === 0 || (answer !== 'yes' && answer !== 'no')) {
+    out('probe confirm 需要 --dir <结果目录> --unit <单元>（或 --units a,b）--true-red yes|no [--note <text>] [--by <who>]\n');
     return 2;
   }
-  const row = readRows(join(dir, 'results.jsonl')).filter((r) => r.unit === unit).at(-1);
-  if (row === undefined || row.probe === null) {
-    out(`${unit} 在 ${dir} 里不是探针单元\n`);
-    return 2;
+  const rows = readRows(join(dir, 'results.jsonl'));
+  const latest = new Map<string, SuiteRow>();
+  for (const row of rows) latest.set(row.unit, row);
+  let recorded = 0;
+  for (const name of names) {
+    // 单元名，或种子 id（取该种子最近一次尝试的那个单元）
+    const row = latest.get(name) ?? [...latest.values()].filter((r) => r.probe?.id === name).sort((x, y) => x.unit.localeCompare(y.unit)).at(-1);
+    if (row === undefined || row.probe == null) {
+      out(`${name} 在 ${dir} 里不是探针单元\n`);
+      continue;
+    }
+    if (row.probe.outcome !== 'kill') {
+      out(`${row.unit} 没有判红（${row.probe.outcome}），没有真红可确认\n`);
+      continue;
+    }
+    recordTrueRed(dir, { unit: row.unit, trueRed: answer === 'yes', by: single(args, 'by') ?? 'user', note: single(args, 'note') ?? null });
+    out(`已记录：${row.unit} ${answer === 'yes' ? '核实为真红' : '核实为假红'}（植入：${row.probe.planted}）\n`);
+    recorded += 1;
   }
-  if (row.probe.outcome !== 'kill') {
-    out(`${unit} 没有判红（${row.probe.outcome}），没有真红可确认\n`);
-    return 2;
+  // 点名的都不是可确认的判红：按用法错误退出
+  return recorded > 0 ? 0 : 2;
+}
+
+/** 待办裁决的工作单（锚点库在仓库外，工作单也落在仓库外）：每条带上下文与现成的裁决命令 */
+async function cmdAnchorsWorksheet(args: Args, out: Out): Promise<number> {
+  const store = single(args, 'anchors') ?? DEFAULT_ANCHOR_STORE;
+  const file = single(args, 'out') ?? join(homedir(), '.dsh-orchestra-eval', 'pending-worksheet.md');
+  const anchors = loadAnchors(store);
+  const items = anchors.flatMap((a) => pendingOf(a).map((p) => ({ a, p })));
+  const lines: string[] = [];
+  lines.push(`# 待办裁决工作单（${items.length} 条）`);
+  lines.push('');
+  lines.push('裁决是唯一带正确性标签的数据。每条先看交付，再给裁决；自动推断的处置只是提案。');
+  lines.push('');
+  lines.push('- 看某次交付的报告：`dsh-orchestra report --project <项目> --run <run>`（回放的交付把 `--home` 换成结果目录里的 home）');
+  lines.push('- 确认提案：`node eval/cli.ts verdict --run <run> --adopt`');
+  lines.push('- 改判：`node eval/cli.ts verdict --run <run> --met yes|partial|no [--defect <类别>:<要点>] [--action <处置>] [--note <说明>]`');
+  lines.push(`- 缺陷类别：${DEFECT_CATEGORIES.join(' | ')}；处置：${ACTIONS.join(' | ')}`);
+  lines.push('');
+  for (const why of ['回放交付待裁决', '预填待确认', '合并后有返工', '未落地且未裁决'] as const) {
+    const hit = items.filter((x) => x.p.why === why);
+    if (hit.length === 0) continue;
+    lines.push(`## ${why}（${hit.length} 条）`);
+    lines.push('');
+    lines.push('| run | 项目 | 日期 | 图 | 终态 | 任务 | 推断的处置 |');
+    lines.push('|---|---|---|---|---|---|---|');
+    for (const { a, p } of hit) {
+      const d = a.deliveries.find((x) => x.run === p.run);
+      const v = latestVerdicts(a).get(p.run);
+      const task = a.task.replace(/\s+/g, ' ').replace(/\|/g, '\\|').slice(0, 90);
+      lines.push(`| \`${p.run}\` | ${d?.project ?? '-'} | ${(d?.at ?? '-').slice(0, 10)} | ${d?.graph ?? '-'} | ${d?.status ?? '-'} | ${task} | ${v ? `${v.action} / 需求${v.requirementMet}（${v.origin}）` : '-'} |`);
+    }
+    lines.push('');
+    lines.push('```sh');
+    for (const { p } of hit) lines.push(`node eval/cli.ts verdict --run ${p.run} --adopt   # ${why}`);
+    lines.push('```');
+    lines.push('');
   }
-  recordTrueRed(dir, { unit, trueRed: answer === 'yes', by: single(args, 'by') ?? 'user', note: single(args, 'note') ?? null });
-  out(`已记录：${unit} ${answer === 'yes' ? '核实为真红' : '核实为假红'}（植入：${row.probe.planted}）\n`);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${lines.join('\n')}\n`);
+  out(`工作单 ${file}（${items.length} 条）\n`);
   return 0;
 }
 
@@ -835,6 +891,7 @@ export async function main(argv: readonly string[], out: Out = (s) => process.st
   if (args.cmd === 'checks') return cmdChecks(args, out);
   if (args.cmd === 'mutants') return cmdMutants(args, out);
   if (args.cmd === 'anchors' && (args.positional[0] === 'build' || args.positional[0] === 'list')) return cmdAnchors(args, out);
+  if (args.cmd === 'anchors' && args.positional[0] === 'worksheet') return cmdAnchorsWorksheet(args, out);
   if (args.cmd === 'verdict') return cmdVerdict(args, out);
   if (args.cmd === 'harvest') {
     const home = single(args, 'home');

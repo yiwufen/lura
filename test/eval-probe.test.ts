@@ -299,3 +299,23 @@ test('eval probe: 孪生树回放前先装配环境——按锁文件选安装�
   assert.match(text, /重算 1 行/);
   assert.equal(await main(['run', 'probe', 'twin'], () => {}), 2);
 });
+
+test('eval probe confirm: 一次确认多棵（单元名或种子 id 都行）；不是判红的、不是探针的如实跳过', async (t) => {
+  const dir = workDir(t, 'confirm-batch');
+  const made = await makeStore(dir);
+  // 两棵缺陷树（同一个合成仓上的两个种子 id）+ 一棵干净树
+  const defect2 = { ...made.seeds[0]!, id: 'synth-defect-2' };
+  const items = probeItems({ seeds: [...made.seeds, defect2], repo: ROOT, store: made.store, graph: 'chain', inject: () => 'verify=red-always' });
+  const runDir = join(dir, 'run');
+  // 干净树那一个单元不注入：桩默认判绿
+  const clean = items.find((it) => it.unit === 'eval-synth-clean-current-r1')!;
+  await runSuite([...items.filter((it) => it !== clean), { ...clean, build: async (w) => ({ ...(await clean.build(w)), inject: undefined }) }], { dir: runDir, fake: true });
+  let text = '';
+  assert.equal(await main(['run', 'probe', 'confirm', '--dir', runDir, '--units', 'synth-defect,eval-synth-defect-2-current-r1,synth-clean,nope', '--true-red', 'yes'], (s) => (text += s)), 0);
+  assert.equal((text.match(/已记录/g) ?? []).length, 2, '两棵判红的记上了');
+  assert.match(text, /eval-synth-clean-current-r1 没有判红/);
+  assert.match(text, /nope 在 .* 里不是探针单元/);
+  assert.deepEqual(loadTrueRed(runDir).size, 2);
+  assert.match(renderGroup(summarize(readRows(join(runDir, 'results.jsonl')), loadTrueRed(runDir))[0]!).join('\n'), /人工确认 2/);
+  assert.equal(await main(['run', 'probe', 'confirm', '--dir', runDir, '--true-red', 'yes'], () => {}), 2, '没点名单元');
+});

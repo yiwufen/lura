@@ -6,7 +6,7 @@
 import { after, before, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -365,6 +365,25 @@ test('eval anchors: 端到端回放——一次性源仓只到起点交付的 ba
   assert.match(text, /锚点回放 1 个（验收集，未裁决）：交付 1\/1/);
   assert.match(text, /完成需求率 \/ 检出缺陷率 \/ 正确交付：无数——真值是用户对每次新交付的裁决，待裁决 1 条/);
   assert.match(text, /交付率 \/ 完成需求率 \/ 检出缺陷率：无数（本栏没有常规题单元）/);
+
+test('eval anchors: 待办裁决的工作单——落在仓库外，按原因分节，每节带现成的裁决命令', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'm38-anchor-sheet-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'sheet.md');
+  let text = '';
+  assert.equal(await main(['anchors', 'worksheet', '--anchors', S.store, '--out', file], (s) => (text += s)), 0);
+  const sheet = readFileSync(file, 'utf8');
+  const pending = loadAnchors(S.store).flatMap(pendingOf);
+  assert.match(text, new RegExp(`工作单 .*（${pending.length} 条）`));
+  assert.match(sheet, new RegExp(`^# 待办裁决工作单（${pending.length} 条）`));
+  // 每条待办都有一行上下文和一条确认命令
+  for (const p of pending) {
+    assert.ok(sheet.includes(`\`${p.run}\``), `${p.run} 有上下文行`);
+    assert.ok(sheet.includes(`node eval/cli.ts verdict --run ${p.run} --adopt`), `${p.run} 有裁决命令`);
+  }
+  assert.match(sheet, /自动推断的处置只是提案/);
+  assert.ok(!sheet.includes('| ' + 'x'.repeat(500)), '任务被截短');
+});
 });
 
 test('eval anchors: 端到端回放的泄漏哨兵——一次性源仓里出现起点之后的引用就报出来', async (t) => {
