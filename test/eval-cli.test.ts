@@ -42,7 +42,7 @@ test('eval cli: 无参数或未知命令 → 用法说明 + 退出码 2', async 
 test('eval cli: validate 单题与无匹配——退出码如实（全量自校验由 test/eval-seeds.test.ts 覆盖，这里不重复烧 CPU）', async () => {
   const one = await cli(['validate', 'shared-util-regression']);
   assert.equal(one.code, 0, one.out);
-  assert.match(one.out, /ok   shared-util-regression\s+base 红 2\/2\s+gold pass\s+edit-shared-slugify:\d+ 红/);
+  assert.match(one.out, /ok   shared-util-regression\s+pass\s+base 红 2\/2\s+gold pass\s+edit-shared-slugify:\d+ 红/);
   const none = await cli(['validate', 'no-such-seed']);
   assert.equal(none.code, 2);
 });

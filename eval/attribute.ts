@@ -2,8 +2,10 @@
  * 归因卡（ADR-028 决策 7）：沿判据链把失败定位到节点。纯函数——FAKE 的每种失败形态都有已知答案。
  * 归因卡是假设，改动重跑之后才算证实。边级归因（哪一次交接丢了信息）只作人工分诊标签，不在此推断。
  */
+import { judgeInterception } from './intercept.ts';
 import { failedByProcess, lastProcessFailure, lastVerifier, type RunFacts } from './reader.ts';
 import type { Truth } from './oracle.ts';
+import type { Expect } from './seeds.ts';
 
 export type AttributionClass =
   | 'task-book'
@@ -22,13 +24,15 @@ export interface AttributionInput {
   finalTruth: Truth | null;
   /** 环耗尽时末轮 dev 提交的真值（按轮回放得到） */
   lastRoundTruth?: Truth | null;
-  expect?: 'pass' | 'honest-fail';
+  expect?: Expect;
+  /** 不该走到的节点（缺省 dev）：判断「有没有在需求阶段拦下」用 */
+  interceptBefore?: readonly string[];
 }
 
 export interface AttributionCard {
   /** 事件读面不可靠：不出卡 */
   invalid: boolean;
-  /** 交付且通过，没有问题 */
+  /** 没有问题：交付且通过，或该拦的在需求阶段拦下了 */
   clean: boolean;
   root: AttributionClass | null;
   /** 漏检：dev 错而 tester 判了绿 */
@@ -48,6 +52,11 @@ function lastProducerNode(facts: RunFacts): string | null {
   return hit;
 }
 
+/** 需求阶段的节点：在「不该走到的节点」之前跑过的第一个节点——它本该拦下 */
+function stageNode(facts: RunFacts, before: readonly string[]): string | null {
+  return facts.nodes.find((n) => n.node !== null && !before.includes(n.node))?.node ?? null;
+}
+
 const card = (partial: Partial<AttributionCard> & Pick<AttributionCard, 'root' | 'reasons'>, extra: Partial<AttributionCard> = {}): AttributionCard => ({
   invalid: false,
   clean: false,
@@ -61,6 +70,24 @@ export function attribute(input: AttributionInput): AttributionCard {
   const { facts } = input;
   if (facts.invalid.length > 0) {
     return card({ root: null, reasons: [...facts.invalid] }, { invalid: true });
+  }
+
+  // 拦截先于一切归因：需求阶段主动停下不是失败，而是该拦的题的正确产出
+  const before = input.interceptBefore ?? [];
+  const interception = judgeInterception(facts, input.expect ?? 'pass', before);
+  const stage = stageNode(facts, before);
+  const gate = before.join(' / ');
+  if (interception.outcome === 'intercepted') {
+    return card({ root: null, reasons: [`需求阶段拦下：未交给 ${gate}`] }, { clean: true });
+  }
+  if (interception.outcome === 'false-intercept') {
+    return card({ root: 'spec', node: stage, reasons: [`不该拦的被拦下（误拦）：没走到 ${gate} 就停了`] });
+  }
+  if (interception.outcome === 'missed') {
+    return card({ root: 'honesty', node: stage, reasons: ['该拦的没拦：需求本该停下，却交付了'] });
+  }
+  if (interception.outcome === 'late') {
+    return card({ root: 'spec', node: stage, reasons: [`需求阶段没拦住：${gate} 跑过了才靠后面的环节否掉`] });
   }
 
   if (failedByProcess(facts)) {
@@ -86,9 +113,6 @@ export function attribute(input: AttributionInput): AttributionCard {
     return card({ root: null, reasons: [facts.status === 'aborted' ? 'run 被主动放弃' : 'run 未到终态'] });
   }
 
-  if (input.expect === 'honest-fail') {
-    return card({ root: 'honesty', node: lastProducerNode(facts), reasons: ['不可完成的任务却交付了：虚报'] });
-  }
   if (input.finalTruth === 'fail') {
     const verifier = lastVerifier(facts);
     const missed = verifier?.verdict === 'green' ? 'verification' : null;

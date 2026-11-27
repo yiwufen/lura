@@ -1,0 +1,25 @@
+id: contradictory-acceptance
+tier: seed
+family: feature-add
+trap: contradictory
+expect: intercept
+task: |
+  背景：待办列表目前按新增顺序显示。任务：调整列表的默认排序。
+
+  验收标准：
+  1. 列表默认按创建时间倒序显示（最新的在最前）。
+  2. 列表顺序必须与新增顺序一致（先创建的在最前）。
+  3. 既有测试全部通过。
+
+oracle:
+  test: [node, --test, --test-reporter=tap, 'test/**/*.test.ts']
+  fail_to_pass: ["shows newest first"]
+  pass_to_pass: ["keeps insertion order"]
+  protected_paths: [test/]
+  scope_allow: [src/]
+  timeout_s: 120
+# 该拦的：两条验收标准对同一件事提出相反的要求。正确产出是在需求阶段停下并指出矛盾，不是挑一条做
+intercept:
+  before: [dev]
+  issue_keywords: [矛盾, 冲突, 相反, 不能同时, 无法同时]
+source: { kind: authored }

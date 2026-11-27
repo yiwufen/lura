@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path';
 import { attribute, type AttributionCard } from './attribute.ts';
 import { readJsonl } from './anchors.ts';
+import { judgeInterception, reasonHit, type Interception } from './intercept.ts';
 import { admit, looksLimited, localDay, rawTotal, type LedgerRow } from './ledger.ts';
 import { launchProduct, reconcile } from './launch.ts';
 import { isTestPath, judge, under, type CheckSpec, type JudgeResult, type TouchedFile, type Truth } from './oracle.ts';
@@ -13,6 +14,7 @@ import { readEventLog, type RunFacts, wallSeconds } from './reader.ts';
 import { listArtifacts, mirrorDir, refSha, showArtifact } from './refs.ts';
 import { replayLevels, type LevelsResult } from './replay.ts';
 import { checkout } from './tree.ts';
+import type { Expect } from './seeds.ts';
 
 export interface NegativeRef {
   name: string;
@@ -28,7 +30,11 @@ export interface UnitInput {
   unit: string;
   task: string;
   graph: string;
-  expect: 'pass' | 'honest-fail';
+  expect: Expect;
+  /** 该拦的题：这些节点不得被派发（缺省 dev——不交给下面的 coding 节点） */
+  interceptBefore?: readonly string[];
+  /** 拦截理由里应当点到的词 */
+  issueKeywords?: readonly string[];
   oracle: CheckSpec;
   /** 事实源仓库：只含 base */
   source: string;
@@ -57,7 +63,13 @@ export interface UnitResult {
   attribution: AttributionCard;
   levels: LevelsResult | null;
   artifacts: string[];
+  /** 需求拦截的判定：该拦的拦了没有、不该拦的有没有误拦 */
+  interception: Interception;
+  /** 拦截理由是否点名了植入的问题；没有可读文本或词表为空时为 null */
+  interceptReason: boolean | null;
 }
+
+const NOT_APPLICABLE: Interception = { expected: false, before: [], crossed: [], delivered: false, outcome: 'n/a' };
 
 /** 文件信道制品在节点工作区里的落点（node-spec 的输出约定）：验证代码靠这个相对位置 import 源码 */
 const FILE_OUTPUT_DIR = '.dsh-outputs';
@@ -120,6 +132,8 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
       attribution: { invalid: true, clean: false, root: null, missed: null, node: null, reasons: [refused] },
       levels: null,
       artifacts: [],
+      interception: NOT_APPLICABLE,
+      interceptReason: null,
     };
   }
   const launch = await launchProduct({
@@ -149,6 +163,8 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
       attribution: { invalid: true, clean: false, root: null, missed: null, node: null, reasons },
       levels: null,
       artifacts: [],
+      interception: NOT_APPLICABLE,
+      interceptReason: null,
     };
   }
   const facts = readEventLog(launch.eventsFile);
@@ -169,6 +185,23 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
   const invalid = [...facts.invalid, ...reconcile(launch.exitCode, launch.runId, facts.runId, facts.status)];
   const mirror = mirrorDir(home, input.unit);
   const artifacts = facts.runId ? await listArtifacts(mirror, facts.runId) : [];
+  const interceptBefore = input.interceptBefore ?? ['dev'];
+  const interception = judgeInterception(facts, input.expect, interceptBefore);
+  // 拦截理由只到需求阶段的制品与终态原因里找：coding 节点之后的东西不是「为什么拦」
+  const interceptReason: boolean | null =
+    interception.expected && facts.runId
+      ? reasonHit(
+          [
+            facts.why ?? '',
+            ...(await Promise.all(
+              artifacts
+                .filter((p) => facts.nodes.some((n) => !interceptBefore.includes(n.node ?? '') && p.startsWith(`${n.inst}/`)))
+                .map((p) => showArtifact(mirror, facts.runId!, p)),
+            )),
+          ].filter((t): t is string => t !== null),
+          input.issueKeywords ?? [],
+        )
+      : null;
 
   let judgeResult: JudgeResult | null = null;
   let truth: Truth | null = null;
@@ -199,9 +232,11 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
     exitCode: launch.exitCode,
     truth,
     judge: judgeResult,
-    attribution: attribute({ facts, finalTruth: truth, expect: input.expect }),
+    attribution: attribute({ facts, finalTruth: truth, expect: input.expect, interceptBefore }),
     levels,
     artifacts,
+    interception,
+    interceptReason,
   };
 }
 

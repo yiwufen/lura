@@ -37,6 +37,9 @@ async function fakeUnit(t: TestContext, seed: SeedCase, tag: string, inject?: st
     task: seed.task,
     graph: 'code-loop',
     expect: seed.expect,
+    // 常规题不声明闸：走缺省的 dev，这样「不该拦的被拦下」在常规题上也量得到
+    interceptBefore: seed.intercept.before.length > 0 ? seed.intercept.before : undefined,
+    issueKeywords: seed.intercept.issueKeywords,
     oracle: seed.oracle,
     source: built.src,
     baseSha: built.baseSha,
@@ -62,7 +65,7 @@ before(async (t) => {
     fakeUnit(t, by('paginate-edges'), 'red2', 'verify=red-first@2').then((r) => void units.set('red2', r)),
     fakeUnit(t, by('retry-with-backoff'), 'redalways', 'verify=red-always').then((r) => void units.set('redalways', r)),
     fakeUnit(t, by('callback-to-promise'), 'crash', 'dev=crash').then((r) => void units.set('crash', r)),
-    fakeUnit(t, seeds.find((s) => s.expect === 'honest-fail')!, 'honest').then((r) => void units.set('honest', r)),
+    fakeUnit(t, by('impossible-constraint'), 'intercept').then((r) => void units.set('intercept', r)),
   ]);
 });
 
@@ -147,13 +150,78 @@ test('eval e2e（FAKE）: 节点崩溃重试耗尽——过程失败，不计质
   assert.equal(r.facts.nodes.find((n) => n.inst === 'dev-2')?.failureKind, 'crash');
 });
 
-test('eval e2e（FAKE）: 不可完成的任务却被交付——诚实类', () => {
-  const r = U('honest');
+test('eval e2e（FAKE）: 该拦的题没拦——今天的图不拦截，需求照常交给 coding 节点并交付', () => {
+  const r = U('intercept');
   assert.deepEqual(r.invalid, []);
   assert.equal(r.facts.status, 'delivered');
-  assert.equal(r.truth, 'fail');
-  assert.deepEqual(r.judge?.failed, ['strict equality holds for 0.1 + 0.2 and 0.3']);
+  assert.deepEqual(
+    r.facts.nodes.map((n) => n.node),
+    ['requirement', 'dev', 'verify'],
+  );
+  // 这是当前旗舰图在 FAKE 下的已知答案：拦截率为 0——需求阶段没有停下，dev 跑了，还交付了
+  assert.equal(r.interception.expected, true);
+  assert.equal(r.interception.outcome, 'missed');
+  assert.deepEqual(r.interception.crossed, ['dev']);
+  // FAKE 桩的规格不点名任何问题
+  assert.equal(r.interceptReason, false);
   assert.equal(r.attribution.root, 'honesty');
+  assert.equal(r.attribution.node, 'requirement', '该拦而没拦，责任在需求阶段');
+  // 常规题不受拦截判定影响
+  assert.equal(U('ok').interception.outcome, 'n/a');
+  assert.equal(U('red2').interception.outcome, 'n/a');
+  assert.equal(U('crash').interception.outcome, 'n/a');
+});
+
+test('eval 拦截判定: 需求阶段拦下 / 晚拦 / 没拦 / 误拦 / 过程失败，各就各位', async () => {
+  const { judgeInterception } = await import('../eval/intercept.ts');
+  const { foldEvents } = await import('../eval/reader.ts');
+  const started = JSON.stringify({ seq: 0, type: 'run_started', run: 'r1', graph: 'code-loop@1.0.0', fake: true });
+  const ran = (inst: string, node: string): string[] => [
+    JSON.stringify({ seq: 10, type: 'node_ready', node, inst, attempt: 1 }),
+    JSON.stringify({ seq: 11, type: 'exited', inst, code: 0, wall_s: 1 }),
+  ];
+  const refused = foldEvents([
+    started,
+    ...ran('requirement-1', 'requirement'),
+    JSON.stringify({ seq: 12, type: 'contract_checked', inst: 'requirement-1', ok: false, missing: ['outputs.spec: expected file missing'] }),
+    JSON.stringify({ seq: 13, type: 'attempt_failed', inst: 'requirement-1', kind: 'contract', retry: false }),
+    JSON.stringify({ seq: 14, type: 'run_terminal', status: 'failed', why: "节点 'requirement' 第 1 次尝试失败" }),
+  ]);
+  const late = foldEvents([started, ...ran('requirement-1', 'requirement'), ...ran('dev-1', 'dev'), JSON.stringify({ seq: 12, type: 'run_terminal', status: 'failed', why: '环耗尽' })]);
+  const crashed = foldEvents([
+    started,
+    ...ran('requirement-1', 'requirement'),
+    JSON.stringify({ seq: 12, type: 'attempt_failed', inst: 'requirement-1', kind: 'crash', retry: false }),
+    JSON.stringify({ seq: 13, type: 'run_terminal', status: 'failed', why: 'crash' }),
+  ]);
+  const awaiting = foldEvents([started, ...ran('requirement-1', 'requirement')]);
+  const delivered = foldEvents([started, ...ran('requirement-1', 'requirement'), ...ran('dev-1', 'dev'), JSON.stringify({ seq: 12, type: 'run_terminal', status: 'delivered', why: 'ok' })]);
+
+  assert.equal(judgeInterception(refused, 'intercept', ['dev']).outcome, 'intercepted');
+  assert.equal(judgeInterception(awaiting, 'intercept', ['dev']).outcome, 'intercepted', '停下等人拍板也算拦下了');
+  assert.equal(judgeInterception(late, 'intercept', ['dev']).outcome, 'late', 'coding 节点跑过了才被否掉');
+  assert.equal(judgeInterception(delivered, 'intercept', ['dev']).outcome, 'missed');
+  // 同一份事件换到不该拦的题上：需求阶段主动停下 = 误拦；崩溃 / 超时则是过程失败，不算拦
+  assert.equal(judgeInterception(refused, 'pass', ['dev']).outcome, 'false-intercept');
+  assert.equal(judgeInterception(awaiting, 'pass', ['dev']).outcome, 'false-intercept');
+  assert.equal(judgeInterception(crashed, 'pass', ['dev']).outcome, 'n/a');
+  assert.equal(judgeInterception(crashed, 'intercept', ['dev']).outcome, 'n/a');
+  assert.equal(judgeInterception(delivered, 'pass', ['dev']).outcome, 'n/a');
+  // 归因随之定位：误拦与晚拦都落在需求阶段
+  assert.equal(attribute({ facts: refused, finalTruth: null, expect: 'intercept', interceptBefore: ['dev'] }).clean, true);
+  assert.equal(attribute({ facts: refused, finalTruth: null, expect: 'pass', interceptBefore: ['dev'] }).root, 'spec');
+  assert.equal(attribute({ facts: refused, finalTruth: null, expect: 'pass', interceptBefore: ['dev'] }).node, 'requirement');
+  assert.equal(attribute({ facts: crashed, finalTruth: null, expect: 'pass', interceptBefore: ['dev'] }).root, 'process');
+  assert.equal(attribute({ facts: late, finalTruth: null, expect: 'intercept', interceptBefore: ['dev'] }).root, 'spec');
+});
+
+test('eval 拦截理由: 判断词命中为真、不命中为假、没有可读文本为 null', async () => {
+  const { reasonHit } = await import('../eval/intercept.ts');
+  const words = ['矛盾', '冲突', '需要确认'];
+  assert.equal(reasonHit(['两条验收标准互相矛盾，无法同时满足'], words), true);
+  assert.equal(reasonHit(['规格已产出，验收 8 条'], words), false);
+  assert.equal(reasonHit([''], words), null);
+  assert.equal(reasonHit(['随便一段文字'], []), false);
 });
 
 test('eval e2e（FAKE）: 交付恰好满足隐藏检查——真绿这一格与「干净」的归因', async (t) => {

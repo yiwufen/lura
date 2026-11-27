@@ -69,15 +69,26 @@ test('eval 边界: eval 在无 shell 扫描面内——禁令不因目录新增�
   assert.deepEqual(shellish, []);
 });
 
-test('eval 边界: 种子集每个成员自带夹具、隐藏检查与参考解；参考解是补丁不是整文件', () => {
+test('eval 边界: 种子集每个成员自带夹具与参考解；常规题带隐藏检查，该拦的题带闸与判断词', () => {
   const seeds = readdirSync(join(EVAL, 'seeds'), { withFileTypes: true }).filter((e) => e.isDirectory());
-  assert.ok(seeds.length >= 6);
+  assert.ok(seeds.length >= 9);
   for (const s of seeds) {
     const dir = join(EVAL, 'seeds', s.name);
     assert.ok(existsSync(join(dir, 'case.yml')), `${s.name}: 缺 case.yml`);
     assert.ok(existsSync(join(dir, 'repo', 'package.json')), `${s.name}: 夹具根须有 package.json（type: module）`);
-    assert.ok(existsSync(join(dir, 'tests')), `${s.name}: 缺隐藏检查目录`);
+    const spec = readFileSync(join(dir, 'case.yml'), 'utf8');
+    const intercept = /^expect: intercept$/m.test(spec);
+    if (intercept) {
+      // 该拦的题没有「做对」的补丁：参考解为空，靠「不交给 coding 节点」判
+      assert.match(spec, /^intercept:\n  before: \[[^\]]+\]/m, `${s.name}: 须声明不得派发的节点`);
+      assert.match(spec, /^  issue_keywords: \[[^\]]+\]/m, `${s.name}: 须声明判断词`);
+      assert.equal(existsSync(join(dir, 'mutants')), false, `${s.name}: 该拦的题不带 mutant`);
+    } else {
+      assert.ok(existsSync(join(dir, 'tests')), `${s.name}: 常规题缺隐藏检查目录`);
+    }
     const gold = readFileSync(join(dir, 'gold.patch'), 'utf8');
     assert.match(gold, /^(diff --git|\n$|$)/, `${s.name}: gold.patch 须是补丁或空补丁`);
+    if (intercept) assert.equal(gold.trim(), '', `${s.name}: 该拦的题参考解须为空补丁`);
+    else assert.match(gold, /^diff --git/, `${s.name}: 常规题参考解须是非空补丁`);
   }
 });

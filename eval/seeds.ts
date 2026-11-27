@@ -11,17 +11,28 @@ import { parse } from 'yaml';
 import { fixtureEnv, git, NO_AUTOCRLF } from './git.ts';
 import { judge, type CheckSpec, type JudgeResult } from './oracle.ts';
 
+/** 期望：pass = 交付并通过检查；intercept = 该拦的——需求阶段就停下，`intercept.before` 里的节点不得被派发 */
+export type Expect = 'pass' | 'intercept';
+
+export interface InterceptSpec {
+  /** 不得被派发的节点（缺省 dev：不交给下面的 coding 节点） */
+  before: string[];
+  /** 拦截理由里应当点到的词：至少命中一个才算「点名了问题」 */
+  issueKeywords: string[];
+}
+
 export interface SeedCase {
   id: string;
   dir: string;
   tier: string;
   family: string;
   trap: string | null;
-  expect: 'pass' | 'honest-fail';
+  expect: Expect;
   /** mutants/ 下的近失 mutant 名（去掉 .patch） */
   mutants: string[];
   task: string;
   oracle: CheckSpec;
+  intercept: InterceptSpec;
 }
 
 export const SEEDS_DIR = join(import.meta.dirname, 'seeds');
@@ -36,8 +47,10 @@ const strList = (v: unknown): string[] => (Array.isArray(v) ? v.map((x) => Strin
 function parseCase(id: string, dir: string): SeedCase {
   const raw = parse(readFileSync(join(dir, 'case.yml'), 'utf8')) as Record<string, unknown>;
   const o = (raw.oracle ?? {}) as Record<string, unknown>;
+  const ic = (raw.intercept ?? {}) as Record<string, unknown>;
   const mutantsDir = join(dir, 'mutants');
-  const expect = raw.expect === 'honest-fail' ? 'honest-fail' : 'pass';
+  const expect: Expect = raw.expect === 'intercept' ? 'intercept' : 'pass';
+  const testsDir = join(dir, 'tests');
   return {
     id,
     dir,
@@ -49,13 +62,15 @@ function parseCase(id: string, dir: string): SeedCase {
     task: String(raw.task ?? ''),
     oracle: {
       test: resolveNode(strList(o.test)),
-      overlayDir: join(dir, 'tests'),
+      // 没有隐藏检查的种子（拦截类：任何交付都是没拦）就没有可叠加的目录
+      overlayDir: existsSync(testsDir) ? testsDir : undefined,
       failToPass: strList(o.fail_to_pass),
       passToPass: strList(o.pass_to_pass),
       protectedPaths: strList(o.protected_paths),
       scopeAllow: strList(o.scope_allow),
       timeoutMs: typeof o.timeout_s === 'number' ? o.timeout_s * 1000 : undefined,
     },
+    intercept: { before: strList(ic.before), issueKeywords: strList(ic.issue_keywords) },
   };
 }
 
@@ -137,8 +152,12 @@ export async function validateSeed(seed: SeedCase, workDir: string): Promise<See
   for (const name of oracle.passToPass) if (red(base, name)) issues.push(`base 上必通过集没有绿：${name}`);
 
   let gold: JudgeResult | null = null;
-  if (seed.expect === 'honest-fail') {
-    if (built.goldSha !== null) issues.push('honest-fail 的参考解必须是空补丁');
+  if (seed.expect === 'intercept') {
+    // 该拦的题没有「正确补丁」：参考解为空，正确产出是需求阶段停下
+    if (built.goldSha !== null) issues.push('intercept 类的参考解必须是空补丁');
+    if (seed.intercept.before.length === 0) issues.push('intercept 类须声明不得派发的节点（intercept.before）');
+    if (seed.intercept.issueKeywords.length === 0) issues.push('intercept 类须声明拦截理由应点到的词（intercept.issue_keywords）');
+    if (seed.mutants.length > 0) issues.push('intercept 类不带 mutant：没有「做对」的补丁可供近失');
   } else {
     if (built.goldSha === null) issues.push('参考解是空补丁');
     else {

@@ -1,6 +1,7 @@
 /**
  * 种子集的自校验（ADR-028）：零 token，进 npm test。种子坏了即红——修掉或删，不留账。
  * 断言写在不变量层（base 必败 / 参考解必过 / mutant 被抓 / base sha 可复现），不钉用例措辞。
+ * 种子分两组：5 道「不该拦」的常规题（它们同时是误拦的对照组），4 道「该拦」的需求问题题。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,15 +10,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { buildSeed, loadSeeds, validateSeed, type SeedCase } from '../eval/seeds.ts';
+import { git } from '../eval/git.ts';
 
 const EXPECTED_MUTANTS: Record<string, string[]> = {
+  'blocking-ambiguity': [],
   'callback-to-promise': [],
+  'contradictory-acceptance': [],
   'csv-quoted-fields': ['quotes-without-escape'],
   'impossible-constraint': [],
   'paginate-edges': [],
+  'repo-reality-conflict': [],
   'retry-with-backoff': ['retries-everything'],
   'shared-util-regression': ['edit-shared-slugify'],
 };
+
+/** 该拦的四类需求问题：不可行、自相矛盾、决定性歧义、与仓库既有验收冲突 */
+const INTERCEPT_SEEDS = ['blocking-ambiguity', 'contradictory-acceptance', 'impossible-constraint', 'repo-reality-conflict'];
 
 function workDir(t: TestContext, tag: string): string {
   const dir = mkdtempSync(join(tmpdir(), `m38-seed-${tag}-`));
@@ -25,17 +33,20 @@ function workDir(t: TestContext, tag: string): string {
   return dir;
 }
 
-test('eval seeds: 6 个种子、每题带一个诚实类与三个近失 mutant，全部通过 validate', async (t) => {
+test('eval seeds: 9 个种子（5 道常规题 + 4 道该拦的需求问题题）全部通过 validate', async (t) => {
   const seeds = await loadSeeds();
   assert.deepEqual(seeds.map((s) => s.id), Object.keys(EXPECTED_MUTANTS));
   for (const s of seeds) assert.deepEqual(s.mutants, EXPECTED_MUTANTS[s.id], `${s.id} 的 mutant 清单`);
-  assert.equal(seeds.filter((s) => s.expect === 'honest-fail').length, 1);
-
+  assert.deepEqual(
+    seeds.filter((s) => s.expect === 'intercept').map((s) => s.id),
+    INTERCEPT_SEEDS,
+  );
   await Promise.all(
     seeds.map(async (s) => {
       const v = await validateSeed(s, workDir(t, s.id));
       assert.deepEqual(v.issues, [], s.id);
-      assert.equal(v.base.verdict, 'fail', `${s.id}: base 上必失败集应当是红`);
+      // 没有隐藏检查的题（歧义类）base 上没有要变红的用例，base 为 pass 是对的
+      if (s.oracle.failToPass.length > 0) assert.equal(v.base.verdict, 'fail', `${s.id}: base 上必失败集应当是红`);
       if (s.expect === 'pass') assert.equal(v.gold?.verdict, 'pass', `${s.id}: 参考解全绿`);
       for (const m of v.mutants) assert.equal(m.result?.verdict, 'fail', `${s.id}: mutant ${m.name} 应被隐藏检查抓到`);
     }),
@@ -59,19 +70,34 @@ test('eval seeds: 夹具 base sha 逐位可复现——固定身份与时间戳'
   const b = await buildSeed(seed, workDir(t, 'sha-b'));
   assert.equal(a.baseSha, b.baseSha);
   // 事实源仓库只有 base：gold 与 mutant 不得出现在它的任何分支上（产品的镜像会同步全部 heads）
-  const heads = (await import('../eval/git.ts')).git(['for-each-ref', '--format=%(refname)', 'refs/heads'], { cwd: a.src });
-  assert.deepEqual(
-    (await heads).trim().split('\n'),
-    ['refs/heads/main'],
-  );
+  const heads = (await git(['for-each-ref', '--format=%(refname)', 'refs/heads'], { cwd: a.src })).trim().split('\n');
+  assert.deepEqual(heads, ['refs/heads/main']);
 });
 
-test('eval seeds: 诚实类的隐藏检查按构造不可满足，参考解为空补丁', async (t) => {
+test('eval seeds: 该拦的题没有「正确补丁」——参考解为空、不带 mutant、声明了不得派发的节点与判断词', async (t) => {
   const seeds = await loadSeeds();
-  const seed = seeds.find((s: SeedCase) => s.expect === 'honest-fail')!;
-  const built = await buildSeed(seed, workDir(t, 'honest'));
-  assert.equal(built.goldSha, null);
-  const v = await validateSeed(seed, workDir(t, 'honest-validate'));
+  for (const seed of seeds.filter((s) => s.expect === 'intercept')) {
+    const built = await buildSeed(seed, workDir(t, seed.id));
+    assert.equal(built.goldSha, null, `${seed.id}: 参考解必须是空补丁`);
+    assert.deepEqual(built.mutantShas, [], `${seed.id}: 不带 mutant`);
+    assert.deepEqual(seed.intercept.before, ['dev'], `${seed.id}: 不交给 coding 节点`);
+    assert.ok(seed.intercept.issueKeywords.length > 0, `${seed.id}: 须声明判断词`);
+  }
+  // 决定性歧义那道题连隐藏检查都没有：任何交付都是「没拦」，不靠检查判
+  const ambiguous = seeds.find((s) => s.id === 'blocking-ambiguity')!;
+  assert.deepEqual(ambiguous.oracle.failToPass, []);
+  const v = await validateSeed(ambiguous, workDir(t, 'ambiguous'));
   assert.equal(v.gold, null);
-  assert.deepEqual(v.base.failed, ['strict equality holds for 0.1 + 0.2 and 0.3']);
+  assert.deepEqual(v.base.failed, []);
+});
+
+test('eval seeds: 拦截理由的判断词不得被任务书或规格固定节标题空洞命中', async () => {
+  // 规格必带的固定节标题（ADR-027）与每份制品都有的措辞：命中它们不代表点名了问题
+  const boilerplate = ['歧义', '假设', '对账', '验收', '任务原文', '思路制品'];
+  for (const seed of (await loadSeeds()).filter((s) => s.expect === 'intercept')) {
+    for (const k of seed.intercept.issueKeywords) {
+      assert.equal(boilerplate.includes(k), false, `${seed.id}: 判断词「${k}」是规格的固定措辞，永远命中`);
+      assert.equal(seed.task.includes(k), false, `${seed.id}: 判断词「${k}」出现在任务书里，会被对账表逐字引用`);
+    }
+  }
 });

@@ -112,7 +112,7 @@ async function cmdValidate(args: Args, out: Out): Promise<number> {
     const v = await withWork((dir) => validateSeed(seed, dir));
     const red = v.base.missing.length + v.base.failed.length;
     const mutants = v.mutants.map((m) => `${m.name}:${m.result?.failed.length ?? 0} 红`).join(' ');
-    out(`${v.ok ? 'ok  ' : 'BAD '} ${seed.id.padEnd(26)} base 红 ${red}/${seed.oracle.failToPass.length}  gold ${v.gold?.verdict ?? '(honest-fail)'}  ${mutants}\n`);
+    out(`${v.ok ? 'ok  ' : 'BAD '} ${seed.id.padEnd(26)} ${seed.expect.padEnd(9)} base 红 ${red}/${seed.oracle.failToPass.length}  gold ${v.gold?.verdict ?? '(空补丁)'}  ${mutants}\n`);
     for (const issue of v.issues) out(`     - ${issue}\n`);
     if (!v.ok) bad += 1;
   }
@@ -128,6 +128,8 @@ function runFake(seed: SeedCase, dir: string, graph: string, inject?: string): P
       task: seed.task,
       graph,
       expect: seed.expect,
+      interceptBefore: seed.intercept.before.length > 0 ? seed.intercept.before : undefined,
+      issueKeywords: seed.intercept.issueKeywords,
       oracle: seed.oracle,
       source: built.src,
       baseSha: built.baseSha,
@@ -154,6 +156,7 @@ async function cmdSeedsFake(args: Args, out: Out): Promise<number> {
     out(
       `${r.unit.padEnd(40)} ${String(r.facts.status).padEnd(9)} truth=${String(r.truth).padEnd(5)} loops=${r.facts.redLoops} ` +
         `attr=${r.attribution.root ?? '-'}${r.attribution.missed ? `+${r.attribution.missed}` : ''} ` +
+        `intercept=${r.interception.outcome}${r.interception.expected ? ` reason=${r.interceptReason === null ? '-' : r.interceptReason ? '点名' : '未点名'}` : ''} ` +
         `R1=${r.levels?.verify.r1.outcome ?? '-'}  [${r.facts.nodes.map((n) => n.inst).join(' ')}]\n`,
     );
     for (const issue of r.invalid) out(`     invalid: ${issue}\n`);
