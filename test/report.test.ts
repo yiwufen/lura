@@ -250,6 +250,13 @@ test('制品固定小节截取（ADR-027）——按标题取正文到下一个�
   strictEqual(fixedSection('# 摘要\n\n正文没有小节\n', '已知限制'), null, '标题缺席 = null（旧制品诚实缺席）');
   strictEqual(fixedSection('### 歧义解读\n- x\n', '歧义解读'), '- x', '标题层级宽容');
   strictEqual(fixedSection('正文里提到 已知限制 但没有标题行\n', '已知限制'), null, '必须是整行标题');
+  // 实测模型会在标题后加一段括号说明（「## 歧义与假设（ADR-027）」）——仍视为该节命中
+  strictEqual(fixedSection('## 歧义解读（ADR-027）\n- 解读\n\n## 已知限制\n', '歧义解读'), '- 解读', '标题带括号说明');
+  strictEqual(fixedSection('### 已知限制 (limitations)\n- x\n', '已知限制'), '- x', '半角括号说明同样命中');
+  // 名字后面跟了别的词是另一节，不算命中
+  strictEqual(fixedSection('## 已知限制与未覆盖项\n- x\n', '已知限制'), null, '变形标题不算命中');
+  // 小节名里的正则特殊字符按字面匹配
+  strictEqual(fixedSection('## A.B（x）\n- y\n', 'A.B'), '- y');
 });
 
 test('report ADR-026/027: 单发验证（无 verdict 路由）的结论也上浮——载体按类型流回查；red 是制品事实，run 照常 delivered', async (t: TestContext) => {

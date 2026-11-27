@@ -12,11 +12,14 @@ export const SPEC_SECTIONS = ['任务原文对账表', '歧义与假设'] as con
 /**
  * 按固定标题截取一节正文（到下一个同级或更高级标题为止）。
  * 标题缺席返回 null（旧制品 / 角色不写该节的诚实缺席）；在场但正文为空返回空串。
- * 标题层级宽容（模型偶用 ### 或加粗行）：以「#… 标题」行为准，逐字匹配小节名。
+ * 标题层级宽容（模型偶用 ###）：以「#… 标题」行为准，逐字匹配小节名；标题后允许带一段
+ * 括号说明（实测模型会写成「## 歧义与假设（ADR-027）」），其余变形不算命中。
  */
 export function fixedSection(text: string, name: string): string | null {
   const lines = text.split('\n');
-  const start = lines.findIndex((l) => new RegExp(`^#{1,6}\\s*${name}\\s*$`).test(l));
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const isTitle = (l: string): boolean => new RegExp(`^#{1,6}\\s*${escaped}\\s*(?:[（(][^（）()]*[）)])?\\s*$`).test(l);
+  const start = lines.findIndex(isTitle);
   if (start < 0) return null;
   const level = lines[start]!.match(/^#+/)![0].length;
   const end = lines.findIndex(
