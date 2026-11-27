@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { git } from './git.ts';
+import { fixtureEnv, git } from './git.ts';
 import { prepareTree } from './env.ts';
 import { DEFAULT_ASSET_STORE } from './probe.ts';
 import { runProcess } from './proc.ts';
@@ -131,6 +131,13 @@ export async function replayMutant(m: Mutant, opts: ReplayOptions): Promise<Muta
   await checkout(join(store, MUTANT_OBJECTS), m.base, tree);
   const applied = await runProcess(['git', 'apply', '--whitespace=nowarn', join(store, ...MUTANTS_DIR, m.patch)], { cwd: tree });
   if (applied.exitCode !== 0) return { ...result, outcome: 'not-applied', note: `补丁打不上：${tailOf(applied.stderr)}` };
+  // 变异并入交付提交（与 M37 同一做法）：验证代码里有看提交信息、变更面的用例，
+  // 留着脏工作区会让它们因为与变异无关的原因失败
+  const amended = await runProcess(
+    ['git', '-c', 'user.name=mutant', '-c', 'user.email=mutant@local', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-a', '--amend', '--no-edit'],
+    { cwd: tree, env: fixtureEnv() },
+  );
+  if (amended.exitCode !== 0) return { ...result, outcome: 'not-applied', note: `变异并入提交失败：${tailOf(amended.stderr)}` };
   const code = join(store, ...MUTANTS_DIR, 'verify-code', `${m.run}.test.ts`);
   if (!existsSync(code)) return { ...result, note: `缺当场验证代码：${code}` };
   mkdirSync(join(tree, '.dsh-outputs'), { recursive: true });

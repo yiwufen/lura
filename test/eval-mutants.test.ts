@@ -84,6 +84,14 @@ test('eval mutants: 植入错误被判红、无害改动仍全绿、打不上的
 
   const [m1, m2, m3, m4] = results as [typeof results[0], typeof results[0], typeof results[0], typeof results[0]];
   assert.equal(m1.outcome, 'killed');
+  // 变异并入了交付提交：没有未提交的改动（叠进去的验证代码不计，M37 的做法也是不提交它），
+  // 提交信息与作者与交付时相同——验证代码里有看提交信息的用例
+  const tree = join(work, 'r1-M1');
+  const status = (await git(['status', '--porcelain'], { cwd: tree })).trim().split('\n').filter((l) => l !== '' && !l.startsWith('?? .dsh-outputs'));
+  assert.deepEqual(status, []);
+  assert.equal((await git(['log', '-1', '--format=%s'], { cwd: tree })).trim(), 'delivery');
+  assert.equal((await git(['log', '-1', '--format=%an'], { cwd: tree })).trim(), 'dsh-orchestra-eval');
+  assert.equal(readFileSync(join(tree, 'src', 'add.ts'), 'utf8'), ADD_BAD, '树里是带变异的代码');
   assert.deepEqual(m1.killedBy, ['sums', 'sums again'], '抓住它的是哪几条用例');
   assert.equal(m1.agree, true);
   assert.equal(m2.outcome, 'survived', '无害改动：验证代码仍全绿');

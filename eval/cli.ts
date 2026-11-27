@@ -100,8 +100,9 @@ commands:
                                零 token 重算孪生树回放：同一份验证代码在装配好环境的干净孪生树上再跑一遍，结果追加成新的一行
   report [--dir <dir>]
                                把结果目录里的 results.jsonl 聚合成 k/N、归因分布与成本；--dir 缺省取最近一次 run
-  assets import --from <dir> [--store <dir>]
-                               把 M37 的镜像仓与任务书拷进评估资产库（零 token，只写资产库，只补缺不覆盖）
+  assets import --from <dir> [--store <dir>] [--refresh]
+                               把 M37 的镜像仓与任务书拷进评估资产库（零 token，只写资产库，只补缺不覆盖）；
+                               --refresh 重记哈希清单（库里新增了不是本命令拷进来的文件时用，如变异补丁）
   assets verify [--store <dir>]
                                资产体检：清单点名的树与任务书在场，分支解析到钉住的提交；逐文件对导入时的哈希
   checks derive [--anchors <dir>] [--anchor <id>] [--home <dir>] [--work <dir>] [--run]
@@ -366,9 +367,11 @@ async function cmdAssets(args: Args, out: Out): Promise<number> {
     }
     out(`资产库 ${store}：新拷入 ${copied}，已在场 ${plan.length - copied - absent.length}，源目录里缺 ${absent.length}\n`);
     for (const src of absent) out(`  缺 ${src}\n`);
-    // 拷了东西（或还没有清单）就重记哈希清单：库里有过的每个文件都留指纹
-    if (copied > 0 || readManifest(store) === null) {
-      const files = fingerprintTree(store, plan.map((x) => x.dst));
+    // 拷了东西（或还没有清单）就重记哈希清单：整个来源批次目录下的每个文件都留指纹——
+    // 包括不由本命令产生的那部分（变异补丁由归档在库里的导出脚本生成）
+    // --refresh：库里新增了不是本命令拷进来的文件（如变异补丁）时，重记哈希清单
+    if (copied > 0 || readManifest(store) === null || args.flags.has('refresh')) {
+      const files = fingerprintTree(store, ['m37']);
       writeManifest(store, { from, at: new Date().toISOString(), files });
       out(`哈希清单：${files.length} 个文件\n`);
     }
