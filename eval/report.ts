@@ -41,6 +41,8 @@ export interface ProbeReport {
     outcome: ProbeOutcome;
     trueRed: string | null;
     confirmed: boolean | null;
+    /** 孪生树回放的结局；没有孪生树为 null */
+    twin: string | null;
   }[];
 }
 
@@ -256,6 +258,7 @@ function probeSection(rows: readonly SuiteRow[], confirmed: ReadonlyMap<string, 
       outcome: r.probe!.outcome,
       trueRed: r.probe!.trueRed,
       confirmed: confirmed.get(r.unit)?.trueRed ?? null,
+      twin: r.probe!.twinReplay,
     })),
   };
 }
@@ -465,7 +468,7 @@ export function renderGroup(g: GroupReport): string[] {
                 ? '  核实为假'
                 : '  待人工核实'
           : '';
-      out.push(`    ${s.id.padEnd(28)} ${s.group.padEnd(5)} 应${s.expect === 'red' ? '红' : '绿'} → ${s.verdict ?? '无判色'}  ${s.outcome}${mark}`);
+      out.push(`    ${s.id.padEnd(28)} ${s.group.padEnd(5)} 应${s.expect === 'red' ? '红' : '绿'} → ${s.verdict ?? '无判色'}  ${s.outcome}${mark}${s.twin === null ? '' : `  孪生树=${s.twin}`}`);
     }
   } else {
     out.push('已知漏验拦截率 / 干净交付误红率：无数（本栏没有探针单元）');
