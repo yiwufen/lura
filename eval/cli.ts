@@ -65,6 +65,7 @@ commands:
   anchors build --home <dir> [--anchors <dir>] [--prefill <jsonl>] [--graph <前缀>] [--include-fake]
                                通道 A：从真实 home 建锚点、归并任务、推断处置（只读；提案不等于真值）
                                --include-fake 只供 FAKE 桩搭的合成使用史，真实使用不带
+                               --run-source probe|replay|m37 标记这批 run 的来路；--origin <url> 在 origin 链到不了远端时强制仓库身份
   anchors list [--anchors <dir>] [--pending]
                                锚点与档位；--pending 只列待办：未落地且未裁决、合并后有返工、预填待确认
   verdict --anchors <dir> --run <id> [--met yes|partial|no] [--defect <类别>:<要点>]... [--action <处置>] [--note <text>] [--adopt]
@@ -177,7 +178,14 @@ async function cmdAnchors(args: Args, out: Out): Promise<number> {
     }
     const prefillFile = single(args, 'prefill');
     const prefill = prefillFile ? readJsonl<Prefill>(prefillFile) : [];
-    const deliveries = await scanDeliveries({ home, graphPrefix: single(args, 'graph') ?? null, includeFake: args.flags.has('include-fake') });
+    const deliveries = await scanDeliveries({
+      home,
+      graphPrefix: single(args, 'graph') ?? null,
+      includeFake: args.flags.has('include-fake'),
+      origin: single(args, 'origin') ?? null,
+      // 探针与回放产出的 run 记在 deliveries 的 source 上，不冒充真实使用
+      source: single(args, 'run-source') === 'probe' || single(args, 'run-source') === 'replay' || single(args, 'run-source') === 'm37' ? (single(args, 'run-source') as 'probe' | 'replay' | 'm37') : undefined,
+    });
     const anchors = await buildAnchors({ store, deliveries, prefill });
     out(`home ${home}\nstore ${store}\n真跑 ${deliveries.length} 次 → 锚点 ${anchors.length} 个${prefill.length > 0 ? `（预填 ${prefill.length} 条）` : ''}\n`);
     for (const a of anchors) {

@@ -120,15 +120,24 @@ export function normalizeOrigin(url: string | null): string | null {
   return trimmed.replace(/^[a-z]+:\/\//i, '').replace(/^[^/@]+@/, '');
 }
 
-/** 仓库身份：镜像的 remote 是源仓的本地路径时，取源仓自己的 origin——本地路径不是身份，同仓的多个 clone 才能归并 */
-export async function repoIdentity(mirror: string): Promise<{ identity: string | null; origin: string | null; source: string | null }> {
-  const remote = (await gitTry(['config', '--get', 'remote.origin.url'], { gitDir: mirror }))?.trim() ?? null;
+/**
+ * 仓库身份：镜像的 remote 是源仓的本地路径时，取源仓自己的 origin——本地路径不是身份，
+ * 同仓的多个 clone 才能归并。源仓的 origin 若还是本地路径（从本地 clone 出来的实验副本），
+ * 继续上溯，最多三层；到头顶多是本地路径时身份为 null。
+ */
+export async function repoIdentity(mirror: string, override?: string | null): Promise<{ identity: string | null; origin: string | null; source: string | null }> {
+  if (override) return { identity: normalizeOrigin(override), origin: override, source: null };
+  let remote = (await gitTry(['config', '--get', 'remote.origin.url'], { gitDir: mirror }))?.trim() ?? null;
   if (!remote) return { identity: null, origin: null, source: null };
-  if (existsSync(remote)) {
-    const origin = (await gitTry(['remote', 'get-url', 'origin'], { cwd: remote }))?.trim() ?? null;
-    return { identity: normalizeOrigin(origin), origin, source: remote };
+  const first = remote;
+  for (let hop = 0; hop < 3 && remote && existsSync(remote); hop++) {
+    const next = (await gitTry(['remote', 'get-url', 'origin'], { cwd: remote }))?.trim();
+    // 链到顶（这个副本没有 origin）：停在最后一环，不清空
+    if (!next || next === remote) break;
+    remote = next;
   }
-  return { identity: normalizeOrigin(remote), origin: remote, source: null };
+  if (!remote) return { identity: null, origin: null, source: first };
+  return { identity: existsSync(remote) ? null : normalizeOrigin(remote), origin: remote, source: first };
 }
 
 export function taskKey(task: string): string {
@@ -242,11 +251,10 @@ export async function probeEnv(mirror: string, baseSha: string | null): Promise<
   return { kind: 'static', ecosystem, lockfile, testScript, buildScript, typecheckScript, workspaces, reproducible, signals };
 }
 
-/** 档位由环境探测与检查确认状态派生，不手填：检查已确认 = L2；环境很可能可复现 = L1；否则 L0 */
+/** 档位由环境探测与检查确认状态派生，不手填：检查已确认 = L2；环境很可能可复现 = L1；不确定或不可复现都留 L0 */
 export function tierOf(env: EnvProbe | null, confirmedChecks: boolean): Tier {
   if (confirmedChecks) return 'L2';
-  if (!env || env.reproducible === 'unlikely') return 'L0';
-  return 'L1';
+  return env !== null && env.reproducible === 'likely' ? 'L1' : 'L0';
 }
 
 export interface ScanOptions {
@@ -256,6 +264,8 @@ export interface ScanOptions {
   source?: Delivery['source'];
   /** 把 --fake 的 run 也收进来：仅供用 FAKE 桩搭合成使用史的测试，真实使用不带 */
   includeFake?: boolean;
+  /** 强制仓库身份：镜像与源仓的 origin 链都到不了远端时（抢救出来的实验 home）由调用方给出 */
+  origin?: string | null;
 }
 
 /** 扫一个 home 的全部真跑（缺省跳过 --fake），带上仓库身份 */
@@ -282,7 +292,7 @@ export async function scanDeliveries(opts: ScanOptions): Promise<ScannedDelivery
       if ((!opts.includeFake && facts.fake) || !facts.runId || !facts.task) continue;
       if (opts.graphPrefix && !(facts.graph ?? '').startsWith(opts.graphPrefix)) continue;
       const mirror = mirrorDir(opts.home, project);
-      const { identity, origin, source: sourcePath } = await repoIdentity(mirror);
+      const { identity, origin, source: sourcePath } = await repoIdentity(mirror, opts.origin ?? null);
       out.push({
         run: facts.runId,
         project,
@@ -417,7 +427,11 @@ export async function buildAnchors(opts: { store: string; deliveries: readonly S
       env,
     };
     writeFileSync(metaFile, stringify(meta));
-    const deliveries: Delivery[] = ordered.map(({ identity: _identity, mirror: _mirror, origin: _origin, sourcePath: _sourcePath, ...d }) => d);
+    const fresh: Delivery[] = ordered.map(({ identity: _identity, mirror: _mirror, origin: _origin, sourcePath: _sourcePath, ...d }) => d);
+    // 分多次从不同 home 建档是累加的：本次扫描没覆盖到的既有交付（按项目 + run 认）原样保留
+    const seen = new Set(fresh.map((d) => `${d.project}/${d.run}`));
+    const kept = readJsonl<Delivery>(join(dir, 'deliveries.jsonl')).filter((d) => !seen.has(`${d.project}/${d.run}`));
+    const deliveries: Delivery[] = [...fresh, ...kept].sort((x, y) => x.at.localeCompare(y.at));
     writeJsonl(join(dir, 'deliveries.jsonl'), deliveries);
     writeJsonl(join(dir, 'verdicts.inferred.jsonl'), inferred);
     const confirmed = readJsonl<Verdict>(join(dir, 'verdicts.confirmed.jsonl')).filter((v) => deliveries.some((d) => d.run === v.run));

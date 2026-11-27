@@ -19,7 +19,9 @@ import {
   pendingOf,
   recordVerdict,
   scanDeliveries,
+  tierOf,
   type Anchor,
+  type EnvProbe,
 } from '../eval/anchors.ts';
 import { main } from '../eval/cli.ts';
 import { fixtureEnv, git } from '../eval/git.ts';
@@ -245,6 +247,49 @@ test('eval anchors: 预填只是带出处的提案，--adopt 才确认；闭集�
   assert.throws(() => recordVerdict({ store: S.store, anchorId: t2.id, run: S.runs.r3, met: 'sort-of' }), /完成需求 不在闭集/);
   assert.throws(() => recordVerdict({ store: S.store, anchorId: 'no-such-anchor', run: S.runs.r3 }), /锚点不存在/);
   assert.throws(() => recordVerdict({ store: S.store, anchorId: t2.id, run: 'rmnotintask' }), /不在锚点/);
+});
+
+test('eval anchors: 档位诚实——静态信号「不确定」（如带 workspace 的 monorepo）留在 L0，只有「很可能可复现」才给 L1', async () => {
+  const likely: EnvProbe = { kind: 'static', ecosystem: 'node', lockfile: true, testScript: 'node --test', buildScript: null, typecheckScript: null, workspaces: false, reproducible: 'likely', signals: [] };
+  const uncertain: EnvProbe = { ...likely, workspaces: true, reproducible: 'uncertain', signals: ['workspaces'] };
+  assert.equal(tierOf(likely, false), 'L1');
+  assert.equal(tierOf(uncertain, false), 'L0');
+  assert.equal(tierOf(null, false), 'L0');
+  assert.equal(tierOf(uncertain, true), 'L2');
+});
+
+test('eval anchors: 分多次建档是累加的——后一次扫描没覆盖到的既有交付不会被抹掉', async () => {
+  const store = join(S.store, '-', 'incremental');
+  const all = await scanDeliveries({ home: S.home, includeFake: true });
+  await buildAnchors({ store, deliveries: all });
+  // 第二次只带来一个新 home 里的一个 run：其余交付必须还在
+  const one = all.filter((d) => d.run === S.runs.r1).map((d) => ({ ...d, project: 'p9', run: 'rmnewcomer0001' }));
+  await buildAnchors({ store, deliveries: one });
+  const t1 = loadAnchors(store).find((a) => a.task === T1)!;
+  assert.deepEqual(
+    t1.deliveries.map((d) => d.run),
+    [S.runs.r1, S.runs.r2, 'rmnewcomer0001', S.runs.r5].sort(),
+  );
+  // 没被这次扫描碰到的锚点原样不动
+  assert.equal(loadAnchors(store).length, 3);
+  assert.equal(loadAnchors(store).find((a) => a.task === T2)!.deliveries.length, 1);
+});
+
+test('eval anchors: 身份上溯——镜像 → 实验 clone → 本地仓 → 远端，链到顶不清空', async (t) => {
+  const { repoIdentity } = await import('../eval/anchors.ts');
+  const base = mkdtempSync(join(tmpdir(), 'm38-chain-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  // 链：远端身份 ← clone1 ← clone2 ← 裸镜像
+  await git(['clone', '--quiet', S.srcB, join(base, 'clone1')], { cwd: base, env: fixtureEnv() });
+  await git(['remote', 'set-url', 'origin', ORIGIN], { cwd: join(base, 'clone1'), env: fixtureEnv() });
+  await git(['clone', '--quiet', join(base, 'clone1'), join(base, 'clone2')], { cwd: base, env: fixtureEnv() });
+  await git(['clone', '--quiet', '--bare', join(base, 'clone2'), join(base, 'mirror.git')], { cwd: base, env: fixtureEnv() });
+  assert.deepEqual(await repoIdentity(join(base, 'mirror.git')), { identity: 'github.com/acme/widgets', origin: ORIGIN, source: join(base, 'clone2') });
+  // 链到顶还是本地路径（顶是一个没有 origin 的仓）：身份为 null，调用方可用 --origin 强制
+  await git(['init', '--quiet', '--initial-branch=main', join(base, 'lonely')], { cwd: base, env: fixtureEnv() });
+  await git(['remote', 'set-url', 'origin', join(base, 'lonely')], { cwd: join(base, 'clone1'), env: fixtureEnv() });
+  assert.equal((await repoIdentity(join(base, 'mirror.git'))).identity, null);
+  assert.equal((await repoIdentity(join(base, 'mirror.git'), 'https://github.com/acme/forced')).identity, 'github.com/acme/forced');
 });
 
 test('eval anchors（CLI）: anchors build / list --pending / verdict 经 main 可用', async () => {
