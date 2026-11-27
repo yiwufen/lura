@@ -85,7 +85,7 @@ commands:
                                种子集 × 图：编排出单元、并发跑、结果落盘可续跑，末尾出报告。缺省 FAKE（零 token）；
                                --real 真模型（须先 isolate；逐节点钉参考档，缺省 glm-5.3-flash；过日限台账，熔断即停）
             [--try-resume]      熔断触发后的显式续跑：本次发起的第一个单元不受熔断约束，它再撞限流就又停
-  run probe [--seed <id>]... [--group <g>] [--graph chain|verify] [--rep <n>] [--arm <name>] [--dir <dir>] [--rerun]
+  run probe [--seed <id>]... [--group <g>] [--origin m37-negctl|m37-chain] [--graph chain|verify] [--rep <n>] [--arm <name>] [--dir <dir>] [--rerun]
             [--real [--model <provider/model>] [--dsh-home <dir>]] [--inject <node>=<mode>[,...]]
                                判据链探针：给定一棵历史交付树，看验证者判红还是判绿（缺陷树应红、干净树应绿）；
                                清单在 eval/probe/seeds.json，镜像仓与任务书在仓库外的评估资产库
@@ -477,7 +477,10 @@ async function cmdRunProbe(args: Args, out: Out): Promise<number> {
   }
   const only = many(args, 'seed');
   const group = single(args, 'group');
-  const seeds = (await loadProbeSeeds()).filter((s) => (only.length === 0 || only.includes(s.id)) && (group === undefined || s.group === group));
+  const origin = single(args, 'origin');
+  const seeds = (await loadProbeSeeds()).filter(
+    (s) => (only.length === 0 || only.includes(s.id)) && (group === undefined || s.group === group) && (origin === undefined || s.origin === origin),
+  );
   if (seeds.length === 0) {
     out(`no probe seed matched: ${only.length > 0 ? only.join(' ') : (group ?? '')}\n`);
     return 2;
