@@ -14,6 +14,7 @@ import type { LevelsResult } from './replay.ts';
 import { interruptState } from './proc.ts';
 import { runUnit, invalidUnit, type UnitInput, type UnitResult } from './runner.ts';
 import type { Expect } from './seeds.ts';
+import type { Compliance } from './compliance.ts';
 
 /** 套件统一供给的字段之外的发起输入 */
 export type UnitBuild = Omit<UnitInput, 'workDir' | 'unit' | 'fake' | 'ledgerFile' | 'dshHome' | 'set'>;
@@ -63,6 +64,10 @@ export interface SuiteNodeRow {
 }
 
 /** 一个单元一次尝试的全部读数：报告只读它，不回头解析事件 */
+
+/** 行里的遵从度缺省值：四项都没有读数 */
+export const NOT_COMPLIANT_ROW: Compliance = { specTable: null, specAmbiguity: null, reportFields: null, approachSections: null };
+
 export interface SuiteRow {
   unit: string;
   set: string;
@@ -94,6 +99,8 @@ export interface SuiteRow {
   interceptReason: boolean | null;
   /** 需求阶段的制品里有没有「需人审」标记；没算过时为 null */
   reviewFlagged: boolean | null;
+  /** ADR-027 字段遵从度 */
+  compliance: Compliance;
   levels: LevelsResult | null;
   negatives: string[];
   redLoops: number;
@@ -146,6 +153,7 @@ export function toRow(unit: string, set: string, r: UnitResult, built: UnitBuild
     interception: r.interception,
     interceptReason: r.interceptReason,
     reviewFlagged: r.reviewFlagged ?? null,
+    compliance: r.compliance ?? NOT_COMPLIANT_ROW,
     levels: r.levels,
     negatives: (built.negatives ?? []).map((n) => n.name),
     redLoops: r.facts.redLoops,

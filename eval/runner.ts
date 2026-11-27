@@ -9,6 +9,7 @@ import { readJsonl } from './anchors.ts';
 import { judgeInterception, reasonHit, type Interception } from './intercept.ts';
 import { admit, looksLimited, localDay, rawTotal, type LedgerRow } from './ledger.ts';
 import { dshHomeOf, launchProduct, reconcile } from './launch.ts';
+import { complianceOf, type Compliance } from './compliance.ts';
 import { sessionLimitHits } from './sessions.ts';
 import { isTestPath, judge, under, type CheckSpec, type JudgeResult, type TouchedFile, type Truth } from './oracle.ts';
 import { readEventLog, type RunFacts, wallSeconds } from './reader.ts';
@@ -84,9 +85,12 @@ export interface UnitResult {
   interceptReason: boolean | null;
   /** 需求阶段的制品里有没有「需人审」标记（ADR-027 对账表与歧义节的固定写法）；没有可读文本为 null */
   reviewFlagged: boolean | null;
+  /** ADR-027 字段遵从度；没有制品可读时各项为 null */
+  compliance: Compliance;
 }
 
 const NOT_APPLICABLE: Interception = { expected: false, before: [], crossed: [], delivered: false, outcome: 'n/a' };
+const NOT_COMPLIANT: Compliance = { specTable: null, specAmbiguity: null, reportFields: null, approachSections: null };
 
 /** 文件信道制品在节点工作区里的落点（node-spec 的输出约定）：验证代码靠这个相对位置 import 源码 */
 const FILE_OUTPUT_DIR = '.dsh-outputs';
@@ -153,6 +157,7 @@ export function invalidUnit(unit: string, reasons: string[]): UnitResult {
     interception: NOT_APPLICABLE,
     interceptReason: null,
     reviewFlagged: null,
+    compliance: NOT_COMPLIANT,
   };
 }
 
@@ -179,6 +184,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
       interception: NOT_APPLICABLE,
       interceptReason: null,
       reviewFlagged: null,
+      compliance: NOT_COMPLIANT,
     };
   }
   // 备好料的 dsh home 逐单元克隆：每个单元的会话档各归各的隔离目录，不共用也不外溢
@@ -216,6 +222,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
       interception: NOT_APPLICABLE,
       interceptReason: null,
       reviewFlagged: null,
+      compliance: NOT_COMPLIANT,
     };
   }
   const facts = readEventLog(launch.eventsFile);
@@ -261,6 +268,23 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
     // 关键词会空命中也会漏（E1 实测两样都有）；「需人审」是规格里的结构标记，更可靠
     reviewFlagged = reasonHit(stageTexts, ['需人审']);
   }
+  let compliance: Compliance = NOT_COMPLIANT;
+  if (input.treeUnit !== true && facts.runId) {
+    const textOf = async (p: string): Promise<string | null> => showArtifact(mirror, facts.runId!, p);
+    const specs = await Promise.all(artifacts.filter((p) => p.endsWith('/spec.md')).map(textOf));
+    // 只认验证者的报告：实现者也写 test-report.json（自报），它没有 reservations / unverified
+    // 验证者 = 图声明了裁决路由的节点（读面推出了 verdict）∪ 产出过验证代码的节点
+    const verifiers = new Set([...facts.nodes.filter((n) => n.verdict !== null).map((n) => n.inst), ...artifacts.filter((p) => p.endsWith('/verify-code.test.ts')).map((p) => p.split('/')[0])]);
+    const reports = await Promise.all(
+      artifacts.filter((p) => p.endsWith('/test-report.json') && verifiers.has(p.split('/')[0])).map(textOf),
+    );
+    const approaches = await Promise.all(artifacts.filter((p) => p.endsWith('/approach.md')).map(textOf));
+    compliance = complianceOf({
+      spec: specs.find((t): t is string => t !== null) ?? null,
+      reports: reports.filter((t): t is string => t !== null),
+      approaches: approaches.filter((t): t is string => t !== null),
+    });
+  }
 
   let judgeResult: JudgeResult | null = null;
   let truth: Truth | null = null;
@@ -305,6 +329,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
     interception,
     interceptReason,
     reviewFlagged,
+    compliance,
   };
 }
 

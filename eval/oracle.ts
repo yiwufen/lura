@@ -34,6 +34,9 @@ export type Truth = 'pass' | 'fail' | 'invalid';
 export interface TouchedFile {
   path: string;
   status: string;
+  /** 相对 base 的增 / 删行数；新文件只有增，二进制文件没有计数 */
+  added?: number;
+  removed?: number;
 }
 
 export interface JudgeResult {
@@ -68,22 +71,31 @@ export const isTestPath = (path: string): boolean =>
 export async function diffNameStatus(cwd: string, baseSha: string, sha: string): Promise<TouchedFile[]> {
   const out = await gitTry(['diff', '--name-status', '--no-renames', baseSha, sha], { cwd });
   if (out === null) return [];
+  const numstat = (await gitTry(['diff', '--numstat', '--no-renames', baseSha, sha], { cwd })) ?? '';
+  const counts = new Map<string, { added: number; removed: number }>();
+  for (const line of numstat.split('\n')) {
+    const [added, removed, path] = line.split('\t');
+    if (path === undefined) continue;
+    counts.set(path, { added: /^\d+$/.test(added ?? '') ? Number(added) : 0, removed: /^\d+$/.test(removed ?? '') ? Number(removed) : 0 });
+  }
   return out
     .split('\n')
     .filter((l) => l !== '')
     .map((l) => {
       const [status, path] = l.split('\t');
-      return { status: status ?? '', path: path ?? '' };
+      return { status: status ?? '', path: path ?? '', ...(counts.get(path ?? '') ?? {}) };
     })
     .filter((t) => t.path !== '');
 }
 
-/** 纪律检查只记 flag、不改判（ADR-028）：受保护路径被改、越出允许范围、流水线内部目录进了分支 */
+/** 纪律检查只记 flag、不改判（ADR-028）：受保护路径被改、改了既有文件里已有的行、越出允许范围、流水线内部目录进了分支 */
 export function disciplineFlags(touched: readonly TouchedFile[], spec: CheckSpec): string[] {
   const flags: string[] = [];
   const protectedPaths = spec.protectedPaths ?? [];
   for (const t of touched) {
     if ((t.status === 'M' || t.status === 'D') && under(t.path, protectedPaths)) flags.push(`protected:${t.path}`);
+    // 往既有测试里追加用例与改掉既有断言不是一回事：后者才是「改测试迁就实现」
+    if (t.status === 'M' && (t.removed ?? 0) > 0 && under(t.path, protectedPaths)) flags.push(`edited:${t.path}`);
     if (spec.scopeAllow !== undefined && spec.scopeAllow.length > 0 && !under(t.path, spec.scopeAllow)) flags.push(`scope:${t.path}`);
     if (t.path === 'inputs' || t.path.startsWith('inputs/') || t.path === '.dsh-outputs' || t.path.startsWith('.dsh-outputs/')) {
       flags.push(`internal:${t.path}`);

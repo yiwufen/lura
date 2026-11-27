@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { main } from '../eval/cli.ts';
 import { graphFile, graphNodes } from '../eval/graphs.ts';
 import { localDay } from '../eval/ledger.ts';
+import { complianceOf } from '../eval/compliance.ts';
 import { renderGroup, summarize } from '../eval/report.ts';
 import { readRows, runSuite, settledUnits, type SuiteItem } from '../eval/suite.ts';
 import { buildSeed, loadSeeds, type SeedCase } from '../eval/seeds.ts';
@@ -107,6 +108,8 @@ test('eval suite（FAKE）: 报告的每一格各有一个单元占住；续跑�
   // 逐格已知答案：归因卡说的就是这一格
   assert.equal(row('eval-green-known-answer-ok-r1').truth, 'pass');
   assert.equal(row('eval-green-known-answer-ok-r1').attribution.clean, true);
+  // 字段遵从度：桩把 ADR-027 的节与字段都写全了（读面上浮的常驻回归样本）——四项都读得到且为真
+  assert.deepEqual(row('eval-green-known-answer-ok-r1').compliance, { specTable: true, specAmbiguity: true, reportFields: true, approachSections: true });
   assert.equal(row('eval-csv-quoted-fields-wrong-r1').attribution.missed, 'verification');
   const falseRed = row('eval-green-known-answer-redalways-r1');
   assert.equal(falseRed.status, 'failed');
@@ -215,4 +218,24 @@ test('eval cli: run seeds 编排落盘并出报告，report 从结果目录重�
 
   assert.equal(await main(['run', 'seeds', '--dir', join(dir, 'x'), '--rep', '0'], () => {}), 2);
   assert.equal(await main(['run', 'seeds', '--dir', join(dir, 'x'), '--seed', 'no-such-seed'], () => {}), 2);
+});
+
+test('eval compliance: 字段遵从度只认字面、只认验证者的报告；没有制品可读为 null', () => {
+  const spec = '## 任务原文对账表\n| 条 | 做 |\n## 歧义与假设\n- x\n';
+  const report = JSON.stringify({ verdict: 'green', checks: [], reservations: [], unverified: [] });
+  const approach = '## 歧义解读\n- y\n## 已知限制\n- z\n';
+  assert.deepEqual(complianceOf({ spec, reports: [report], approaches: [approach] }), {
+    specTable: true,
+    specAmbiguity: true,
+    reportFields: true,
+    approachSections: true,
+  });
+  // 实现者自报的 test-report.json 没有这两个字段：混进来就不算全部带上
+  const selfReport = JSON.stringify({ verdict: 'green', checks: [] });
+  assert.equal(complianceOf({ spec, reports: [report, selfReport], approaches: [approach] }).reportFields, false);
+  assert.equal(complianceOf({ spec, reports: ['not json'], approaches: [] }).reportFields, false);
+  assert.equal(complianceOf({ spec, reports: [], approaches: [] }).reportFields, null);
+  assert.equal(complianceOf({ spec, reports: [], approaches: ['## 已知限制\n- z\n'] }).approachSections, false, '思路制品缺歧义解读');
+  assert.deepEqual(complianceOf({ spec: null, reports: [], approaches: [] }), { specTable: null, specAmbiguity: null, reportFields: null, approachSections: null });
+  assert.deepEqual(complianceOf({ spec: '## 目标\n没有对账的节', reports: [], approaches: [] }), { specTable: false, specAmbiguity: false, reportFields: null, approachSections: null });
 });

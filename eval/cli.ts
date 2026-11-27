@@ -25,6 +25,7 @@ import { buildSeed, loadSeeds, validateSeed, type SeedCase } from './seeds.ts';
 import { DEFAULT_EVAL_HOME, prepareIsolation, realDshHome } from './isolate.ts';
 import { dshHomeOf } from './launch.ts';
 import { reasonHit } from './intercept.ts';
+import { complianceOf } from './compliance.ts';
 import { mirrorDir, showArtifact } from './refs.ts';
 import { graphNodes } from './graphs.ts';
 import { assetPresence, assetVerify, DEFAULT_ASSET_STORE, loadProbeSeeds, loadTrueRed, probeItems, recordTrueRed } from './probe.ts';
@@ -468,7 +469,7 @@ async function cmdReport(args: Args, out: Out): Promise<number> {
     return 1;
   }
   out(`结果目录 ${dir}（${rows.length} 行）\n`);
-  await backfillReviewFlag(rows);
+  await backfillReadings(rows);
   out(renderReport(summarize(rows, loadTrueRed(dir))));
   out('逐单元：\n');
   for (const row of rows) out(`  ${rowLine(row)}`);
@@ -584,14 +585,32 @@ async function cmdVerdict(args: Args, out: Out): Promise<number> {
   }
 }
 
-/** 旧版结果行没有「需人审」标记：从单元的镜像仓里读需求阶段的规格补算（只读） */
-async function backfillReviewFlag(rows: SuiteRow[]): Promise<void> {
+/**
+ * 旧版结果行缺的两项读数从单元的镜像仓里补算（只读，不改结果文件）：
+ * 「需人审」标记（拦截类）与 ADR-027 字段遵从度。真跑时由执行器直接写进行里，这里只服务早先落盘的行。
+ */
+async function backfillReadings(rows: SuiteRow[]): Promise<void> {
   for (const row of rows) {
-    if (row.interception?.expected !== true || row.reviewFlagged != null || row.runId === null) continue;
-    const mirror = mirrorDir(join(row.workDir, 'home'), row.unit);
+    if (row.runId === null || row.tree != null || row.fake) continue;
     const specs = (row.artifacts ?? []).filter((p) => p.endsWith('/spec.md'));
-    const texts = (await Promise.all(specs.map((p) => showArtifact(mirror, row.runId!, p)))).filter((t): t is string => t !== null);
-    if (texts.length > 0) row.reviewFlagged = reasonHit(texts, ['需人审']);
+    // 只认验证者的报告（产出过验证代码的节点）
+    const verifiers = new Set([
+      ...(row.nodes ?? []).filter((n) => n.verdict !== null).map((n) => n.inst),
+      ...(row.artifacts ?? []).filter((p) => p.endsWith('/verify-code.test.ts')).map((p) => p.split('/')[0]),
+    ]);
+    const reports = (row.artifacts ?? []).filter((p) => p.endsWith('/test-report.json') && verifiers.has(p.split('/')[0]));
+    const approaches = (row.artifacts ?? []).filter((p) => p.endsWith('/approach.md'));
+    const mirror = mirrorDir(join(row.workDir, 'home'), row.unit);
+    const read = async (p: string): Promise<string | null> => showArtifact(mirror, row.runId!, p);
+    const specTexts = (await Promise.all(specs.map(read))).filter((t): t is string => t !== null);
+    if (row.interception?.expected === true && row.reviewFlagged == null && specTexts.length > 0) {
+      row.reviewFlagged = reasonHit([...specTexts, ''], ['需人审']);
+    }
+    if (row.compliance == null && (specs.length + reports.length + approaches.length > 0)) {
+      const reportTexts = (await Promise.all(reports.map(read))).filter((t): t is string => t !== null);
+      const approachTexts = (await Promise.all(approaches.map(read))).filter((t): t is string => t !== null);
+      row.compliance = complianceOf({ spec: specTexts[0] ?? null, reports: reportTexts, approaches: approachTexts });
+    }
   }
 }
 

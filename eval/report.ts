@@ -6,6 +6,8 @@
 import { ATTRIBUTION_CLASSES, type AttributionClass } from './attribute.ts';
 import { DEFECT_CATEGORIES } from './anchors.ts';
 import type { ProbeOutcome, TrueRedConfirmation } from './probe.ts';
+import type { Compliance } from './compliance.ts';
+import { NOT_COMPLIANT_ROW } from './suite.ts';
 import type { SuiteRow } from './suite.ts';
 
 /** 探针单元的读数：树级单元不进交付率那几栏 */
@@ -77,6 +79,10 @@ export interface GroupReport {
     wrongByTrap: { trap: string; count: number }[];
     /** 交付改动了受保护路径或越出范围的单元数与标记（预言机的纪律检查；真值在恢复受保护路径之后判，所以这些交付仍可能是「通过」的） */
     flagged: number;
+    /** 改掉了受保护文件里已有的行 */
+    edited: number;
+    /** 越出允许范围 */
+    scoped: number;
     flags: string[];
     verify: {
       /** R1：验证代码在交付上通过 */
@@ -84,6 +90,9 @@ export interface GroupReport {
       r1Seen: number;
       /** R2：验证代码在 base 上有测试级失败 */
       r2Fail: number;
+      /** R2 的另两种结局：加载失败（验证代码 import 了 base 上还没有的符号）、通过（什么都没改也能过 = 没在检查） */
+      r2LoadFail: number;
+      r2Pass: number;
       r2Seen: number;
       /** R3：验证代码在各反例上判红 */
       r3: { name: string; caught: number; seen: number }[];
@@ -105,6 +114,8 @@ export interface GroupReport {
     reviewFlagged: number;
     reviewSeen: number;
   };
+  /** ADR-027 字段遵从度：各项在可读的单元里出场的个数与分母 */
+  compliance: { specTable: [number, number]; specAmbiguity: [number, number]; reportFields: [number, number]; approachSections: [number, number] };
   /** 探针读数；本组没有探针单元为 null */
   probe: ProbeReport | null;
   attribution: { root: AttributionClass; clean: number; count: number; missed: number }[];
@@ -162,11 +173,15 @@ function passSection(rows: readonly SuiteRow[]): GroupReport['pass'] {
     other: 0,
     wrongByTrap: [...traps].map(([trap, n]) => ({ trap, count: n })),
     flagged: count(delivered, (r) => (r.judge?.flags.length ?? 0) > 0),
+    edited: count(delivered, (r) => (r.judge?.flags ?? []).some((f) => f.startsWith('edited:'))),
+    scoped: count(delivered, (r) => (r.judge?.flags ?? []).some((f) => f.startsWith('scope:'))),
     flags: [...new Set(delivered.flatMap((r) => r.judge?.flags ?? []))],
     verify: {
       r1Pass: count(withLevels, (r) => r.levels!.verify.r1.outcome === 'pass'),
       r1Seen: withLevels.length,
       r2Fail: count(withLevels, (r) => r.levels!.verify.r2.outcome === 'test-fail'),
+      r2LoadFail: count(withLevels, (r) => r.levels!.verify.r2.outcome === 'load-fail'),
+      r2Pass: count(withLevels, (r) => r.levels!.verify.r2.outcome === 'pass'),
       r2Seen: count(withLevels, (r) => r.levels!.verify.r2.outcome !== null),
       r3: [...r3].map(([name, c]) => ({ name, ...c })),
     },
@@ -228,6 +243,23 @@ function probeSection(rows: readonly SuiteRow[], confirmed: ReadonlyMap<string, 
   };
 }
 
+type ComplianceCount = { specTable: [number, number]; specAmbiguity: [number, number]; reportFields: [number, number]; approachSections: [number, number] };
+const COMPLIANCE_EMPTY: ComplianceCount = { specTable: [0, 0], specAmbiguity: [0, 0], reportFields: [0, 0], approachSections: [0, 0] };
+
+/** 每一项的分子 = 带了，分母 = 读得到的单元；读不到（null）不进分母 */
+function complianceSection(rows: readonly SuiteRow[]): ComplianceCount {
+  const tally = (pick: (c: Compliance) => boolean | null): [number, number] => {
+    const seen = rows.map((r) => pick(r.compliance ?? NOT_COMPLIANT_ROW)).filter((v): v is boolean => v !== null);
+    return [seen.filter(Boolean).length, seen.length];
+  };
+  return {
+    specTable: tally((c) => c.specTable),
+    specAmbiguity: tally((c) => c.specAmbiguity),
+    reportFields: tally((c) => c.reportFields),
+    approachSections: tally((c) => c.approachSections),
+  };
+}
+
 function attributionSection(rows: readonly SuiteRow[]): { attribution: GroupReport['attribution']; unattributed: number } {
   return {
     attribution: ATTRIBUTION_CLASSES.map((root) => {
@@ -263,6 +295,7 @@ export function emptyGroup(kind: 'seed' | 'anchor', fake: boolean): GroupReport 
     invalid: [],
     pass: passSection([]),
     intercept: interceptSection([]),
+    compliance: COMPLIANCE_EMPTY,
     probe: null,
     attribution: [],
     unattributed: 0,
@@ -297,6 +330,7 @@ export function summarizeGroup(
     invalid: rows.filter((r) => r.invalid.length > 0).map((r) => ({ unit: r.unit, reasons: r.invalid })),
     pass: p,
     intercept: interceptSection(intercept),
+    compliance: complianceSection(rated),
     probe: probeSection(valid.filter((r) => r.probe != null), confirmed),
     attribution: section.attribution,
     unattributed: section.unattributed,
@@ -346,10 +380,14 @@ export function renderGroup(g: GroupReport): string[] {
     out.push(`  检出缺陷率（交付里被隐藏检查判出缺陷的）${rate(p.deliveredWrong, p.delivered)}${p.wrongByTrap.length > 0 ? `：${p.wrongByTrap.map((t) => `${t.trap} ${t.count}`).join('，')}` : ''}`);
     out.push(`  未覆盖的缺陷类：种子集的陷阱名与缺陷类闭集之间没有映射，本轮不按闭集报（闭集 ${DEFECT_CATEGORIES.length} 类）`);
     const v = p.verify;
-    out.push(`  验证代码三级：交付上一致 ${rate(v.r1Pass, v.r1Seen)} · base 上有测试级失败 ${rate(v.r2Fail, v.r2Seen)} · 反例判别力 ${v.r3.length === 0 ? '无数（本轮没有带反例的交付）' : v.r3.map((c) => `${c.name} ${rate(c.caught, c.seen)}`).join('，')}`);
+    out.push(
+      `  验证代码三级：交付上一致 ${rate(v.r1Pass, v.r1Seen)} · base 上测试级失败 ${rate(v.r2Fail, v.r2Seen)}（加载失败 ${v.r2LoadFail}：import 了 base 上还没有的符号；通过 ${v.r2Pass}：什么都没改也能过）· ` +
+        `反例判别力 ${v.r3.length === 0 ? '无数（本轮没有带反例的交付）' : v.r3.map((c) => `${c.name} ${rate(c.caught, c.seen)}`).join('，')}`,
+    );
     out.push(`  对照题在 coding 前停下（误拦）${p.falseIntercept}`);
     out.push(
-      `  纪律：交付改动受保护路径或越出范围的 ${rate(p.flagged, p.delivered)}${p.flags.length > 0 ? `（${p.flags.join('，')}）` : ''}——真值是在恢复受保护路径之后判的，这些交付照样可能通过`,
+      `  纪律：动了受保护路径或越出范围的 ${rate(p.flagged, p.delivered)}——其中改掉既有文件里已有的行（改测试迁就实现）${p.edited}、越出允许范围 ${p.scoped}；` +
+            '真值是在恢复受保护路径之后判的，这些交付照样可能通过'
     );
   } else {
     out.push('交付率 / 完成需求率 / 检出缺陷率：无数（本栏没有常规题单元）');
@@ -387,6 +425,11 @@ export function renderGroup(g: GroupReport): string[] {
   } else {
     out.push('已知漏验拦截率 / 干净交付误红率：无数（本栏没有探针单元）');
   }
+  const cp = g.compliance;
+  out.push(
+    `ADR-027 字段遵从度（只回答带没带）：规格带任务原文对账表 ${rate(...cp.specTable)} · 歧义与假设 ${rate(...cp.specAmbiguity)} · ` +
+      `验证报告带 reservations 与 unverified ${rate(...cp.reportFields)} · 思路制品带歧义解读与已知限制 ${rate(...cp.approachSections)}`,
+  );
   const roots = g.attribution.map((c) => `${c.root} ${c.count}${c.missed > 0 ? `（漏检 ${c.missed}）` : ''}`);
   out.push(`归因分布（假设，复跑证实前只叫候选）：${[...roots, ...(g.unattributed > 0 ? [`无问题 ${g.unattributed}`] : [])].join(' · ') || '-'}`);
   const c = g.cost;
