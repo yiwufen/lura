@@ -256,7 +256,8 @@ test('eval probe: 孪生树回放前先装配环境——按锁文件选安装�
     '--store-dir',
     join(cache, 'pnpm-store'),
   ]);
-  assert.deepEqual(installArgv(mk('bare', { 'package.json': pkg }), cache)!.slice(0, 2), ['npm', 'install']);
+  // 没有锁文件时不写锁文件：装配不往被验的树里添文件
+  assert.ok(installArgv(mk('bare', { 'package.json': pkg }), cache)!.includes('--package-lock=false'));
 
   // 装依赖 → 跑构建；构建失败如实报出来，不把它算成验证代码在干净树上失败
   const good = mk('good', { 'package.json': JSON.stringify({ name: 'x', private: true, scripts: { build: 'node -e "process.exit(0)"' } }) });

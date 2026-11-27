@@ -35,7 +35,8 @@ export function installArgv(tree: string, cacheDir: string): string[] | null {
   if (!existsSync(join(tree, 'package.json'))) return null;
   if (existsSync(join(tree, 'package-lock.json'))) return ['npm', 'ci', '--no-audit', '--no-fund', '--cache', join(cacheDir, 'npm-cache')];
   if (existsSync(join(tree, 'pnpm-lock.yaml'))) return ['pnpm', 'install', '--frozen-lockfile', '--store-dir', join(cacheDir, 'pnpm-store')];
-  return ['npm', 'install', '--no-audit', '--no-fund', '--cache', join(cacheDir, 'npm-cache')];
+  // 没有锁文件：不写锁文件——装配不该往被验的树里添文件（验证代码里有看变更面的用例）
+  return ['npm', 'install', '--no-audit', '--no-fund', '--package-lock=false', '--cache', join(cacheDir, 'npm-cache')];
 }
 
 const INSTALL_TIMEOUT_MS = 15 * 60_000;
