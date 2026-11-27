@@ -2,9 +2,9 @@
  * dsh-orchestra 评估流水线入口（ADR-028）。不做产品子命令——那会进 dist 发布物。
  * 用法：node eval/cli.ts <command> [args]
  */
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ACTIONS,
@@ -25,11 +25,15 @@ import { buildSeed, loadSeeds, validateSeed, type SeedCase } from './seeds.ts';
 import { DEFAULT_EVAL_HOME, prepareIsolation, realDshHome } from './isolate.ts';
 import { dshHomeOf } from './launch.ts';
 import { graphNodes } from './graphs.ts';
+import { assetPresence, assetVerify, DEFAULT_ASSET_STORE, loadProbeSeeds, loadTrueRed, probeItems, recordTrueRed } from './probe.ts';
+import { checkManifest, fingerprintTree, readManifest, writeManifest } from './assets.ts';
+import { deriveChecks, renderDerived } from './checks.ts';
 import { readRows, runSuite, type SuiteItem, type SuiteRow } from './suite.ts';
 import { renderReport, summarize } from './report.ts';
 import { harvest, renderHarvest } from './harvest.ts';
 import { homedir } from 'node:os';
 import { runUnit, type UnitResult } from './runner.ts';
+import { interruptState, terminateAll } from './proc.ts';
 
 export const PRODUCT_REPO = join(import.meta.dirname, '..');
 
@@ -76,8 +80,22 @@ commands:
             [--real [--model <provider/model>] [--dsh-home <dir>]] [--inject <node>=<mode>[,...]]
                                种子集 × 图：编排出单元、并发跑、结果落盘可续跑，末尾出报告。缺省 FAKE（零 token）；
                                --real 真模型（须先 isolate；逐节点钉参考档，缺省 glm-5.3-flash；过日限台账，熔断即停）
+            [--try-resume]      熔断触发后的显式续跑：本次发起的第一个单元不受熔断约束，它再撞限流就又停
+  run probe [--seed <id>]... [--group <g>] [--graph chain|verify] [--rep <n>] [--arm <name>] [--dir <dir>] [--rerun]
+            [--real [--model <provider/model>] [--dsh-home <dir>]] [--inject <node>=<mode>[,...]]
+                               判据链探针：给定一棵历史交付树，看验证者判红还是判绿（缺陷树应红、干净树应绿）；
+                               清单在 eval/probe/seeds.json，镜像仓与任务书在仓库外的评估资产库
+            probe confirm --dir <dir> --unit <unit> --true-red yes|no [--note <text>]
+                               （run probe confirm）人工确认一个判红是不是真红；拦截率只数核实为真的红
   report [--dir <dir>]
                                把结果目录里的 results.jsonl 聚合成 k/N、归因分布与成本；--dir 缺省取最近一次 run
+  assets import --from <dir> [--store <dir>]
+                               把 M37 的镜像仓与任务书拷进评估资产库（零 token，只写资产库，只补缺不覆盖）
+  assets verify [--store <dir>]
+                               资产体检：清单点名的树与任务书在场，分支解析到钉住的提交；逐文件对导入时的哈希
+  checks derive [--anchors <dir>] [--anchor <id>] [--home <dir>] [--work <dir>] [--run]
+                               从锚点库机械导出检查（零 token）：需求条款草稿（等人确认）、回归检查草稿（仓库标准检查）、
+                               来自已确认裁决的缺陷检查、反例矩阵的行列；--run 才在行树上执行回归检查
   anchors build --home <dir> [--anchors <dir>] [--prefill <jsonl>] [--graph <前缀>] [--include-fake]
                                通道 A：从真实 home 建锚点、归并任务、推断处置（只读；提案不等于真值）
                                --include-fake 只供 FAKE 桩搭的合成使用史，真实使用不带
@@ -220,8 +238,121 @@ function newestRunDir(): string | null {
   return hit === undefined ? null : join(DEFAULT_RUNS_DIR, hit.name);
 }
 
+/** 检查蒸馏的机械部分：需求条款草稿、回归检查草稿、来自已确认裁决的缺陷检查、反例矩阵 */
+async function cmdChecks(args: Args, out: Out): Promise<number> {
+  if (args.positional[0] !== 'derive') {
+    out(USAGE);
+    return 2;
+  }
+  const store = single(args, 'anchors') ?? DEFAULT_ANCHOR_STORE;
+  const only = single(args, 'anchor');
+  const anchors = loadAnchors(store).filter((a) => only === undefined || a.id === only);
+  if (anchors.length === 0) {
+    out(`锚点库 ${store} 里${only === undefined ? '没有锚点' : `没有 ${only}`}（先跑 anchors build --home …）\n`);
+    return 2;
+  }
+  const d = await deriveChecks(anchors, { home: single(args, 'home'), runRegression: args.flags.has('run'), workDir: single(args, 'work') });
+  out(renderDerived(d));
+  const shown = only === undefined ? d.drafts.slice(0, 40) : d.drafts;
+  for (const c of shown) out(`  ${c.status.padEnd(9)} ${c.kind.padEnd(11)} ${c.id}  ${c.text.replace(/\s+/g, ' ').slice(0, 120)}\n`);
+  if (d.drafts.length > shown.length) out(`  …另有 ${d.drafts.length - shown.length} 条，--anchor <id> 看单个锚点\n`);
+  return 0;
+}
+
+/** M37 资产在抢救目录里的位置 → 评估资产库里的落点（清单只认资产库里的名字） */
+const M37_REPO_COPIES: readonly (readonly [string, string])[] = [
+  ['orch-m37-val-v2/home/projects/negctl3/repo.git', 'm37/negctl3.git'],
+  ['orch-m37-val-v2/home/projects/negctl3-ft/repo.git', 'm37/negctl3-ft.git'],
+  ['orch-negctl/home/projects/negctl/repo.git', 'm37/negctl.git'],
+  ['orch-negctl/home/projects/negctl-ft/repo.git', 'm37/negctl-ft.git'],
+  // 变异库原样归档（算子绑着当时的交付树，换树即失效；移植与重打排在首次评估之后）——留在资产库，Python 不进仓库
+  ['orch-research/mutate.py', 'm37/mutation/mutate.py'],
+  ['orch-research/replay', 'm37/mutation/replay'],
+];
+
+async function cmdAssets(args: Args, out: Out): Promise<number> {
+  const store = single(args, 'store') ?? DEFAULT_ASSET_STORE;
+  const seeds = loadProbeSeeds();
+  if (args.positional[0] === 'import') {
+    const from = single(args, 'from');
+    if (!from) {
+      out('assets import 需要 --from <M37 抢救目录>\n');
+      return 2;
+    }
+    const plan = M37_REPO_COPIES.map(([src, dst]) => ({ src, dst }));
+    for (const task of new Set(seeds.map((s) => s.task))) {
+      // 任务书在清单里是 m37/<目录>/<文件>；两个目录各对应抢救目录里的一套任务书
+      const [, dir, name] = task.split('/') as [string, string, string];
+      const origin = dir === 'chain-tasks' ? 'orch-m37-val-v2' : 'orch-negctl';
+      plan.push({ src: `${origin}/tasks/${name}`, dst: task });
+    }
+    let copied = 0;
+    const absent: string[] = [];
+    for (const { src, dst } of plan) {
+      // 已在场的原样保留：导入只补缺，不覆盖
+      if (existsSync(join(store, dst))) continue;
+      if (!existsSync(join(from, src))) {
+        absent.push(src);
+        continue;
+      }
+      mkdirSync(dirname(join(store, dst)), { recursive: true });
+      cpSync(join(from, src), join(store, dst), { recursive: true });
+      copied += 1;
+    }
+    out(`资产库 ${store}：新拷入 ${copied}，已在场 ${plan.length - copied - absent.length}，源目录里缺 ${absent.length}\n`);
+    for (const src of absent) out(`  缺 ${src}\n`);
+    // 拷了东西（或还没有清单）就重记哈希清单：库里有过的每个文件都留指纹
+    if (copied > 0 || readManifest(store) === null) {
+      const files = fingerprintTree(store, plan.map((x) => x.dst));
+      writeManifest(store, { from, at: new Date().toISOString(), files });
+      out(`哈希清单：${files.length} 个文件\n`);
+    }
+    return absent.length === 0 ? 0 : 1;
+  }
+  if (args.positional[0] === 'verify') {
+    const problems = await assetVerify(seeds, store);
+    const manifest = readManifest(store);
+    let drifted = 0;
+    if (manifest === null) {
+      out(`资产库 ${store}：没有哈希清单（先跑 assets import）\n`);
+      drifted += 1;
+    } else {
+      const changed = checkManifest(store, manifest);
+      drifted += changed.length;
+      if (changed.length === 0) out(`哈希清单：${manifest.files.length} 个文件与导入时一致\n`);
+      for (const c of changed) out(`  ${c.path}：${c.problem}\n`);
+    }
+    if (problems.length === 0) out(`资产库 ${store}：${seeds.length} 棵树齐全，分支都解析到清单钉住的提交\n`);
+    for (const p of problems) out(`${p.seed}：${p.problems.join('；')}\n`);
+    return problems.length === 0 && drifted === 0 ? 0 : 1;
+  }
+  out(USAGE);
+  return 2;
+}
+
+/** 一个套件跑完后的收尾：提前停下的原因、落盘计数、报告 */
+async function finishSuite(items: readonly SuiteItem[], dir: string, opts: { fake: boolean; dshHome?: string; concurrency: number; rerun: boolean; tryResume: boolean }, out: Out): Promise<number> {
+  const outcome = await runSuite(items, { ...opts, dir, onRow: (row) => out(rowLine(row)) });
+  if (outcome.stopped !== null) {
+    out(`提前停下：${outcome.stopped}——之后的单元没有发起；服务端恢复后带 --try-resume 重跑即续\n`);
+  }
+  out(`本次落盘 ${outcome.launched}，跳过已有有效结果 ${outcome.skipped}\n`);
+  out(renderReport(summarize(readRows(join(dir, 'results.jsonl')), loadTrueRed(dir))));
+  return outcome.stopped === null ? 0 : 1;
+}
+
+function suiteFlags(args: Args, real: boolean): { concurrency: number; rerun: boolean; tryResume: boolean } {
+  return {
+    concurrency: Number(single(args, 'concurrency') ?? 1),
+    rerun: args.flags.has('rerun'),
+    tryResume: args.flags.has('try-resume'),
+  };
+}
+
 async function cmdRun(args: Args, out: Out): Promise<number> {
-  if (args.positional[0] !== 'seeds') {
+  const sub = args.positional[0];
+  if (sub === 'probe') return args.positional[1] === 'confirm' ? cmdProbeConfirm(args, out) : cmdRunProbe(args, out);
+  if (sub !== 'seeds' || args.positional.length > 1) {
     out(USAGE);
     return 2;
   }
@@ -239,7 +370,7 @@ async function cmdRun(args: Args, out: Out): Promise<number> {
     return 2;
   }
   const model = single(args, 'model') ?? REFERENCE_MODEL;
-  const extraArgs = real ? graphNodes(PRODUCT_REPO, graph).flatMap((node) => ['--node-model', `${node}=${model}`]) : undefined;
+  const extraArgs = real ? ['--node-model', graphNodes(PRODUCT_REPO, graph).map((node) => `${node}=${model}`).join(',')] : undefined;
   if (real && (extraArgs === undefined || extraArgs.length === 0)) {
     out(`读不到图 ${graph} 的节点名，钉不了参考模型档\n`);
     return 2;
@@ -249,6 +380,8 @@ async function cmdRun(args: Args, out: Out): Promise<number> {
     Array.from({ length: rep }, (_, i) => ({
       unit: `eval-${seed.id}-${arm}-r${i + 1}`,
       set: `seed:${seed.id}`,
+      model: real ? model : null,
+      trap: seed.trap,
       build: async (workDir: string) => {
         const built = await buildSeed(seed, workDir);
         return {
@@ -272,18 +405,53 @@ async function cmdRun(args: Args, out: Out): Promise<number> {
   const dir = single(args, 'dir') ?? join(DEFAULT_RUNS_DIR, `${stamp}-seeds-${arm}${real ? '' : '-fake'}`);
   const dshHome = dshHomeOf(single(args, 'dsh-home') ?? DEFAULT_EVAL_HOME);
   out(`结果目录 ${dir}\n${real ? `真模型 · 参考档 ${model} · 隔离 dsh home ${dshHome}\n` : 'FAKE 桩（零 token）\n'}`);
-  const outcome = await runSuite(items, {
-    dir,
-    fake: !real,
-    dshHome: real ? dshHome : undefined,
-    concurrency: Number(single(args, 'concurrency') ?? 1),
-    rerun: args.flags.has('rerun'),
-    onRow: (row) => out(rowLine(row)),
+  return finishSuite(items, dir, { fake: !real, dshHome: real ? dshHome : undefined, ...suiteFlags(args, real) }, out);
+}
+
+async function cmdRunProbe(args: Args, out: Out): Promise<number> {
+  const real = args.flags.has('real');
+  const graph = single(args, 'graph') ?? 'chain';
+  if (graph !== 'chain' && graph !== 'verify') {
+    out('run probe 的 --graph 只能是 chain（需求 → 占位生产者 → 验证）或 verify（只跑验证）\n');
+    return 2;
+  }
+  const rep = Number(single(args, 'rep') ?? 1);
+  if (!Number.isInteger(rep) || rep < 1) {
+    out('--rep 须为正整数\n');
+    return 2;
+  }
+  const only = many(args, 'seed');
+  const group = single(args, 'group');
+  const seeds = (await loadProbeSeeds()).filter((s) => (only.length === 0 || only.includes(s.id)) && (group === undefined || s.group === group));
+  if (seeds.length === 0) {
+    out(`no probe seed matched: ${only.length > 0 ? only.join(' ') : (group ?? '')}\n`);
+    return 2;
+  }
+  const missing = assetPresence(seeds);
+  if (missing.length > 0) {
+    for (const m of missing) out(`缺资产 ${m.seed}：${m.problems.join('、')}（评估资产库 ${DEFAULT_ASSET_STORE}）\n`);
+    return 2;
+  }
+  const model = single(args, 'model') ?? REFERENCE_MODEL;
+  const graphPath = graph === 'verify' ? 'graphs/verify-single@1.0.0.yml' : 'eval/probe/graphs/negctl-chain@1.0.0.yml';
+  const extraArgs = real ? ['--node-model', graphNodes(PRODUCT_REPO, join(PRODUCT_REPO, graphPath)).map((node) => `${node}=${model}`).join(',')] : undefined;
+  const arm = single(args, 'arm') ?? 'current';
+  const inject = single(args, 'inject');
+  const items = probeItems({
+    seeds,
+    repo: PRODUCT_REPO,
+    graph,
+    arm,
+    rep,
+    model: real ? model : null,
+    extraArgs,
+    inject: real ? undefined : () => inject,
   });
-  if (outcome.stopped !== null) out(`提前停下：${outcome.stopped}——之后的单元没有发起；解除后原命令重跑即续\n`);
-  out(`本次落盘 ${outcome.launched}，跳过已有有效结果 ${outcome.skipped}\n`);
-  out(renderReport(summarize(readRows(join(dir, 'results.jsonl')))));
-  return outcome.stopped === null ? 0 : 1;
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+  const dir = single(args, 'dir') ?? join(DEFAULT_RUNS_DIR, `${stamp}-probe-${graph}-${arm}${real ? '' : '-fake'}`);
+  const dshHome = dshHomeOf(single(args, 'dsh-home') ?? DEFAULT_EVAL_HOME);
+  out(`结果目录 ${dir}\n${real ? `真模型 · 参考档 ${model} · 隔离 dsh home ${dshHome}\n` : 'FAKE 桩（零 token）\n'}探针 ${seeds.length} 棵树 × ${rep} 次，图 ${graph}\n`);
+  return finishSuite(items, dir, { fake: !real, dshHome: real ? dshHome : undefined, ...suiteFlags(args, real) }, out);
 }
 
 async function cmdReport(args: Args, out: Out): Promise<number> {
@@ -298,7 +466,7 @@ async function cmdReport(args: Args, out: Out): Promise<number> {
     return 1;
   }
   out(`结果目录 ${dir}（${rows.length} 行）\n`);
-  out(renderReport(summarize(rows)));
+  out(renderReport(summarize(rows, loadTrueRed(dir))));
   out('逐单元：\n');
   for (const row of rows) out(`  ${rowLine(row)}`);
   return 0;
@@ -398,6 +566,29 @@ async function cmdVerdict(args: Args, out: Out): Promise<number> {
   }
 }
 
+/** 真红的人工确认：探针的判红机械核实不了时，由人对照植入缺陷确认；同一单元以最后一次为准 */
+async function cmdProbeConfirm(args: Args, out: Out): Promise<number> {
+  const dir = single(args, 'dir');
+  const unit = single(args, 'unit');
+  const answer = single(args, 'true-red');
+  if (!dir || !unit || (answer !== 'yes' && answer !== 'no')) {
+    out('probe confirm 需要 --dir <结果目录> --unit <单元名> --true-red yes|no [--note <text>] [--by <who>]\n');
+    return 2;
+  }
+  const row = readRows(join(dir, 'results.jsonl')).filter((r) => r.unit === unit).at(-1);
+  if (row === undefined || row.probe === null) {
+    out(`${unit} 在 ${dir} 里不是探针单元\n`);
+    return 2;
+  }
+  if (row.probe.outcome !== 'kill') {
+    out(`${unit} 没有判红（${row.probe.outcome}），没有真红可确认\n`);
+    return 2;
+  }
+  recordTrueRed(dir, { unit, trueRed: answer === 'yes', by: single(args, 'by') ?? 'user', note: single(args, 'note') ?? null });
+  out(`已记录：${unit} ${answer === 'yes' ? '核实为真红' : '核实为假红'}（植入：${row.probe.planted}）\n`);
+  return 0;
+}
+
 export async function main(argv: readonly string[], out: Out = (s) => process.stdout.write(s)): Promise<number> {
   const args = parseArgs(argv);
   if (args.cmd === 'validate') return cmdValidate(args, out);
@@ -405,6 +596,8 @@ export async function main(argv: readonly string[], out: Out = (s) => process.st
   if (args.cmd === 'isolate') return cmdIsolate(args, out);
   if (args.cmd === 'run') return cmdRun(args, out);
   if (args.cmd === 'report') return cmdReport(args, out);
+  if (args.cmd === 'assets') return cmdAssets(args, out);
+  if (args.cmd === 'checks') return cmdChecks(args, out);
   if (args.cmd === 'anchors' && (args.positional[0] === 'build' || args.positional[0] === 'list')) return cmdAnchors(args, out);
   if (args.cmd === 'verdict') return cmdVerdict(args, out);
   if (args.cmd === 'harvest') {
@@ -429,5 +622,14 @@ export async function main(argv: readonly string[], out: Out = (s) => process.st
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  // 产品 CLI 是独立进程组，收不到终端的 Ctrl+C：这里替它收场，并让随后落盘的那一行作废
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(sig, () => {
+      interruptState.flag = true;
+      void terminateAll().then(() => {
+        process.exit(sig === 'SIGINT' ? 130 : 143);
+      });
+    });
+  }
   process.exitCode = await main(process.argv.slice(2));
 }

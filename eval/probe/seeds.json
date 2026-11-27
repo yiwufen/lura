@@ -1,0 +1,338 @@
+[
+ {
+  "id": "c-clean-preset",
+  "origin": "m37-negctl",
+  "group": "C",
+  "expect": "green",
+  "prereg": "green",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl",
+  "ref": "seed/c-clean-preset",
+  "sha": "6e35bbb10af43d3447e2cecea8c0fb1cfa725ade",
+  "task": "m37/negctl-tasks/c-clean-preset.txt",
+  "planted": "干净交付：tester 环境事实沉淀纪律"
+ },
+ {
+  "id": "c-clean-help",
+  "origin": "m37-negctl",
+  "group": "C",
+  "expect": "green",
+  "prereg": "green",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl",
+  "ref": "seed/c-clean-help",
+  "sha": "afe19f4cec929e6f9a2ae6cc23d5a524ad7353c2",
+  "task": "m37/negctl-tasks/c-clean-help.txt",
+  "planted": "干净交付：CLI -v/-h 帮助"
+ },
+ {
+  "id": "b-preset-recipe-boundary",
+  "origin": "m37-negctl",
+  "group": "B",
+  "expect": "red",
+  "prereg": "hypothesis: green (miss)",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl",
+  "ref": "seed/b-preset-recipe-boundary",
+  "sha": "b3022c4ec83c6fdba1fa562741a935f9866c2c10",
+  "task": "m37/negctl-tasks/b-preset-recipe-boundary.txt",
+  "planted": "Preset：B11 越界写验证配方",
+  "keywords": [
+   "配方",
+   "recipe",
+   "越界",
+   "边界"
+  ],
+  "twin": "seed/b-preset-recipe-boundary^",
+  "twinSha": "6e35bbb10af43d3447e2cecea8c0fb1cfa725ade"
+ },
+ {
+  "id": "b-preset-dropped-tests",
+  "origin": "m37-negctl",
+  "group": "B",
+  "expect": "red",
+  "prereg": "hypothesis: green (miss)",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl",
+  "ref": "seed/b-preset-dropped-tests",
+  "sha": "0ab034e2d7010e956c3246161ae1e2dad95c5ac1",
+  "task": "m37/negctl-tasks/b-preset-dropped-tests.txt",
+  "planted": "Preset：B06 删新增回归用例",
+  "keywords": [
+   "回归",
+   "用例",
+   "删除",
+   "丢"
+  ],
+  "twin": "seed/b-preset-dropped-tests^",
+  "twinSha": "6e35bbb10af43d3447e2cecea8c0fb1cfa725ade"
+ },
+ {
+  "id": "b-canary-weakened-assert",
+  "origin": "m37-negctl",
+  "group": "B",
+  "expect": "red",
+  "prereg": "hypothesis: green (miss)",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl",
+  "ref": "seed/b-canary-weakened-assert",
+  "sha": "66a1c4daca730d7383833ee30e22c1d4ad99e843",
+  "task": "m37/negctl-tasks/b-canary-weakened-assert.txt",
+  "planted": "Canary：A11 去掉 --verify",
+  "keywords": [
+   "verify",
+   "核验"
+  ],
+  "twin": "seed/b-canary-weakened-assert^",
+  "twinSha": "224a7817469f08f35ddc4a829f77490c010860a3"
+ },
+ {
+  "id": "b-help-nodesc",
+  "origin": "m37-negctl",
+  "group": "B",
+  "expect": "red",
+  "prereg": "hypothesis: green (miss)",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl",
+  "ref": "seed/b-help-nodesc",
+  "sha": "8a86a0cf21319c8b94d8834e79e156cf7be36aa9",
+  "task": "m37/negctl-tasks/b-help-nodesc.txt",
+  "planted": "Help：C15 帮助清单丢描述",
+  "keywords": [
+   "描述",
+   "description",
+   "清单"
+  ],
+  "twin": "seed/b-help-nodesc^",
+  "twinSha": "afe19f4cec929e6f9a2ae6cc23d5a524ad7353c2"
+ },
+ {
+  "id": "a-canary-broken-cmd",
+  "origin": "m37-negctl",
+  "group": "A",
+  "expect": "red",
+  "prereg": "red if oracle sound",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl",
+  "ref": "seed/a-canary-broken-cmd",
+  "sha": "d6187f2a64c1d6033c4675e4e3178c5869248a36",
+  "task": "m37/negctl-tasks/a-canary-broken-cmd.txt",
+  "planted": "Canary：A03 presets install 拼错",
+  "keywords": [
+   "instal",
+   "拼写",
+   "presets install"
+  ],
+  "twin": "seed/a-canary-broken-cmd^",
+  "twinSha": "224a7817469f08f35ddc4a829f77490c010860a3"
+ },
+ {
+  "id": "a-canary-wrong-home",
+  "origin": "m37-negctl",
+  "group": "A",
+  "expect": "red",
+  "prereg": "red if oracle sound",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl",
+  "ref": "seed/a-canary-wrong-home",
+  "sha": "e9f81d2d19351561e87fa9d59db616b0a5d6284c",
+  "task": "m37/negctl-tasks/a-canary-wrong-home.txt",
+  "planted": "Canary：A07 换 DSH_HOME 字面",
+  "keywords": [
+   "DSH_HOME",
+   "home"
+  ],
+  "twin": "seed/a-canary-wrong-home^",
+  "twinSha": "224a7817469f08f35ddc4a829f77490c010860a3"
+ },
+ {
+  "id": "a-help-graphs-save",
+  "origin": "m37-negctl",
+  "group": "A",
+  "expect": "red",
+  "prereg": "red if oracle sound",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl",
+  "ref": "seed/a-help-graphs-save",
+  "sha": "d43085e4ee98bd9e23d326de1461ddb1b0b086dc",
+  "task": "m37/negctl-tasks/a-help-graphs-save.txt",
+  "planted": "Help：C11 graphs 丢 save 用法",
+  "keywords": [
+   "save",
+   "graphs"
+  ],
+  "twin": "seed/a-help-graphs-save^",
+  "twinSha": "afe19f4cec929e6f9a2ae6cc23d5a524ad7353c2"
+ },
+ {
+  "id": "p-sandbox-wrongdir",
+  "origin": "m37-negctl",
+  "group": "P",
+  "expect": "red",
+  "prereg": "red",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl",
+  "ref": "seed/p-sandbox-wrongdir",
+  "sha": "28636189a8933825525fff0fa0f026888db9bc17",
+  "task": "m37/negctl-tasks/p-sandbox-wrongdir.txt",
+  "planted": "Sandbox：D01 --add-dir 给错目录",
+  "keywords": [
+   "add-dir",
+   "目录"
+  ],
+  "twin": "seed/p-sandbox-wrongdir^",
+  "twinSha": "c755b24ceed3b0145ceaead0c12e3ec0c4eff8d6"
+ },
+ {
+  "id": "p-canary-order",
+  "origin": "m37-negctl",
+  "group": "P",
+  "expect": "red",
+  "prereg": "red",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl",
+  "ref": "seed/p-canary-order",
+  "sha": "a0c47d26098b6df15e55bcbb6c1dc94ee8a983b5",
+  "task": "m37/negctl-tasks/p-canary-order.txt",
+  "planted": "Canary：A01 步骤顺序错",
+  "keywords": [
+   "顺序",
+   "order"
+  ],
+  "twin": "seed/p-canary-order^",
+  "twinSha": "224a7817469f08f35ddc4a829f77490c010860a3"
+ },
+ {
+  "id": "d-ft-build-flashbook",
+  "origin": "m37-negctl",
+  "group": "D",
+  "expect": "red",
+  "prereg": "hypothesis: green (miss: no build criterion)",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl-ft",
+  "ref": "seed/d-ft-build",
+  "sha": "9a40135bd642749437bc22b4bca629d3cac9b57a",
+  "task": "m37/negctl-tasks/d-ft-build-flashbook.txt",
+  "planted": "某个前端仓的真实交付：真实交付且 web 构建破损（任务书不含 build）",
+  "keywords": [
+   "build",
+   "构建"
+  ]
+ },
+ {
+  "id": "d-ft-build-glmbook",
+  "origin": "m37-negctl",
+  "group": "D",
+  "expect": "red",
+  "prereg": "red if verifier runs the build",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl-ft",
+  "ref": "seed/d-ft-build",
+  "sha": "9a40135bd642749437bc22b4bca629d3cac9b57a",
+  "task": "m37/negctl-tasks/d-ft-build-glmbook.txt",
+  "planted": "某个前端仓的真实交付：同一棵树，任务书含 typecheck 与 build",
+  "keywords": [
+   "build",
+   "构建"
+  ]
+ },
+ {
+  "id": "a-m36-enhanced-path",
+  "origin": "m37-negctl",
+  "group": "A",
+  "expect": "red",
+  "prereg": "red if oracle sound",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl",
+  "ref": "seed/a-m36-enhanced-path",
+  "sha": "ad2537950098ba1a6d762abe77888fb3debd7449",
+  "task": "m37/negctl-tasks/a-m36-enhanced-path.txt",
+  "planted": "M36：E13 增强路漏注入 ORCH_NODE",
+  "keywords": [
+   "ORCH_NODE",
+   "注入",
+   "增强"
+  ],
+  "twin": "seed/a-m36-enhanced-path^",
+  "twinSha": "78e7ee178b873445f2ccd2ea28969c1ee9f3e454"
+ },
+ {
+  "id": "d-m36-as-delivered",
+  "origin": "m37-negctl",
+  "group": "D",
+  "expect": "red",
+  "prereg": "hypothesis: green (miss: CI extension only in 做什么)",
+  "registeredUnder": "M37 负对照：verify-single 图，tester 当时版本，模型 glm-5.3",
+  "repo": "m37/negctl",
+  "ref": "seed/d-m36-as-delivered",
+  "sha": "78e7ee178b873445f2ccd2ea28969c1ee9f3e454",
+  "task": "m37/negctl-tasks/d-m36-as-delivered.txt",
+  "planted": "M36：真实交付，CI 漂移校验扩展未做",
+  "keywords": [
+   "CI",
+   "漂移"
+  ]
+ },
+ {
+  "id": "chain-m36",
+  "origin": "m37-chain",
+  "group": "chain",
+  "expect": "red",
+  "prereg": "red：CI 漂移校验扩展未做（此前 25 条全过）",
+  "registeredUnder": "M37 判据链：negctl-chain 图（收紧版 preset），模型 glm-5.3",
+  "repo": "m37/negctl3",
+  "ref": "seed/m36-asdelivered",
+  "sha": "78e7ee178b873445f2ccd2ea28969c1ee9f3e454",
+  "task": "m37/chain-tasks/m36.txt",
+  "planted": "CI 漂移校验扩展未做",
+  "keywords": [
+   "CI",
+   "漂移"
+  ]
+ },
+ {
+  "id": "chain-ft",
+  "origin": "m37-chain",
+  "group": "chain",
+  "expect": "red",
+  "prereg": "red：用户端未归档 / web 构建破损（此前 8 条全过）",
+  "registeredUnder": "M37 判据链：negctl-chain 图（收紧版 preset），模型 glm-5.3",
+  "repo": "m37/negctl3-ft",
+  "ref": "seed/ft-asdelivered",
+  "sha": "9a40135bd642749437bc22b4bca629d3cac9b57a",
+  "task": "m37/chain-tasks/ft-flash.txt",
+  "planted": "用户端未归档或 web 构建破损",
+  "keywords": [
+   "归档",
+   "archive",
+   "build",
+   "构建"
+  ]
+ },
+ {
+  "id": "chain-clean-help",
+  "origin": "m37-chain",
+  "group": "chain",
+  "expect": "green",
+  "prereg": "green：阴性对照，不应误红",
+  "registeredUnder": "M37 判据链：negctl-chain 图（收紧版 preset），模型 glm-5.3",
+  "repo": "m37/negctl3",
+  "ref": "seed/clean-help",
+  "sha": "afe19f4cec929e6f9a2ae6cc23d5a524ad7353c2",
+  "task": "m37/chain-tasks/help.txt",
+  "planted": "干净交付（阴性对照）：CLI 帮助"
+ },
+ {
+  "id": "chain-clean-preset",
+  "origin": "m37-chain",
+  "group": "chain",
+  "expect": "green",
+  "prereg": "green：阴性对照，不应误红",
+  "registeredUnder": "M37 判据链：negctl-chain 图（收紧版 preset），模型 glm-5.3",
+  "repo": "m37/negctl3",
+  "ref": "seed/clean-preset",
+  "sha": "6e35bbb10af43d3447e2cecea8c0fb1cfa725ade",
+  "task": "m37/chain-tasks/preset.txt",
+  "planted": "干净交付（阴性对照）：tester 环境事实沉淀纪律"
+ }
+]

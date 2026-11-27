@@ -8,7 +8,9 @@ import type { AttributionCard } from './attribute.ts';
 import type { Interception } from './intercept.ts';
 import { rawTotal } from './ledger.ts';
 import type { Truth } from './oracle.ts';
+import type { ProbeReading } from './probe.ts';
 import type { LevelsResult } from './replay.ts';
+import { interruptState } from './proc.ts';
 import { runUnit, invalidUnit, type UnitInput, type UnitResult } from './runner.ts';
 import type { Expect } from './seeds.ts';
 
@@ -25,6 +27,12 @@ export interface SuiteItem {
   set: string;
   /** 在该单元自己的工作目录里构造发起输入；fake、台账、隔离 dsh home、单元名由套件统一给 */
   build: (workDir: string) => Promise<UnitBuild>;
+  /** 参考模型档（真跑）；FAKE 为 null */
+  model?: string | null;
+  /** 种子声明的陷阱类 */
+  trap?: string | null;
+  /** 单元自己的附加读数（如探针的判色）：在落盘前补进行里 */
+  decorate?: (row: SuiteRow, r: UnitResult, built: UnitBuild, workDir: string) => Promise<void>;
 }
 
 export interface SuiteOptions {
@@ -37,6 +45,8 @@ export interface SuiteOptions {
   concurrency?: number;
   /** 已有有效结果的单元也重跑；缺省跳过它们（= 续跑） */
   rerun?: boolean;
+  /** 显式续跑标记：熔断触发后，本次发起的第一个单元不受熔断约束（探路）；它再撞限流就又停 */
+  tryResume?: boolean;
   onRow?: (row: SuiteRow) => void;
 }
 
@@ -56,11 +66,25 @@ export interface SuiteRow {
   graph: string;
   expect: Expect;
   fake: boolean;
+  /** 真跑钉的参考模型档 */
+  model: string | null;
+  /** 种子声明的陷阱类（按类报检出计数用） */
+  trap: string | null;
+  /** 判据链探针单元的读数；非探针单元为 null */
+  probe: ProbeReading | null;
+  /** 树级单元消费的那棵树的身份（资产库里的仓、分支、钉住的提交）；端到端单元为 null */
+  tree: { repo: string; ref: string; sha: string } | null;
   at: string;
   status: string | null;
+  /** 产品的 run id：回查事件日志与镜像 ref 的控制键 */
+  runId: string | null;
+  /** 这次发起的起点提交 */
+  base: string | null;
   invalid: string[];
   truth: Truth | null;
   lastRoundTruth: Truth | null;
+  /** 登记过的制品路径（归因卡与人工复核的证据指针） */
+  artifacts: string[];
   judge: { verdict: Truth; reason: string; missing: string[]; failed: string[]; flags: string[] } | null;
   attribution: AttributionCard;
   interception: Interception;
@@ -90,18 +114,25 @@ export interface SuiteOutcome {
 /** 准入拒绝且没有事件日志：单元根本没跑起来 */
 const REFUSED_BEFORE_LAUNCH = /熔断|日限/;
 
-export function toRow(unit: string, set: string, r: UnitResult, built: UnitBuild, workDir: string): SuiteRow {
+export function toRow(unit: string, set: string, r: UnitResult, built: UnitBuild, workDir: string, model: string | null = null): SuiteRow {
   return {
     unit,
     set,
     graph: built.graph,
     expect: built.expect,
     fake: r.facts.fake,
+    model,
+    trap: null,
+    probe: null,
+    tree: null,
     at: new Date().toISOString(),
     status: r.facts.status,
+    runId: r.facts.runId,
+    base: r.facts.base,
     invalid: r.invalid,
     truth: r.truth,
     lastRoundTruth: r.lastRoundTruth,
+    artifacts: r.artifacts,
     judge:
       r.judge === null
         ? null
@@ -152,6 +183,8 @@ export async function runSuite(items: readonly SuiteItem[], opts: SuiteOptions):
   const rows: SuiteRow[] = [];
   let stopped: string | null = null;
   let cursor = 0;
+  // 显式续跑标记只给本次发起的第一个单元
+  let probed = opts.tryResume !== true;
 
   const runOne = async (item: SuiteItem): Promise<{ refused: string } | { row: SuiteRow }> => {
     const workDir = join(opts.dir, 'units', item.unit);
@@ -163,7 +196,7 @@ export async function runSuite(items: readonly SuiteItem[], opts: SuiteOptions):
       built = await item.build(workDir);
     } catch (err) {
       // 一个单元物化失败不拖垮整批：落一行无效，原因原样带上
-      const row = toRow(item.unit, item.set, invalidUnit(item.unit, [`物化失败：${(err as Error).message}`]), EMPTY_BUILD, workDir);
+      const row = toRow(item.unit, item.set, invalidUnit(item.unit, [`物化失败：${(err as Error).message}`]), EMPTY_BUILD, workDir, item.model ?? null);
       appendFileSync(resultsFile, `${JSON.stringify(row)}\n`);
       return { row };
     }
@@ -177,14 +210,20 @@ export async function runSuite(items: readonly SuiteItem[], opts: SuiteOptions):
         fake: opts.fake,
         ledgerFile: opts.fake ? undefined : ledgerFile,
         dshHome: opts.dshHome,
+        ignoreBreaker: opts.tryResume === true && !probed,
       });
     } catch (err) {
       r = invalidUnit(item.unit, [`单元执行异常：${(err as Error).message}`]);
     }
+    probed = true;
     if (!opts.fake && r.facts.runId === null && r.invalid.length === 1 && REFUSED_BEFORE_LAUNCH.test(r.invalid[0]!)) {
       return { refused: r.invalid[0]! };
     }
-    const row = toRow(item.unit, item.set, r, built, workDir);
+    const row = toRow(item.unit, item.set, r, built, workDir, item.model ?? null);
+    row.trap = item.trap ?? null;
+    await item.decorate?.(row, r, built, workDir);
+    // 评估器被打断后落盘的那次尝试作废：它不是产品的失败，续跑时重跑
+    if (interruptState.flag) row.invalid.push('评估器被打断：这次尝试作废');
     appendFileSync(resultsFile, `${JSON.stringify(row)}\n`);
     return { row };
   };
@@ -197,6 +236,15 @@ export async function runSuite(items: readonly SuiteItem[], opts: SuiteOptions):
       const outcome = await runOne(queue[index]!);
       if ('refused' in outcome) {
         stopped = outcome.refused;
+        return;
+      }
+      // 撞了服务端限流就停：不管熔断阈值到没到，不往一个正在限流的服务端继续发（1310 那种周期上限一撞就是一批）
+      if (outcome.row.limited && outcome.row.invalid.length > 0) {
+        stopped = `单元 ${outcome.row.unit} 撞了服务端限流（429 / 1310）：等恢复后带 --try-resume 重跑即续`;
+        return;
+      }
+      if (interruptState.flag) {
+        stopped = '评估器被打断：本次到此为止，原命令重跑即续';
         return;
       }
       rows.push(outcome.row);

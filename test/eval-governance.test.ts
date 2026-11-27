@@ -6,12 +6,13 @@
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { compareVersion, harvest } from '../eval/harvest.ts';
 import { fixtureEnv, git } from '../eval/git.ts';
-import { admit, consecutiveLimited, DAILY_CAP_TOKENS, estimateFor, looksLimited, localDay, PRIOR_FOLDED, spentOn, type LedgerRow } from '../eval/ledger.ts';
+import { admit, consecutiveLimited, DAILY_CAP_TOKENS, estimateFor, looksLimited, localDay, PRIOR_FOLDED, RAW_PER_FOLDED, spentOn, type LedgerRow } from '../eval/ledger.ts';
+import { scanZstdFrames, sessionFiles, sessionLimitHits, sessionText } from '../eval/sessions.ts';
 import { launchProduct } from '../eval/launch.ts';
 import { runUnit } from '../eval/runner.ts';
 import { buildSeed, loadSeeds } from '../eval/seeds.ts';
@@ -76,6 +77,16 @@ test('eval ledger: 准入——日限内放行；用尽、发起后会超、熔�
   assert.equal(consecutiveLimited([...tripped, row('u5', 1)], day), 0);
   // 前一天的限流不计入今天
   assert.equal(consecutiveLimited([row('x', 1, { limited: true, day: '1999-01-01' })], day), 0);
+  // 显式续跑标记：熔断状态下也放行这一个单元探路
+  assert.equal(admit(tripped, { set: 'anchor:a', day, cap: 10_000, ignoreBreaker: true }).ok, true);
+
+  // 两种口径都查：折算过得去、原始过不去也拒；台账里没有原始读数时无从查原始口径
+  const rawHeavy = [row('u1', 1000, { raw: 9000 })];
+  const d = admit(rawHeavy, { set: 'anchor:a', day, cap: 10_000 });
+  assert.equal(d.ok, false);
+  assert.match(d.reason ?? '', /发起后会超日限（原始口径）/);
+  assert.equal(d.spentRaw, 9000);
+  assert.equal(admit(rawHeavy, { set: 'anchor:a', day, cap: 100_000 }).ok, true);
 });
 
 test('eval ledger: 限流签名——M37 实测的 429 与 1310', () => {
@@ -86,6 +97,9 @@ test('eval ledger: 限流签名——M37 实测的 429 与 1310', () => {
   // 1310 只在是独立数字时才算限流签名：提交号里的 1310 不算
   assert.equal(looksLimited('commit 1310abcdef merged'), false);
   assert.equal(looksLimited('exit code 4290'), false);
+  // 用量与计数里的裸 429 / 1310 也不算：限流签名必须带上下文
+  assert.equal(looksLimited('用量合计 429k · 节点 1310 个 · wall 429s'), false);
+  assert.equal(looksLimited('{"code":1310,"message":"每周 / 每月使用上限"}'), true);
   assert.match(localDay(new Date(2026, 10, 27, 23, 59)), /^2026-11-27$/);
 });
 
@@ -187,4 +201,37 @@ test('eval harvest: 终态分布、注册表对账（仓库 vs 已装 vs 实际�
   // CLI 的回访不带 include-fake（真实使用里没有 FAKE 的 run）：这里真跑数为 0，但注册表对账照常
   assert.equal(await main(['harvest', '--home', home, '--repo', repo], (s) => void out.push(s)), 0);
   assert.match(out.join(''), /注册表对账[\s\S]*tester\s+仓库 1\.3\.0\s+已装 1\.0\.0[\s\S]*落后/);
+});
+
+test('eval sessions: 多帧拼接的 zstd 会话档逐帧可读；限流签名只认错误事件的字段', async (t) => {
+  const dir = workDir(t, 'sessions');
+  const { zstdCompressSync } = await import('node:zlib');
+  const sessionDir = join(dir, 'dsh', 'sessions', '--unit-worktrees-dev-1--', 'session-abc');
+  mkdirSync(sessionDir, { recursive: true });
+  // 每次 flush 追加一帧：Node 的一次性解压只吃第一帧（M37 实测一份档 58 帧）
+  const frames = [
+    '{"type":"session/header","id":"abc"}\n',
+    '{"type":"request/header","tools":[{"name":"bash","description":"mind the rate limit policy"}]}\n',
+    '{"type":"llm/retry-policy","codes":["RATE_LIMIT","SERVER"]}\n',
+    '{"type":"chunk","chunk":{"type":"finish","reason":{"kind":"error","failure":{"message":"1310: {\\"code\\":\\"1310\\",\\"message\\":\\"您已达到每周/每月使用上限\\"}","code":"RATE_LIMIT"}}}}\n',
+  ].map((text) => zstdCompressSync(Buffer.from(text)));
+  const file = join(sessionDir, 'session.v4.jsonl.zstd');
+  writeFileSync(file, Buffer.concat(frames));
+
+  const text = sessionText(file)!;
+  assert.equal(text.split('\n').filter((line) => line !== '').length, 4, '四帧都读到');
+  assert.match(text, /您已达到每周\/每月使用上限/);
+  assert.equal(scanZstdFrames(readFileSync(file)).length, 4);
+  // 写到一半的尾帧：只返回完整帧
+  const torn = Buffer.concat([...frames, frames[0]!.subarray(0, 9)]);
+  assert.equal(scanZstdFrames(torn).length, 4);
+  assert.equal(sessionFiles(join(dir, 'dsh', 'sessions')).length, 1);
+  assert.equal(sessionLimitHits(join(dir, 'dsh', 'sessions')), 2, '"code":"1310" 与 "code":"RATE_LIMIT"');
+
+  // 正常会话：工具描述与重试枚举里的 rate limit 字样、文件内容里的「使用上限」都不算
+  const clean = frames.slice(0, 2).map((f) => Buffer.from(f)).concat([zstdCompressSync(Buffer.from('{"type":"tool/result","text":"每周 / 每月使用上限 四个字出现在被读的文件里"}\n'))]);
+  writeFileSync(file, Buffer.concat(clean));
+  assert.equal(sessionLimitHits(join(dir, 'dsh', 'sessions')), 0);
+  assert.equal(sessionLimitHits(join(dir, 'nope')), 0);
+  assert.equal(RAW_PER_FOLDED, 7);
 });

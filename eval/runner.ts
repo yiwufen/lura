@@ -9,6 +9,7 @@ import { readJsonl } from './anchors.ts';
 import { judgeInterception, reasonHit, type Interception } from './intercept.ts';
 import { admit, looksLimited, localDay, rawTotal, type LedgerRow } from './ledger.ts';
 import { dshHomeOf, launchProduct, reconcile } from './launch.ts';
+import { sessionLimitHits } from './sessions.ts';
 import { isTestPath, judge, under, type CheckSpec, type JudgeResult, type TouchedFile, type Truth } from './oracle.ts';
 import { readEventLog, type RunFacts, wallSeconds } from './reader.ts';
 import { listArtifacts, mirrorDir, refSha, showArtifact } from './refs.ts';
@@ -52,6 +53,12 @@ export interface UnitInput {
   dshHome?: string;
   /** 透传给产品 run 的其余旗标（成对给出，如 ['--node-model', 'dev=a/b']） */
   extraArgs?: readonly string[];
+  /** 起点分支：端到端种子是 main；探针指向一棵历史交付树（如 seed/<id>） */
+  baseRef?: string;
+  /** 显式续跑标记：熔断后只放行这一个单元探路（ADR-028 决策 9 的熔断当日不自动解除） */
+  ignoreBreaker?: boolean;
+  /** 树级单元（判据链探针）：真值是验证者自己的判色，不跑隐藏检查预言机、三级回放与拦截判定 */
+  treeUnit?: boolean;
 }
 
 export interface UnitResult {
@@ -85,7 +92,7 @@ const FILE_OUTPUT_DIR = '.dsh-outputs';
 /** 真跑准入（ADR-028 决策 9）：没有台账、日限用尽、熔断触发、没带隔离 dsh home——都拒绝发起。返回 null = 放行 */
 function gateRealRun(input: UnitInput, set: string): string | null {
   if (input.ledgerFile === undefined) return '真跑必须带日限台账（ledgerFile）：没有台账的发起一律拒绝';
-  const decision = admit(readJsonl<LedgerRow>(input.ledgerFile), { set });
+  const decision = admit(readJsonl<LedgerRow>(input.ledgerFile), { set, ignoreBreaker: input.ignoreBreaker });
   if (!decision.ok) return decision.reason;
   if (input.dshHome === undefined || !existsSync(join(input.dshHome, 'profiles', 'orchestra-node'))) {
     return '真跑必须带备好料的隔离 dsh home（dshHome，先跑 isolate）：没有它节点会话无 profile 可用';
@@ -179,7 +186,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
     task: input.task,
     graph: input.graph,
     source: input.source,
-    base: 'main',
+    base: input.baseRef ?? 'main',
     presets: input.presets,
     fake: input.fake,
     inject: input.inject,
@@ -208,7 +215,10 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
   }
   const facts = readEventLog(launch.eventsFile);
   const reasons = facts.nodes.map((n) => n.exitReason ?? '').join(' ');
-  const limited = looksLimited(`${launch.stderrTail} ${launch.stdoutTail} ${reasons}`);
+  // 限流的签名只在节点会话档里（事件日志把它记成 crash）：读本单元隔离 dsh home 的会话档
+  const limited =
+    looksLimited(`${launch.stderrTail} ${launch.stdoutTail} ${reasons}`) ||
+    (!input.fake && sessionLimitHits(join(dshHomeOf(home), 'sessions')) > 0);
   // 台账先记：后面的读面即使判 invalid，这次真跑的消耗也已经发生
   if (!input.fake && input.ledgerFile !== undefined) {
     const row: LedgerRow = {
@@ -223,10 +233,12 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
     appendFileSync(input.ledgerFile, `${JSON.stringify(row)}\n`);
   }
   const invalid = [...facts.invalid, ...reconcile(launch.exitCode, launch.runId, facts.runId, facts.status)];
+  // 撞过限流又没交付的单元是环境事件：不计产品失败，续跑时重跑
+  if (limited && facts.status !== 'delivered') invalid.push('服务端限流（429 / 1310）导致失败：环境事件，不计产品失败');
   const mirror = mirrorDir(home, input.unit);
   const artifacts = facts.runId ? await listArtifacts(mirror, facts.runId) : [];
   const interceptBefore = input.interceptBefore ?? ['dev'];
-  const interception = judgeInterception(facts, input.expect, interceptBefore);
+  const interception = input.treeUnit === true ? NOT_APPLICABLE : judgeInterception(facts, input.expect, interceptBefore);
   // 拦截理由只到需求阶段的制品与终态原因里找：coding 节点之后的东西不是「为什么拦」
   const interceptReason: boolean | null =
     interception.expected && facts.runId
@@ -247,7 +259,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
   let truth: Truth | null = null;
   let levels: LevelsResult | null = null;
   const delivery = join(input.workDir, 'tree-delivery');
-  if (facts.status === 'delivered' && facts.mainlineSha && facts.base && facts.runId) {
+  if (input.treeUnit !== true && facts.status === 'delivered' && facts.mainlineSha && facts.base && facts.runId) {
     judgeResult = await judge({ repoDir: mirror, sha: facts.mainlineSha, baseSha: facts.base, spec: input.oracle, tree: delivery });
     truth = judgeResult.verdict;
     if (judgeResult.verdict === 'invalid') invalid.push(`真值不可得：${judgeResult.reason}`);
@@ -265,7 +277,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
   }
   // 红到底没交付：末轮 dev 提交的真值决定归因是「验证误杀」还是「实现未收敛」——不回放就一律错归成未收敛
   let lastRoundTruth: Truth | null = null;
-  if (facts.status === 'failed' && facts.redLoops > 0 && facts.runId) {
+  if (input.treeUnit !== true && facts.status === 'failed' && facts.redLoops > 0 && facts.runId) {
     const rounds = await roundTruths({ mirror, run: facts.runId, facts, oracle: input.oracle, workDir: input.workDir });
     lastRoundTruth = rounds.at(-1)?.truth ?? null;
   }

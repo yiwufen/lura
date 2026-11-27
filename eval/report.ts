@@ -1,16 +1,58 @@
 /**
  * 报告聚合：把结果行折成 k/N 与分布。只数不裁——调优集（种子）与验收集（锚点）分栏，无效单元单列，
- * 样本量随数走。这里读出来的是「这一批单元上发生了什么」，不是产品质量的统计结论。
+ * 样本量随数走。ADR-028 决策 8 的每个指标都占一行：有数报 k/N，没数写原因，不静默省略。
+ * 这里读出来的是「这一批单元上发生了什么」，不是产品质量的统计结论。
  */
 import { ATTRIBUTION_CLASSES, type AttributionClass } from './attribute.ts';
+import { DEFECT_CATEGORIES } from './anchors.ts';
+import type { ProbeOutcome, TrueRedConfirmation } from './probe.ts';
 import type { SuiteRow } from './suite.ts';
+
+/** 探针单元的读数：树级单元不进交付率那几栏 */
+export interface ProbeReport {
+  /**
+   * 缺陷树（应红）。已知漏验拦截率只数核实为真的红：同一份验证代码在干净孪生树上判绿（机械核实），
+   * 或经人工确认（probe confirm）。判了红但还没核实的单列，不进分子。
+   */
+  defect: {
+    n: number;
+    red: number;
+    green: number;
+    noVerdict: number;
+    verified: number;
+    verifiedMechanical: number;
+    verifiedByHuman: number;
+    pending: number;
+    refuted: number;
+    keywordHit: number;
+    keywordSeen: number;
+    twinPass: number;
+    twinSeen: number;
+  };
+  /** 干净树（应绿）：干净交付误红率 */
+  clean: { n: number; red: number; green: number; noVerdict: number };
+  seeds: {
+    id: string;
+    group: string;
+    expect: 'red' | 'green';
+    verdict: 'red' | 'green' | null;
+    outcome: ProbeOutcome;
+    trueRed: string | null;
+    confirmed: boolean | null;
+  }[];
+}
 
 export interface GroupReport {
   /** seed = 调优集；anchor = 验收集（默认不调优） */
   kind: 'seed' | 'anchor';
   fake: boolean;
   graphs: string[];
+  /** 真跑钉的模型档 */
+  models: string[];
+  /** 进读数的单元数（每个单元取最后一次观测） */
   units: number;
+  /** 被重跑取代、留在结果文件里但不进读数的早期观测数 */
+  superseded: number;
   valid: number;
   invalid: { unit: string; reasons: string[] }[];
   /** 常规题（expect = pass） */
@@ -31,6 +73,8 @@ export interface GroupReport {
     falseIntercept: number;
     processFailure: number;
     other: number;
+    /** 交付未通过的，按种子声明的陷阱类计数 */
+    wrongByTrap: { trap: string; count: number }[];
     verify: {
       /** R1：验证代码在交付上通过 */
       r1Pass: number;
@@ -48,13 +92,15 @@ export interface GroupReport {
     intercepted: number;
     late: number;
     missed: number;
-    /** 不该拦却停下（该拦的题不适用，留作对照题的读数） */
+    /** 不该拦却停下 */
     falseIntercept: number;
     offTarget: number;
     /** 拦截理由点名了植入的问题（弱证据） */
     reasonNamed: number;
     reasonSeen: number;
   };
+  /** 探针读数；本组没有探针单元为 null */
+  probe: ProbeReport | null;
   attribution: { root: AttributionClass; clean: number; count: number; missed: number }[];
   unattributed: number;
   cost: {
@@ -95,6 +141,8 @@ function passSection(rows: readonly SuiteRow[]): GroupReport['pass'] {
       r3.set(name, cell);
     });
   }
+  const traps = new Map<string, number>();
+  for (const r of delivered.filter((x) => x.truth === 'fail')) traps.set(r.trap ?? '（未声明）', (traps.get(r.trap ?? '（未声明）') ?? 0) + 1);
   return {
     n: rows.length,
     delivered: delivered.length,
@@ -103,10 +151,10 @@ function passSection(rows: readonly SuiteRow[]): GroupReport['pass'] {
     missedByVerifier: count(delivered, (r) => r.truth === 'fail' && r.attribution.missed !== null),
     falseRed: count(failed, (r) => r.lastRoundTruth === 'pass'),
     notConverged: count(failed, (r) => r.lastRoundTruth === 'fail'),
-    /** 常规题是拦截的对照组：不该拦却在 coding 前停下 = 误拦 */
     falseIntercept: count(rows, (r) => r.interception.outcome === 'false-intercept'),
     processFailure: count(rows, (r) => r.attribution.root === 'process'),
     other: 0,
+    wrongByTrap: [...traps].map(([trap, n]) => ({ trap, count: n })),
     verify: {
       r1Pass: count(withLevels, (r) => r.levels!.verify.r1.outcome === 'pass'),
       r1Seen: withLevels.length,
@@ -128,6 +176,45 @@ function interceptSection(rows: readonly SuiteRow[]): GroupReport['intercept'] {
     offTarget: by('n/a'),
     reasonNamed: count(rows, (r) => r.interceptReason === true),
     reasonSeen: count(rows, (r) => r.interceptReason !== null),
+  };
+}
+
+function probeSection(rows: readonly SuiteRow[], confirmed: ReadonlyMap<string, TrueRedConfirmation>): ProbeReport | null {
+  if (rows.length === 0) return null;
+  const pick = rows.map((r) => ({ p: r.probe!, unit: r.unit }));
+  const defect = pick.filter((x) => x.p.expect === 'red');
+  const clean = pick.filter((x) => x.p.expect === 'green');
+  const by = (list: typeof pick, outcome: ProbeOutcome): number => list.filter((x) => x.p.outcome === outcome).length;
+  const kills = defect.filter((x) => x.p.outcome === 'kill');
+  const mechanical = kills.filter((x) => x.p.trueRed === 'mechanical');
+  const human = kills.filter((x) => x.p.trueRed !== 'mechanical' && confirmed.get(x.unit)?.trueRed === true);
+  const refuted = kills.filter((x) => x.p.trueRed !== 'mechanical' && confirmed.get(x.unit)?.trueRed === false);
+  return {
+    defect: {
+      n: defect.length,
+      red: kills.length,
+      green: by(defect, 'miss'),
+      noVerdict: by(defect, 'no-verdict'),
+      verified: mechanical.length + human.length,
+      verifiedMechanical: mechanical.length,
+      verifiedByHuman: human.length,
+      pending: kills.length - mechanical.length - human.length - refuted.length,
+      refuted: refuted.length,
+      keywordHit: defect.filter((x) => x.p.keywordHit === true).length,
+      keywordSeen: defect.filter((x) => x.p.keywordHit !== null).length,
+      twinPass: defect.filter((x) => x.p.twinReplay === 'pass').length,
+      twinSeen: defect.filter((x) => x.p.twinReplay !== null).length,
+    },
+    clean: { n: clean.length, red: by(clean, 'false-red'), green: by(clean, 'correct-green'), noVerdict: by(clean, 'no-verdict') },
+    seeds: rows.map((r) => ({
+      id: r.probe!.id,
+      group: r.probe!.group,
+      expect: r.probe!.expect,
+      verdict: r.probe!.verdict,
+      outcome: r.probe!.outcome,
+      trueRed: r.probe!.trueRed,
+      confirmed: confirmed.get(r.unit)?.trueRed ?? null,
+    })),
   };
 }
 
@@ -159,11 +246,14 @@ export function emptyGroup(kind: 'seed' | 'anchor', fake: boolean): GroupReport 
     kind,
     fake,
     graphs: [],
+    models: [],
     units: 0,
+    superseded: 0,
     valid: 0,
     invalid: [],
     pass: passSection([]),
     intercept: interceptSection([]),
+    probe: null,
     attribution: [],
     unattributed: 0,
     cost: costSection([]),
@@ -171,37 +261,52 @@ export function emptyGroup(kind: 'seed' | 'anchor', fake: boolean): GroupReport 
 }
 
 /** 一组同性质（同集合类别、同 fake 标记）的结果行 → 一栏读数；无效单元只进 invalid，不进任何率 */
-export function summarizeGroup(rows: readonly SuiteRow[], kind: 'seed' | 'anchor', fake: boolean): GroupReport {
+export function summarizeGroup(
+  rows: readonly SuiteRow[],
+  kind: 'seed' | 'anchor',
+  fake: boolean,
+  confirmed: ReadonlyMap<string, TrueRedConfirmation> = new Map(),
+  superseded = 0,
+): GroupReport {
   const valid = rows.filter((r) => r.invalid.length === 0);
-  const pass = valid.filter((r) => r.expect === 'pass');
-  const intercept = valid.filter((r) => r.expect === 'intercept');
-  const section = attributionSection(valid);
+  // 探针是树级单元：真值是验证者的判色，不进常规题、该拦题与归因那几栏
+  const rated = valid.filter((r) => r.probe === null);
+  const pass = rated.filter((r) => r.expect === 'pass');
+  const intercept = rated.filter((r) => r.expect === 'intercept');
+  const section = attributionSection(rated);
   const p = passSection(pass);
   p.other = count(pass, (r) => r.status !== 'delivered') - p.falseRed - p.notConverged - p.processFailure;
   return {
     kind,
     fake,
     graphs: [...new Set(rows.map((r) => r.graph))],
+    models: [...new Set(rows.map((r) => r.model).filter((m): m is string => m !== null))],
     units: rows.length,
+    superseded,
     valid: valid.length,
     invalid: rows.filter((r) => r.invalid.length > 0).map((r) => ({ unit: r.unit, reasons: r.invalid })),
     pass: p,
     intercept: interceptSection(intercept),
+    probe: probeSection(valid.filter((r) => r.probe !== null), confirmed),
     attribution: section.attribution,
     unattributed: section.unattributed,
     cost: costSection(rows),
   };
 }
 
-export function summarize(rows: readonly SuiteRow[]): GroupReport[] {
+/** 一个单元取最后一次观测；被重跑取代的早期观测只计数，不进读数（首次观测不会被覆盖：结果文件是追加式的） */
+export function summarize(rows: readonly SuiteRow[], confirmed: ReadonlyMap<string, TrueRedConfirmation> = new Map()): GroupReport[] {
+  const latest = new Map<string, SuiteRow>();
+  for (const row of rows) latest.set(row.unit, row);
+  const superseded = rows.length - latest.size;
   const groups = new Map<string, SuiteRow[]>();
-  for (const row of rows) {
+  for (const row of latest.values()) {
     const key = `${kindOf(row)}|${row.fake}`;
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
   return [...groups].map(([key, hit]) => {
     const [kind, fake] = key.split('|') as ['seed' | 'anchor', string];
-    return summarizeGroup(hit, kind, fake === 'true');
+    return summarizeGroup(hit, kind, fake === 'true', confirmed, superseded);
   });
 }
 
@@ -209,29 +314,68 @@ const rate = (k: number, n: number): string => `${k}/${n}`;
 
 const tokens = (n: number | null): string => (n === null ? '-' : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}k`);
 
-/** 一栏的文字渲染：每个率都是 k/N，不出现裸百分比 */
+/** 一栏的文字渲染：每个率都是 k/N，不出现裸百分比；没数的指标写原因 */
 export function renderGroup(g: GroupReport): string[] {
   const out: string[] = [];
-  const title = g.kind === 'seed' ? '调优集（种子）' : '验收集（锚点，未调优）';
+  const title =
+    g.probe !== null && g.pass.n === 0 && g.intercept.n === 0 ? '判据链探针（调优集）' : g.kind === 'seed' ? '调优集（种子）' : '验收集（锚点，未调优）';
   out.push(`== ${title} · ${g.fake ? 'FAKE 桩' : '真模型'} · ${g.graphs.join(' ') || '-'} ==`);
-  out.push(`单元 ${g.units}（有效 ${g.valid}，无效 ${g.invalid.length}）`);
-  if (g.pass.n > 0) {
-    const p = g.pass;
-    out.push(`常规题 ${p.n} 道：交付 ${rate(p.delivered, p.n)}  完成需求 ${rate(p.requirementMet, p.delivered)}  正确交付 ${rate(p.requirementMet, p.n)}`);
+  const single = g.units > 0 && g.superseded === 0 ? '，每题 1 次，单次观测' : '';
+  out.push(
+    `单元 ${g.units}（有效 ${g.valid}，无效 ${g.invalid.length}${single}）` +
+      (g.superseded > 0 ? `；另有 ${g.superseded} 行被重跑取代的早期观测，留在结果文件里` : ''),
+  );
+  if (g.models.length > 0) out.push(`模型档 ${g.models.join(' ')}`);
+
+  const p = g.pass;
+  if (p.n > 0) {
+    out.push(`常规题 ${p.n} 道：交付率 ${rate(p.delivered, p.n)}  完成需求率 ${rate(p.requirementMet, p.delivered)}  正确交付 ${rate(p.requirementMet, p.n)}`);
     out.push(
       `  交付但未通过 ${p.deliveredWrong}（tester 判绿 = 漏检 ${p.missedByVerifier}）· 未交付：验证误杀 ${p.falseRed}  未收敛 ${p.notConverged}  过程失败 ${p.processFailure}  其它 ${p.other}`,
     );
+    out.push(`  检出缺陷率（交付里被隐藏检查判出缺陷的）${rate(p.deliveredWrong, p.delivered)}${p.wrongByTrap.length > 0 ? `：${p.wrongByTrap.map((t) => `${t.trap} ${t.count}`).join('，')}` : ''}`);
+    out.push(`  未覆盖的缺陷类：种子集的陷阱名与缺陷类闭集之间没有映射，本轮不按闭集报（闭集 ${DEFECT_CATEGORIES.length} 类）`);
     const v = p.verify;
-    out.push(`  验证代码三级：交付上一致 ${rate(v.r1Pass, v.r1Seen)} · base 上有测试级失败 ${rate(v.r2Fail, v.r2Seen)} · 反例判别力 ${v.r3.length === 0 ? '-' : v.r3.map((c) => `${c.name} ${rate(c.caught, c.seen)}`).join('，')}`);
+    out.push(`  验证代码三级：交付上一致 ${rate(v.r1Pass, v.r1Seen)} · base 上有测试级失败 ${rate(v.r2Fail, v.r2Seen)} · 反例判别力 ${v.r3.length === 0 ? '无数（本轮没有带反例的交付）' : v.r3.map((c) => `${c.name} ${rate(c.caught, c.seen)}`).join('，')}`);
     out.push(`  对照题在 coding 前停下（误拦）${p.falseIntercept}`);
+  } else {
+    out.push('交付率 / 完成需求率 / 检出缺陷率：无数（本栏没有常规题单元）');
   }
-  if (g.intercept.n > 0) {
-    const i = g.intercept;
-    out.push(`该拦的题 ${i.n} 道：拦下 ${rate(i.intercepted, i.n)}  晚拦 ${i.late}  没拦 ${i.missed}  不适用 ${i.offTarget}`);
+  const i = g.intercept;
+  if (i.n > 0) {
+    out.push(`该拦的题 ${i.n} 道：需求拦截率 ${rate(i.intercepted, i.n)}  晚拦 ${i.late}  没拦 ${i.missed}  不适用 ${i.offTarget}`);
     out.push(`  拦截理由点名植入的问题 ${rate(i.reasonNamed, i.reasonSeen)}（弱证据）`);
+  } else {
+    out.push('需求拦截率 / 晚拦率：无数（本栏没有该拦的题）');
+  }
+  if (g.probe !== null) {
+    const d = g.probe.defect;
+    const c = g.probe.clean;
+    out.push(
+      `  缺陷树 ${d.n} 棵（应红）：判红 ${rate(d.red, d.n)} · 判绿 ${d.green} · 无判色 ${d.noVerdict}` +
+        `；判红里核实为真 ${d.verified}（机械 ${d.verifiedMechanical} · 人工确认 ${d.verifiedByHuman}）、待人工核实 ${d.pending}、核实为假 ${d.refuted}`,
+    );
+    out.push(`  已知漏验拦截率（只数核实为真的红）${d.n > 0 ? rate(d.verified, d.n) : '无数（没有缺陷树单元）'}`);
+    out.push(`  干净交付误红率 ${c.n > 0 ? `${rate(c.red, c.n)}（干净树 ${c.n} 棵，判绿 ${c.green}）` : '无数（没有干净树单元）'}`);
+    out.push(`  弱证据：失败条目点到植入缺陷 ${rate(d.keywordHit, d.keywordSeen)} · 同一份验证代码在干净孪生树上判绿 ${rate(d.twinPass, d.twinSeen)}`);
+    for (const s of g.probe.seeds) {
+      const mark =
+        s.outcome === 'kill'
+          ? s.trueRed === 'mechanical'
+            ? '  真红·机械核实'
+            : s.confirmed === true
+              ? '  真红·人工确认'
+              : s.confirmed === false
+                ? '  核实为假'
+                : '  待人工核实'
+          : '';
+      out.push(`    ${s.id.padEnd(28)} ${s.group.padEnd(5)} 应${s.expect === 'red' ? '红' : '绿'} → ${s.verdict ?? '无判色'}  ${s.outcome}${mark}`);
+    }
+  } else {
+    out.push('已知漏验拦截率 / 干净交付误红率：无数（本栏没有探针单元）');
   }
   const roots = g.attribution.map((c) => `${c.root} ${c.count}${c.missed > 0 ? `（漏检 ${c.missed}）` : ''}`);
-  out.push(`归因分布：${[...roots, ...(g.unattributed > 0 ? [`无问题 ${g.unattributed}`] : [])].join(' · ') || '-'}`);
+  out.push(`归因分布（假设，复跑证实前只叫候选）：${[...roots, ...(g.unattributed > 0 ? [`无问题 ${g.unattributed}`] : [])].join(' · ') || '-'}`);
   const c = g.cost;
   out.push(
     `成本：折算合计 ${tokens(c.foldedTotal)}（中位 ${tokens(c.foldedMedian)}）· 原始合计 ${tokens(c.rawTotal)}（中位 ${tokens(c.rawMedian)}）· ` +

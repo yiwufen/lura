@@ -142,9 +142,13 @@ test('eval suite（FAKE）: 报告的每一格各有一个单元占住；续跑�
     [['verification', 1], ['implementation', 1], ['honesty', 1], ['convergence', 1], ['process', 1]],
   );
   const text = renderGroup(g).join('\n');
-  assert.match(text, /交付 2\/5 {2}完成需求 1\/2 {2}正确交付 1\/5/);
+  assert.match(text, /交付率 2\/5 {2}完成需求率 1\/2 {2}正确交付 1\/5/);
   assert.match(text, /验证误杀 1 {2}未收敛 1 {2}过程失败 1 {2}其它 0/);
-  assert.match(text, /拦下 0\/1 {2}晚拦 0 {2}没拦 1/);
+  assert.match(text, /需求拦截率 0\/1 {2}晚拦 0 {2}没拦 1/);
+  // 没数的指标写原因，不静默省略
+  assert.match(text, /已知漏验拦截率 \/ 干净交付误红率：无数（本栏没有探针单元）/);
+  assert.match(text, /每题 1 次，单次观测/);
+  assert.match(text, /检出缺陷率（交付里被隐藏检查判出缺陷的）1\/2/);
 
   // 续跑：有效结果跳过
   const again = await runSuite(items, { dir: join(dir, 'run'), fake: true, concurrency: 2 });
@@ -205,7 +209,7 @@ test('eval cli: run seeds 编排落盘并出报告，report 从结果目录重�
   let report = '';
   assert.equal(await main(['report', '--dir', runDir], (s) => (report += s)), 0);
   assert.match(report, /调优集（种子） · FAKE 桩 · code-loop/);
-  assert.match(report, /交付 1\/1/);
+  assert.match(report, /交付率 1\/1/);
   assert.match(report, /eval-paginate-edges-current-r1/);
 
   assert.equal(await main(['run', 'seeds', '--dir', join(dir, 'x'), '--rep', '0'], () => {}), 2);

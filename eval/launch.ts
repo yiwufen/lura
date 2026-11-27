@@ -4,7 +4,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { runProcess, tail } from './proc.ts';
+import { killByEnv, runProcess, tail } from './proc.ts';
 import { eventsDir } from './refs.ts';
 
 export interface LaunchInput {
@@ -39,6 +39,8 @@ export interface LaunchResult {
   stderrTail: string;
   runId: string | null;
   eventsFile: string | null;
+  /** 超时终止后按隔离 dsh home 清扫掉的孤儿会话数；没超时为 null */
+  orphansKilled: number | null;
 }
 
 const RUN_LINE_RE = /^run: (r\S+)$/m;
@@ -92,6 +94,8 @@ export async function launchProduct(input: LaunchInput): Promise<LaunchResult> {
     env: isolatedEnv(input.home, input.env),
     timeoutMs: input.timeoutMs ?? 3 * 3600_000,
   });
+  // 被超时终止的 CLI 可能留下自成进程组的节点会话：按本单元的隔离 dsh home 清扫，不让它们脱账续烧
+  const orphansKilled = run.timedOut ? killByEnv('DSH_HOME', dshHomeOf(input.home)) : null;
   const found = newestEventFile(eventsDir(input.home, input.project));
   const declared = RUN_LINE_RE.exec(run.stdout)?.[1] ?? null;
   return {
@@ -102,6 +106,7 @@ export async function launchProduct(input: LaunchInput): Promise<LaunchResult> {
     stderrTail: tail(run.stderr),
     runId: declared ?? found?.runId ?? null,
     eventsFile: found !== null && declared === found.runId ? found.file : found?.file ?? null,
+    orphansKilled,
   };
 }
 
