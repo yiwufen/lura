@@ -824,3 +824,29 @@ dsh-orchestra run --project demo --task "…" --fake \
 ```
 
 mode 词汇（`@N` 后缀按 mode 含义不同）：`ok`、`crash`、`crash-first`、`timeout`、`contract-missing`、`red-first@N`（红 N 轮再绿）、`red-always`、`fanout-clean`、`fanout-conflict`、`resolve-conflict`、`arch-plan@N`（写 N 个工作包）、`compose-single`、`compose-flow`、`compose-invalid`、`compose-invalid-first`。
+
+## 评估流水线（仓库自带的独立评估器）
+
+评估器在 `eval/`，与产品解耦：只经 CLI 子进程启动产品，只读事件日志与镜像 ref，不 import 产品代码，也不是产品的子命令。
+入口 `node eval/cli.ts`（不带参数打印全部用法）。目标是提高交付质量——产出「被证实的改动及证据」，设计见 design ADR-028。
+
+| 想做什么 | 命令 |
+|---|---|
+| 自检种子集（零 token） | `node eval/cli.ts validate` |
+| 备料隔离环境（跑真模型之前一次；零 token） | `node eval/cli.ts isolate` |
+| 种子集 × 图，出报告 | `node eval/cli.ts run seeds`（缺省 FAKE 桩；`--real` 真模型，过日限台账） |
+| 判据链探针：给定一棵历史交付树，看验证者判什么颜色 | `node eval/cli.ts assets verify` → `node eval/cli.ts run probe --real --graph chain --seed <id>...` |
+| 锚点（验收集）：建档、列待办、出工作单、裁决、回放 | `anchors build --home <dir>` · `anchors list --pending` · `anchors worksheet` · `verdict --run <id> --met yes\|partial\|no` · `run anchor --real --anchor <id>` |
+| 变异库回放（零 token） | `node eval/cli.ts mutants replay --deps-from <工作副本>` |
+| 从已确认的裁决机械导出检查 | `node eval/cli.ts checks derive` |
+| 真实使用回访（只读） | `node eval/cli.ts harvest --home <dir>` |
+| 重算报告 | `node eval/cli.ts report --dir <结果目录>` |
+
+纪律：
+
+- 真模型消耗受日限台账约束（每日 ≤ 1 亿 token，折算与原始两种口径都查），撞服务端限流即停，恢复后带 `--try-resume` 续。
+- 三个 home 全隔离；评估器对真实的 `~/.dsh` 与 `~/.dsh-orchestra` 只读。
+- 锚点库、资产库与结果目录都在仓库外（`~/.dsh-orchestra-eval/`），因为它们含有你仓库的内容。
+- 验收集的质量读数只来自你的裁决；自动推断的处置只是提案。
+
+加题见 `eval/seeds/README.md`；第一次评估的读数与怎么读它在 `docs/eval-e1-report.md`。
