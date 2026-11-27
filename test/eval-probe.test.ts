@@ -5,11 +5,12 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../eval/cli.ts';
 import { fixtureEnv, git } from '../eval/git.ts';
+import { installArgv, prepareTree } from '../eval/env.ts';
 import {
   assetPresence,
   assetVerify,
@@ -86,7 +87,8 @@ test('eval probe（FAKE）: 缺陷树判红、干净树判绿——判色、失�
 
   assert.equal(defect.base, made.defectSha, '从裸仓的 seed/defect 起跑');
   assert.equal(clean.base, made.cleanSha);
-  assert.deepEqual(defect.tree, { repo: 'm37/synth', ref: 'seed/defect', sha: made.defectSha });
+  assert.deepEqual(defect.tree, { repo: 'm37/synth', ref: 'seed/defect', sha: made.defectSha, twinSha: made.cleanSha });
+  assert.deepEqual(clean.tree, { repo: 'm37/synth', ref: 'main', sha: made.cleanSha }, '没有孪生树的单元不带 twinSha');
   assert.equal(defect.probe?.verdict, 'red');
   assert.equal(defect.probe?.outcome, 'kill');
   // 桩的验证报告带一条失败条目；植入关键词不在里面 = 弱证据如实为假
@@ -226,4 +228,73 @@ test('eval cli: run probe 选不中种子退出 2；assets verify 对不在场�
   assert.equal(await main(['run', 'probe', '--graph', 'nope'], () => {}), 2);
   assert.equal(await main(['assets', 'verify', '--store', join(tmpdir(), 'm38-no-such-store')], (s) => (text += s)), 1);
   assert.match(text, /缺裸仓/);
+});
+
+test('eval probe: 孪生树回放前先装配环境——按锁文件选安装命令、缓存落在工作目录；装配失败记 unknown；重算命令零 token 追加新行', async (t) => {
+  const dir = workDir(t, 'twin-env');
+  const mk = (name: string, files: Record<string, string>): string => {
+    const tree = join(dir, name);
+    mkdirSync(tree, { recursive: true });
+    for (const [rel, body] of Object.entries(files)) writeFileSync(join(tree, rel), body);
+    return tree;
+  };
+  const pkg = JSON.stringify({ name: 'x', private: true, type: 'module' });
+  const cache = join(dir, 'cache');
+  assert.equal(installArgv(mk('none', { 'README.md': 'x' }), cache), null, '没有 package.json 就无依赖可装');
+  assert.deepEqual(installArgv(mk('npm-lock', { 'package.json': pkg, 'package-lock.json': '{}' }), cache), [
+    'npm',
+    'ci',
+    '--no-audit',
+    '--no-fund',
+    '--cache',
+    join(cache, 'npm-cache'),
+  ]);
+  assert.deepEqual(installArgv(mk('pnpm-lock', { 'package.json': pkg, 'pnpm-lock.yaml': 'lockfileVersion: 9' }), cache), [
+    'pnpm',
+    'install',
+    '--frozen-lockfile',
+    '--store-dir',
+    join(cache, 'pnpm-store'),
+  ]);
+  assert.deepEqual(installArgv(mk('bare', { 'package.json': pkg }), cache)!.slice(0, 2), ['npm', 'install']);
+
+  // 装依赖 → 跑构建；构建失败如实报出来，不把它算成验证代码在干净树上失败
+  const good = mk('good', { 'package.json': JSON.stringify({ name: 'x', private: true, scripts: { build: 'node -e "process.exit(0)"' } }) });
+  const okPrep = await prepareTree(good, join(dir, 'cache-good'));
+  assert.equal(okPrep.ok, true);
+  assert.deepEqual(okPrep.steps.map((s) => [s.cmd.split(' ')[0], s.cmd.split(' ').slice(1, 3).join(' '), s.exitCode]), [
+    ['npm', 'install --no-audit', 0],
+    ['npm', 'run build', 0],
+  ]);
+  const bad = mk('bad', { 'package.json': JSON.stringify({ name: 'x', private: true, scripts: { build: 'node -e "process.exit(3)"' } }) });
+  // 构建失败不拦回放：依赖已就位，失败的构建步如实带在 note 里
+  const badPrep = await prepareTree(bad, join(dir, 'cache-bad'));
+  assert.deepEqual([badPrep.ok, badPrep.note, badPrep.steps.at(-1)!.exitCode], [true, '构建未完成', 3]);
+  // 依赖装不上才是真的做不了
+  const broken = mk('broken', { 'package.json': '{ not json' });
+  const brokenPrep = await prepareTree(broken, join(dir, 'cache-broken'));
+  assert.deepEqual([brokenPrep.ok, brokenPrep.note], [false, '依赖装配失败']);
+  assert.equal(existsSync(join(dir, 'cache-good', 'npm-cache')), true, '缓存落在工作目录里，不用全局缓存');
+
+  // 重算：拿 FAKE 探针已落盘的行，零 token 再算一遍孪生树回放，追加成新的一行；旧行保留
+  const made = await makeStore(dir);
+  const items = probeItems({ seeds: made.seeds, repo: ROOT, store: made.store, graph: 'chain', inject: () => 'verify=red-always' });
+  const runDir = join(dir, 'run');
+  await runSuite(items, { dir: runDir, fake: true });
+  const before = readRows(join(runDir, 'results.jsonl'));
+  assert.ok(before[0]);
+  assert.equal(before[0].recheck, undefined);
+  assert.match(before[0].probe?.twinNote ?? '', /孪生树装配|装配失败|无依赖可装/);
+  let text = '';
+  assert.equal(await main(['run', 'probe', 'twin', '--dir', runDir, '--store', made.store], (s) => (text += s)), 0);
+  const after = readRows(join(runDir, 'results.jsonl'));
+  assert.equal(after.length, before.length + 1, '只重算了带孪生树的那一个单元');
+  const latest = after.at(-1)!;
+  assert.match(latest.recheck?.twin ?? '', /^\d{4}-/);
+  assert.equal(latest.probe!.outcome, 'kill');
+  assert.equal(latest.probe!.twinReplay, 'load-fail', '桩写的验证代码不是能跑的测试');
+  assert.equal(latest.probe!.trueRed, 'pending');
+  assert.equal(after[0]!.recheck, undefined, '旧行没有被改动');
+  assert.match(text, /重算 1 行/);
+  assert.equal(await main(['run', 'probe', 'twin'], () => {}), 2);
 });

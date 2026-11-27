@@ -1,0 +1,61 @@
+/**
+ * 检出树的环境装配（零 token）：按锁文件装依赖、跑构建脚本。缓存与 store 落在工作目录里，不碰用户的全局缓存。
+ * 三级回放与孪生树回放的前置——验证者当时在自己的沙箱里装过依赖，回放侧不装就量不出东西
+ * （E1 追加探针实测：10 棵孪生树里 8 棵因缺 node_modules 而失败或跑不起来，全是评估器的环境问题，不是验证者的）。
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { runProcess } from './proc.ts';
+
+export interface PrepStep {
+  cmd: string;
+  exitCode: number | null;
+  seconds: number;
+}
+
+export interface PrepResult {
+  ok: boolean;
+  steps: PrepStep[];
+  /** 没装配或装配失败的说明；成功为 null */
+  note: string | null;
+}
+
+const hasScript = (tree: string, name: string): boolean => {
+  const file = join(tree, 'package.json');
+  if (!existsSync(file)) return false;
+  try {
+    return typeof ((JSON.parse(readFileSync(file, 'utf8')) as { scripts?: Record<string, unknown> }).scripts ?? {})[name] === 'string';
+  } catch {
+    return false;
+  }
+};
+
+/** 按锁文件选安装命令；缓存 / store 参数由调用方给（落在工作目录里）。没有 package.json 返回 null */
+export function installArgv(tree: string, cacheDir: string): string[] | null {
+  if (!existsSync(join(tree, 'package.json'))) return null;
+  if (existsSync(join(tree, 'package-lock.json'))) return ['npm', 'ci', '--no-audit', '--no-fund', '--cache', join(cacheDir, 'npm-cache')];
+  if (existsSync(join(tree, 'pnpm-lock.yaml'))) return ['pnpm', 'install', '--frozen-lockfile', '--store-dir', join(cacheDir, 'pnpm-store')];
+  return ['npm', 'install', '--no-audit', '--no-fund', '--cache', join(cacheDir, 'npm-cache')];
+}
+
+const INSTALL_TIMEOUT_MS = 15 * 60_000;
+const BUILD_TIMEOUT_MS = 10 * 60_000;
+
+export async function prepareTree(tree: string, cacheDir: string, opts: { build?: boolean } = {}): Promise<PrepResult> {
+  const steps: PrepStep[] = [];
+  const run = async (argv: string[], timeoutMs: number): Promise<boolean> => {
+    const t0 = Date.now();
+    const r = await runProcess(argv, { cwd: tree, timeoutMs });
+    steps.push({ cmd: argv.join(' '), exitCode: r.exitCode, seconds: Math.round((Date.now() - t0) / 1000) });
+    return r.exitCode === 0;
+  };
+  const install = installArgv(tree, cacheDir);
+  if (install === null) return { ok: true, steps, note: null };
+  if (!(await run(install, INSTALL_TIMEOUT_MS))) return { ok: false, steps, note: '依赖装配失败' };
+  // 构建失败不拦回放：依赖已就位，验证代码多半用得上；失败的构建步如实带在 note 里，读的人自己权衡
+  // （实测：本仓的 npm run build 在第三步打包 node-plugin 时要一份锁文件给不出的依赖，前两步的产物已经在了）
+  if (opts.build !== false && hasScript(tree, 'build') && !(await run(['npm', 'run', 'build', '--silent'], BUILD_TIMEOUT_MS))) {
+    return { ok: true, steps, note: '构建未完成' };
+  }
+  return { ok: true, steps, note: null };
+}

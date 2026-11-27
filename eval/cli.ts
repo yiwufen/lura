@@ -2,7 +2,7 @@
  * dsh-orchestra 评估流水线入口（ADR-028）。不做产品子命令——那会进 dist 发布物。
  * 用法：node eval/cli.ts <command> [args]
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +28,7 @@ import { reasonHit } from './intercept.ts';
 import { complianceOf } from './compliance.ts';
 import { mirrorDir, showArtifact } from './refs.ts';
 import { graphNodes } from './graphs.ts';
-import { assetPresence, assetVerify, DEFAULT_ASSET_STORE, loadProbeSeeds, loadTrueRed, probeItems, recordTrueRed } from './probe.ts';
+import { assetPresence, assetVerify, DEFAULT_ASSET_STORE, loadProbeSeeds, loadTrueRed, probeItems, recordTrueRed, twinReplayOf } from './probe.ts';
 import { checkManifest, fingerprintTree, readManifest, writeManifest } from './assets.ts';
 import { deriveChecks, renderDerived } from './checks.ts';
 import { readRows, runSuite, type SuiteItem, type SuiteRow } from './suite.ts';
@@ -95,6 +95,8 @@ commands:
                                源仓历史截至起点交付的 base 并落泄漏哨兵；不打分，产出一条待裁决的交付
             probe confirm --dir <dir> --unit <unit> --true-red yes|no [--note <text>]
                                （run probe confirm）人工确认一个判红是不是真红；拦截率只数核实为真的红
+            probe twin --dir <dir> [--unit <unit>]... （run probe twin）
+                               零 token 重算孪生树回放：同一份验证代码在装配好环境的干净孪生树上再跑一遍，结果追加成新的一行
   report [--dir <dir>]
                                把结果目录里的 results.jsonl 聚合成 k/N、归因分布与成本；--dir 缺省取最近一次 run
   assets import --from <dir> [--store <dir>]
@@ -359,7 +361,11 @@ function suiteFlags(args: Args, real: boolean): { concurrency: number; rerun: bo
 
 async function cmdRun(args: Args, out: Out): Promise<number> {
   const sub = args.positional[0];
-  if (sub === 'probe') return args.positional[1] === 'confirm' ? cmdProbeConfirm(args, out) : cmdRunProbe(args, out);
+  if (sub === 'probe') {
+    if (args.positional[1] === 'confirm') return cmdProbeConfirm(args, out);
+    if (args.positional[1] === 'twin') return cmdProbeTwin(args, out);
+    return cmdRunProbe(args, out);
+  }
   if (sub === 'anchor') return cmdRunAnchor(args, out);
   if (sub !== 'seeds' || args.positional.length > 1) {
     out(USAGE);
@@ -686,6 +692,48 @@ async function backfillReadings(rows: SuiteRow[]): Promise<void> {
       row.compliance = complianceOf({ spec: specTexts[0] ?? null, reports: reportTexts, approaches: approachTexts });
     }
   }
+}
+
+/**
+ * 孪生树回放的重算（零 token）：环境装配规则改了之后，已落盘的行不必重跑模型——读同一份验证代码，
+ * 在（重新装配好的）干净孪生树上再跑一遍，结果追加成新的一行；旧行原样保留。
+ */
+async function cmdProbeTwin(args: Args, out: Out): Promise<number> {
+  const dir = single(args, 'dir');
+  if (!dir) {
+    out('run probe twin 需要 --dir <结果目录>（可加 --unit <单元> 只重算指定的、--store <资产库>）\n');
+    return 2;
+  }
+  const only = many(args, 'unit');
+  const file = join(dir, 'results.jsonl');
+  const rows = readRows(file);
+  const latest = new Map<string, SuiteRow>();
+  for (const r of rows) latest.set(r.unit, r);
+  const store = single(args, 'store') ?? DEFAULT_ASSET_STORE;
+  // 孪生树的提交：行上带着（新写的行）；旧行没有就从清单补
+  const seeds = new Map(loadProbeSeeds().map((s) => [s.id, s]));
+  let n = 0;
+  for (const row of latest.values()) {
+    const twinSha = row.tree?.twinSha ?? (row.probe == null ? undefined : seeds.get(row.probe.id)?.twinSha);
+    if (row.probe == null || row.tree == null || twinSha === undefined || row.runId === null) continue;
+    if (only.length > 0 && !only.includes(row.unit)) continue;
+    const mirror = mirrorDir(join(row.workDir, 'home'), row.unit);
+    const codePath = [...(row.artifacts ?? [])].filter((p) => p.endsWith('/verify-code.test.ts')).pop() ?? null;
+    const code = codePath === null ? null : await showArtifact(mirror, row.runId, codePath);
+    if (code === null) {
+      out(`${row.unit}: 没有验证代码，无从回放\n`);
+      continue;
+    }
+    const attempt = rows.filter((x) => x.unit === row.unit).length;
+    const t = await twinReplayOf({ ...({ id: row.probe.id } as object), twinSha } as unknown as Parameters<typeof twinReplayOf>[0], code, join(store, `${row.tree.repo}.git`), row.workDir, join(row.workDir, `tree-twin-recheck-${attempt}`));
+    const trueRed = row.probe.outcome === 'kill' ? (t.outcome === 'pass' ? ('mechanical' as const) : ('pending' as const)) : null;
+    const probe = { ...row.probe, twinReplay: t.outcome, twinNote: t.note, trueRed };
+    appendFileSync(file, `${JSON.stringify({ ...row, probe, recheck: { twin: new Date().toISOString() } })}\n`);
+    out(`${row.unit.padEnd(44)} 孪生树回放 ${String(t.outcome).padEnd(9)} 真红 ${trueRed ?? '-'}  ${t.note ?? ''}\n`);
+    n += 1;
+  }
+  out(`重算 ${n} 行（追加式：旧行保留，报告取每个单元的最后一行）\n`);
+  return n === 0 ? 1 : 0;
 }
 
 /** 真红的人工确认：探针的判红机械核实不了时，由人对照植入缺陷确认；同一单元以最后一次为准 */

@@ -85,7 +85,7 @@ export interface SuiteRow {
   /** 锚点回放：回的是哪个锚点、以哪次交付为起点、泄漏哨兵的结果；非锚点单元为 null */
   anchor: { id: string; delivery: string; base: string; leak: string[] } | null;
   /** 树级单元消费的那棵树的身份（资产库里的仓、分支、钉住的提交）；端到端单元为 null */
-  tree: { repo: string; ref: string; sha: string } | null;
+  tree: { repo: string; ref: string; sha: string; /** 有干净孪生树时它的提交（重算孪生树回放要它） */ twinSha?: string } | null;
   at: string;
   status: string | null;
   /** 产品的 run id：回查事件日志与镜像 ref 的控制键 */
@@ -115,6 +115,8 @@ export interface SuiteRow {
   wallS: number;
   exitCode: number | null;
   workDir: string;
+  /** 零 token 重算过的派生读数（孪生树回放）留痕；原始观测没有被改动 */
+  recheck?: { twin: string };
 }
 
 export interface SuiteOutcome {

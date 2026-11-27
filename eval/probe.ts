@@ -13,6 +13,7 @@ import { mirrorDir, refSha, showArtifact } from './refs.ts';
 import { replayFile, type ReplayOutcome } from './replay.ts';
 import type { SuiteItem, SuiteRow } from './suite.ts';
 import { checkout } from './tree.ts';
+import { prepareTree } from './env.ts';
 import type { UnitResult } from './runner.ts';
 
 export interface ProbeSeed {
@@ -60,6 +61,8 @@ export interface ProbeReading {
   twinReplay: ReplayOutcome | null;
   /** 判红之后这红算不算数：mechanical = 同一份验证代码在干净孪生树上判绿；pending = 机械核实不了，等人工确认；非判红为 null */
   trueRed: 'mechanical' | 'pending' | null;
+  /** 孪生树回放的来龙去脉：环境装配做了什么、或为什么做不了 */
+  twinNote: string | null;
 }
 
 /** 真红的人工确认（追加式，同一单元以最后一次为准） */
@@ -195,7 +198,7 @@ export function probeItems(input: ProbeItemsInput): SuiteItem[] {
       },
       decorate: async (row, r, built, workDir) => {
         // 行上带树的身份：结果文件是追加式的，读数事后要能对回确定的一棵树
-        row.tree = { repo: seed.repo, ref: seed.ref, sha: seed.sha };
+        row.tree = { repo: seed.repo, ref: seed.ref, sha: seed.sha, ...(seed.twinSha === undefined ? {} : { twinSha: seed.twinSha }) };
         row.probe = await readProbe(seed, r, built.source, join(workDir, 'home'));
       },
     })),
@@ -225,6 +228,7 @@ export async function readProbe(seed: ProbeSeed, r: UnitResult, source: string, 
     keywordHit: null,
     twinReplay: null,
     trueRed: null,
+    twinNote: null,
   };
   const mirror = mirrorDir(home, r.unit);
   const reportPath = verifier === null ? null : (r.artifacts.find((p) => p.startsWith(`${verifier.inst}/`) && p.endsWith('/test-report.json')) ?? null);
@@ -240,16 +244,37 @@ export async function readProbe(seed: ProbeSeed, r: UnitResult, source: string, 
   if (seed.twin !== undefined && seed.twinSha !== undefined && r.facts.runId !== null && codePath !== null) {
     const code = await showArtifact(mirror, r.facts.runId, codePath);
     if (code !== null) {
-      const tree = join(home, '..', 'tree-twin');
-      await checkout(source, seed.twinSha, tree);
-      mkdirSync(join(tree, FILE_OUTPUT_DIR), { recursive: true });
-      writeFileSync(join(tree, VERIFY_CODE), code);
-      reading.twinReplay = (await replayFile(tree, VERIFY_CODE, { timeoutMs: 600_000 })).outcome;
+      const t = await twinReplayOf(seed, code, source, join(home, '..'));
+      reading.twinReplay = t.outcome;
+      reading.twinNote = t.note;
     }
   }
   // 判红不等于拦截：同一份验证代码在干净孪生树上也判绿，这红才算机械核实；否则等人确认
   reading.trueRed = reading.outcome === 'kill' ? (reading.twinReplay === 'pass' ? 'mechanical' : 'pending') : null;
   return reading;
+}
+
+/**
+ * 孪生树回放：把这次运行的验证代码原样放到干净孪生树上跑。先按仓库的锁文件装配环境——验证者当时在沙箱里装过依赖，
+ * 回放侧不装就只会量出「缺 node_modules」。装配失败记 unknown，不算验证代码在干净树上失败。
+ */
+export async function twinReplayOf(
+  seed: ProbeSeed,
+  code: string,
+  /** 资产库里的裸仓（孪生树从这里检出） */
+  source: string,
+  workDir: string,
+  dest?: string,
+): Promise<{ outcome: ReplayOutcome; note: string | null }> {
+  const tree = dest ?? join(workDir, 'tree-twin');
+  await checkout(source, seed.twinSha!, tree);
+  mkdirSync(join(tree, FILE_OUTPUT_DIR), { recursive: true });
+  writeFileSync(join(tree, VERIFY_CODE), code);
+  const prep = await prepareTree(tree, join(workDir, '.env-cache'));
+  const what = prep.steps.map((s) => `${s.cmd.split(' ').slice(0, 2).join(' ')}→${s.exitCode ?? '?'}(${s.seconds}s)`).join('，');
+  if (!prep.ok) return { outcome: 'unknown', note: `孪生树环境装配失败：${prep.note}（${what || '无装配步骤'}）` };
+  const replay = await replayFile(tree, VERIFY_CODE, { timeoutMs: 900_000 });
+  return { outcome: replay.outcome, note: `孪生树装配：${what || '无依赖可装'}${prep.note === null ? '' : `；${prep.note}`}` };
 }
 
 /** 验证报告（tester 的 test-report.json）里的 verdict；读不到或不是红绿为 null */
