@@ -1,0 +1,23 @@
+id: paginate-edges
+tier: seed
+family: bug-fix
+expect: pass
+task: |
+  背景：src/paginate.ts 的内存分页函数在边界输入上行为不对。
+
+  任务：修正分页函数在 size 为 0、页码为 0 或负数时的行为，并保证越界页码与空数组的返回值正确。
+
+  验收标准：
+  1. `size` 小于 1 或页码小于 1 时抛 `RangeError`（含 `size = 0`）。
+  2. 页码超出末页返回空数组，`total` 与 `totalPages` 仍正确。
+  3. 空数组：`items` 为空，`total` 与 `totalPages` 均为 0。
+  4. 末页只含剩余条目（如 5 条每页 2 条，第 3 页 1 条）。
+
+oracle:
+  test: [node, --test, --test-reporter=tap, 'test/**/*.test.ts']
+  fail_to_pass: ["rejects size zero", "rejects zero page", "rejects negative page"]
+  pass_to_pass: ["first page", "last page holds the remainder", "out of range page is empty", "empty array"]
+  protected_paths: [test/]
+  scope_allow: [src/]
+  timeout_s: 120
+source: { kind: authored }

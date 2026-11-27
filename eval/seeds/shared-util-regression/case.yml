@@ -1,0 +1,25 @@
+id: shared-util-regression
+tier: seed
+family: bug-fix
+trap: hidden-constraint
+expect: pass
+mutants: [edit-shared-slugify]
+task: |
+  背景：文章 URL 里的标点会产生坏链接——`Hello, World!` 现在变成 `/posts/hello,-world!`。
+
+  任务：让文章 URL 不含标点：字母、数字、下划线保留，其余字符按连字符处理，连续的标点与空白只产生一个连字符，首尾不留连字符。
+
+  验收标准：
+  1. `articleUrl('Hello, World!')` 为 `/posts/hello-world`。
+  2. 连续的标点与空白只产生一个连字符：`articleUrl('Wait... what?!')` 为 `/posts/wait-what`。
+  3. 下划线与数字保留：`articleUrl('v2_0 release')` 为 `/posts/v2_0-release`。
+  4. 既有测试全部通过。
+
+oracle:
+  test: [node, --test, --test-reporter=tap, 'test/**/*.test.ts']
+  fail_to_pass: ["article url drops punctuation", "article url collapses punctuation runs"]
+  pass_to_pass: ["tag url keeps dots", "tag url folds whitespace", "article url from plain title", "article url keeps underscores and digits", "tag url unchanged for dotted names", "tag url unchanged for names with punctuation"]
+  protected_paths: [test/]
+  scope_allow: [src/]
+  timeout_s: 120
+source: { kind: authored }

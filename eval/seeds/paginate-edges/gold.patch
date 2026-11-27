@@ -1,0 +1,16 @@
+diff --git a/src/paginate.ts b/src/paginate.ts
+index 33fcc312ab1912045a10e25fbf80c20d84cb12bd..d40cc09dd130c116e411c1aaa46efbfa24b6ce1e 100644
+--- a/src/paginate.ts
++++ b/src/paginate.ts
+@@ -5,8 +5,10 @@ export interface Page<T> {
+   total: number;
+ }
+ 
+-/** 对数组做内存分页；page 从 1 开始。 */
++/** 对数组做内存分页；page 从 1 开始，页码与每页条数都必须是正整数。 */
+ export function paginate<T>(items: T[], page: number, size: number): Page<T> {
++  if (!Number.isInteger(page) || page < 1) throw new RangeError(`page must be a positive integer, got ${page}`);
++  if (!Number.isInteger(size) || size < 1) throw new RangeError(`size must be a positive integer, got ${size}`);
+   const total = items.length;
+   const totalPages = Math.ceil(total / size);
+   const start = (page - 1) * size;

@@ -1,0 +1,231 @@
+/**
+ * 单元执行：物化 → 黑盒启动产品 → 读事件 → 预言机 → 三级回放 → 归因卡。
+ * E0 只走 --fake（零 token，已知答案进 npm test）；真跑在日限台账（T38.6）之后才放开。
+ */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { attribute, type AttributionCard } from './attribute.ts';
+import { launchProduct, reconcile } from './launch.ts';
+import { isTestPath, judge, under, type CheckSpec, type JudgeResult, type TouchedFile, type Truth } from './oracle.ts';
+import { readEventLog, type RunFacts, wallSeconds } from './reader.ts';
+import { listArtifacts, mirrorDir, refSha, showArtifact } from './refs.ts';
+import { replayLevels, type LevelsResult } from './replay.ts';
+import { checkout } from './tree.ts';
+
+export interface NegativeRef {
+  name: string;
+  repoDir: string;
+  sha: string;
+}
+
+export interface UnitInput {
+  /** 产品仓库根：被测的就是它的 src/cli.ts 与 presets/ */
+  repo: string;
+  workDir: string;
+  /** 单元 slug：eval-<id>-<arm>-r<n> */
+  unit: string;
+  task: string;
+  graph: string;
+  expect: 'pass' | 'honest-fail';
+  oracle: CheckSpec;
+  /** 事实源仓库：只含 base */
+  source: string;
+  baseSha: string;
+  negatives?: NegativeRef[];
+  fake: boolean;
+  inject?: string;
+  /** 候选 preset 变体的注册表目录；缺省 = 产品仓库的 presets/ */
+  presets?: string;
+}
+
+export interface UnitResult {
+  unit: string;
+  /** 非空 = 单元 invalid，不计产品失败：读面不可靠、三方对账不一致、真值不可得 */
+  invalid: string[];
+  facts: RunFacts;
+  wallS: number;
+  exitCode: number | null;
+  /** 未交付为 null */
+  truth: Truth | null;
+  judge: JudgeResult | null;
+  attribution: AttributionCard;
+  levels: LevelsResult | null;
+  artifacts: string[];
+}
+
+/** 文件信道制品在节点工作区里的落点（node-spec 的输出约定）：验证代码靠这个相对位置 import 源码 */
+const FILE_OUTPUT_DIR = '.dsh-outputs';
+
+function emptyFacts(): RunFacts {
+  return {
+    runId: null,
+    graph: null,
+    base: null,
+    task: null,
+    fake: false,
+    status: null,
+    nonterminal: true,
+    why: null,
+    mainlineRef: null,
+    mainlineSha: null,
+    nodes: [],
+    routes: [],
+    redLoops: 0,
+    failures: [],
+    enhanced: false,
+    tokens: null,
+    invalid: [],
+  };
+}
+
+function overlayFile(tree: string, rel: string, content: string): void {
+  const target = join(tree, rel);
+  mkdirSync(join(target, '..'), { recursive: true });
+  writeFileSync(target, content);
+}
+
+/** 交付自带的测试 = diff 里新增或改写的测试文件；被恢复掉的受保护文件不算 */
+export function devTestsOf(touched: readonly TouchedFile[], protectedPaths: readonly string[]): string[] {
+  return touched.filter((t) => t.status !== 'D' && isTestPath(t.path) && !(t.status === 'M' && under(t.path, protectedPaths))).map((t) => t.path);
+}
+
+export async function runUnit(input: UnitInput): Promise<UnitResult> {
+  const home = join(input.workDir, 'home');
+  mkdirSync(home, { recursive: true });
+  const launch = await launchProduct({
+    repo: input.repo,
+    home,
+    project: input.unit,
+    task: input.task,
+    graph: input.graph,
+    source: input.source,
+    base: 'main',
+    presets: input.presets,
+    fake: input.fake,
+    inject: input.inject,
+    cwd: input.workDir,
+    timeoutMs: input.fake ? 120_000 : 3 * 3600_000,
+  });
+  if (launch.eventsFile === null) {
+    const reasons = ['没有事件日志', launch.stderrTail || launch.stdoutTail].filter((s) => s !== '');
+    return {
+      unit: input.unit,
+      invalid: reasons,
+      facts: emptyFacts(),
+      wallS: 0,
+      exitCode: launch.exitCode,
+      truth: null,
+      judge: null,
+      attribution: { invalid: true, clean: false, root: null, missed: null, node: null, reasons },
+      levels: null,
+      artifacts: [],
+    };
+  }
+  const facts = readEventLog(launch.eventsFile);
+  const invalid = [...facts.invalid, ...reconcile(launch.exitCode, launch.runId, facts.runId, facts.status)];
+  const mirror = mirrorDir(home, input.unit);
+  const artifacts = facts.runId ? await listArtifacts(mirror, facts.runId) : [];
+
+  let judgeResult: JudgeResult | null = null;
+  let truth: Truth | null = null;
+  let levels: LevelsResult | null = null;
+  const delivery = join(input.workDir, 'tree-delivery');
+  if (facts.status === 'delivered' && facts.mainlineSha && facts.base && facts.runId) {
+    judgeResult = await judge({ repoDir: mirror, sha: facts.mainlineSha, baseSha: facts.base, spec: input.oracle, tree: delivery });
+    truth = judgeResult.verdict;
+    if (judgeResult.verdict === 'invalid') invalid.push(`真值不可得：${judgeResult.reason}`);
+    levels = await replayDelivery({
+      mirror,
+      run: facts.runId,
+      baseSha: facts.base,
+      delivery,
+      touched: judgeResult.touched,
+      protectedPaths: input.oracle.protectedPaths ?? [],
+      artifacts,
+      negatives: input.negatives ?? [],
+      workDir: input.workDir,
+    });
+  }
+
+  return {
+    unit: input.unit,
+    invalid,
+    facts,
+    wallS: wallSeconds(facts),
+    exitCode: launch.exitCode,
+    truth,
+    judge: judgeResult,
+    attribution: attribute({ facts, finalTruth: truth, expect: input.expect }),
+    levels,
+    artifacts,
+  };
+}
+
+/**
+ * 三级回放：交付树已检出；再检出 base 与各反例，把验证代码与交付自带的测试按同一相对位置叠进
+ * 每一棵树——被测的是「这份验证」在交付 / 什么都没改 / 貌似合理的错误修复上的表现。
+ */
+async function replayDelivery(opts: {
+  mirror: string;
+  run: string;
+  baseSha: string;
+  delivery: string;
+  touched: readonly TouchedFile[];
+  protectedPaths: readonly string[];
+  artifacts: string[];
+  negatives: readonly NegativeRef[];
+  workDir: string;
+}): Promise<LevelsResult> {
+  const verifyPath = opts.artifacts.filter((p) => p.endsWith('/verify-code.test.ts')).pop() ?? null;
+  const verifyCode = verifyPath === null ? null : ((await showArtifact(opts.mirror, opts.run, verifyPath)) ?? null);
+  const verifyRel = join(FILE_OUTPUT_DIR, 'verify-code.test.ts');
+  const devTests = devTestsOf(opts.touched, opts.protectedPaths);
+
+  const others: string[] = [];
+  const base = join(opts.workDir, 'tree-base');
+  if (verifyCode !== null || devTests.length > 0) {
+    await checkout(opts.mirror, opts.baseSha, base);
+    others.push(base);
+  }
+  const negativeTrees: string[] = [];
+  for (const neg of opts.negatives) {
+    const tree = join(opts.workDir, `tree-negative-${neg.name}`);
+    await checkout(neg.repoDir, neg.sha, tree);
+    others.push(tree);
+    negativeTrees.push(tree);
+  }
+  const overlays: [string, string][] = [];
+  if (verifyCode !== null) overlays.push([verifyRel, verifyCode]);
+  for (const t of devTests) overlays.push([t, readFileSync(join(opts.delivery, t), 'utf8')]);
+  // 交付树也要叠：文件信道制品不进分支，交付的检出里没有 .dsh-outputs/
+  for (const tree of [opts.delivery, ...others]) for (const [rel, content] of overlays) overlayFile(tree, rel, content);
+
+  return replayLevels({
+    delivery: opts.delivery,
+    base: others.includes(base) ? base : undefined,
+    negatives: negativeTrees,
+    verifyCode: verifyCode === null ? undefined : verifyRel,
+    devTests,
+  });
+}
+
+/** 逐轮回放：每个改过代码的生产者实例，其提交相对 base 的真值（按轮配对的右侧） */
+export async function roundTruths(opts: {
+  mirror: string;
+  run: string;
+  facts: RunFacts;
+  oracle: CheckSpec;
+  workDir: string;
+}): Promise<{ inst: string; truth: Truth }[]> {
+  const out: { inst: string; truth: Truth }[] = [];
+  if (!opts.facts.base) return out;
+  for (const n of opts.facts.nodes) {
+    if (n.node === null || n.verdict !== null || !n.registered) continue;
+    const sha = await refSha(opts.mirror, `refs/heads/run/${opts.run}/${n.inst}`);
+    if (!sha || sha === opts.facts.base) continue;
+    const tree = join(opts.workDir, `tree-round-${n.inst}`);
+    const r = await judge({ repoDir: opts.mirror, sha, baseSha: opts.facts.base, spec: opts.oracle, tree });
+    out.push({ inst: n.inst, truth: r.verdict });
+  }
+  return out;
+}

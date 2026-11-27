@@ -1,0 +1,5 @@
+{
+  "name": "kvstore",
+  "type": "module",
+  "private": true
+}

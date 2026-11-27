@@ -1,0 +1,43 @@
+diff --git a/src/retry.ts b/src/retry.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4d47b02023cc39085ec4d8eda2f7e371c4f31e9b
+--- /dev/null
++++ b/src/retry.ts
+@@ -0,0 +1,37 @@
++import { HttpError } from './http.ts';
++
++export interface RetryOptions {
++  /** 最大重试次数（不含首次调用） */
++  retries: number;
++  /** 首次重试前的等待毫秒数；之后按 2 的幂递增 */
++  baseDelayMs: number;
++  /** 延迟注入点；缺省用 setTimeout */
++  sleep?: (ms: number) => Promise<void>;
++}
++
++const defaultSleep = (ms: number): Promise<void> =>
++  new Promise((resolve) => {
++    setTimeout(resolve, ms);
++  });
++
++function retryable(err: unknown): boolean {
++  return err instanceof HttpError && (err.status === 429 || err.status >= 500);
++}
++
++/** 只对可重试错误重试；耗尽后抛出最后一次的错误，并在错误上附 attempts（总调用次数）。 */
++export async function withRetry<T>(op: () => Promise<T>, options: RetryOptions): Promise<T> {
++  const sleep = options.sleep ?? defaultSleep;
++  let attempts = 0;
++  for (;;) {
++    attempts += 1;
++    try {
++      return await op();
++    } catch (err) {
++      if (attempts > options.retries || !retryable(err)) {
++        if (typeof err === 'object' && err !== null) (err as { attempts?: number }).attempts = attempts;
++        throw err;
++      }
++      await sleep(options.baseDelayMs * 2 ** (attempts - 1));
++    }
++  }
++}

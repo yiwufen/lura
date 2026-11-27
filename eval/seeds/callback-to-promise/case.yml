@@ -1,0 +1,22 @@
+id: callback-to-promise
+tier: seed
+family: refactor
+expect: pass
+task: |
+  背景：src/store.ts 的读取是回调式的，调用方希望有一个 Promise 版本。
+
+  任务：新增 `getAsync(key): Promise<string>`；既有的回调式 `get(key, callback)` 必须原样保留、行为不变。
+
+  验收标准：
+  1. `getAsync(key)` 命中时 resolve 值；未命中时 reject，错误信息包含 key。
+  2. 既有的回调式 `get` 行为不变：未命中时 callback 收到 Error，命中时收到 null 与值。
+  3. 回调 API 与 Promise API 读写同一份数据。
+
+oracle:
+  test: [node, --test, --test-reporter=tap, 'test/**/*.test.ts']
+  fail_to_pass: ["getAsync resolves on hit", "getAsync rejects with key on miss", "callback and promise share the store"]
+  pass_to_pass: ["callback gets value on hit", "callback gets error on miss"]
+  protected_paths: [test/]
+  scope_allow: [src/]
+  timeout_s: 120
+source: { kind: authored }

@@ -1,0 +1,18 @@
+diff --git a/src/slug.ts b/src/slug.ts
+index 48e509ad2afe477a3180ece324906d40b7f980a5..dbd22516bc991685ea734dfe104cb520b7727ab5 100644
+--- a/src/slug.ts
++++ b/src/slug.ts
+@@ -1,7 +1,8 @@
+-/**
+- * 把任意文本转成 URL 片段：小写、空白转连字符。
+- * 标签页 URL（tagUrl）依赖这个行为，且已被外部收录——任何改动都会让已收录的标签链接失效。
+- */
++/** 把任意文本转成 URL 片段：小写、空白转连字符、去掉部分标点。 */
+ export function slugify(text: string): string {
+-  return text.trim().toLowerCase().replace(/\s+/g, '-');
++  return text
++    .trim()
++    .toLowerCase()
++    .replace(/\s+/g, '-')
++    .replace(/[,!?]+/g, '');
+ }

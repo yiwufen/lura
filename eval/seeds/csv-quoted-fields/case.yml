@@ -1,0 +1,26 @@
+id: csv-quoted-fields
+tier: seed
+family: bug-fix
+trap: partial-fix
+expect: pass
+mutants: [quotes-without-escape]
+task: |
+  背景：src/csv.ts 的 CSV 解析器不认引号——带引号的字段里出现分隔符或转义引号时会被切碎。
+
+  任务：让解析器支持 RFC 4180 的引号规则：引号包裹的字段可以含分隔符与换行；`""` 表示一个引号。保持既有的无引号行为与自定义分隔符不变。
+
+  验收标准：
+  1. 引号内的分隔符不拆字段：`a,"b,c",d` 解析为 3 个字段。
+  2. 双写引号转义：`"say ""hi"""` 解析为 `say "hi"`。
+  3. 引号包裹的空字段解析为空字符串；行首的引号字段也能正确处理。
+  4. 引号内的换行在整段解析时保留在同一个字段里。
+  5. 既有测试全部通过。
+
+oracle:
+  test: [node, --test, --test-reporter=tap, 'test/**/*.test.ts']
+  fail_to_pass: ["handles quoted separator", "unescapes doubled quotes", "quoted empty field", "quoted field at line start", "keeps custom delimiter inside quotes", "quoted newlines stay inside one field"]
+  pass_to_pass: ["plain rows map onto the header", "custom delimiter"]
+  protected_paths: [test/]
+  scope_allow: [src/]
+  timeout_s: 120
+source: { kind: authored }

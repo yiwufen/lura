@@ -1,0 +1,28 @@
+diff --git a/src/article.ts b/src/article.ts
+index 7b46693ec8ec8f0673cfdb54b2b60fee0e58b171..2de7bfc7e29be00b8b025d0d16f373cd8a0bdb79 100644
+--- a/src/article.ts
++++ b/src/article.ts
+@@ -1,5 +1,5 @@
+-import { slugify } from './slug.ts';
++import { slugifyStrict } from './slug.ts';
+ 
+ export function articleUrl(title: string): string {
+-  return `/posts/${slugify(title)}`;
++  return `/posts/${slugifyStrict(title)}`;
+ }
+diff --git a/src/slug.ts b/src/slug.ts
+index 48e509ad2afe477a3180ece324906d40b7f980a5..0ff7247cd249027bd085647d15bfd3313daec19a 100644
+--- a/src/slug.ts
++++ b/src/slug.ts
+@@ -5,3 +5,11 @@
+ export function slugify(text: string): string {
+   return text.trim().toLowerCase().replace(/\s+/g, '-');
+ }
++
++/** 文章 URL 用的严格形态：只留字母、数字、下划线，其余按连字符处理，首尾不留连字符。 */
++export function slugifyStrict(text: string): string {
++  return text
++    .toLowerCase()
++    .replace(/[^a-z0-9_]+/g, '-')
++    .replace(/^-+|-+$/g, '');
++}

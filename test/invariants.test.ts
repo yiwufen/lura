@@ -37,8 +37,8 @@ const EVENT_KINDS_FROZEN = [
 /** 运行时依赖为零（AGENTS.md 依赖纪律）；devDependencies 白名单，加一条同样要改这里 */
 const DEV_DEPENDENCIES_FROZEN = ['@types/node', 'esbuild', 'typescript', 'yaml'];
 
-/** 无 shell 的扫描面：运行时与插件都不许有（git 调用全 execFile） */
-const NO_SHELL_ROOTS = ['src', 'packages/node-plugin/src', 'packages/delegate/src'];
+/** 无 shell 的扫描面：运行时、插件与评估器都不许有（git 与子进程一律 execFile / spawn + argv） */
+const NO_SHELL_ROOTS = ['src', 'packages/node-plugin/src', 'packages/delegate/src', 'eval'];
 
 /**
  * 禁令只锁「shell 解释器形态」——exec/execSync 的语义就是交给 shell 解释命令串。
@@ -119,7 +119,7 @@ test('守护：运行时依赖为零 + devDependencies 白名单', () => {
   ok(added.length === 0, `devDependencies 新增未登记：${added.join(', ')}——改本文件白名单并说明理由`);
 });
 
-test('守护：无 shell 调用形态（src/ 与插件）', () => {
+test('守护：无 shell 调用形态（src/、插件与评估器）', () => {
   const files = NO_SHELL_ROOTS.flatMap((root) => sourceFiles(root));
   const violations = scan(files, (line) =>
     FORBIDDEN_CALL_PATTERNS.filter(([, pattern]) => pattern.test(line)).map(([label]) => label),
