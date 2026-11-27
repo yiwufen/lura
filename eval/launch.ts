@@ -2,7 +2,7 @@
  * 黑盒驱动产品：只经 CLI 子进程（node <仓库>/src/cli.ts run …）。评估器不 import 产品代码。
  * 单元身份编码在项目 slug 里（eval-<id>-<arm>-r<n>），事件目录一单元一文件——不靠解析 stdout 定位 run。
  */
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { runProcess, tail } from './proc.ts';
 import { eventsDir } from './refs.ts';
@@ -75,6 +75,8 @@ export function newestEventFile(dir: string): { runId: string; file: string } | 
 }
 
 export async function launchProduct(input: LaunchInput): Promise<LaunchResult> {
+  // 隔离 home 由启动器保证存在：产品的 run 不会替调用方建 home
+  mkdirSync(input.home, { recursive: true });
   const run = await runProcess([process.execPath, ...productArgv(input)], {
     cwd: input.cwd,
     env: input.env,

@@ -6,29 +6,50 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  ACTIONS,
+  DEFECT_CATEGORIES,
+  DEFAULT_ANCHOR_STORE,
+  latestVerdicts,
+  loadAnchors,
+  parseDefect,
+  pendingOf,
+  readJsonl,
+  recordVerdict,
+  scanDeliveries,
+  buildAnchors,
+  type Anchor,
+  type Prefill,
+} from './anchors.ts';
 import { buildSeed, loadSeeds, validateSeed, type SeedCase } from './seeds.ts';
 import { runUnit, type UnitResult } from './runner.ts';
 
 export const PRODUCT_REPO = join(import.meta.dirname, '..');
 
+export type FlagValue = string | true | string[];
+
 export interface Args {
   cmd: string;
-  flags: Map<string, string | true>;
+  flags: Map<string, FlagValue>;
   positional: string[];
 }
 
-type Out = (s: string) => void;
-
-/** `--k v`、`--k=v`、`--flag`；首个非旗标是命令，其余是位置参数 */
+/** `--k v`、`--k=v`、`--flag`；重复的 `--k` 累积成数组；首个非旗标是命令，其余是位置参数 */
 export function parseArgs(argv: readonly string[]): Args {
   const out: Args = { cmd: '', flags: new Map(), positional: [] };
+  const add = (key: string, value: string | true): void => {
+    const prev = out.flags.get(key);
+    if (prev === undefined) out.flags.set(key, value);
+    else if (Array.isArray(prev)) prev.push(String(value));
+    else out.flags.set(key, [String(prev), String(value)]);
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
-      if (eq > 0) out.flags.set(a.slice(2, eq), a.slice(eq + 1));
-      else if (i + 1 < argv.length && !argv[i + 1]!.startsWith('--')) out.flags.set(a.slice(2), argv[++i]!);
-      else out.flags.set(a.slice(2), true);
+      if (eq > 0) add(a.slice(2, eq), a.slice(eq + 1));
+      else if (i + 1 < argv.length && !argv[i + 1]!.startsWith('--')) add(a.slice(2), argv[++i]!);
+      else add(a.slice(2), true);
     } else if (out.cmd === '') out.cmd = a;
     else out.positional.push(a);
   }
@@ -41,11 +62,28 @@ commands:
   validate [seed]              种子自校验：base 必败、参考解必过且不违纪、mutant 被隐藏检查抓到（零 token）
   seeds fake [--seed <id>] [--inject <node>=<mode>[,...]] [--graph <name>]
                                用 FAKE 桩跑种子集并出单元读数——评估器自身的已知答案巡检（零 token）
+  anchors build --home <dir> [--anchors <dir>] [--prefill <jsonl>] [--graph <前缀>] [--include-fake]
+                               通道 A：从真实 home 建锚点、归并任务、推断处置（只读；提案不等于真值）
+                               --include-fake 只供 FAKE 桩搭的合成使用史，真实使用不带
+  anchors list [--anchors <dir>] [--pending]
+                               锚点与档位；--pending 只列待办：未落地且未裁决、合并后有返工、预填待确认
+  verdict --anchors <dir> --run <id> [--met yes|partial|no] [--defect <类别>:<要点>]... [--action <处置>] [--note <text>] [--adopt]
+                               通道 B：记录一条已确认的裁决；--adopt = 把该 run 最新的提案原样确认
+缺陷类别：${DEFECT_CATEGORIES.join(' | ')}
+处置：${ACTIONS.join(' | ')}
 `;
 
-const flag = (args: Args, name: string): string | undefined => {
+type Out = (s: string) => void;
+
+const single = (args: Args, name: string): string | undefined => {
   const v = args.flags.get(name);
   return typeof v === 'string' ? v : undefined;
+};
+
+const many = (args: Args, name: string): string[] => {
+  const v = args.flags.get(name);
+  if (Array.isArray(v)) return v;
+  return typeof v === 'string' ? [v] : [];
 };
 
 function withWork<T>(fn: (dir: string) => Promise<T>): Promise<T> {
@@ -60,9 +98,9 @@ async function selectSeeds(only: string | undefined): Promise<SeedCase[]> {
 }
 
 async function cmdValidate(args: Args, out: Out): Promise<number> {
-  const seeds = await selectSeeds(args.positional[0] ?? flag(args, 'seed'));
+  const seeds = await selectSeeds(args.positional[0] ?? single(args, 'seed'));
   if (seeds.length === 0) {
-    out(`no seed matched: ${args.positional[0] ?? flag(args, 'seed')}\n`);
+    out(`no seed matched: ${args.positional[0] ?? single(args, 'seed')}\n`);
     return 2;
   }
   let bad = 0;
@@ -98,12 +136,12 @@ function runFake(seed: SeedCase, dir: string, graph: string, inject?: string): P
 
 /** FAKE 桩下每个单元都应当可读（invalid 为空）；真值与归因是已知答案，原样列出供人核对 */
 async function cmdSeedsFake(args: Args, out: Out): Promise<number> {
-  const graph = flag(args, 'graph') ?? 'code-loop';
-  const inject = flag(args, 'inject');
+  const graph = single(args, 'graph') ?? 'code-loop';
+  const inject = single(args, 'inject');
   // 子命令词 `fake` 是位置参数，不是种子名
-  const seeds = await selectSeeds(flag(args, 'seed'));
+  const seeds = await selectSeeds(single(args, 'seed'));
   if (seeds.length === 0) {
-    out(`no seed matched: ${flag(args, 'seed')}\n`);
+    out(`no seed matched: ${single(args, 'seed')}\n`);
     return 2;
   }
   let invalid = 0;
@@ -120,10 +158,99 @@ async function cmdSeedsFake(args: Args, out: Out): Promise<number> {
   return invalid === 0 ? 0 : 1;
 }
 
+const ACTION_COUNTS = (anchor: Anchor): string =>
+  [...latestVerdicts(anchor).values()]
+    .reduce<Map<string, number>>((m, v) => m.set(v.action, (m.get(v.action) ?? 0) + 1), new Map())
+    .entries()
+    .toArray()
+    .map(([k, n]) => `${k}×${n}`)
+    .join(' ');
+
+async function cmdAnchors(args: Args, out: Out): Promise<number> {
+  const store = single(args, 'anchors') ?? DEFAULT_ANCHOR_STORE;
+  const sub = args.positional[0];
+  if (sub === 'build') {
+    const home = single(args, 'home');
+    if (!home) {
+      out('anchors build 需要 --home <dir>\n');
+      return 2;
+    }
+    const prefillFile = single(args, 'prefill');
+    const prefill = prefillFile ? readJsonl<Prefill>(prefillFile) : [];
+    const deliveries = await scanDeliveries({ home, graphPrefix: single(args, 'graph') ?? null, includeFake: args.flags.has('include-fake') });
+    const anchors = await buildAnchors({ store, deliveries, prefill });
+    out(`home ${home}\nstore ${store}\n真跑 ${deliveries.length} 次 → 锚点 ${anchors.length} 个${prefill.length > 0 ? `（预填 ${prefill.length} 条）` : ''}\n`);
+    for (const a of anchors) {
+      out(`${a.tier}  ${a.id}  交付 ${a.deliveries.length}  ${ACTION_COUNTS(a)}  「${a.task.replace(/\s+/g, ' ').slice(0, 40)}」\n`);
+    }
+    return 0;
+  }
+  if (sub === 'list') {
+    const anchors = loadAnchors(store);
+    if (args.flags.has('pending')) {
+      let n = 0;
+      for (const a of anchors) {
+        for (const p of pendingOf(a)) {
+          out(`${p.why.padEnd(9)} ${p.run}  ${p.anchor}\n`);
+          n += 1;
+        }
+      }
+      out(`待办 ${n} 条\n`);
+      return 0;
+    }
+    out(`store ${store}\n`);
+    for (const a of anchors) {
+      out(`${a.tier}  ${a.id}  交付 ${a.deliveries.length}  ${ACTION_COUNTS(a)}\n`);
+      for (const d of a.deliveries) {
+        const v = latestVerdicts(a).get(d.run);
+        const env = a.env ? `${a.env.ecosystem}${a.env.workspaces ? '+workspaces' : ''}${a.env.lockfile ? '+lock' : ''}` : '-';
+        out(`     ${d.run}  ${String(d.status).padEnd(9)} ${d.project.padEnd(10)} ${d.source.padEnd(5)} ${(v?.action ?? '-').padEnd(17)} ${v?.origin ?? '-'}  env ${env}\n`);
+      }
+    }
+    return 0;
+  }
+  out(USAGE);
+  return 2;
+}
+
+async function cmdVerdict(args: Args, out: Out): Promise<number> {
+  const store = single(args, 'anchors') ?? DEFAULT_ANCHOR_STORE;
+  const run = single(args, 'run');
+  if (!run) {
+    out('verdict 需要 --run <id>\n');
+    return 2;
+  }
+  const anchor = loadAnchors(store).find((a) => a.deliveries.some((d) => d.run === run));
+  if (!anchor) {
+    out(`run ${run} 不在锚点库 ${store} 里（先跑 anchors build --home …）\n`);
+    return 2;
+  }
+  try {
+    const v = recordVerdict({
+      store,
+      anchorId: anchor.id,
+      run,
+      met: single(args, 'met'),
+      defects: many(args, 'defect').map(parseDefect),
+      action: single(args, 'action'),
+      note: single(args, 'note') ?? null,
+      adopt: args.flags.has('adopt'),
+    });
+    out(`confirmed  ${run}  ${v.action}  完成需求 ${v.requirementMet}${v.defects.length > 0 ? `  缺陷 ${v.defects.map((d) => d.category).join(', ')}` : ''}${v.source ? `  （${v.source}）` : ''}\n`);
+    out(`剩余待办：${loadAnchors(store).flatMap(pendingOf).length} 条\n`);
+    return 0;
+  } catch (err) {
+    out(`${(err as Error).message}\n\n${USAGE}`);
+    return 2;
+  }
+}
+
 export async function main(argv: readonly string[], out: Out = (s) => process.stdout.write(s)): Promise<number> {
   const args = parseArgs(argv);
   if (args.cmd === 'validate') return cmdValidate(args, out);
   if (args.cmd === 'seeds' && args.positional[0] === 'fake') return cmdSeedsFake(args, out);
+  if (args.cmd === 'anchors' && (args.positional[0] === 'build' || args.positional[0] === 'list')) return cmdAnchors(args, out);
+  if (args.cmd === 'verdict') return cmdVerdict(args, out);
   out(args.cmd === '' ? USAGE : `unknown command: ${args.cmd}\n\n${USAGE}`);
   return 2;
 }
