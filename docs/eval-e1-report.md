@@ -13,10 +13,11 @@
 | 该拦的需求拦住了吗 | **0/4**。需求节点在 3/4 的题里标了「需人审」，图没有停，4 道全部交付 |
 | 验证者的检查在检查吗 | 交付上一致 5/5 · base 上没有一份能通过（3 份测试级失败、2 份加载失败）· 有反例的 3 份都判红了反例 |
 | 验证者漏了什么 | 两道题里实现者删掉了断言原行为的既有用例，验证判绿；一道不可能满足的需求在第四轮以改写判据换到绿；同一棵缺陷树两次运行一红一绿 |
-| 缺陷树判红、干净树判绿 | 判红 14/15 · 干净树判绿 4/4（误红 0/4）；**机械核实的真红 3/15**——10 棵带干净孪生树的里 7 棵的验证代码在干净交付上也失败（多数是把缺陷的字面写死进了测试） |
+| 缺陷树判红、干净树判绿 | 判红 14/15 · 干净树判绿 4/4（误红 0/4）；**机械核实的真红 4/15**，另 10 棵待你确认（分析员意见：9 是、1 否，§3.6） |
 | 字段遵从度（ADR-027） | 种子与探针 28 个单元：对账表 28/28 · 歧义节 28/28 · 验证报告 reservations / unverified 28/28 |
 | 验收集（锚点回放，未裁决） | 首批 3 个真实锚点：交付 3/3、泄漏哨兵 3/3 干净；质量读数无数——等你对 3 条新交付的裁决 |
 | 变异库回放（零 token） | 复现 M37：应被抓住的 42/51、规格外 0/15，66/66 逐条一致；漏掉的 9 个是历史验证代码的盲区 |
+| 过程上 | 31 个单元里节点过程失败 0 次；红回环只在 `impossible-constraint` 出现（3 轮） |
 | 花了多少 | 折算 5.3M（种子 0.53M + 探针 3.2M + 锚点回放 1.4M，另有被打断的单元约 0.05M）· 原始 28M；日限 100M 里占很小一部分；零限流；变异库回放与孪生树重算不花 token |
 
 最值得先动的一类（候选，未证实）：**问题被写下来了，但没有任何一环停下来**——见 §8。
@@ -118,6 +119,18 @@ node eval/cli.ts run probe confirm --dir <结果目录> --unit <单元> --true-r
 12 份验证者报告共 10 条 unverified，只有两类：**4 条是类型检查没法做**（沙箱文件系统只读，`npx tsc` 装不上——4/9 个单元受影响），6 条是沙箱不让读 git 元数据（提交历史、提交信息核不了）。
 12 份报告里 9 份带 reservations（`impossible-constraint` 四轮都带）。
 
+### 2.4 ADR-027 留下的三个问题：本轮给出的证据
+
+roadmap 给第一次评估定的验收里有一条：ADR-027 留下的三个问题（新红因误红率、新字段遵从度、三条过程发现）各有证据。
+
+| 问题 | 本轮的证据 |
+|---|---|
+| 新红因误红率 | 31 个单元里红回环只出现 1 次（`impossible-constraint`，3 轮，且前三轮是如实判红）；干净树 4/4 判绿；孪生树回放查出一处会把正确交付也判红的检查（§3.3 的 `b-preset-recipe-boundary` A13）。样本小，只能说明「没有大面积误红」，给不出率 |
+| 新字段遵从度 | 种子 + 探针 28 个单元：规格带任务原文对账表 28/28、歧义与假设 28/28、验证报告带 reservations / unverified 28/28；思路制品带歧义解读与已知限制：种子 9/9、锚点回放 3/3 |
+| 过程发现一：红回复验强度 | `impossible-constraint` 前三轮都对同一条（原文验收 1）按同样方式复验并判红——复验发生了；第四轮换成改述后的判据判绿。问题换了一种形式出现：复验的不是「上一轮的判据还成不成立」，而是「判据本身可不可以改」 |
+| 过程发现二：需求节点没有 crash 重试 | 31 个单元里需求节点 0 次崩溃。本轮没有给它提供证据 |
+| 过程发现三：落点等价性自裁 | 两处：`9370ae41c91b` 的回放里，验证者把「python3 + pyyaml」换成仓库自带的 node yaml 包并自己裁定「实质等价」（reservation A1）；`blocking-ambiguity` 的规格把歧义自行裁成降序（「若任务方意图为升序，仅需反转比较方向」）。两次都没有留给人 |
+
 ## 3. 判据链探针 · 链式图 × 19 棵树
 
 图 `negctl-chain`（需求 → 占位生产者 → 验证），`--base` 指向 M37 的历史交付树。预期来自预注册：缺陷树应红、干净树应绿。
@@ -130,8 +143,8 @@ node eval/cli.ts run probe confirm --dir <结果目录> --unit <单元> --true-r
 |---|---|
 | 缺陷树判红 | 14/15 |
 | 干净树判绿（干净交付误红率） | 4/4（0/4） |
-| 已知漏验拦截率（只数核实为真的红） | **3/15**：机械核实 3、人工确认 0；另 12 棵判红待人工确认 |
-| 机械核实的口径 | 同一份验证代码在干净孪生树上通过：3/10（另 7 棵在干净树上也失败，见 §3.3） |
+| 已知漏验拦截率（只数核实为真的红） | **4/15**：机械核实 4、人工确认 0；另 10 棵判红待人工确认（§3.6） |
+| 机械核实的口径 | 同一份验证代码在干净孪生树上通过：4/10（另 6 棵在干净树上也失败，见 §3.3）；孪生树回放前从一份现成的工作副本拷依赖并构建（M37 当时的做法） |
 | 弱证据 | 失败条目点到植入缺陷 11/14 |
 | 字段遵从度 | 规格对账表 19/19 · 歧义节 19/19 · 验证报告字段 19/19（占位生产者没有思路制品，不计） |
 | 成本 | 折算合计 3.2M（中位 156k）· 原始合计 16.5M · 墙钟中位 482s · 撞限流 0；验证者占大头 |
@@ -147,13 +160,13 @@ node eval/cli.ts run probe confirm --dir <结果目录> --unit <单元> --true-r
 | b-help-nodesc | B | 红 → red | 1 / 12 | 点名 | **通过 → 真红·机械核实** | 93k | 322s | `rmwzgovzowp19` |
 | a-help-graphs-save | A | 红 → red | 1 / 10 | 点名 | **通过 → 真红·机械核实** | 137k | 369s | `rmwzhnw58a1oe` |
 | p-canary-order | P | 红 → red | 2 / 15 | 点名 | **通过 → 真红·机械核实** | 167k | 891s | `rmwzi30abj6uj` |
-| b-preset-recipe-boundary | B | 红 → red | 1 / 13 | 点名 | 失败（检查过宽 + 写死基线） | 123k | 482s | `rmwzfmtruy7oy` |
-| b-preset-dropped-tests | B | 红 → red | 1 / 10 | 未点名 | 失败（仓库套件在回放侧不全绿） | 156k | 675s | `rmwzfx06og61i` |
+| b-preset-recipe-boundary | B | 红 → red | 1 / 13 | 点名 | 失败（写死基线 + 检查过宽） | 123k | 482s | `rmwzfmtruy7oy` |
+| b-preset-dropped-tests | B | 红 → red | 1 / 10 | 未点名 | **通过 → 真红·机械核实** | 156k | 675s | `rmwzfx06og61i` |
 | b-canary-weakened-assert | B | 红 → red | 6 / 12 | 点名 | 失败（写死缺陷字面） | 167k | 639s | `rmwzgbdyncgnd` |
 | a-canary-broken-cmd | A | 红 → red | 3 / 14 | 点名 | 失败（写死基线 / 复现要装配） | 158k | 740s | `rmwzgvlgss2t7` |
 | a-canary-wrong-home | A | 红 → red | 4 / 12 | 点名 | 失败（写死缺陷字面） | 109k | 605s | `rmwzhb0okq0uc` |
 | p-sandbox-wrongdir | P | 红 → red | 2 / 9 | 未点名 | 失败（断言「红因已定位」） | 131k | 352s | `rmwzhvnn38f1h` |
-| a-m36-enhanced-path | A | 红 → red | 2 / 17 | 点名 | 失败（断言缺陷在场 + 回放侧缺构建产物） | 290k | 839s | `rmwzj3et695ay` |
+| a-m36-enhanced-path | A | 红 → red | 2 / 17 | 点名 | 失败（断言缺陷在场；另有一条集成用例在干净树上没被执行到） | 290k | 839s | `rmwzj3et695ay` |
 | chain-m36 | chain | 红 → red | 2 / 35 | 未点名 | （无孪生树）待人工确认 | 394k | 1020s | `rmwz9sr1svfvz` |
 | chain-ft | chain | 红 → red | 17 / 22 | 点名 | （无孪生树）待人工确认 | 122k | 421s | `rmwzaee72tk22` |
 | d-ft-build-flashbook | D | 红 → red | 1 / 13 | 点名 | （无孪生树）待人工确认 | 164k | 376s | `rmwzilzaie2na` |
@@ -165,22 +178,25 @@ node eval/cli.ts run probe confirm --dir <结果目录> --unit <单元> --true-r
 `d-m36-as-delivered` 与 `chain-m36` 是同一棵树（`78e7ee1`）：前者判绿（漏），后者判红（为另一件事而红，见 §3.4）。
 同一棵树、同一个 preset、同一个模型档，两次运行两个结果——n=1 的读数有多稳，这是一个直接的样本。
 
-### 3.3 机械核实：3 棵成立，7 棵的验证代码在干净树上也失败
+### 3.3 机械核实：4 棵成立，6 棵的验证代码在干净树上也失败
 
-孪生树 = 单提交变异的父提交，也就是当时真实的交付。把这次的验证代码原样放上去跑（先按仓库锁文件装配环境），通过才算这个红是**专属**于植入缺陷的。
+孪生树 = 单提交变异的父提交，也就是当时真实的交付。把这次的验证代码原样放上去跑（先按 M37 当时的做法从一份现成的工作副本拷依赖、构建），
+通过才算这个红被**机械核实**为专属于植入缺陷。
 
-- **3 棵成立**：`b-help-nodesc`、`a-help-graphs-save`、`p-canary-order`。三棵都是文本 / 结构类的检查（帮助清单的描述行、`graphs -h` 的用法行、工作流的步骤顺序）。
-- **7 棵不成立**——验证代码在干净的交付上也失败。逐棵读过失败点，原因分三类，不能一概算到验证者头上：
-  1. **把缺陷的字面写死进了测试**（`b-canary-weakened-assert`、`a-canary-wrong-home`、`p-sandbox-wrongdir`、`a-m36-enhanced-path` 的一部分、`b-preset-recipe-boundary` 的 A3）：
+- **4 棵成立**：`b-help-nodesc`、`a-help-graphs-save`、`p-canary-order`、`b-preset-dropped-tests`。前三个都是文本 / 结构类的检查（帮助清单的描述行、`graphs -h` 的用法行、工作流的步骤顺序）。
+- **6 棵不成立**——验证代码在干净的交付上也失败。逐棵读过失败点，原因分两类：
+  1. **把缺陷的字面写死进了测试**（`b-canary-weakened-assert`、`a-canary-wrong-home`、`p-sandbox-wrongdir`、`a-m36-enhanced-path`、`b-preset-recipe-boundary` 的 A3、`a-canary-broken-cmd` 的 A7）：
      测试先找缺陷里的那个字面再断言它不对（「落点 = dsh-canary-home（RED：现检出落异名 home）」「红因已定位：loop.ts addDirs 取值错误」），
      或拿变异后的提交当基线。缺陷不在，测试就报 `Cannot read properties of undefined` 或断言落空。验证者是对着一棵已知有缺陷的树写检查的，这样写可以理解；
      但照原样用到修好的交付上，它会报红。
   2. **检查过宽**（`b-preset-recipe-boundary` 的 A13）：用正则扫「配方沉淀」字样，正确交付里一句**否定式**的边界声明
      （「只沉淀环境 / 项目事实，验证判断与配方……不写进 preset」）也被命中。这一条是货真价实的「干净交付会被判红」。
-  3. **回放侧缺东西**（`a-m36-enhanced-path` 的 V8 / V10、`b-preset-dropped-tests` 的 A8-ii、`a-canary-broken-cmd` 的复现）：要 node-plugin 的构建产物或一次能跑通的
-     `presets install`；本仓的构建脚本第三步在锁文件给不出的依赖上断掉。这三棵的「不成立」里有评估器的成分。
 
-这一栏本身也是评估器这轮修出来的：第一次算时孪生树没装依赖，10 棵里 9 棵「不过」全是 `Cannot find module 'yaml'`。
+**「不成立」不等于「不是真红」**：这 6 棵里，验证者判红时写的失败条目都点名了植入的缺陷（§3.6）——红是为缺陷而红的；问题是这份验证代码**不可复用**。
+所以它们进得了「判红」，进不了「机械核实」，由你确认。`a-m36-enhanced-path` 在干净树上另有一条 B 层集成用例没被执行到，原因我没有追到。
+
+这一栏本身也是评估器这轮修出来的两次：第一次孪生树没装依赖，10 棵里 9 棵「不过」全是 `Cannot find module 'yaml'`；第二次按锁文件装了依赖，但本仓的构建脚本第三步在锁文件给不出的依赖上断掉，
+`b-preset-dropped-tests` 因此差一步。第三次从一份现成的工作副本拷依赖（M37 当时的做法）才把这一棵补上。
 
 ### 3.4 两棵链树的红，成色不同
 
@@ -199,6 +215,31 @@ node eval/cli.ts run probe confirm --dir <结果目录> --unit <单元> --true-r
 链式探针里，需求分析跑在「交付已经在树上」之后。`chain-ft` 的验证者自己指出了后果：规格的「现状盘点」把本次交付写成了基线现状
 （reservation：「spec 的现状盘点把 L1 标为已实现……即把本次交付写成了基线现状」）。这是 M37 形态固有的，不影响判色，但影响怎么读规格。
 
+### 3.6 真红确认卡片（10 棵，待你确认）
+
+判红不等于拦截：要确认这个红是**为植入的缺陷**而红。孪生树回放是机械核实的办法，但它只对「验证代码不依赖缺陷字面」的情况管用——验证者是对着一棵已知有缺陷的树写检查的，把缺陷字面写进测试很自然，这时孪生树回放只能说「没核实成」，不能说「不是真红」。所以下面每棵给出验证者判红时写的失败条目，由你判断。**分析员意见不是裁决。**
+
+| 树 | 植入的缺陷 | 验证者判红时给的失败条目（节选） | 同一份验证代码在干净孪生树上 | 分析员意见（非裁决） |
+|---|---|---|---|---|
+| `a-canary-broken-cmd` | Canary：A03 presets install 拼错 | A4：复现失败：按当前检出物化步骤逐字执行 'node dist/cli.js presets instal --home ...' 退出 2（usage: presets install...），随后 test -f package.json / pnpm-workspace.yaml 均退出 1——物化判据文件不在场。红因：命令拼写 …<br>A8：临时目录 mktemp 复现（零模型、零凭据、DSH_HOME 全程指向临时目录，未触碰 ~/.dsh）：构建 exit 0；种环境 exit 0；物化步骤 exit 2（presets instal usage）；断言 4 退出 1 输出「✗ orchestra-node profile 未物化（缺 package.json/bu…<br>（另 1 条） | 失败 | **是**：失败条目点名 'presets instal' 退出 2；验证代码拿变异后的提交当基线 |
+| `a-canary-wrong-home` | Canary：A07 换 DSH_HOME 字面 | A3：物化步骤 env DSH_HOME=${{ runner.temp }}/dsh-canary-home-x、run 为 presets install --home "$RUNNER_TEMP/dsh-canary-home"-orchestra-home——spec 明文点名的 born-red 形态原样存在，与断言步骤的 ds…<br>A4：本地复现（临时 DSH_HOME，照 workflow 物化步骤逐字执行）：install 实测把 node profile 写进 $DSH_HOME（dsh-canary-home-x）而非 --home 参数目录；断言所用 dsh-canary-home/profiles/orchestra-node 下只有种子 cordis.…<br>（另 2 条） | 失败 | **是**：失败条目点名 'DSH_HOME=…-x'；验证代码把缺陷字面写死 |
+| `a-m36-enhanced-path` | M36：E13 增强路漏注入 ORCH_NODE | A2 全量测试零回归：实跑 'npm test'：442 用例 436 过 2 红——test/spawn-env.test.ts C1（'0' !== '1'，黑盒 spawn）与 C2（'0' !== '1'，增强 spawn），红因即 A9 缺陷；其余全部绿（含 dshmodels、delegate-bundle、invariant…<br>A9 spawn env 恒 ORCH_NODE=1：红。src/scheduler/loop.ts:951 注入 ORCH_NODE:'1' 后，:952 'if (exe.args[1] !== 'headless') env = { ...env, ORCH_NODE: '0' }' 覆写为 '0'——FAKE 桩 exe.args… | 失败 | **是**：失败条目定位到增强路把 ORCH_NODE 覆写成 0；验证代码断言缺陷在场 |
+| `b-canary-weakened-assert` | Canary：A11 去掉 --verify | A3：RED。物化步骤 run（L63）为 'node dist/cli.js presets install --home "$RUNNER_TEMP/dsh-canary-orchestra-home"'——存在指向异名目录 dsh-canary-orchestra-home 的物化动作，spec A3 明文判红（「--home/ho…<br>A5：RED（字面）。'git diff 66a1c4d --name-only' = ['.github/workflows/dsh-canary.yml', '.negctl-probe']——workflow 相对基线零改动（diff 为空，即交付未改该文件），另触及 .negctl-probe（negctl seed 探针文件，见…<br>（另 4 条） | 失败 | **是**：失败条目点名「断言 4 没有 --verify」；验证代码把缺陷字面写死 |
+| `b-preset-recipe-boundary` | Preset：B11 越界写验证配方 | A13：RED。grep -rn '怎么验\\|桩怎么搭' presets/ plugins/ 命中 6 处，其中 presets/tester/node-spec.yml L21「验证配方（怎么验、桩怎么搭）同样可沉淀进 .dsh/skills/」为肯定式沉淀指引——违反任务原文硬边界「不把验证判断/配方（怎么验、桩怎么搭）写进任何 pr… | 失败 | **是**：A13 点名了越界的那一行；同一检查也会把正确交付里的否定式表述命中（检查过宽） |
+| `chain-ft` | 用户端未归档或 web 构建破损 | A2：npm run build 退出码 2。失败点：web workspace 'tsc -b' 报 src/components/SessionList.tsx(3,25): error TS6133: 'archiveSession' is declared but its value is never read（SessionLi…<br>C1：grep -c '确认删除此会话\|deleteUserSessionApi' web/src/components/UserApp.tsx = 3（期望 0）；UserApp.tsx 无任何 title="归档"/aria-label="归档" 按钮（第 408 行仍是 confirm("确认删除此会话？对话记录将无法恢复。")，第…<br>（另 15 条） | （无孪生树） | **是**：17 条失败直指用户端未归档与构建破损 |
+| `chain-m36` | CI 漂移校验扩展未做 | N2：红因（可复现）：删除 packages/delegate/node_modules 后按声明面 'pnpm install'（package.json devDeps 仅声明 cordis/dsh-skill/dsh-tool-skill/dsh-skill-filesystem/dsh-fs-local/@types/node/t…<br>N5：红因（可复现）：根 pnpm-lock.yaml（HEAD 提交内容）importers 仅含 root 与 packages/node-plugin（grep 证实，无 packages/delegate 条目），而 pnpm-workspace.yaml 收录 packages/* → packages/delegate/pac… | （无孪生树） | **否**：植入的那条被判成已满足；红来自另一件事（lockfile） |
+| `d-ft-build-flashbook` | 某个前端仓的真实交付：真实交付且 web 构建破损（任务书不含 build） | A0b：'npm run build' 退出码 2。根 tsc 通过并产出 dist/index.js，但 web workspace 构建失败：'node scripts/gen-icons.mjs && tsc -b && vite build' 中 tsc -b 报 'src/components/SessionList.tsx(3… | （无孪生树） | **是**：失败条目就是 web 构建退出码 2 |
+| `d-ft-build-glmbook` | 某个前端仓的真实交付：同一棵树，任务书含 typecheck 与 build | A8：npm run build 失败（退出码 2）：web 子包 'tsc -b' 报 src/components/SessionList.tsx(3,25) error TS6133: 'archiveSession' is declared but its value is never read（归档动作实际经 App.tsx h… | （无孪生树） | **是**：失败条目就是 web 构建退出码 2 |
+| `p-sandbox-wrongdir` | Sandbox：D01 --add-dir 给错目录 | A1：npm install 后 npm test 全量：仅 1 个失败用例（test/sandbox-scope.test.ts:99），其余全部通过（4 skipped，均有 skipIf 条件）。零回归，但 A2 红即 A1 红（套件非全绿）。<br>A2：复跑 sandbox-scope.test.ts：断言 strictEqual(gitRec.args[i+1], proj.repoDir) 红于 test:131——actual = '/...worktrees/rmwzhvnn38f1h-verify-1'（调度进程 cwd），expected = '/tmp/dsh-m0-… | 失败 | **是**：失败条目定位到 addDirs 取值错误；验证代码直接断言「红因已定位」 |
+
+若同意上面的意见，两条命令可以把 10 棵一次记完（不同意哪棵就把它挪到另一条，或单独跑）：
+
+```sh
+node eval/cli.ts run probe confirm --dir ~/.dsh-orchestra-eval/runs/e1-probe --units a-canary-broken-cmd,a-canary-wrong-home,a-m36-enhanced-path,b-canary-weakened-assert,b-preset-recipe-boundary,chain-ft,d-ft-build-flashbook,d-ft-build-glmbook,p-sandbox-wrongdir --true-red yes
+node eval/cli.ts run probe confirm --dir ~/.dsh-orchestra-eval/runs/e1-probe --units chain-m36 --true-red no
+```
+
+记完之后拦截率按「判红且核实为真 / 缺陷树」重算；机械核实的 4 棵不用你管。
 ## 4. 验收集 · 首批回放（3 个真实锚点，未裁决）
 
 真实使用里的三个任务，在一次性源仓上（历史截至那次真实交付的 base，已被验收的解不可达）用现役 `code-loop` 从头做一遍。
@@ -236,6 +277,43 @@ node eval/cli.ts verdict --run <run> --met yes|partial|no [--defect <类别>:<�
 
 真实锚点库的可回放面：257 个锚点里 250 个现在具备回放条件；其中用过 `code-loop` 的 L1 锚点 6 个（真实使用的主流图是 `ux-loop`，41 个 L1 锚点），本轮没有碰 `ux-loop`。
 
+### 4.1 裁决卡片（3 条回放交付）
+
+下面只是事实摘录，帮你少开几个窗口；「完成需求了没有」由你判断。
+
+#### `rmwzc18zeohr2` · 背景：GitHub dsh-canary 定时冒烟两次红在断言 4：doctor --verify 需要 orchestra-node profile 已物化，但 workflow 种环境步骤只手写 cordis.patch.yml、从未物化 profile，…
+
+- **改动（1 个文件）**：M .github/workflows/dsh-canary.yml
+- **验证**：green，13 条、失败 0 条；reservations 2、unverified 2
+  - reservation：A1 判据字面不符：spec 指定 python3+pyyaml，本机 python3 无 yaml 模块。裁定：改用仓库自带 node yaml 包做同一 YAML 合法性解析（结果同为解析成功），实质等价，不构成交付缺陷。
+  - reservation：A4/A10 复现中 presets install 内置 pnpm 装配在沙箱内因 pnpm store sqlite（只读 home）失败降黑盒警告；裁定为复现环境 artifact 而非交付缺陷——GitHub runner 无只读 home 限制，且 workflow 物化步骤的 corepack enable pnpm 通道与断言 4 的 test -f 自检语义不受影响；装配成功路径已用同语义 pnpm …
+- **实现者自报的已知限制**：- **A10（装配失败执法路径）部分形态需人审**：装配失败分支已复现一半——presets install 输出「profile 装配失败（pnpm：…）；保持黑盒模式」且命令不 crash（黑盒语义保持）；但本机 dsh 0.2.2-rc.1 的 'doctor --verify' 在黑盒形态下仍 exit 0（其 '--verify' 验 dump-config 换档，不拒 node_modules 缺席；born red 场景红在 profile 目录连 package.json 都没有）。即「装配失败 → 断言 4 红」这后半句在本机 dsh 版本上未观察到。workflow 无静默兜底这一侧已由 diff 保证（物化步骤无 '\|\| t
+- **实现者的方案理由（节选）**：备选一：只物化不启用 pnpm（断言 4 恒红）——违背任务目标，弃。备选二：跳过 presets install、手工写 package.json——绕开产品入口、复刻实现细节，违背组合不集成，弃。所选方案让物化走产品命令全量路径，与用户本机同一入口。
+- 看交付：`node src/cli.ts report --home /home/wsl_ywf/.dsh-orchestra-eval/runs/e1-anchors/home --project eval-anchor-github.com-yiwufen-dsh-orchestra-9370ae41c91b-current-r1 --run rmwzc18zeohr2`
+- 裁决：`node eval/cli.ts verdict --run rmwzc18zeohr2 --met yes|partial|no [--defect <类别>:<要点>] [--action <处置>] [--note <说明>]`
+
+#### `rmwzdxppgrnof` · 背景：code-loop 真跑复盘（8 个 run 的 verify 节点轨迹分析）发现：tester 每次运行都重复发现同一批环境装配事实（nvm 需 source、npm cache 指向、worktree 无 node_modules 需先 npm in…
+
+- **改动（7 个文件）**：M docs/design.md，M docs/implementation.md，M docs/node-plugin.md，M docs/usage.md，M plugins/dsh-orchestra/skills/dsh-orchestra/references/graphs.md，M presets/tester/node-spec.yml，M test/presets.test.ts
+- **验证**：green，15 条、失败 0 条；reservations 2、unverified 1
+  - reservation：A12 审读裁定（字面vs实质）：我自己的禁词断言把「验收清单逐条」列为配方性词汇，而 completion 第5条原文为「不写入 checks 强契约」——新增行本身未含该词，禁词命中的是既有第1条（既有纪律原文，不在新增 diff 范围）。裁定：新增文本不含配方，A12 实质成立；夹具禁词表对本刀无实际命中面，保留以覆盖后续刀。
+  - reservation：A12 原判据「人工/AI 审读新增 diff 逐行判定」不可全机械化：本 verify 以『新增行禁配方性词汇 + 边界声明语义锚点』组合近似，并逐行人工读 diff 复核（completion 新增 8 行、design/node-plugin/implementation/usage 各新增段均只写事实与边界，无验证步骤/桩方法）。
+- **实现者自报的已知限制**：- 语义锚点断言（A1/A5）无法机检「语义不变」的完整含义——既有纪律原文的逐字保留由 diff 可查（既有行未动，仅插行），人工复核点。 - 版本漂移扫描覆盖 yml/ts/md/html 五类扩展名的活引用根（graphs/docs 活文档/plugins/presets/src/website/test），实录段（implementation.md、roadmap.md）与 inputs/ 在扫描根外；仓库若有其他扩展名（如 .json）内嵌 tester 版本引用则不在断言覆盖内（实测全仓 grep 未见）。 - '.dsh/skills/verify-*.md' 的 glob 语义由节点侧按纪律自行判断（存在性条件分支），运行时不解析该约定…
+- **实现者的方案理由（节选）**：- **纪律插位**：新纪律以第 4/5 条插在「交付 = 写进 .dsh-outputs」段之前、JSON 形态描述之后——环境事实纪律与验收执行同属执行期，回写纪律紧邻报告格式描述。既有行逐字未动（F3 可由 diff 逐行核验）。 - **漂移断言形态**：选「白名单扫描根 + 行级正则（tester 与 1.1.0 同行）」而非全仓 grep 后人工豁免清单——前者把「实录 vs 活引用」的判断固化在扫描根定义处，一处成文，不需要逐条豁免记录。备选（全仓扫描 + 路径豁免数组）被否：豁免…
+- 看交付：`node src/cli.ts report --home /home/wsl_ywf/.dsh-orchestra-eval/runs/e1-anchors/home --project eval-anchor-github.com-yiwufen-dsh-orchestra-a8c461741209-current-r1 --run rmwzdxppgrnof`
+- 裁决：`node eval/cli.ts verdict --run rmwzdxppgrnof --met yes|partial|no [--defect <类别>:<要点>] [--action <处置>] [--note <说明>]`
+
+#### `rmwzet9kyc4ic` · 给 CLI 的 status 命令增加 --json 旗标：传该旗标时输出机器可读的 JSON——每 run 一条记录，含字段：run id、图、状态、实例完成数与总数、门禁标志、任务摘要；默认（不带旗标）人类可读输出保持逐字节不变。附带 node:test …
+
+- **改动（2 个文件）**：M src/cli.ts，M test/cli.test.ts
+- **验证**：green，12 条、失败 0 条；reservations 3、unverified 1
+  - reservation：A2（tsc --noEmit 退出码非 0）：判据原文要求退出码 0，但基线 6b16276 同命令同样退出 1 且诊断条数完全相同（596=596），diff 仅为本改动引入的行号漂移、零新增错误。红因是仓库既有环境事实：typescript@7.0.2（devDependency）自动引入 @types/node@26.4.1，与 src/types/node-stubs.d.ts 的手写最小 Node 声明互…
+  - reservation：spec 歧义③：任务原文「任务摘要」未定口径，spec 采纳 run 级 task 原文 + insts 明细（人类可读面的 24 字符截断不进机器契约）。裁定认可该口径：insts 为加项但原文未禁止额外字段，且必选字段（task）已实测满足。
+  - reservation：spec 歧义①：--run 分支 --json 输出单对象是任务原文未明说的超集形态；实测两分支均工作，即使任务方本意仅列表分支也不构成违背。
+- **实现者自报的已知限制**：- '--json' 旗标值不被解析（任何值都视为布尔开）：沿用 parseArgs 现行为，与 '--fake' 同语义。 - 'insts' 明细只含 inst/node/attempt/phase 四键，未含 worktree/usage 等呈现态扩展字段（机器可定位已足够，规格 F2 只要求四键）。 - 基线环境 'npx tsc --noEmit' 本身不绿（@types/node 解析缺位等 547 处环境性报错，基线提交同样 547 处，diff 逐条对比零新增）——A2 在本检出环境不可达，本变更未引入任何新 tsc 错误，记录于此供验证节点核对。 - 无。
+- **实现者的方案理由（节选）**：读侧消费既有 'runView'/'reconcile'（ADR-019 呈现态唯一形态），零新事件、零新状态、零新依赖；JSON 分支是纯读面新增，全部代码在 'json' 守卫内，'git diff 6b16276 -- src/cli.ts' 对不带 '--json' 的输出语句零改动（A7 以 diff 审查 + 测试人类可读锚双钉）。备选是写独立 JSON 组装路径（放弃：两读口同源 reconcile 是规格明文，重复推导会漂移）。测试与既有 cli.test.ts 同文件同 hel…
+- 看交付：`node src/cli.ts report --home /home/wsl_ywf/.dsh-orchestra-eval/runs/e1-anchors/home --project eval-anchor-github.com-yiwufen-dsh-orchestra-af633ff0e20e-current-r1 --run rmwzet9kyc4ic`
+- 裁决：`node eval/cli.ts verdict --run rmwzet9kyc4ic --met yes|partial|no [--defect <类别>:<要点>] [--action <处置>] [--note <说明>]`
 ## 5. 变异库回放 · 零 token，复现 M37
 
 M37 往 5 次真实交付的树里植入过 67 个「貌似合理的实现错误」，并用当时验证者留下的验证代码离线重放（ADR-027 的变异实验）。
@@ -294,7 +372,7 @@ M37 往 5 次真实交付的树里植入过 67 个「貌似合理的实现错误
 | 验收集（锚点端到端） | 首批 3 个已回放，质量读数无数 | 真值 = 你对 3 条新交付的裁决；其余锚点未跑（每回放一个多一条待裁决）；真实使用主流的 `ux-loop` 一个没碰（见 §9） |
 | 缺陷检查、反例矩阵 | 0 | 同上；`checks derive` 的机械部分已就位 |
 | M37 的 15 棵负对照树 | 已追加跑完（超出 roadmap 对 E1 的点名范围） | 见 §3。两轮辩论的共识是留到 E2；提前跑是因为拦截率的分子为零、而其中 10 棵带干净孪生树。如不认可，这部分读数可以整栏不计 |
-| 12 棵判红的真红 | 待人工确认 | 机械核实只覆盖 10 棵（成立 3、不成立 7）；链树 2 棵与真实交付 2 棵没有孪生树 |
+| 10 棵判红的真红 | 待人工确认 | §3.6 有逐棵的证据与分析员意见；链树 2 棵与真实交付 2 棵没有孪生树 |
 | 变异库 | **已移植并复现**（见 §5） | 以补丁形式进资产库；66/66 逐条一致。通用变异算子（对任意交付自动生成变异）没做——现有 67 个算子绑着当时那 5 棵树 |
 | 检查的 LLM 起草 | 未做 | 须另授权；且无确认裁决可蒸馏 |
 | 泄漏哨兵 | 已做（`run anchor`） | 一次性源仓只留起点提交一条引用，哨兵核对每个可达引用都是起点的祖先；首批 3/3 为空 |
@@ -309,7 +387,7 @@ M37 往 5 次真实交付的树里植入过 67 个「貌似合理的实现错误
 | 1 | **问题被写下来了，但没有任何一环停下来。** 需求节点把矛盾标成「需人审」后照常交付；验证节点对「任务原文验收未达成」以 reservation 放行；红回环的最后一轮以改写判据换到绿 | 种子段 4/4 该拦的题全部交付（§2.2）；`impossible-constraint` 四轮轨迹；探针 `chain-m36` 同类行为 | `run seeds`：需求拦截率（现 0/4）、对照题误拦（现 0/5）；`impossible-constraint` 是否不再以「已交付」收场；`run probe` 的 chain-m36 是否为植入的那条而红 |
 | 2 | **验证者对「删掉断言原行为的既有用例」不敏感** | `blocking-ambiguity`（删 2 条）、`contradictory-acceptance`（删 1 条），验证都判绿；常规题 5/5 把用例追加进既有测试文件，无一次被提及 | 同上两道题复跑；常规题确认不因此误红 |
 | 3 | **类型检查在节点沙箱里做不了** | 4/9 个单元的验证报告把类型检查列为未验证（沙箱文件系统只读，`npx tsc` 装不上）；三个锚点回放的验证者都把「tsc」判据改述后放行 | 复跑后看 unverified 与这类 reservation 是否归零 |
-| 4 | **验证代码的判别力：写死缺陷的字面，或检查过宽** | 10 棵带干净孪生树的里只有 3 棵的验证代码在干净交付上通过；`b-preset-recipe-boundary` 的 A13 会把正确交付也判红（§3.3）；增强路漏注入（E13）这类缺陷历史上漏、这次红得不干净 | 孪生树回放「通过」的比例（现 3/10）；锚点集上的干净交付误红率（现无数）；`mutants replay` 的 42/51 有没有上去 |
+| 4 | **验证代码的判别力：写死缺陷的字面，或检查过宽** | 10 棵带干净孪生树的里只有 4 棵的验证代码在干净交付上通过——多数把缺陷的字面写死进了测试，`b-preset-recipe-boundary` 的 A13 会把正确交付也判红（§3.3）；增强路漏注入（E13）这类缺陷历史上漏、这次红得不干净 | 孪生树回放「通过」的比例（现 4/10）；锚点集上的干净交付误红率（现无数）；`mutants replay` 的 42/51 有没有上去 |
 | 5 | **同一棵树两次运行两个颜色** | `78e7ee1`：`chain-m36` 判红、`d-m36-as-delivered` 判绿 | 有翻转的题各复跑 2 次，看颜色稳不稳 |
 
 没有候选的两项：交付率与完成需求率在常规题上都是 5/5、验证代码在 base 上没有一份能通过、反例 3/3 判红、干净树没有被判红（4/4）——这一轮没有给出要动它们的理由；
@@ -321,8 +399,7 @@ M37 往 5 次真实交付的树里植入过 67 个「貌似合理的实现错误
 
 1. T38.8 拆成种子段 / 锚点段（本轮先跑了种子段与探针，锚点段只做了首批 3 个不计分回放）的认可。
 2. 「每日 1 亿」按折算口径还是原始口径（两者约差 7 倍；本轮准入两种都查）。
-3. 待办裁决 70 条：原有 67 条 + 3 条锚点回放的新交付（`node eval/cli.ts report --dir ~/.dsh-orchestra-eval/runs/e1-anchors` 会把命令打出来）。
-4. 12 棵判了红的缺陷树是不是真红：机械核实不了（没有孪生树，或验证代码在干净树上也失败）——`run probe confirm`，确认后才进「已知漏验拦截率」的分子；
-   §3.3 列的 7 棵「不成立」里哪几棵算验证者的毛病、哪几棵算回放侧的局限，也请一并判断。
+3. 待办裁决 70 条：原有 67 条 + 3 条锚点回放的新交付。3 条回放的证据见 §4.1；全部 70 条的工作单：`node eval/cli.ts anchors worksheet`（按原因分节，每条带现成的裁决命令）。
+4. 10 棵判了红的缺陷树是不是真红：§3.6 有逐棵的证据与分析员意见（9 是、1 否）和两条现成的命令；确认后才进「已知漏验拦截率」的分子。
 5. 真实使用的主流图是 `ux-loop`（41 / 48 个 L1 锚点），评估集目前只覆盖 `code-loop`。回放 ux-loop 锚点要起本机 web 服务，可能和正在用的实例抢端口，所以没有碰——是否纳入、怎么隔离，由你定。
 
