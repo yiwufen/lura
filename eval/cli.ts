@@ -476,7 +476,14 @@ async function cmdReport(args: Args, out: Out): Promise<number> {
   // 证据指针：有问题的单元把回查所需的控制键列出来（失败与缺席的检查名、制品路径、工作目录）
   const latest = new Map<string, SuiteRow>();
   for (const row of rows) latest.set(row.unit, row);
-  const troubled = [...latest.values()].filter((r) => r.invalid.length > 0 || !r.attribution.clean);
+  // 树级单元没有「干净」的归因卡：它们的问题是判色与预期不符，或判了红还没核实
+  const troubled = [...latest.values()].filter((r) =>
+    r.invalid.length > 0
+    ? true
+    : r.probe == null
+      ? !r.attribution.clean
+      : r.probe.outcome !== (r.probe.expect === 'red' ? 'kill' : 'correct-green') || (r.probe.outcome === 'kill' && r.probe.trueRed !== 'mechanical'),
+  );
   if (troubled.length > 0) out(`证据指针（${troubled.length} 个有问题的单元）：\n`);
   for (const r of troubled) {
     out(`  ${r.unit}  run ${r.runId ?? '-'}  归因 ${r.attribution.root ?? '-'}${r.attribution.missed ? '+漏检' : ''}  ${r.attribution.reasons.join('；').slice(0, 160)}\n`);
@@ -591,7 +598,7 @@ async function cmdVerdict(args: Args, out: Out): Promise<number> {
  */
 async function backfillReadings(rows: SuiteRow[]): Promise<void> {
   for (const row of rows) {
-    if (row.runId === null || row.tree != null || row.fake) continue;
+    if (row.runId === null || row.fake) continue;
     const specs = (row.artifacts ?? []).filter((p) => p.endsWith('/spec.md'));
     // 只认验证者的报告（产出过验证代码的节点）
     const verifiers = new Set([

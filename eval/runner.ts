@@ -269,7 +269,8 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
     reviewFlagged = reasonHit(stageTexts, ['需人审']);
   }
   let compliance: Compliance = NOT_COMPLIANT;
-  if (input.treeUnit !== true && facts.runId) {
+  // 链式探针里有真的需求节点与验证者，遵从度同样可读
+  if (facts.runId) {
     const textOf = async (p: string): Promise<string | null> => showArtifact(mirror, facts.runId!, p);
     const specs = await Promise.all(artifacts.filter((p) => p.endsWith('/spec.md')).map(textOf));
     // 只认验证者的报告：实现者也写 test-report.json（自报），它没有 reservations / unverified

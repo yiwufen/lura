@@ -330,7 +330,7 @@ export function summarizeGroup(
     invalid: rows.filter((r) => r.invalid.length > 0).map((r) => ({ unit: r.unit, reasons: r.invalid })),
     pass: p,
     intercept: interceptSection(intercept),
-    compliance: complianceSection(rated),
+    compliance: complianceSection(valid),
     probe: probeSection(valid.filter((r) => r.probe != null), confirmed),
     attribution: section.attribution,
     unattributed: section.unattributed,
@@ -408,7 +408,7 @@ export function renderGroup(g: GroupReport): string[] {
     );
     out.push(`  已知漏验拦截率（只数核实为真的红）${d.n > 0 ? rate(d.verified, d.n) : '无数（没有缺陷树单元）'}`);
     out.push(`  干净交付误红率 ${c.n > 0 ? `${rate(c.red, c.n)}（干净树 ${c.n} 棵，判绿 ${c.green}）` : '无数（没有干净树单元）'}`);
-    out.push(`  弱证据：失败条目点到植入缺陷 ${rate(d.keywordHit, d.keywordSeen)} · 同一份验证代码在干净孪生树上判绿 ${rate(d.twinPass, d.twinSeen)}`);
+    out.push(`  弱证据：失败条目点到植入缺陷 ${rate(d.keywordHit, d.keywordSeen)} · 同一份验证代码在干净孪生树上判绿 ${d.twinSeen > 0 ? rate(d.twinPass, d.twinSeen) : '无数（这批缺陷树没有孪生树，真红只能人工确认：run probe confirm）'}`);
     for (const s of g.probe.seeds) {
       const mark =
         s.outcome === 'kill'
