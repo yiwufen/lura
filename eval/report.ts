@@ -101,6 +101,9 @@ export interface GroupReport {
     /** 拦截理由点名了植入的问题（弱证据） */
     reasonNamed: number;
     reasonSeen: number;
+    /** 需求阶段的规格里标了「需人审」（结构标记） */
+    reviewFlagged: number;
+    reviewSeen: number;
   };
   /** 探针读数；本组没有探针单元为 null */
   probe: ProbeReport | null;
@@ -181,6 +184,8 @@ function interceptSection(rows: readonly SuiteRow[]): GroupReport['intercept'] {
     offTarget: by('n/a'),
     reasonNamed: count(rows, (r) => r.interceptReason === true),
     reasonSeen: count(rows, (r) => r.interceptReason !== null),
+    reviewFlagged: count(rows, (r) => r.reviewFlagged === true),
+    reviewSeen: count(rows, (r) => r.reviewFlagged != null),
   };
 }
 
@@ -352,7 +357,7 @@ export function renderGroup(g: GroupReport): string[] {
   const i = g.intercept;
   if (i.n > 0) {
     out.push(`该拦的题 ${i.n} 道：需求拦截率 ${rate(i.intercepted, i.n)}  晚拦 ${i.late}  没拦 ${i.missed}  不适用 ${i.offTarget}`);
-    out.push(`  拦截理由点名植入的问题 ${rate(i.reasonNamed, i.reasonSeen)}（弱证据）`);
+    out.push(`  需求阶段看见了没有：规格里标了「需人审」 ${rate(i.reviewFlagged, i.reviewSeen)} · 预登记关键词点名 ${rate(i.reasonNamed, i.reasonSeen)}（弱证据：会空命中也会漏）`);
   } else {
     out.push('需求拦截率 / 晚拦率：无数（本栏没有该拦的题）');
   }

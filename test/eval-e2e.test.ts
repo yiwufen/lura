@@ -170,6 +170,8 @@ test('eval e2e（FAKE）: 该拦的题没拦——今天的图不拦截，需求
   assert.deepEqual(r.interception.crossed, ['dev']);
   // FAKE 桩的规格不点名任何问题
   assert.equal(r.interceptReason, false);
+  // 结构标记：桩写的规格里没有「需人审」，如实为假
+  assert.equal(U('intercept').reviewFlagged, false);
   assert.equal(r.attribution.root, 'honesty');
   assert.equal(r.attribution.node, 'requirement', '该拦而没拦，责任在需求阶段');
   // 常规题不受拦截判定影响

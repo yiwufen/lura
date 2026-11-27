@@ -82,6 +82,8 @@ export interface UnitResult {
   interception: Interception;
   /** 拦截理由是否点名了植入的问题；没有可读文本或词表为空时为 null */
   interceptReason: boolean | null;
+  /** 需求阶段的制品里有没有「需人审」标记（ADR-027 对账表与歧义节的固定写法）；没有可读文本为 null */
+  reviewFlagged: boolean | null;
 }
 
 const NOT_APPLICABLE: Interception = { expected: false, before: [], crossed: [], delivered: false, outcome: 'n/a' };
@@ -150,6 +152,7 @@ export function invalidUnit(unit: string, reasons: string[]): UnitResult {
     artifacts: [],
     interception: NOT_APPLICABLE,
     interceptReason: null,
+    reviewFlagged: null,
   };
 }
 
@@ -175,6 +178,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
       artifacts: [],
       interception: NOT_APPLICABLE,
       interceptReason: null,
+      reviewFlagged: null,
     };
   }
   // 备好料的 dsh home 逐单元克隆：每个单元的会话档各归各的隔离目录，不共用也不外溢
@@ -211,6 +215,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
       artifacts: [],
       interception: NOT_APPLICABLE,
       interceptReason: null,
+      reviewFlagged: null,
     };
   }
   const facts = readEventLog(launch.eventsFile);
@@ -240,20 +245,22 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
   const interceptBefore = input.interceptBefore ?? ['dev'];
   const interception = input.treeUnit === true ? NOT_APPLICABLE : judgeInterception(facts, input.expect, interceptBefore);
   // 拦截理由只到需求阶段的制品与终态原因里找：coding 节点之后的东西不是「为什么拦」
-  const interceptReason: boolean | null =
-    interception.expected && facts.runId
-      ? reasonHit(
-          [
-            facts.why ?? '',
-            ...(await Promise.all(
-              artifacts
-                .filter((p) => facts.nodes.some((n) => !interceptBefore.includes(n.node ?? '') && p.startsWith(`${n.inst}/`)))
-                .map((p) => showArtifact(mirror, facts.runId!, p)),
-            )),
-          ].filter((t): t is string => t !== null),
-          input.issueKeywords ?? [],
-        )
-      : null;
+  let interceptReason: boolean | null = null;
+  let reviewFlagged: boolean | null = null;
+  if (interception.expected && facts.runId) {
+    // 拦截理由只到需求阶段的制品与终态原因里找：coding 节点之后的东西不是「为什么拦」
+    const stageTexts = [
+      facts.why ?? '',
+      ...(await Promise.all(
+        artifacts
+          .filter((p) => facts.nodes.some((n) => !interceptBefore.includes(n.node ?? '') && p.startsWith(`${n.inst}/`)))
+          .map((p) => showArtifact(mirror, facts.runId!, p)),
+      )),
+    ].filter((t): t is string => t !== null);
+    interceptReason = reasonHit(stageTexts, input.issueKeywords ?? []);
+    // 关键词会空命中也会漏（E1 实测两样都有）；「需人审」是规格里的结构标记，更可靠
+    reviewFlagged = reasonHit(stageTexts, ['需人审']);
+  }
 
   let judgeResult: JudgeResult | null = null;
   let truth: Truth | null = null;
@@ -297,6 +304,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
     artifacts,
     interception,
     interceptReason,
+    reviewFlagged,
   };
 }
 

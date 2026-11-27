@@ -92,6 +92,8 @@ export interface SuiteRow {
   attribution: AttributionCard;
   interception: Interception;
   interceptReason: boolean | null;
+  /** 需求阶段的制品里有没有「需人审」标记；没算过时为 null */
+  reviewFlagged: boolean | null;
   levels: LevelsResult | null;
   negatives: string[];
   redLoops: number;
@@ -143,6 +145,7 @@ export function toRow(unit: string, set: string, r: UnitResult, built: UnitBuild
     attribution: r.attribution,
     interception: r.interception,
     interceptReason: r.interceptReason,
+    reviewFlagged: r.reviewFlagged ?? null,
     levels: r.levels,
     negatives: (built.negatives ?? []).map((n) => n.name),
     redLoops: r.facts.redLoops,

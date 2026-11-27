@@ -24,6 +24,8 @@ import {
 import { buildSeed, loadSeeds, validateSeed, type SeedCase } from './seeds.ts';
 import { DEFAULT_EVAL_HOME, prepareIsolation, realDshHome } from './isolate.ts';
 import { dshHomeOf } from './launch.ts';
+import { reasonHit } from './intercept.ts';
+import { mirrorDir, showArtifact } from './refs.ts';
 import { graphNodes } from './graphs.ts';
 import { assetPresence, assetVerify, DEFAULT_ASSET_STORE, loadProbeSeeds, loadTrueRed, probeItems, recordTrueRed } from './probe.ts';
 import { checkManifest, fingerprintTree, readManifest, writeManifest } from './assets.ts';
@@ -466,6 +468,7 @@ async function cmdReport(args: Args, out: Out): Promise<number> {
     return 1;
   }
   out(`结果目录 ${dir}（${rows.length} 行）\n`);
+  await backfillReviewFlag(rows);
   out(renderReport(summarize(rows, loadTrueRed(dir))));
   out('逐单元：\n');
   for (const row of rows) out(`  ${rowLine(row)}`);
@@ -578,6 +581,17 @@ async function cmdVerdict(args: Args, out: Out): Promise<number> {
   } catch (err) {
     out(`${(err as Error).message}\n\n${USAGE}`);
     return 2;
+  }
+}
+
+/** 旧版结果行没有「需人审」标记：从单元的镜像仓里读需求阶段的规格补算（只读） */
+async function backfillReviewFlag(rows: SuiteRow[]): Promise<void> {
+  for (const row of rows) {
+    if (row.interception?.expected !== true || row.reviewFlagged != null || row.runId === null) continue;
+    const mirror = mirrorDir(join(row.workDir, 'home'), row.unit);
+    const specs = (row.artifacts ?? []).filter((p) => p.endsWith('/spec.md'));
+    const texts = (await Promise.all(specs.map((p) => showArtifact(mirror, row.runId!, p)))).filter((t): t is string => t !== null);
+    if (texts.length > 0) row.reviewFlagged = reasonHit(texts, ['需人审']);
   }
 }
 
