@@ -6,7 +6,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'nod
 import { join } from 'node:path';
 import type { AttributionCard } from './attribute.ts';
 import type { Interception } from './intercept.ts';
-import { rawTotal } from './ledger.ts';
+import { homedir } from 'node:os';
+import { localDay, rawTotal } from './ledger.ts';
 import type { Truth } from './oracle.ts';
 import type { ProbeReading } from './probe.ts';
 import type { LevelsResult } from './replay.ts';
@@ -47,6 +48,8 @@ export interface SuiteOptions {
   rerun?: boolean;
   /** 显式续跑标记：熔断触发后，本次发起的第一个单元不受熔断约束（探路）；它再撞限流就又停 */
   tryResume?: boolean;
+  /** 日限台账：缺省是按天的全局长账——分几次、分几个结果目录跑，花的是同一份日限 */
+  ledgerFile?: string;
   onRow?: (row: SuiteRow) => void;
 }
 
@@ -177,7 +180,9 @@ export function settledUnits(rows: readonly SuiteRow[]): Set<string> {
 export async function runSuite(items: readonly SuiteItem[], opts: SuiteOptions): Promise<SuiteOutcome> {
   mkdirSync(opts.dir, { recursive: true });
   const resultsFile = join(opts.dir, 'results.jsonl');
-  const ledgerFile = join(opts.dir, 'ledger.jsonl');
+  // 台账文件按天分册：每次发起时现取日期，跑过午夜自然换册
+  const ledgerFile = (): string => opts.ledgerFile ?? join(homedir(), '.dsh-orchestra-eval', 'ledger', `${localDay()}.jsonl`);
+  if (!opts.fake) mkdirSync(join(ledgerFile(), '..'), { recursive: true });
   const settled = opts.rerun ? new Set<string>() : settledUnits(readRows(resultsFile));
   const queue = items.filter((it) => !settled.has(it.unit));
   const rows: SuiteRow[] = [];
@@ -208,7 +213,7 @@ export async function runSuite(items: readonly SuiteItem[], opts: SuiteOptions):
         unit: item.unit,
         set: item.set,
         fake: opts.fake,
-        ledgerFile: opts.fake ? undefined : ledgerFile,
+        ledgerFile: opts.fake ? undefined : ledgerFile(),
         dshHome: opts.dshHome,
         ignoreBreaker: opts.tryResume === true && !probed,
       });

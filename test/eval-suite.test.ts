@@ -176,7 +176,8 @@ test('eval suite: 准入拒绝的单元不发起、不落行——续跑时自�
   const runDir = join(dir, 'run');
   mkdirSync(runDir, { recursive: true });
   appendFileSync(join(runDir, 'ledger.jsonl'), `${JSON.stringify({ unit: 'earlier', day: localDay(new Date()), at: new Date().toISOString(), set: 'seed:x', folded: 100_000_000, raw: 100_000_000, limited: false })}\n`);
-  const outcome = await runSuite(items, { dir: runDir, fake: false, dshHome: prepared });
+  // 测试用结果目录里的台账，不碰真实的全局长账
+  const outcome = await runSuite(items, { dir: runDir, fake: false, dshHome: prepared, ledgerFile: join(runDir, 'ledger.jsonl') });
   assert.match(outcome.stopped ?? '', /日限/);
   assert.equal(outcome.launched, 0);
   assert.equal(readRows(join(runDir, 'results.jsonl')).length, 0, '没跑的单元不留行');
