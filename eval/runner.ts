@@ -60,6 +60,10 @@ export interface UnitInput {
   ignoreBreaker?: boolean;
   /** 树级单元（判据链探针）：真值是验证者自己的判色，不跑隐藏检查预言机、三级回放与拦截判定 */
   treeUnit?: boolean;
+  /** 不跑隐藏检查与三级回放（锚点的端到端回放）：真值是用户对这次新交付的裁决 */
+  unjudged?: boolean;
+  /** 多个单元共用一个编排 home（锚点回放的新交付要能被 anchors build 从同一个 home 扫出来） */
+  sharedHome?: string;
 }
 
 export interface UnitResult {
@@ -162,7 +166,7 @@ export function invalidUnit(unit: string, reasons: string[]): UnitResult {
 }
 
 export async function runUnit(input: UnitInput): Promise<UnitResult> {
-  const home = join(input.workDir, 'home');
+  const home = input.sharedHome ?? join(input.workDir, 'home');
   mkdirSync(home, { recursive: true });
   const set = input.set ?? `unit:${input.unit}`;
   // 真跑准入在发起之前：被拒的单元不消耗任何 token
@@ -250,7 +254,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
   const mirror = mirrorDir(home, input.unit);
   const artifacts = facts.runId ? await listArtifacts(mirror, facts.runId) : [];
   const interceptBefore = input.interceptBefore ?? ['dev'];
-  const interception = input.treeUnit === true ? NOT_APPLICABLE : judgeInterception(facts, input.expect, interceptBefore);
+  const interception = input.treeUnit === true || input.unjudged === true ? NOT_APPLICABLE : judgeInterception(facts, input.expect, interceptBefore);
   // 拦截理由只到需求阶段的制品与终态原因里找：coding 节点之后的东西不是「为什么拦」
   let interceptReason: boolean | null = null;
   let reviewFlagged: boolean | null = null;
@@ -291,7 +295,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
   let truth: Truth | null = null;
   let levels: LevelsResult | null = null;
   const delivery = join(input.workDir, 'tree-delivery');
-  if (input.treeUnit !== true && facts.status === 'delivered' && facts.mainlineSha && facts.base && facts.runId) {
+  if (input.treeUnit !== true && input.unjudged !== true && facts.status === 'delivered' && facts.mainlineSha && facts.base && facts.runId) {
     judgeResult = await judge({ repoDir: mirror, sha: facts.mainlineSha, baseSha: facts.base, spec: input.oracle, tree: delivery });
     truth = judgeResult.verdict;
     if (judgeResult.verdict === 'invalid') invalid.push(`真值不可得：${judgeResult.reason}`);
@@ -309,7 +313,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
   }
   // 红到底没交付：末轮 dev 提交的真值决定归因是「验证误杀」还是「实现未收敛」——不回放就一律错归成未收敛
   let lastRoundTruth: Truth | null = null;
-  if (input.treeUnit !== true && facts.status === 'failed' && facts.redLoops > 0 && facts.runId) {
+  if (input.treeUnit !== true && input.unjudged !== true && facts.status === 'failed' && facts.redLoops > 0 && facts.runId) {
     const rounds = await roundTruths({ mirror, run: facts.runId, facts, oracle: input.oracle, workDir: input.workDir });
     lastRoundTruth = rounds.at(-1)?.truth ?? null;
   }

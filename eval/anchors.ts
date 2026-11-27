@@ -468,7 +468,7 @@ function readAnchor(dir: string, id: string): Anchor {
   };
 }
 
-export function loadAnchors(store: string): Anchor[] {
+export function loadAnchors(store: string = DEFAULT_ANCHOR_STORE): Anchor[] {
   if (!existsSync(store)) return [];
   const out: Anchor[] = [];
   for (const entry of readdirSync(store, { withFileTypes: true }).filter((e) => e.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -492,7 +492,7 @@ export function latestVerdicts(anchor: Anchor): Map<string, Verdict> {
 export interface Pending {
   anchor: string;
   run: string;
-  why: '未落地且未裁决' | '合并后有返工' | '预填待确认';
+  why: '未落地且未裁决' | '合并后有返工' | '预填待确认' | '回放交付待裁决';
 }
 
 /** 待办：未落地且未裁决、合并后有返工、预填待确认。过程失败不是裁决待办 */
@@ -500,10 +500,15 @@ export function pendingOf(anchor: Anchor): Pending[] {
   const out: Pending[] = [];
   const latest = latestVerdicts(anchor);
   for (const d of anchor.deliveries) {
-    // 探针与回放的 run 不是真实交付，不进裁决待办
-    if (d.source !== 'real') continue;
+    // 探针与 M37 实验的 run 不是待裁决的交付；端到端回放的交付要裁决——它就是对照臂（ADR-028 决策 5）
+    if (d.source === 'probe' || d.source === 'm37') continue;
     const v = latest.get(d.run);
-    if (!v || v.origin === 'confirmed') continue;
+    if (v?.origin === 'confirmed') continue;
+    if (d.source === 'replay') {
+      out.push({ anchor: anchor.id, run: d.run, why: '回放交付待裁决' });
+      continue;
+    }
+    if (!v) continue;
     if (v.source !== null && v.source !== d.source) out.push({ anchor: anchor.id, run: d.run, why: '预填待确认' });
     else if (v.action === 'discarded' || v.action === 'rerun' || v.action === 'unknown') out.push({ anchor: anchor.id, run: d.run, why: '未落地且未裁决' });
     else if (v.action === 'merged-after-fix') out.push({ anchor: anchor.id, run: d.run, why: '合并后有返工' });

@@ -32,6 +32,7 @@ import { assetPresence, assetVerify, DEFAULT_ASSET_STORE, loadProbeSeeds, loadTr
 import { checkManifest, fingerprintTree, readManifest, writeManifest } from './assets.ts';
 import { deriveChecks, renderDerived } from './checks.ts';
 import { readRows, runSuite, type SuiteItem, type SuiteRow } from './suite.ts';
+import { anchorItems } from './anchorReplay.ts';
 import { renderReport, summarize } from './report.ts';
 import { harvest, renderHarvest } from './harvest.ts';
 import { homedir } from 'node:os';
@@ -88,6 +89,10 @@ commands:
             [--real [--model <provider/model>] [--dsh-home <dir>]] [--inject <node>=<mode>[,...]]
                                判据链探针：给定一棵历史交付树，看验证者判红还是判绿（缺陷树应红、干净树应绿）；
                                清单在 eval/probe/seeds.json，镜像仓与任务书在仓库外的评估资产库
+  run anchor --anchor <id>... [--anchors <dir>] [--delivery <run>] [--home <dir>] [--graph <name>] [--rep <n>] [--dir <dir>] [--rerun]
+            [--real [--model <provider/model>] [--dsh-home <dir>]] [--inject <node>=<mode>[,...]]
+                               锚点的端到端回放（验收集，逐个点名）：现役图在一次性源仓上从头实现同一个任务书，
+                               源仓历史截至起点交付的 base 并落泄漏哨兵；不打分，产出一条待裁决的交付
             probe confirm --dir <dir> --unit <unit> --true-red yes|no [--note <text>]
                                （run probe confirm）人工确认一个判红是不是真红；拦截率只数核实为真的红
   report [--dir <dir>]
@@ -334,7 +339,7 @@ async function cmdAssets(args: Args, out: Out): Promise<number> {
 }
 
 /** 一个套件跑完后的收尾：提前停下的原因、落盘计数、报告 */
-async function finishSuite(items: readonly SuiteItem[], dir: string, opts: { fake: boolean; dshHome?: string; concurrency: number; rerun: boolean; tryResume: boolean }, out: Out): Promise<number> {
+async function finishSuite(items: readonly SuiteItem[], dir: string, opts: { fake: boolean; dshHome?: string; sharedHome?: boolean; concurrency: number; rerun: boolean; tryResume: boolean }, out: Out): Promise<number> {
   const outcome = await runSuite(items, { ...opts, dir, onRow: (row) => out(rowLine(row)) });
   if (outcome.stopped !== null) {
     out(`提前停下：${outcome.stopped}——之后的单元没有发起；服务端恢复后带 --try-resume 重跑即续\n`);
@@ -355,6 +360,7 @@ function suiteFlags(args: Args, real: boolean): { concurrency: number; rerun: bo
 async function cmdRun(args: Args, out: Out): Promise<number> {
   const sub = args.positional[0];
   if (sub === 'probe') return args.positional[1] === 'confirm' ? cmdProbeConfirm(args, out) : cmdRunProbe(args, out);
+  if (sub === 'anchor') return cmdRunAnchor(args, out);
   if (sub !== 'seeds' || args.positional.length > 1) {
     out(USAGE);
     return 2;
@@ -409,6 +415,52 @@ async function cmdRun(args: Args, out: Out): Promise<number> {
   const dshHome = dshHomeOf(single(args, 'dsh-home') ?? DEFAULT_EVAL_HOME);
   out(`结果目录 ${dir}\n${real ? `真模型 · 参考档 ${model} · 隔离 dsh home ${dshHome}\n` : 'FAKE 桩（零 token）\n'}`);
   return finishSuite(items, dir, { fake: !real, dshHome: real ? dshHome : undefined, ...suiteFlags(args, real) }, out);
+}
+
+/**
+ * 锚点的端到端回放：现役图在一次性源仓上从头实现同一个任务书。不打分——产出的是一条待裁决的交付。
+ * 锚点是验收集，必须逐个点名。跑完用 anchors build --home <dir>/home --run-source replay 把新交付并回锚点库，再由用户裁决。
+ */
+async function cmdRunAnchor(args: Args, out: Out): Promise<number> {
+  const store = single(args, 'anchors') ?? DEFAULT_ANCHOR_STORE;
+  const only = many(args, 'anchor');
+  if (only.length === 0) {
+    out('锚点是验收集，回放必须用 --anchor <id> 逐个点名（`anchors list` 看 id）\n');
+    out(USAGE);
+    return 2;
+  }
+  const real = args.flags.has('real');
+  const graph = single(args, 'graph') ?? 'code-loop';
+  const rep = Number(single(args, 'rep') ?? 1);
+  if (!Number.isInteger(rep) || rep < 1) {
+    out('--rep 须为正整数\n');
+    return 2;
+  }
+  const anchors = loadAnchors(store).filter((a) => only.includes(a.id));
+  if (anchors.length === 0) {
+    out(`锚点库 ${store} 里没有点名的锚点（先跑 anchors build --home …）\n`);
+    return 2;
+  }
+  const model = single(args, 'model') ?? REFERENCE_MODEL;
+  const extraArgs = real ? ['--node-model', graphNodes(PRODUCT_REPO, graph).map((node) => `${node}=${model}`).join(',')] : undefined;
+  const arm = single(args, 'arm') ?? 'current';
+  const inject = single(args, 'inject');
+  let items: SuiteItem[];
+  try {
+    items = anchors.flatMap((anchor) =>
+      anchorItems({ anchor, delivery: single(args, 'delivery'), home: single(args, 'home'), repo: PRODUCT_REPO, graph, arm, rep, model: real ? model : null, extraArgs, inject: real ? undefined : inject }),
+    );
+  } catch (err) {
+    out(`${(err as Error).message}\n`);
+    return 2;
+  }
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+  const dir = single(args, 'dir') ?? join(DEFAULT_RUNS_DIR, `${stamp}-anchor-${arm}${real ? '' : '-fake'}`);
+  const dshHome = dshHomeOf(single(args, 'dsh-home') ?? DEFAULT_EVAL_HOME);
+  out(`结果目录 ${dir}\n${real ? `真模型 · 参考档 ${model} · 隔离 dsh home ${dshHome}` : 'FAKE 桩（零 token）'} · ${anchors.length} 个锚点 × ${rep} 次，图 ${graph}\n`);
+  const code = await finishSuite(items, dir, { fake: !real, dshHome: real ? dshHome : undefined, sharedHome: true, ...suiteFlags(args, real) }, out);
+  out(`\n并回锚点库：node eval/cli.ts anchors build --home ${join(dir, 'home')} --anchors ${store} --run-source replay${real ? '' : ' --include-fake'}\n`);
+  return code;
 }
 
 async function cmdRunProbe(args: Args, out: Out): Promise<number> {

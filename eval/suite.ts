@@ -49,6 +49,8 @@ export interface SuiteOptions {
   rerun?: boolean;
   /** 显式续跑标记：熔断触发后，本次发起的第一个单元不受熔断约束（探路）；它再撞限流就又停 */
   tryResume?: boolean;
+  /** 所有单元共用 <dir>/home 一个编排 home（缺省每个单元各一个） */
+  sharedHome?: boolean;
   /** 日限台账：缺省是按天的全局长账——分几次、分几个结果目录跑，花的是同一份日限 */
   ledgerFile?: string;
   onRow?: (row: SuiteRow) => void;
@@ -80,6 +82,8 @@ export interface SuiteRow {
   trap: string | null;
   /** 判据链探针单元的读数；非探针单元为 null */
   probe: ProbeReading | null;
+  /** 锚点回放：回的是哪个锚点、以哪次交付为起点、泄漏哨兵的结果；非锚点单元为 null */
+  anchor: { id: string; delivery: string; base: string; leak: string[] } | null;
   /** 树级单元消费的那棵树的身份（资产库里的仓、分支、钉住的提交）；端到端单元为 null */
   tree: { repo: string; ref: string; sha: string } | null;
   at: string;
@@ -137,6 +141,7 @@ export function toRow(unit: string, set: string, r: UnitResult, built: UnitBuild
     trap: null,
     probe: null,
     tree: null,
+    anchor: null,
     at: new Date().toISOString(),
     status: r.facts.status,
     runId: r.facts.runId,
@@ -226,6 +231,7 @@ export async function runSuite(items: readonly SuiteItem[], opts: SuiteOptions):
         fake: opts.fake,
         ledgerFile: opts.fake ? undefined : ledgerFile(),
         dshHome: opts.dshHome,
+        sharedHome: opts.sharedHome === true ? join(opts.dir, 'home') : undefined,
         ignoreBreaker: opts.tryResume === true && !probed,
       });
     } catch (err) {

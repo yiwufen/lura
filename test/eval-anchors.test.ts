@@ -21,6 +21,7 @@ import {
   scanDeliveries,
   tierOf,
   type Anchor,
+  type Delivery,
   type EnvProbe,
 } from '../eval/anchors.ts';
 import { main } from '../eval/cli.ts';
@@ -28,6 +29,8 @@ import { fixtureEnv, git } from '../eval/git.ts';
 import { launchProduct } from '../eval/launch.ts';
 import { mirrorDir } from '../eval/refs.ts';
 import { stubDshOnPath } from './helpers.ts';
+import { readRows } from '../eval/suite.ts';
+import { leakSentinel, materializeAnchorSource, shortAnchorId, startingDelivery } from '../eval/anchorReplay.ts';
 
 stubDshOnPath();
 
@@ -316,4 +319,78 @@ test('eval anchors（CLI）: anchors build / list --pending / verdict 经 main �
   out.length = 0;
   assert.equal(await main(['anchors', 'list', '--anchors', store], sink), 0);
   assert.match(out.join(''), new RegExp(`${S.runs.r5}\\s+delivered\\s+p2\\s+real\\s+discarded\\s+confirmed`));
+});
+
+test('eval anchors: 端到端回放——一次性源仓只到起点交付的 base、泄漏哨兵为空、新交付并回锚点库成为待裁决', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'm38-anchor-replay-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let text = '';
+  // 验收集不整批跑：必须逐个点名
+  assert.equal(await main(['run', 'anchor', '--anchors', S.store], (s) => (text += s)), 2);
+  assert.match(text, /逐个点名/);
+  const before = anchorOf(T1);
+  const runDir = join(dir, 'run');
+  assert.equal(await main(['run', 'anchor', '--anchors', S.store, '--anchor', before.id, '--dir', runDir], (s) => (text += s)), 0);
+  const rows = readRows(join(runDir, 'results.jsonl'));
+  assert.equal(rows.length, 1);
+  const row = rows[0]!;
+  assert.equal(row.set, `anchor:${before.id}`);
+  assert.equal(row.status, 'delivered');
+  assert.equal(row.truth, null, '锚点回放不打分：真值是用户对这次新交付的裁决');
+  assert.equal(row.interception.outcome, 'n/a');
+  assert.deepEqual(row.invalid, []);
+  const latest = before.deliveries.filter((d) => d.status === 'delivered').at(-1)!;
+  assert.deepEqual(row.anchor, { id: before.id, delivery: latest.run, base: latest.base, leak: [] });
+
+  // 一次性源仓：只剩一条引用，指着起点提交——源仓 main 上后来合进去的那一版解不可达
+  const src = join(row.workDir, 'tree-src');
+  assert.deepEqual((await git(['for-each-ref', '--format=%(refname)'], { cwd: src })).trim().split('\n'), ['refs/heads/eval-base']);
+  assert.equal((await git(['rev-parse', 'eval-base'], { cwd: src })).trim(), latest.base);
+  assert.equal(row.base, latest.base, '从起点提交发起');
+
+  // 新交付共用一个编排 home：anchors build 扫得出来、并得回去，然后等用户裁决
+  await main(['anchors', 'build', '--home', join(runDir, 'home'), '--anchors', S.store, '--run-source', 'replay', '--include-fake'], () => {});
+  const after = loadAnchors(S.store).find((a) => a.id === before.id)!;
+  const replayed = after.deliveries.filter((d) => d.source === 'replay');
+  assert.equal(replayed.length, 1);
+  assert.equal(replayed[0]!.status, 'delivered');
+  assert.ok(after.deliveries.length > before.deliveries.length, '既有的交付都还在');
+  assert.deepEqual(
+    pendingOf(after).filter((p) => p.run === replayed[0]!.run).map((p) => p.why),
+    ['回放交付待裁决'],
+  );
+  assert.match(text, /anchors build --home .* --run-source replay/);
+});
+
+test('eval anchors: 端到端回放的泄漏哨兵——一次性源仓里出现起点之后的引用就报出来', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'm38-anchor-sentinel-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'repo'), { recursive: true });
+  writeFileSync(join(dir, 'repo', 'a.txt'), 'base\n');
+  await git(['init', '--quiet', '--initial-branch=main', join(dir, 'repo')], { env: fixtureEnv() });
+  await git(['add', '-A'], { cwd: join(dir, 'repo'), env: fixtureEnv() });
+  await git(['commit', '--quiet', '-m', 'base'], { cwd: join(dir, 'repo'), env: fixtureEnv() });
+  const base = (await git(['rev-parse', 'HEAD'], { cwd: join(dir, 'repo') })).trim();
+  writeFileSync(join(dir, 'repo', 'a.txt'), 'the accepted solution\n');
+  await git(['commit', '--quiet', '-am', 'solution'], { cwd: join(dir, 'repo'), env: fixtureEnv() });
+  // 源仓上有后来的提交；物化出来的源仓不该够得着
+  const oneOff = join(dir, 'one-off');
+  await materializeAnchorSource(join(dir, 'repo'), base, oneOff);
+  assert.deepEqual(await leakSentinel(oneOff, base), []);
+  // 人为造一个指向后来提交的引用：哨兵报出来
+  const later = (await git(['rev-parse', 'main'], { cwd: join(dir, 'repo') })).trim();
+  await git(['update-ref', 'refs/heads/leak', later], { cwd: oneOff });
+  assert.deepEqual(await leakSentinel(oneOff, base), ['refs/heads/leak']);
+  // 短名去斜杠、不留首尾连字符；过长的留尾段（区分度在尾部）
+  assert.equal(shortAnchorId('github.com--acme--widgets--abc123'), 'github.com-acme-widgets-abc123');
+  assert.equal(shortAnchorId('github.com--acme--widgets--abc123/with/slash'), 'github.com-acme-widgets-abc123-with-slash');
+  assert.ok(shortAnchorId('x'.repeat(80)).length <= 48);
+  const noBase: Delivery = { run: 'r0', project: 'p', task: 't', graph: null, status: 'delivered', base: null, mainline: 'm', presets: {}, tokens: null, wallS: 0, redLoops: 0, at: '', source: 'real' };
+  const bare: Anchor = { id: 'x', repo: { identity: null, origin: null, sources: [] }, task: 't', deliveries: [noBase, { ...noBase, run: 'r1', base }], verdicts: [], tier: 'L0', env: null, version: 1 };
+  // 没有带 base 的交付就回放不了；有就取最新一条已交付的
+  assert.throws(() => startingDelivery({ ...bare, deliveries: [noBase] }), /没有可作起点的交付/);
+  assert.throws(() => startingDelivery(bare, 'no-such-run'), /没有可作起点的交付/);
+  assert.equal(startingDelivery(bare).run, 'r1');
+  // 点名一条没有 base 的交付也不行
+  assert.throws(() => startingDelivery(bare, 'r0'), /没有可作起点的交付/);
 });
