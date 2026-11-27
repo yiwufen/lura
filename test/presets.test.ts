@@ -64,7 +64,7 @@ test('presets: 判据对账纪律成文（ADR-027）——req-analyst 对账、t
   const registry = loadRegistry(repoPresetsDir());
   // 存在性断言（不变量层，不钉措辞全文）
   const req = registry.specs.get('req-analyst')!.completion;
-  for (const anchor of ['不得放宽', '需人审', '标准检查']) {
+  for (const anchor of ['不得放宽', '落点', '需人审', '标准检查']) {
     ok(req.includes(anchor), `req-analyst completion 含「${anchor}」`);
   }
   // 规格制品固定两节：标题原样使用（报告读面按同一常量上浮）
@@ -75,7 +75,7 @@ test('presets: 判据对账纪律成文（ADR-027）——req-analyst 对账、t
   const tester = registry.specs.get('tester')!.completion;
   // 判据优先级：任务原文排在 spec 验收清单之前
   ok(/任务原文\s*>\s*inputs\/spec\.md/.test(tester), '判据优先级：任务原文 > spec 验收清单');
-  for (const anchor of ['reservations', 'unverified', '标准检查', '范围收窄', '恒真断言', '不得只重跑生产节点自带的测试套件']) {
+  for (const anchor of ['reservations', 'unverified', '标准检查', '范围收窄', '落点被换掉', '恒真断言', '不得只重跑生产节点自带的测试套件']) {
     ok(tester.includes(anchor), `tester completion 含「${anchor}」`);
   }
   // 思路制品固定两节：标题原样使用（报告读面按同一常量上浮）
