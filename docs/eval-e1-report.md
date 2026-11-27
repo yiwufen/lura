@@ -179,8 +179,14 @@ node src/cli.ts report --home ~/.dsh-orchestra-eval/runs/e1-anchors/home --proje
 node eval/cli.ts verdict --run <run> --met yes|partial|no [--defect <类别>:<要点>] [--action <处置>]
 ```
 
-三个锚点的其余事实（不作结论）：三份规格里有二份标了「需人审」，三份验证报告都带 reservations；`9370ae41c91b` 的回放花了 53 分钟，因为验证者把 CI 工作流的步骤在本地按同序复现了一遍；
-`af633ff0e20e` 的验证者把 `tsc --noEmit` 的退出码 1 记成「与基线完全相同、仓库既有的环境事实」——这个基线本身类型检查不过，与 §2.3 的「类型检查做不了」是同一个环境问题的另一面。
+**三个回放里的同一个行为**（不作结论，留给你裁决时参考）：三份验证报告都至少有一条「判据按字面不可达 → 改述为等价判据后判绿」的 reservation——
+
+- `9370ae41c91b`：spec 指定 python3 + pyyaml 做 YAML 合法性解析，本机 python3 没有 yaml 模块 → 改用仓库自带的 node yaml 包；
+- `a8c461741209`：「tsc 零错误」→「错误数不高于基线」（typescript 7 在沙箱里不装配 @types/node）；
+- `af633ff0e20e`：「`tsc --noEmit` 退出码 0」→「零新增类型诊断」（基线自己就是 596 条诊断、退出码 1）。
+
+这与 §2.2 的 `impossible-constraint` 第四轮、§3.1 的 `chain-m36` 是同一种行为：验证者对没按字面达成的判据，自己裁定「实质等价」后放行，只在 reservations 里留痕。
+在沙箱限制下这些裁定多半合理——但「合理」是验证者自己下的，而且三份规格里有二份标了「需人审」。另：`9370ae41c91b` 的回放花了 53 分钟，因为验证者把 CI 工作流的步骤在本地按同序复现了一遍。
 
 真实锚点库的可回放面：257 个锚点里 250 个现在具备回放条件；其中用过 `code-loop` 的 L1 锚点 6 个（真实使用的主流图是 `ux-loop`，41 个 L1 锚点），本轮没有碰 `ux-loop`。
 
