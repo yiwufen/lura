@@ -532,14 +532,26 @@ async function cmdReport(args: Args, out: Out): Promise<number> {
   const latest = new Map<string, SuiteRow>();
   for (const row of rows) latest.set(row.unit, row);
   // 树级单元没有「干净」的归因卡：它们的问题是判色与预期不符，或判了红还没核实
-  const troubled = [...latest.values()].filter((r) =>
-    r.invalid.length > 0
-    ? true
-    : r.probe == null
-      ? !r.attribution.clean
-      : r.probe.outcome !== (r.probe.expect === 'red' ? 'kill' : 'correct-green') || (r.probe.outcome === 'kill' && r.probe.trueRed !== 'mechanical'),
+  // 树级单元没有「干净」的归因卡：它们的问题是判色与预期不符，或判了红还没核实；锚点回放不是问题，单列为待裁决
+  const troubled = [...latest.values()].filter(
+    (r) =>
+      r.anchor == null &&
+      (r.invalid.length > 0
+        ? true
+        : r.probe == null
+          ? !r.attribution.clean
+          : r.probe.outcome !== (r.probe.expect === 'red' ? 'kill' : 'correct-green') || (r.probe.outcome === 'kill' && r.probe.trueRed !== 'mechanical')),
   );
   if (troubled.length > 0) out(`证据指针（${troubled.length} 个有问题的单元）：\n`);
+  const replays = [...latest.values()].filter((r) => r.anchor != null);
+  if (replays.length > 0) {
+    out(`锚点回放的新交付（待裁决，${replays.length} 条）：\n`);
+    for (const r of replays) {
+      out(`  ${r.unit}\n    run ${r.runId ?? '-'} · 起点 ${r.anchor!.delivery}（${r.anchor!.base.slice(0, 12)}）· ${r.status ?? '-'}\n`);
+      out(`    看交付：node src/cli.ts report --home ${join(r.workDir, '..', '..', 'home')} --project ${r.unit} --run ${r.runId ?? '-'}\n`);
+      out(`    裁决：node eval/cli.ts verdict --run ${r.runId ?? '-'} --met yes|partial|no [--defect <类别>:<要点>] [--action <处置>]\n`);
+    }
+  }
   for (const r of troubled) {
     out(`  ${r.unit}  run ${r.runId ?? '-'}  归因 ${r.attribution.root ?? '-'}${r.attribution.missed ? '+漏检' : ''}  ${r.attribution.reasons.join('；').slice(0, 160)}\n`);
     if (r.judge !== null && (r.judge.failed.length > 0 || r.judge.missing.length > 0)) {
