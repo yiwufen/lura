@@ -339,14 +339,15 @@ test('eval anchors: 端到端回放——一次性源仓只到起点交付的 ba
   assert.equal(row.truth, null, '锚点回放不打分：真值是用户对这次新交付的裁决');
   assert.equal(row.interception.outcome, 'n/a');
   assert.deepEqual(row.invalid, []);
-  const latest = before.deliveries.filter((d) => d.status === 'delivered').at(-1)!;
-  assert.deepEqual(row.anchor, { id: before.id, delivery: latest.run, base: latest.base, leak: [] });
+  // 起点 = 真实使用里最早一次已交付的交付（后来的交付 base 里可能已含有前一次的解）
+  const first = before.deliveries.find((d) => d.source === 'real' && d.status === 'delivered' && d.base !== null)!;
+  assert.deepEqual(row.anchor, { id: before.id, delivery: first.run, base: first.base, leak: [] });
 
   // 一次性源仓：只剩一条引用，指着起点提交——源仓 main 上后来合进去的那一版解不可达
   const src = join(row.workDir, 'tree-src');
   assert.deepEqual((await git(['for-each-ref', '--format=%(refname)'], { cwd: src })).trim().split('\n'), ['refs/heads/eval-base']);
-  assert.equal((await git(['rev-parse', 'eval-base'], { cwd: src })).trim(), latest.base);
-  assert.equal(row.base, latest.base, '从起点提交发起');
+  assert.equal((await git(['rev-parse', 'eval-base'], { cwd: src })).trim(), first.base);
+  assert.equal(row.base, first.base, '从起点提交发起');
 
   // 新交付共用一个编排 home：anchors build 扫得出来、并得回去，然后等用户裁决
   await main(['anchors', 'build', '--home', join(runDir, 'home'), '--anchors', S.store, '--run-source', 'replay', '--include-fake'], () => {});
@@ -387,10 +388,11 @@ test('eval anchors: 端到端回放的泄漏哨兵——一次性源仓里出现
   assert.ok(shortAnchorId('x'.repeat(80)).length <= 48);
   const noBase: Delivery = { run: 'r0', project: 'p', task: 't', graph: null, status: 'delivered', base: null, mainline: 'm', presets: {}, tokens: null, wallS: 0, redLoops: 0, at: '', source: 'real' };
   const bare: Anchor = { id: 'x', repo: { identity: null, origin: null, sources: [] }, task: 't', deliveries: [noBase, { ...noBase, run: 'r1', base }], verdicts: [], tier: 'L0', env: null, version: 1 };
-  // 没有带 base 的交付就回放不了；有就取最新一条已交付的
-  assert.throws(() => startingDelivery({ ...bare, deliveries: [noBase] }), /没有可作起点的交付/);
-  assert.throws(() => startingDelivery(bare, 'no-such-run'), /没有可作起点的交付/);
+  // 没有带 base 的真实交付就回放不了；探针与实验的 run 不算起点
+  assert.throws(() => startingDelivery({ ...bare, deliveries: [noBase] }), /没有可作起点的(真实)?交付/);
+  assert.throws(() => startingDelivery({ ...bare, deliveries: [{ ...noBase, run: 'probe-1', base: 'deadbeef', source: 'probe' }] }), /没有可作起点的真实交付/);
+  assert.throws(() => startingDelivery(bare, 'no-such-run'), /没有可作起点的(真实)?交付/);
   assert.equal(startingDelivery(bare).run, 'r1');
   // 点名一条没有 base 的交付也不行
-  assert.throws(() => startingDelivery(bare, 'r0'), /没有可作起点的交付/);
+  assert.throws(() => startingDelivery(bare, 'r0'), /没有可作起点的(真实)?交付/);
 });

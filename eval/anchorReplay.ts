@@ -17,7 +17,7 @@ const NO_ORACLE: CheckSpec = { test: [], failToPass: [], passToPass: [] };
 
 export interface AnchorItemInput {
   anchor: Anchor;
-  /** 点名一次交付作起点；缺省取最新一次有 base 的交付 */
+  /** 点名一次交付作起点；缺省取真实使用里最早一次已交付的交付——它的 base 在任何解出现之前 */
   delivery?: string;
   /** 镜像仓所在的编排 home：源仓路径不在了就从镜像仓取 */
   home?: string;
@@ -36,12 +36,18 @@ export function shortAnchorId(id: string): string {
   return id.replace(/[^\w.]+/g, '-').replace(/^-+|-+$/g, '').slice(-48);
 }
 
+/**
+ * 起点交付：缺省取**真实使用**里最早一次已交付的那条。两条约束都有来历——
+ * - 只认真实使用：探针、M37 实验与回放的 run，base 是被验证的树（常常就是已做好的解本身），不能当起点；
+ * - 取最早：同一任务后来的交付，base 里可能已经含有前一次的解。点名 --delivery 可以越过这两条。
+ */
 export function startingDelivery(anchor: Anchor, delivery?: string): Delivery {
   const hit =
-    delivery === undefined
-      ? anchor.deliveries.filter((d) => d.base !== null && d.status === 'delivered').at(-1) ?? anchor.deliveries.filter((d) => d.base !== null).at(-1)
-      : anchor.deliveries.find((d) => d.run === delivery);
-  if (hit === undefined || hit.base === null) throw new Error(`锚点 ${anchor.id} 没有可作起点的交付${delivery === undefined ? '' : `（${delivery}）`}：需要一条带 base 的交付`);
+    delivery !== undefined
+      ? anchor.deliveries.find((d) => d.run === delivery && d.base !== null)
+      : anchor.deliveries.find((d) => d.source === 'real' && d.status === 'delivered' && d.base !== null) ??
+        anchor.deliveries.find((d) => d.source === 'real' && d.base !== null);
+  if (hit === undefined) throw new Error(`锚点 ${anchor.id} 没有可作起点的真实交付${delivery === undefined ? '' : `（${delivery}）`}：需要一条带 base 的交付`);
   return hit;
 }
 
