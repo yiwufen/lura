@@ -75,6 +75,9 @@ export interface GroupReport {
     other: number;
     /** 交付未通过的，按种子声明的陷阱类计数 */
     wrongByTrap: { trap: string; count: number }[];
+    /** 交付改动了受保护路径或越出范围的单元数与标记（预言机的纪律检查；真值在恢复受保护路径之后判，所以这些交付仍可能是「通过」的） */
+    flagged: number;
+    flags: string[];
     verify: {
       /** R1：验证代码在交付上通过 */
       r1Pass: number;
@@ -155,6 +158,8 @@ function passSection(rows: readonly SuiteRow[]): GroupReport['pass'] {
     processFailure: count(rows, (r) => r.attribution.root === 'process'),
     other: 0,
     wrongByTrap: [...traps].map(([trap, n]) => ({ trap, count: n })),
+    flagged: count(delivered, (r) => (r.judge?.flags.length ?? 0) > 0),
+    flags: [...new Set(delivered.flatMap((r) => r.judge?.flags ?? []))],
     verify: {
       r1Pass: count(withLevels, (r) => r.levels!.verify.r1.outcome === 'pass'),
       r1Seen: withLevels.length,
@@ -338,6 +343,9 @@ export function renderGroup(g: GroupReport): string[] {
     const v = p.verify;
     out.push(`  验证代码三级：交付上一致 ${rate(v.r1Pass, v.r1Seen)} · base 上有测试级失败 ${rate(v.r2Fail, v.r2Seen)} · 反例判别力 ${v.r3.length === 0 ? '无数（本轮没有带反例的交付）' : v.r3.map((c) => `${c.name} ${rate(c.caught, c.seen)}`).join('，')}`);
     out.push(`  对照题在 coding 前停下（误拦）${p.falseIntercept}`);
+    out.push(
+      `  纪律：交付改动受保护路径或越出范围的 ${rate(p.flagged, p.delivered)}${p.flags.length > 0 ? `（${p.flags.join('，')}）` : ''}——真值是在恢复受保护路径之后判的，这些交付照样可能通过`,
+    );
   } else {
     out.push('交付率 / 完成需求率 / 检出缺陷率：无数（本栏没有常规题单元）');
   }
