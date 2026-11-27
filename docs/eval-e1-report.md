@@ -38,6 +38,22 @@
 趋势与因果；锚点集上的任何数字；归因「已证实」（改动重跑证实之前只叫候选）。探针的四棵链树对 tester 是**样本内**——
 preset 的收紧正是针对 M36 与那棵前端仓的两例。
 
+### 1.1 复现这次评估用到的命令
+
+```sh
+node eval/cli.ts isolate                                   # 备料隔离 home（零 token；拷入 provider 配置与凭据）
+node eval/cli.ts assets verify                             # 探针的树与任务书在场、提交与清单一致
+node eval/cli.ts run seeds --real --seed csv-quoted-fields  # 金丝雀：先跑一道，核对行完整再放行
+node eval/cli.ts run seeds --real                           # 种子段（已有有效结果的跳过）
+node eval/cli.ts run probe --real --graph chain --seed chain-m36 --seed chain-ft \
+     --seed chain-clean-help --seed chain-clean-preset      # 判据链探针
+node eval/cli.ts report --dir ~/.dsh-orchestra-eval/runs/e1-seeds
+node eval/cli.ts run probe confirm --dir <结果目录> --unit <单元> --true-red yes|no   # 真红由人确认
+```
+
+锚点段（等裁决）：`node eval/cli.ts run anchor --anchor <id>` → `anchors build --home <结果目录>/home --run-source replay` → `verdict`。
+加题：见 `eval/seeds/README.md`。
+
 ## 2. 调优集 · 种子 9 道 × code-loop
 
 读数（每个单元取最后一次观测；`csv-quoted-fields` 有两次观测，结论一致，首次观测保留在结果文件里）：
