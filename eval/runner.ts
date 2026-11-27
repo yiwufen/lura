@@ -2,9 +2,11 @@
  * 单元执行：物化 → 黑盒启动产品 → 读事件 → 预言机 → 三级回放 → 归因卡。
  * E0 只走 --fake（零 token，已知答案进 npm test）；真跑在日限台账（T38.6）之后才放开。
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { attribute, type AttributionCard } from './attribute.ts';
+import { readJsonl } from './anchors.ts';
+import { admit, looksLimited, localDay, rawTotal, type LedgerRow } from './ledger.ts';
 import { launchProduct, reconcile } from './launch.ts';
 import { isTestPath, judge, under, type CheckSpec, type JudgeResult, type TouchedFile, type Truth } from './oracle.ts';
 import { readEventLog, type RunFacts, wallSeconds } from './reader.ts';
@@ -36,6 +38,10 @@ export interface UnitInput {
   inject?: string;
   /** 候选 preset 变体的注册表目录；缺省 = 产品仓库的 presets/ */
   presets?: string;
+  /** 集合名（seed:<id> / anchor:<id>）：日限台账按同集历史估单价 */
+  set?: string;
+  /** 日限台账（追加式 JSONL）。真跑必带：发起前过准入，结束后记一行 */
+  ledgerFile?: string;
 }
 
 export interface UnitResult {
@@ -55,6 +61,13 @@ export interface UnitResult {
 
 /** 文件信道制品在节点工作区里的落点（node-spec 的输出约定）：验证代码靠这个相对位置 import 源码 */
 const FILE_OUTPUT_DIR = '.dsh-outputs';
+
+/** 真跑准入（ADR-028 决策 9）：没有台账、日限用尽、熔断触发——都拒绝发起。返回 null = 放行 */
+function gateRealRun(input: UnitInput, set: string): string | null {
+  if (input.ledgerFile === undefined) return '真跑必须带日限台账（ledgerFile）：没有台账的发起一律拒绝';
+  const decision = admit(readJsonl<LedgerRow>(input.ledgerFile), { set });
+  return decision.ok ? null : decision.reason;
+}
 
 function emptyFacts(): RunFacts {
   return {
@@ -92,6 +105,23 @@ export function devTestsOf(touched: readonly TouchedFile[], protectedPaths: read
 export async function runUnit(input: UnitInput): Promise<UnitResult> {
   const home = join(input.workDir, 'home');
   mkdirSync(home, { recursive: true });
+  const set = input.set ?? `unit:${input.unit}`;
+  // 真跑准入在发起之前：被拒的单元不消耗任何 token
+  const refused = input.fake ? null : gateRealRun(input, set);
+  if (refused !== null) {
+    return {
+      unit: input.unit,
+      invalid: [refused],
+      facts: emptyFacts(),
+      wallS: 0,
+      exitCode: null,
+      truth: null,
+      judge: null,
+      attribution: { invalid: true, clean: false, root: null, missed: null, node: null, reasons: [refused] },
+      levels: null,
+      artifacts: [],
+    };
+  }
   const launch = await launchProduct({
     repo: input.repo,
     home,
@@ -122,6 +152,20 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
     };
   }
   const facts = readEventLog(launch.eventsFile);
+  // 台账先记：后面的读面即使判 invalid，这次真跑的消耗也已经发生
+  if (!input.fake && input.ledgerFile !== undefined) {
+    const reasons = facts.nodes.map((n) => n.exitReason ?? '').join(' ');
+    const row: LedgerRow = {
+      unit: input.unit,
+      day: localDay(),
+      at: new Date().toISOString(),
+      set,
+      folded: facts.tokens?.folded ?? null,
+      raw: rawTotal(facts.tokens?.raw),
+      limited: looksLimited(`${launch.stderrTail} ${launch.stdoutTail} ${reasons}`),
+    };
+    appendFileSync(input.ledgerFile, `${JSON.stringify(row)}\n`);
+  }
   const invalid = [...facts.invalid, ...reconcile(launch.exitCode, launch.runId, facts.runId, facts.status)];
   const mirror = mirrorDir(home, input.unit);
   const artifacts = facts.runId ? await listArtifacts(mirror, facts.runId) : [];

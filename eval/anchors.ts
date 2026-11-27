@@ -59,7 +59,16 @@ export interface Delivery {
 }
 
 /** 扫描期临时字段：建档后不落盘 */
-export type ScannedDelivery = Delivery & { identity: string | null; mirror: string; origin: string | null; sourcePath: string | null };
+export type ScannedDelivery = Delivery & {
+  identity: string | null;
+  mirror: string;
+  origin: string | null;
+  sourcePath: string | null;
+  /** 回访用的过程事实：没到终态、黑盒模式、各次过程失败 */
+  nonterminal: boolean;
+  enhanced: boolean;
+  failures: { inst: string; kind: string; retry: boolean }[];
+};
 
 export interface Defect {
   category: string;
@@ -311,6 +320,9 @@ export async function scanDeliveries(opts: ScanOptions): Promise<ScannedDelivery
         mirror,
         origin,
         sourcePath,
+        nonterminal: facts.nonterminal,
+        enhanced: facts.enhanced,
+        failures: facts.failures,
       });
     }
   }
@@ -400,13 +412,14 @@ export async function buildAnchors(opts: { store: string; deliveries: readonly S
     const now = new Date().toISOString();
     const inferred: Verdict[] = [];
     for (const d of ordered) {
-      const landing = await inferLanding({
+      // 探针与回放的 run 不是真实交付（dev 可能是占位生产者、起点可能是种子树）：处置不适用，不做落地推断
+      const landing: Landing = d.source === 'real' ? await inferLanding({
         mirror: d.mirror,
         mainline: d.mainline,
         status: d.status,
         laterSameTask: ordered.some((o) => o !== d && o.at > d.at),
-      });
-      inferred.push(toVerdict(d, landing, now));
+      }) : { action: 'unknown', mergedBy: null, handFix: [] };
+      inferred.push(toVerdict(d, landing, now, d.source === 'real' ? undefined : { run: d.run, requirementMet: 'unknown', defects: [], action: 'unknown', note: `${d.source}：探针 / 回放产出，处置不适用`, source: d.source }));
       // 同一 run 的多条预填各留一行（例如同一交付的不同缺陷出处）
       for (const p of (opts.prefill ?? []).filter((x) => x.run === d.run)) inferred.push(toVerdict(d, landing, now, p));
     }
@@ -427,7 +440,9 @@ export async function buildAnchors(opts: { store: string; deliveries: readonly S
       env,
     };
     writeFileSync(metaFile, stringify(meta));
-    const fresh: Delivery[] = ordered.map(({ identity: _identity, mirror: _mirror, origin: _origin, sourcePath: _sourcePath, ...d }) => d);
+    const fresh: Delivery[] = ordered.map(
+      ({ identity: _identity, mirror: _mirror, origin: _origin, sourcePath: _sourcePath, nonterminal: _nonterminal, enhanced: _enhanced, failures: _failures, ...d }) => d,
+    );
     // 分多次从不同 home 建档是累加的：本次扫描没覆盖到的既有交付（按项目 + run 认）原样保留
     const seen = new Set(fresh.map((d) => `${d.project}/${d.run}`));
     const kept = readJsonl<Delivery>(join(dir, 'deliveries.jsonl')).filter((d) => !seen.has(`${d.project}/${d.run}`));
@@ -481,9 +496,11 @@ export function pendingOf(anchor: Anchor): Pending[] {
   const out: Pending[] = [];
   const latest = latestVerdicts(anchor);
   for (const d of anchor.deliveries) {
+    // 探针与回放的 run 不是真实交付，不进裁决待办
+    if (d.source !== 'real') continue;
     const v = latest.get(d.run);
     if (!v || v.origin === 'confirmed') continue;
-    if (v.source !== null) out.push({ anchor: anchor.id, run: d.run, why: '预填待确认' });
+    if (v.source !== null && v.source !== d.source) out.push({ anchor: anchor.id, run: d.run, why: '预填待确认' });
     else if (v.action === 'discarded' || v.action === 'rerun' || v.action === 'unknown') out.push({ anchor: anchor.id, run: d.run, why: '未落地且未裁决' });
     else if (v.action === 'merged-after-fix') out.push({ anchor: anchor.id, run: d.run, why: '合并后有返工' });
   }

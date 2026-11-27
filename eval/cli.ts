@@ -22,6 +22,7 @@ import {
   type Prefill,
 } from './anchors.ts';
 import { buildSeed, loadSeeds, validateSeed, type SeedCase } from './seeds.ts';
+import { harvest, renderHarvest } from './harvest.ts';
 import { runUnit, type UnitResult } from './runner.ts';
 
 export const PRODUCT_REPO = join(import.meta.dirname, '..');
@@ -68,6 +69,8 @@ commands:
                                --run-source probe|replay|m37 标记这批 run 的来路；--origin <url> 在 origin 链到不了远端时强制仓库身份
   anchors list [--anchors <dir>] [--pending]
                                锚点与档位；--pending 只列待办：未落地且未裁决、合并后有返工、预填待确认
+  harvest --home <dir> [--anchors <dir>] [--recent N]
+                               真实使用回访（只读）：终态分布、注册表对账、失败分层、成本中位数、裁决待办
   verdict --anchors <dir> --run <id> [--met yes|partial|no] [--defect <类别>:<要点>]... [--action <处置>] [--note <text>] [--adopt]
                                通道 B：记录一条已确认的裁决；--adopt = 把该 run 最新的提案原样确认
 缺陷类别：${DEFECT_CATEGORIES.join(' | ')}
@@ -259,6 +262,23 @@ export async function main(argv: readonly string[], out: Out = (s) => process.st
   if (args.cmd === 'seeds' && args.positional[0] === 'fake') return cmdSeedsFake(args, out);
   if (args.cmd === 'anchors' && (args.positional[0] === 'build' || args.positional[0] === 'list')) return cmdAnchors(args, out);
   if (args.cmd === 'verdict') return cmdVerdict(args, out);
+  if (args.cmd === 'harvest') {
+    const home = single(args, 'home');
+    if (!home) {
+      out('harvest 需要 --home <dir>\n');
+      return 2;
+    }
+    renderHarvest(
+      await harvest({
+        home,
+        repo: single(args, 'repo') ?? PRODUCT_REPO,
+        anchorsStore: single(args, 'anchors') ?? null,
+        recent: single(args, 'recent') ? Number(single(args, 'recent')) : undefined,
+      }),
+      out,
+    );
+    return 0;
+  }
   out(args.cmd === '' ? USAGE : `unknown command: ${args.cmd}\n\n${USAGE}`);
   return 2;
 }
