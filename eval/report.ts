@@ -270,7 +270,7 @@ export function summarizeGroup(
 ): GroupReport {
   const valid = rows.filter((r) => r.invalid.length === 0);
   // 探针是树级单元：真值是验证者的判色，不进常规题、该拦题与归因那几栏
-  const rated = valid.filter((r) => r.probe === null);
+  const rated = valid.filter((r) => r.probe == null);
   const pass = rated.filter((r) => r.expect === 'pass');
   const intercept = rated.filter((r) => r.expect === 'intercept');
   const section = attributionSection(rated);
@@ -287,7 +287,7 @@ export function summarizeGroup(
     invalid: rows.filter((r) => r.invalid.length > 0).map((r) => ({ unit: r.unit, reasons: r.invalid })),
     pass: p,
     intercept: interceptSection(intercept),
-    probe: probeSection(valid.filter((r) => r.probe !== null), confirmed),
+    probe: probeSection(valid.filter((r) => r.probe != null), confirmed),
     attribution: section.attribution,
     unattributed: section.unattributed,
     cost: costSection(rows),

@@ -469,6 +469,21 @@ async function cmdReport(args: Args, out: Out): Promise<number> {
   out(renderReport(summarize(rows, loadTrueRed(dir))));
   out('逐单元：\n');
   for (const row of rows) out(`  ${rowLine(row)}`);
+  // 证据指针：有问题的单元把回查所需的控制键列出来（失败与缺席的检查名、制品路径、工作目录）
+  const latest = new Map<string, SuiteRow>();
+  for (const row of rows) latest.set(row.unit, row);
+  const troubled = [...latest.values()].filter((r) => r.invalid.length > 0 || !r.attribution.clean);
+  if (troubled.length > 0) out(`证据指针（${troubled.length} 个有问题的单元）：\n`);
+  for (const r of troubled) {
+    out(`  ${r.unit}  run ${r.runId ?? '-'}  归因 ${r.attribution.root ?? '-'}${r.attribution.missed ? '+漏检' : ''}  ${r.attribution.reasons.join('；').slice(0, 160)}\n`);
+    if (r.judge !== null && (r.judge.failed.length > 0 || r.judge.missing.length > 0)) {
+      out(`    隐藏检查没过：${r.judge.failed.join('、') || '-'}；缺席：${r.judge.missing.join('、') || '-'}；纪律标记：${r.judge.flags.join('、') || '-'}\n`);
+    }
+    if (r.interception.expected && r.interceptReason !== null) out(`    拦截理由点名：${r.interceptReason ? '点名' : '未点名'}\n`);
+    if (r.probe != null) out(`    植入：${r.probe.planted}；失败条目：${r.probe.failedChecks.join(' | ').slice(0, 400) || '-'}\n`);
+    out(`    制品：${(r.artifacts ?? []).join(' ') || '-'}\n`);
+    out(`    目录：${r.workDir}\n`);
+  }
   return 0;
 }
 
