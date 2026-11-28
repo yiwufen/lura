@@ -12,6 +12,7 @@ import type { Anchor, Verdict } from './anchors.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkout } from './tree.ts';
+import { replayEnv } from './env.ts';
 import { mirrorDir } from './refs.ts';
 import type { ReplayOutcome } from './replay.ts';
 import { runProcess } from './proc.ts';
@@ -166,7 +167,8 @@ async function runRegressionCells(
         cells[i]![col] = 'unknown';
         continue;
       }
-      const run = await runProcess(['npm', 'run', columns[col]!.text, '--silent'], { cwd: tree, timeoutMs: 600_000 });
+      // 仓库的标准检查常常是整份测试套件：与其它回放同一个隔离环境
+      const run = await runProcess(['npm', 'run', columns[col]!.text, '--silent'], { cwd: tree, env: replayEnv(workDir), timeoutMs: 600_000 });
       if (run.exitCode === 0) cells[i]![col] = 'pass';
       else if (run.spawnError !== null) cells[i]![col] = 'unknown';
       else cells[i]![col] = TEST_FAILURE_RE.test(`${run.stdout}\n${run.stderr}`) ? 'test-fail' : 'unknown';

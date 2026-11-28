@@ -28,7 +28,18 @@ import { reasonHit } from './intercept.ts';
 import { complianceOf } from './compliance.ts';
 import { mirrorDir, showArtifact } from './refs.ts';
 import { graphNodes } from './graphs.ts';
-import { assetPresence, assetVerify, DEFAULT_ASSET_STORE, loadProbeSeeds, loadTrueRed, probeItems, recordTrueRed, twinReplayOf } from './probe.ts';
+import {
+  assetPresence,
+  assetVerify,
+  DEFAULT_ASSET_STORE,
+  defectReplayOf,
+  discriminating,
+  loadProbeSeeds,
+  loadTrueRed,
+  probeItems,
+  recordTrueRed,
+  twinReplayOf,
+} from './probe.ts';
 import { checkManifest, fingerprintTree, readManifest, writeManifest } from './assets.ts';
 import { deriveChecks, renderDerived } from './checks.ts';
 import { loadMutants, MUTANTS_DIR, networkIsolation, readMutantResults, renderMutants, replayMutant, summarizeMutants, type Mutant } from './mutants.ts';
@@ -98,7 +109,9 @@ commands:
                                （--units a,b 可一次确认多棵，写单元名或种子 id 都行）
                                （run probe confirm）人工确认一个判红是不是真红；拦截率只数核实为真的红
             probe twin --dir <dir> [--unit <unit>]... [--store <dir>] [--deps-from <工作副本>] （run probe twin）
-                               零 token 重算孪生树回放：同一份验证代码在装配好环境的干净孪生树上再跑一遍，结果追加成新的一行
+                               零 token 重算孪生树回放：同一份验证代码在装配好环境的干净孪生树上再跑一遍，结果追加成新的一行；
+                               一并放到验证者当时看到的那棵缺陷树上跑，两边的逐条读数（红的用例）落进行里；
+                               环境按树自己的锁文件装配（根 + 每个自带锁文件的子包目录）；--deps-from 回退为从工作副本拷
   report [--dir <dir>]
                                把结果目录里的 results.jsonl 聚合成 k/N、归因分布与成本；--dir 缺省取最近一次 run
   assets import --from <dir> [--store <dir>] [--refresh]
@@ -111,7 +124,8 @@ commands:
                                来自已确认裁决的缺陷检查、反例矩阵的行列；--run 才在行树上执行回归检查
   mutants replay [--store <dir>] [--run <run>] [--id <id>] [--deps-from <工作副本>] [--dir <dir>]
                                变异库回放（零 token）：往已交付的树里植入貌似合理的实现错误，离线重放当场的验证代码；
-                               断网、HOME / DSH_HOME 重定向；读数与 M37 当时的记录对账；--deps-from 从一份现成的工作副本拷依赖
+                               断网、HOME / DSH_HOME 重定向；读数与 M37 当时的记录对账；环境按树自己的锁文件装配，
+                               --deps-from 回退为从一份现成的工作副本拷依赖（对历史树不忠实）
   anchors build --home <dir> [--anchors <dir>] [--prefill <jsonl>] [--graph <前缀>] [--include-fake]
                                通道 A：从真实 home 建锚点、归并任务、推断处置（只读；提案不等于真值）
                                --include-fake 只供 FAKE 桩搭的合成使用史，真实使用不带
@@ -781,23 +795,36 @@ async function cmdProbeTwin(args: Args, out: Out): Promise<number> {
     const mirror = mirrorDir(join(row.workDir, 'home'), row.unit);
     const codePath = [...(row.artifacts ?? [])].filter((p) => p.endsWith('/verify-code.test.ts')).pop() ?? null;
     const code = codePath === null ? null : await showArtifact(mirror, row.runId, codePath);
-    if (code === null) {
+    if (codePath === null || code === null) {
       out(`${row.unit}: 没有验证代码，无从回放\n`);
       continue;
     }
-    const attempt = rows.filter((x) => x.unit === row.unit).length;
+    // 目录名取第一个空位：在结果文件的副本上也跑过重算时，按行数编号会撞上已有的目录
+    const freeDir = (prefix: string): string => {
+      let free = 1;
+      while (existsSync(join(row.workDir, `${prefix}-${free}`))) free += 1;
+      return join(row.workDir, `${prefix}-${free}`);
+    };
+    const depsFrom = single(args, 'deps-from');
     const t = await twinReplayOf(
       { ...({ id: row.probe.id } as object), twinSha } as unknown as Parameters<typeof twinReplayOf>[0],
       code,
       join(store, `${row.tree.repo}.git`),
       row.workDir,
-      join(row.workDir, `tree-twin-recheck-${attempt}`),
-      single(args, 'deps-from'),
+      freeDir('tree-twin-recheck'),
+      depsFrom,
     );
+    // 同一份验证代码放到验证者当时看到的那棵树上：判红时它自己红不红、红的是哪几条
+    const inst = codePath.slice(0, codePath.length - '/verify-code.test.ts'.length);
+    const d = await defectReplayOf(row.runId, inst, code, mirror, row.workDir, freeDir('tree-defect-recheck'), depsFrom);
     const trueRed = row.probe.outcome === 'kill' ? (t.outcome === 'pass' ? ('mechanical' as const) : ('pending' as const)) : null;
-    const probe = { ...row.probe, twinReplay: t.outcome, twinNote: t.note, trueRed };
-    appendFileSync(file, `${JSON.stringify({ ...row, probe, recheck: { twin: new Date().toISOString() } })}\n`);
-    out(`${row.unit.padEnd(44)} 孪生树回放 ${String(t.outcome).padEnd(9)} 真红 ${trueRed ?? '-'}  ${t.note ?? ''}\n`);
+    const probe = { ...row.probe, twinReplay: t.outcome, twinNote: t.note, twinRed: t.red, defectRed: d.red, defectNote: d.note, trueRed };
+    const disc = discriminating(probe);
+    const count = (list: string[] | null): string => (list === null ? '-' : String(list.length));
+    appendFileSync(file, `${JSON.stringify({ ...row, probe, recheck: { twin: new Date().toISOString(), defect: new Date().toISOString() } })}\n`);
+    out(
+      `${row.unit.padEnd(44)} 孪生树回放 ${String(t.outcome).padEnd(9)} 真红 ${(trueRed ?? '-').padEnd(10)} 验证代码逐条：缺陷树上红 ${count(d.red)} · 判别 ${count(disc)} · 干净树上红 ${count(t.red)}  ${t.note ?? ''}${d.red === null ? `  缺陷树：${d.note}` : ''}\n`,
+    );
     n += 1;
   }
   out(`重算 ${n} 行（追加式：旧行保留，报告取每个单元的最后一行）\n`);

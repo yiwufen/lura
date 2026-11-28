@@ -8,6 +8,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { replayEnv } from './env.ts';
 import { runProcess } from './proc.ts';
 import { isFileLevel, parseTap, type TapCase } from './tap.ts';
 
@@ -27,13 +28,15 @@ export interface ReplayOptions {
   /** 缺省 `node --test <file>`；仓库有自己的测试运行器时给完整 argv */
   argv?: readonly string[];
   timeoutMs?: number;
+  /** 隔离 home 的落点（工作目录）；缺省取检出树的上一级 */
+  home?: string;
 }
 
 export async function replayFile(tree: string, file: string, opts: ReplayOptions = {}): Promise<ReplayResult> {
   if (!existsSync(join(tree, file))) return { outcome: 'unknown', cases: [], detail: `文件不在检出里：${file}` };
   // reporter 必须显式指定：管道下 Node 会按运行形态挑 reporter，不指定就一条用例也解析不出来
   const argv = opts.argv ?? [process.execPath, '--test', '--test-reporter=tap', file];
-  const run = await runProcess(argv, { cwd: tree, timeoutMs: opts.timeoutMs ?? 120_000 });
+  const run = await runProcess(argv, { cwd: tree, env: replayEnv(opts.home ?? join(tree, '..')), timeoutMs: opts.timeoutMs ?? 120_000 });
   if (run.timedOut) return { outcome: 'unknown', cases: [], detail: 'timeout' };
   if (run.spawnError !== null) return { outcome: 'unknown', cases: [], detail: run.spawnError };
   const parsed = parseTap(run.stdout);

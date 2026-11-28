@@ -7,14 +7,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { main } from '../eval/cli.ts';
 import { fixtureEnv, git } from '../eval/git.ts';
-import { installArgv, prepareTree } from '../eval/env.ts';
+import { installArgv, prepareTree, subpackageLocks } from '../eval/env.ts';
 import {
   assetPresence,
   assetVerify,
   DEFAULT_ASSET_STORE,
+  discriminating,
   failedChecksOf,
   loadTrueRed,
   loadProbeSeeds,
@@ -103,6 +104,9 @@ test('eval probe（FAKE）: 缺陷树判红、干净树判绿——判色、失�
   assert.equal(clean.probe?.outcome, 'correct-green');
   assert.deepEqual(clean.probe?.failedChecks, []);
   assert.equal(clean.probe?.keywordHit, null, '干净树没有关键词可核');
+  // 同一份验证代码在两棵树上各有一份逐条读数（红的用例；没回放成为 null），旧版结果行没有这两项时读面按 null 处理
+  for (const key of ['twinRed', 'defectRed'] as const) assert.ok(defect.probe?.[key] === null || Array.isArray(defect.probe[key]), `${key} 须为数组或 null`);
+  const codeSeen = defect.probe?.defectRed != null && defect.probe.twinRed != null;
 
   const groups = summarize(rows);
   assert.equal(groups.length, 1);
@@ -121,6 +125,8 @@ test('eval probe（FAKE）: 缺陷树判红、干净树判绿——判色、失�
   assert.match(text, /已知漏验拦截率（只数核实为真的红）0\/1/);
   assert.match(text, /干净交付误红率 0\/1/);
   assert.match(text, /待人工核实 1/);
+  assert.equal(g.probe?.defect.codeSeen, codeSeen ? 1 : 0);
+  assert.equal(/验证代码逐条/.test(text), Boolean(codeSeen), '有两边读数才出这一行');
 
   // 人工确认之后才进分子；确认只对判红的单元有效
   const runDir = join(dir, 'run');
@@ -183,6 +189,15 @@ test('eval probe: 判色映射与验证报告的失败条目', () => {
   assert.equal(verdictOfReport('{"verdict":"amber"}'), null);
   assert.equal(verdictOfReport('nope'), null);
   assert.deepEqual(failedChecksOf('{"verdict":"green"}'), []);
+});
+
+test('eval probe: 判别用例 = 缺陷树上红、干净树上绿的用例；任一边没回放成为 null', () => {
+  assert.deepEqual(discriminating({ defectRed: ['a', 'b'], twinRed: ['b', 'c'] }), ['a']);
+  assert.deepEqual(discriminating({ defectRed: [], twinRed: ['c'] }), [], '验证代码在缺陷树上全绿：没有判别用例');
+  assert.equal(discriminating({ defectRed: null, twinRed: [] }), null);
+  assert.equal(discriminating({ defectRed: [], twinRed: null }), null);
+  // 旧版结果行没有这两项
+  assert.equal(discriminating({ defectRed: undefined as unknown as null, twinRed: [] }), null);
 });
 
 test('eval probe: 清单是闭集模式——多一个字段、缺提交号、孪生树没钉住、绝对路径都拒', () => {
@@ -295,9 +310,69 @@ test('eval probe: 孪生树回放前先装配环境——按锁文件选安装�
   assert.equal(latest.probe!.outcome, 'kill');
   assert.equal(latest.probe!.twinReplay, 'load-fail', '桩写的验证代码不是能跑的测试');
   assert.equal(latest.probe!.trueRed, 'pending');
+  // 重算把两棵树上的逐条读数一并落行
+  for (const key of ['twinRed', 'defectRed'] as const) assert.ok(latest.probe![key] === null || Array.isArray(latest.probe![key]), `${key} 须为数组或 null`);
+  assert.match(latest.recheck?.defect ?? '', /^\d{4}-/);
   assert.equal(after[0]!.recheck, undefined, '旧行没有被改动');
   assert.match(text, /重算 1 行/);
+  // 在结果文件的副本上也跑过重算时，留下的同名目录不该挡住这一次：目录名取第一个空位
+  mkdirSync(join(before[0]!.workDir, 'tree-twin-recheck-2'));
+  writeFileSync(join(before[0]!.workDir, 'tree-twin-recheck-2', 'stale'), '');
+  assert.equal(await main(['run', 'probe', 'twin', '--dir', runDir, '--store', made.store], () => {}), 0);
+  assert.equal(existsSync(join(before[0]!.workDir, 'tree-twin-recheck-3', '.dsh-outputs', 'verify-code.test.ts')), true);
+  assert.equal(existsSync(join(before[0]!.workDir, 'tree-twin-recheck-2', 'stale')), true, '已有的目录原样留着');
   assert.equal(await main(['run', 'probe', 'twin'], () => {}), 2);
+});
+
+test('eval env: 树有几份锁文件就装几处——子包按自己的锁文件装，装不上记装配失败并点名目录；拷工作副本时不按锁文件装', async (t) => {
+  const dir = workDir(t, 'subpkg');
+  const mk = (name: string, files: Record<string, string>): string => {
+    const tree = join(dir, name);
+    for (const [rel, body] of Object.entries(files)) {
+      mkdirSync(dirname(join(tree, rel)), { recursive: true });
+      writeFileSync(join(tree, rel), body);
+    }
+    return tree;
+  };
+  const pkg = JSON.stringify({ name: 'x', private: true, version: '1.0.0' });
+  // 零依赖的合法锁文件：npm ci 不用联网
+  const lock = JSON.stringify({ name: 'x', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'x', version: '1.0.0' } } });
+  const tree = mk('tree', {
+    'package.json': pkg,
+    'packages/a/package.json': pkg,
+    'packages/a/package-lock.json': lock,
+    'packages/b/package.json': pkg,
+    'web/vendor/c/package.json': pkg,
+    'web/vendor/c/package-lock.json': lock,
+    'node_modules/dep/package.json': pkg,
+    'node_modules/dep/package-lock.json': lock,
+    '.hidden/d/package.json': pkg,
+    '.hidden/d/package-lock.json': lock,
+  });
+  // 自带锁文件的子包：不进 node_modules 与隐藏目录；没有锁文件的子包不算
+  assert.deepEqual(subpackageLocks(tree), ['packages/a', 'web/vendor/c']);
+  const prep = await prepareTree(tree, join(dir, 'cache'));
+  assert.equal(prep.ok, true);
+  const npmCache = join(dir, 'cache', 'npm-cache');
+  // 根没有锁文件走 npm install（不写锁文件）；两个子包各在自己的目录里按锁文件 npm ci
+  assert.deepEqual(prep.steps.map((s) => s.cmd), [
+    `npm install --no-audit --no-fund --package-lock=false --cache ${npmCache}`,
+    `[packages/a] npm ci --no-audit --no-fund --cache ${npmCache}`,
+    `[web/vendor/c] npm ci --no-audit --no-fund --cache ${npmCache}`,
+  ]);
+  assert.ok(prep.steps.every((s) => s.exitCode === 0));
+
+  // 子包装不上：不产出读数，说明里点名是哪个目录（环境不全时跑出来的红不是验证代码的红）
+  const bad = mk('bad', { 'package.json': pkg, 'packages/bad/package.json': '{ not json', 'packages/bad/package-lock.json': lock });
+  const badPrep = await prepareTree(bad, join(dir, 'cache-bad'));
+  assert.deepEqual([badPrep.ok, badPrep.note, badPrep.steps.length], [false, '依赖装配失败（packages/bad）', 2]);
+
+  // 回退路径：给了工作副本就只拷，不按锁文件装
+  const bare = mk('bare', { 'package.json': pkg, 'packages/a/package.json': pkg, 'packages/a/package-lock.json': lock });
+  const from = mk('from', { 'node_modules/dep/index.js': '' });
+  const copied = await prepareTree(bare, join(dir, 'cache-copy'), { depsFrom: from });
+  assert.equal(copied.ok, true);
+  assert.deepEqual(copied.steps.map((s) => s.cmd), [`copy deps from ${from}: node_modules`]);
 });
 
 test('eval probe confirm: 一次确认多棵（单元名或种子 id 都行）；不是判红的、不是探针的如实跳过', async (t) => {

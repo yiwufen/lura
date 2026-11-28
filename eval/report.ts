@@ -5,7 +5,7 @@
  */
 import { ATTRIBUTION_CLASSES, type AttributionClass } from './attribute.ts';
 import { DEFECT_CATEGORIES } from './anchors.ts';
-import type { ProbeOutcome, TrueRedConfirmation } from './probe.ts';
+import { discriminating, type ProbeOutcome, type TrueRedConfirmation } from './probe.ts';
 import type { Compliance } from './compliance.ts';
 import { NOT_COMPLIANT_ROW } from './suite.ts';
 import type { SuiteRow } from './suite.ts';
@@ -30,6 +30,12 @@ export interface ProbeReport {
     keywordSeen: number;
     twinPass: number;
     twinSeen: number;
+    /** 验证代码逐条读数（同一份代码：验证者当时看到的缺陷树 vs 干净孪生树）两边都有读数的缺陷树数 */
+    codeSeen: number;
+    /** 其中判红时验证代码自己在缺陷树上也红的 */
+    codeRedOnDefect: number;
+    /** 其中至少有一条判别用例（缺陷树上红、干净树上绿）的 */
+    discAny: number;
   };
   /** 干净树（应绿）：干净交付误红率 */
   clean: { n: number; red: number; green: number; noVerdict: number };
@@ -43,6 +49,10 @@ export interface ProbeReport {
     confirmed: boolean | null;
     /** 孪生树回放的结局；没有孪生树为 null */
     twin: string | null;
+    /** 验证代码在缺陷树上红的用例数；没回放成为 null */
+    defectRed: number | null;
+    /** 判别用例数（缺陷树上红、干净树上绿）；任一边没回放成为 null */
+    disc: number | null;
   }[];
 }
 
@@ -233,6 +243,7 @@ function probeSection(rows: readonly SuiteRow[], confirmed: ReadonlyMap<string, 
   const mechanical = kills.filter((x) => x.p.trueRed === 'mechanical');
   const human = kills.filter((x) => x.p.trueRed !== 'mechanical' && confirmed.get(x.unit)?.trueRed === true);
   const refuted = kills.filter((x) => x.p.trueRed !== 'mechanical' && confirmed.get(x.unit)?.trueRed === false);
+  const seen = defect.filter((x) => x.p.defectRed != null && x.p.twinRed != null);
   return {
     defect: {
       n: defect.length,
@@ -248,6 +259,9 @@ function probeSection(rows: readonly SuiteRow[], confirmed: ReadonlyMap<string, 
       keywordSeen: defect.filter((x) => x.p.keywordHit !== null).length,
       twinPass: defect.filter((x) => x.p.twinReplay === 'pass').length,
       twinSeen: defect.filter((x) => x.p.twinReplay !== null).length,
+      codeSeen: seen.length,
+      codeRedOnDefect: seen.filter((x) => x.p.defectRed!.length > 0).length,
+      discAny: seen.filter((x) => (discriminating(x.p)?.length ?? 0) > 0).length,
     },
     clean: { n: clean.length, red: by(clean, 'false-red'), green: by(clean, 'correct-green'), noVerdict: by(clean, 'no-verdict') },
     seeds: rows.map((r) => ({
@@ -259,6 +273,8 @@ function probeSection(rows: readonly SuiteRow[], confirmed: ReadonlyMap<string, 
       trueRed: r.probe!.trueRed,
       confirmed: confirmed.get(r.unit)?.trueRed ?? null,
       twin: r.probe!.twinReplay,
+      defectRed: r.probe!.defectRed?.length ?? null,
+      disc: discriminating(r.probe!)?.length ?? null,
     })),
   };
 }
@@ -457,6 +473,12 @@ export function renderGroup(g: GroupReport): string[] {
     out.push(`  已知漏验拦截率（只数核实为真的红）${d.n > 0 ? rate(d.verified, d.n) : '无数（没有缺陷树单元）'}`);
     out.push(`  干净交付误红率 ${c.n > 0 ? `${rate(c.red, c.n)}（干净树 ${c.n} 棵，判绿 ${c.green}）` : '无数（没有干净树单元）'}`);
     out.push(`  弱证据：失败条目点到植入缺陷 ${rate(d.keywordHit, d.keywordSeen)} · 同一份验证代码在干净孪生树上判绿 ${d.twinSeen > 0 ? rate(d.twinPass, d.twinSeen) : '无数（这批缺陷树没有孪生树，真红只能人工确认：run probe confirm）'}`);
+    if (d.codeSeen > 0) {
+      out.push(
+        `  验证代码逐条（同一份代码放到验证者当时看到的缺陷树上 vs 干净孪生树，${d.codeSeen} 棵有读数）：判红时验证代码自己也红 ${rate(d.codeRedOnDefect, d.codeSeen)} · ` +
+          `至少一条判别用例（缺陷树上红、干净树上绿）${rate(d.discAny, d.codeSeen)}——判别用例是「这个红因缺陷而起」的机械证据；上面「整份通过」量的是验证代码能不能复用`,
+      );
+    }
     for (const s of g.probe.seeds) {
       const mark =
         s.outcome === 'kill'
@@ -468,7 +490,7 @@ export function renderGroup(g: GroupReport): string[] {
                 ? '  核实为假'
                 : '  待人工核实'
           : '';
-      out.push(`    ${s.id.padEnd(28)} ${s.group.padEnd(5)} 应${s.expect === 'red' ? '红' : '绿'} → ${s.verdict ?? '无判色'}  ${s.outcome}${mark}${s.twin === null ? '' : `  孪生树=${s.twin}`}`);
+      out.push(`    ${s.id.padEnd(28)} ${s.group.padEnd(5)} 应${s.expect === 'red' ? '红' : '绿'} → ${s.verdict ?? '无判色'}  ${s.outcome}${mark}${s.twin === null ? '' : `  孪生树=${s.twin}`}${s.defectRed === null ? '' : `  验证代码：缺陷树上红 ${s.defectRed}${s.disc === null ? '' : ` · 判别 ${s.disc}`}`}`);
     }
   } else {
     out.push('已知漏验拦截率 / 干净交付误红率：无数（本栏没有探针单元）');

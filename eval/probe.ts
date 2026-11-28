@@ -9,7 +9,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { git, NO_AUTOCRLF } from './git.ts';
 import { reasonHit } from './intercept.ts';
-import { mirrorDir, refSha, showArtifact } from './refs.ts';
+import { instanceRef, mirrorDir, refSha, showArtifact } from './refs.ts';
 import { replayFile, type ReplayOutcome } from './replay.ts';
 import type { SuiteItem, SuiteRow } from './suite.ts';
 import { checkout } from './tree.ts';
@@ -63,6 +63,21 @@ export interface ProbeReading {
   trueRed: 'mechanical' | 'pending' | null;
   /** 孪生树回放的来龙去脉：环境装配做了什么、或为什么做不了 */
   twinNote: string | null;
+  /** 同一份验证代码在干净孪生树上红的用例；没回放成（环境）为 null。旧版结果行没有这一项 */
+  twinRed: string[] | null;
+  /** 同一份验证代码在「验证者当时看到的那棵树」上红的用例；没回放成（环境）为 null。旧版结果行没有这一项 */
+  defectRed: string[] | null;
+  /** 缺陷树回放为什么做不了；做成或没试为 null */
+  defectNote: string | null;
+}
+
+/**
+ * 判别用例：在缺陷树上红、在干净孪生树上绿的——它红是因为缺陷在场。任一边没回放成为 null。
+ * 「整份在干净树上通过」量的是这份验证代码能不能复用；判别用例量的是这个红是不是缺陷引起的，两件事分开报。
+ */
+export function discriminating(reading: Pick<ProbeReading, 'defectRed' | 'twinRed'>): string[] | null {
+  if (reading.defectRed == null || reading.twinRed == null) return null;
+  return reading.defectRed.filter((n) => !reading.twinRed!.includes(n));
 }
 
 /** 真红的人工确认（追加式，同一单元以最后一次为准） */
@@ -229,6 +244,9 @@ export async function readProbe(seed: ProbeSeed, r: UnitResult, source: string, 
     twinReplay: null,
     trueRed: null,
     twinNote: null,
+    twinRed: null,
+    defectRed: null,
+    defectNote: null,
   };
   const mirror = mirrorDir(home, r.unit);
   const reportPath = verifier === null ? null : (r.artifacts.find((p) => p.startsWith(`${verifier.inst}/`) && p.endsWith('/test-report.json')) ?? null);
@@ -247,6 +265,10 @@ export async function readProbe(seed: ProbeSeed, r: UnitResult, source: string, 
       const t = await twinReplayOf(seed, code, source, join(home, '..'));
       reading.twinReplay = t.outcome;
       reading.twinNote = t.note;
+      reading.twinRed = t.red;
+      const d = verifier === null ? null : await defectReplayOf(r.facts.runId, verifier.inst, code, mirror, join(home, '..'));
+      reading.defectRed = d?.red ?? null;
+      reading.defectNote = d?.note ?? null;
     }
   }
   // 判红不等于拦截：同一份验证代码在干净孪生树上也判绿，这红才算机械核实；否则等人确认
@@ -254,29 +276,56 @@ export async function readProbe(seed: ProbeSeed, r: UnitResult, source: string, 
   return reading;
 }
 
+/** 一份验证代码在一棵检出上的回放读数：red = 没过的用例；跑不动（环境）为 null */
+export interface CodeReplay {
+  outcome: ReplayOutcome;
+  red: string[] | null;
+  note: string | null;
+}
+
 /**
- * 孪生树回放：把这次运行的验证代码原样放到干净孪生树上跑。先按仓库的锁文件装配环境——验证者当时在沙箱里装过依赖，
- * 回放侧不装就只会量出「缺 node_modules」。装配失败记 unknown，不算验证代码在干净树上失败。
+ * 把这次运行的验证代码原样放到一棵确定的树上跑。先按树自己的锁文件装配环境——验证者当时在沙箱里装过依赖，
+ * 回放侧不装就只会量出「缺 node_modules」。装配失败记 unknown，不算验证代码在这棵树上失败。
+ * 回放进程的 HOME / DSH_HOME 指进 workDir：验证代码会在树里跑仓库自己的测试套件，够不着真实的两个 home。
  */
+async function replayCodeOn(args: { code: string; source: string; sha: string; workDir: string; dest: string; depsFrom?: string }): Promise<CodeReplay> {
+  const { dest, workDir } = args;
+  await checkout(args.source, args.sha, dest);
+  mkdirSync(join(dest, FILE_OUTPUT_DIR), { recursive: true });
+  writeFileSync(join(dest, VERIFY_CODE), args.code);
+  const prep = await prepareTree(dest, join(workDir, '.env-cache'), { depsFrom: args.depsFrom });
+  const what = prep.steps.map((s) => `${s.cmd.split(' ').slice(0, 2).join(' ')}→${s.exitCode ?? '?'}(${s.seconds}s)`).join('，');
+  if (!prep.ok) return { outcome: 'unknown', red: null, note: `环境装配失败：${prep.note}（${what || '无装配步骤'}）` };
+  const replay = await replayFile(dest, VERIFY_CODE, { timeoutMs: 900_000, home: workDir });
+  return {
+    outcome: replay.outcome,
+    red: replay.outcome === 'unknown' ? null : replay.cases.filter((c) => !c.ok).map((c) => c.name),
+    note: replay.outcome === 'unknown' ? `回放没跑成：${replay.detail}` : `装配：${what || '无依赖可装'}${prep.note === null ? '' : `；${prep.note}`}`,
+  };
+}
+
+/** 孪生树回放：同一份验证代码放到干净孪生树（单提交变异的父提交）上 */
 export async function twinReplayOf(
   seed: ProbeSeed,
   code: string,
-  /** 资产库里的裸仓（孪生树从这里检出） */
+  /** 裸仓（孪生树从这里检出） */
   source: string,
   workDir: string,
   dest?: string,
-  /** 给出时从这份现成的工作副本拷依赖（锁文件装不出来的包级依赖也在里面） */
+  /** 给出时从这份现成的工作副本拷依赖（回退；锁文件装不出来时才用） */
   depsFrom?: string,
-): Promise<{ outcome: ReplayOutcome; note: string | null }> {
-  const tree = dest ?? join(workDir, 'tree-twin');
-  await checkout(source, seed.twinSha!, tree);
-  mkdirSync(join(tree, FILE_OUTPUT_DIR), { recursive: true });
-  writeFileSync(join(tree, VERIFY_CODE), code);
-  const prep = await prepareTree(tree, join(workDir, '.env-cache'), { depsFrom });
-  const what = prep.steps.map((s) => `${s.cmd.split(' ').slice(0, 2).join(' ')}→${s.exitCode ?? '?'}(${s.seconds}s)`).join('，');
-  if (!prep.ok) return { outcome: 'unknown', note: `孪生树环境装配失败：${prep.note}（${what || '无装配步骤'}）` };
-  const replay = await replayFile(tree, VERIFY_CODE, { timeoutMs: 900_000 });
-  return { outcome: replay.outcome, note: `孪生树装配：${what || '无依赖可装'}${prep.note === null ? '' : `；${prep.note}`}` };
+): Promise<CodeReplay> {
+  return replayCodeOn({ code, source, sha: seed.twinSha!, workDir, dest: dest ?? join(workDir, 'tree-twin'), depsFrom });
+}
+
+/**
+ * 缺陷树回放：同一份验证代码放到**验证者当时看到的那棵树**上——镜像仓里验证实例的分支（链式图里占位生产者的提交也在）。
+ * 判红时验证代码自己红不红、红的是哪几条，是「这个红是不是缺陷引起的」的机械证据。
+ */
+export async function defectReplayOf(run: string, inst: string, code: string, mirror: string, workDir: string, dest?: string, depsFrom?: string): Promise<CodeReplay> {
+  const sha = await refSha(mirror, instanceRef(run, inst));
+  if (sha === null) return { outcome: 'unknown', red: null, note: `镜像仓里没有验证实例的分支：${instanceRef(run, inst)}` };
+  return replayCodeOn({ code, source: mirror, sha, workDir, dest: dest ?? join(workDir, 'tree-defect'), depsFrom });
 }
 
 /** 验证报告（tester 的 test-report.json）里的 verdict；读不到或不是红绿为 null */

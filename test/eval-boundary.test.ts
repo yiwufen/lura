@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..');
 const EVAL = join(ROOT, 'eval');
@@ -67,6 +67,46 @@ test('eval 边界: eval 在无 shell 扫描面内——禁令不因目录新增�
       });
   }
   assert.deepEqual(shellish, []);
+});
+
+/** 源文件里对 `name(` 的每一处调用：从调用名到配对的右括号 */
+function callsIn(source: string, name: string): string[] {
+  const out: string[] = [];
+  for (const m of source.matchAll(new RegExp(`(?<![.\\w$])${name}\\(`, 'g'))) {
+    let depth = 0;
+    let i = m.index! + name.length;
+    for (; i < source.length; i++) {
+      if (source[i] === '(') depth += 1;
+      else if (source[i] === ')' && (depth -= 1) === 0) break;
+    }
+    out.push(source.slice(m.index!, i + 1));
+  }
+  return out;
+}
+
+test('eval 边界: 在检出树里起进程的位点都走 replayEnv——HOME / DSH_HOME 重定向是机制，不靠被验的代码自觉', () => {
+  // 在树里执行代码（依赖的安装脚本、构建、验证代码、隐藏测试、变异回放）的位点按文件钉死
+  const inTree = { 'env.ts': 1, 'replay.ts': 1, 'oracle.ts': 2, 'checks.ts': 1, 'mutants.ts': 3 };
+  for (const [file, count] of Object.entries(inTree)) {
+    const calls = callsIn(readFileSync(join(EVAL, file), 'utf8'), 'runProcess');
+    assert.equal(calls.length, count, `${file}: 在树里起进程的位点数变了——新增位点须走 replayEnv 并改这里`);
+    for (const call of calls) assert.match(call, /replayEnv\(/, `${file}: 有位点没走 replayEnv：${call.slice(0, 80)}`);
+  }
+  // 其余位点：起产品的两处须显式给 env（隔离的 DSH_HOME，行为由 eval-isolate 钉），此外不许再有
+  const others = tsFiles(EVAL)
+    .filter((f) => !(relative(EVAL, f) in inTree) && !f.endsWith('/proc.ts'))
+    .flatMap((f) => callsIn(readFileSync(f, 'utf8'), 'runProcess').map((call) => ({ file: relative(EVAL, f), call })));
+  assert.deepEqual(
+    [...new Set(others.map((o) => o.file))].sort(),
+    ['isolate.ts', 'launch.ts'],
+    'eval 里新出现了起进程的位点：跑树里的代码就归到上面的文件并走 replayEnv，否则在这里登记',
+  );
+  for (const o of others) assert.match(o.call, /\benv\b\s*[,:]/, `${o.file}: 起产品的进程必须显式给 env`);
+  // 绕开 runProcess 直接起的只有三处：定义处、git 管道、断网能力探测（`(?` 开头的是正则字面量里的分组，不是调用）
+  const raw = tsFiles(EVAL).flatMap((f) =>
+    [...readFileSync(f, 'utf8').matchAll(/(?<![.\w$])(spawn|spawnSync|execFile|execFileSync|fork)\((?!\?)/g)].map((m) => `${relative(EVAL, f)}:${m[1]}`),
+  );
+  assert.deepEqual(raw.sort(), ['git.ts:execFile', 'mutants.ts:spawnSync', 'proc.ts:spawn']);
 });
 
 test('eval 边界: 种子集每个成员自带夹具与参考解；常规题带隐藏检查，该拦的题带闸与判断词', () => {

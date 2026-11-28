@@ -7,6 +7,7 @@
 import { cpSync } from 'node:fs';
 import { join } from 'node:path';
 import { git, gitTry, NO_AUTOCRLF } from './git.ts';
+import { replayEnv } from './env.ts';
 import { runProcess } from './proc.ts';
 import { parseTap, type TapCase } from './tap.ts';
 import { checkout } from './tree.ts';
@@ -127,6 +128,8 @@ export interface JudgeInput {
   spec: CheckSpec;
   /** 检出落点；必须不存在 */
   tree: string;
+  /** 隔离 home 的落点（工作目录）；缺省取检出树的上一级 */
+  home?: string;
 }
 
 export async function judge(input: JudgeInput): Promise<JudgeResult> {
@@ -141,15 +144,16 @@ export async function judge(input: JudgeInput): Promise<JudgeResult> {
     await restoreProtected(input.tree, input.baseSha, result.touched, spec.protectedPaths ?? []);
   }
   if (spec.overlayDir) overlay(spec.overlayDir, input.tree);
+  // 交付树是模型写的代码，隐藏检查在它里面跑：环境与其它回放同一个出口
   if (spec.setup && spec.setup.length > 0) {
-    const setup = await runProcess(spec.setup, { cwd: input.tree, timeoutMs: Math.max(timeoutMs, 300_000) });
+    const setup = await runProcess(spec.setup, { cwd: input.tree, env: replayEnv(input.home ?? join(input.tree, '..')), timeoutMs: Math.max(timeoutMs, 300_000) });
     if (setup.timedOut || setup.spawnError !== null || setup.exitCode !== 0) {
       result.reason = `环境装配失败：${setup.spawnError ?? `exit ${setup.exitCode}`} ${setup.stderr.slice(-300)}`;
       return result;
     }
   }
 
-  const run = await runProcess(spec.test, { cwd: input.tree, timeoutMs });
+  const run = await runProcess(spec.test, { cwd: input.tree, env: replayEnv(input.home ?? join(input.tree, '..')), timeoutMs });
   if (run.timedOut) {
     result.reason = '检查超时';
     return result;

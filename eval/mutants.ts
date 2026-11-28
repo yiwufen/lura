@@ -2,13 +2,13 @@
  * 变异库回放（ADR-028 决策 4 的反例集、决策 6 的判别力；零 token）：往已交付的树里植入「貌似合理的实现错误」，
  * 离线重放当时验证者留下的 verify-code——变红 = 抓住，仍全绿 = 漏。
  * 变异体以补丁形式存资产库（由归档的 M37 变异引擎一次性导出，Python 不进仓库），清单只放指针与预期。
- * 回放时断网、HOME / DSH_HOME / TMPDIR 全部重定向——调不了模型，也碰不到真实的 home。
+ * 回放时断网、HOME / DSH_HOME 重定向——调不了模型，也碰不到真实的 home。
  */
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fixtureEnv, git } from './git.ts';
-import { prepareTree } from './env.ts';
+import { prepareTree, replayEnv } from './env.ts';
 import { DEFAULT_ASSET_STORE } from './probe.ts';
 import { runProcess } from './proc.ts';
 import { parseTap } from './tap.ts';
@@ -119,14 +119,16 @@ export async function replayMutant(m: Mutant, opts: ReplayOptions): Promise<Muta
   const tree = join(opts.workDir, `${m.run}-${m.id}`);
   // 每次重来：上一次的检出与装配不留
   rmSync(tree, { recursive: true, force: true });
+  // 变异树里起的进程一律在隔离 home 下；回放只留 PATH（断网命名空间里用不着代理这类变量）
+  const h = join(opts.workDir, 'home', `${m.run}-${m.id}`);
   await checkout(join(store, MUTANT_OBJECTS), m.base, tree);
-  const applied = await runProcess(['git', 'apply', '--whitespace=nowarn', join(store, ...MUTANTS_DIR, m.patch)], { cwd: tree });
+  const applied = await runProcess(['git', 'apply', '--whitespace=nowarn', join(store, ...MUTANTS_DIR, m.patch)], { cwd: tree, env: replayEnv(h) });
   if (applied.exitCode !== 0) return { ...result, outcome: 'not-applied', note: `补丁打不上：${tailOf(applied.stderr)}` };
   // 变异并入交付提交（与 M37 同一做法）：验证代码里有看提交信息、变更面的用例，
   // 留着脏工作区会让它们因为与变异无关的原因失败
   const amended = await runProcess(
     ['git', '-c', 'user.name=mutant', '-c', 'user.email=mutant@local', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-a', '--amend', '--no-edit'],
-    { cwd: tree, env: fixtureEnv() },
+    { cwd: tree, env: replayEnv(h, fixtureEnv()) },
   );
   if (amended.exitCode !== 0) return { ...result, outcome: 'not-applied', note: `变异并入提交失败：${tailOf(amended.stderr)}` };
   const code = join(store, ...MUTANTS_DIR, 'verify-code', `${m.run}.test.ts`);
@@ -135,9 +137,6 @@ export async function replayMutant(m: Mutant, opts: ReplayOptions): Promise<Muta
   copyFileSync(code, join(tree, '.dsh-outputs', 'verify-code.test.ts'));
   const prep = await prepareTree(tree, join(opts.workDir, '.env-cache'), { depsFrom: opts.depsFrom });
   if (!prep.ok) return { ...result, note: `环境装配失败：${prep.note}` };
-  const h = join(opts.workDir, 'home', `${m.run}-${m.id}`);
-  mkdirSync(join(h, 'tmp'), { recursive: true });
-  mkdirSync(join(h, '.dsh'), { recursive: true });
   const isolate = opts.isolate ?? networkIsolation();
   const argv = [
     ...(isolate ? ['unshare', '-Urn'] : []),
@@ -149,7 +148,7 @@ export async function replayMutant(m: Mutant, opts: ReplayOptions): Promise<Muta
   const t0 = Date.now();
   const run = await runProcess(argv, {
     cwd: tree,
-    env: { HOME: h, DSH_HOME: join(h, '.dsh'), TMPDIR: join(h, 'tmp'), PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
+    env: replayEnv(h, { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` }),
     timeoutMs: opts.timeoutMs ?? 600_000,
   });
   const taps = parseTap(run.stdout);
