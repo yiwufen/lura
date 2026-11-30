@@ -842,11 +842,11 @@ mode 词汇（`@N` 后缀按 mode 含义不同）：`ok`、`crash`、`crash-firs
 | 三级回放前两级补算（零 token）：验证代码在交付原样上一致、在 base 上有测试级失败 | `node eval/cli.ts run levels --dir <结果目录>`（只补没有这一项的行；`--rerun` 连已有的也重算） |
 | 从已确认的裁决机械导出检查 | `node eval/cli.ts checks derive` |
 | 真实使用回访（只读） | `node eval/cli.ts harvest --home <dir>` |
-| 重算报告 | `node eval/cli.ts report --dir <结果目录>` |
+| 重算报告 | `node eval/cli.ts report --dir <结果目录>`（验收集的质量读数读锚点库里已确认的裁决，`--anchors <dir>` 指定库） |
 
 纪律：
 
-- 真模型消耗受日限台账约束（每日 ≤ 1 亿 token，折算与原始两种口径都查），撞服务端限流即停，恢复后带 `--try-resume` 续。
+- 真模型消耗受日限台账约束（每日 ≤1 亿 token，按原始口径计——全部原样相加；折算口径只记录），撞服务端限流即停，恢复后带 `--try-resume` 续。
 - 三个 home 全隔离；评估器对真实的 `~/.dsh` 与 `~/.dsh-orchestra` 只读。评估器在检出树里起的进程（装配、验证代码回放、隐藏检查）一律 `HOME` / `DSH_HOME` 指进工作目录——不靠被验的代码自觉。
 - 锚点库、资产库与结果目录都在仓库外（`~/.dsh-orchestra-eval/`），因为它们含有你仓库的内容。
 - 验收集的质量读数只来自你的裁决；自动推断的处置只是提案。
