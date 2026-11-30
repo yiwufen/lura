@@ -37,6 +37,8 @@ export async function replayFile(tree: string, file: string, opts: ReplayOptions
   // reporter 必须显式指定：管道下 Node 会按运行形态挑 reporter，不指定就一条用例也解析不出来
   const argv = opts.argv ?? [process.execPath, '--test', '--test-reporter=tap', file];
   const run = await runProcess(argv, { cwd: tree, env: replayEnv(opts.home ?? join(tree, '..')), timeoutMs: opts.timeoutMs ?? 120_000 });
+  // 跑不动时把输出的尾巴带上：没有它，事后分不清是没解析出用例、还是进程自己没出声
+  const tail = run.stderr.slice(-300) || run.stdout.slice(-300);
   if (run.timedOut) return { outcome: 'unknown', cases: [], detail: 'timeout' };
   if (run.spawnError !== null) return { outcome: 'unknown', cases: [], detail: run.spawnError };
   const parsed = parseTap(run.stdout);
@@ -47,12 +49,12 @@ export async function replayFile(tree: string, file: string, opts: ReplayOptions
   const passed = cases.filter((c) => c.ok).length;
   const loadError = LOAD_ERROR_RE.test(run.stderr);
   if (cases.length === 0) {
-    if (wrapperFailed || (run.exitCode !== 0 && loadError)) return { outcome: 'load-fail', cases: parsed, detail: run.stderr.slice(-300) };
+    if (wrapperFailed || (run.exitCode !== 0 && loadError)) return { outcome: 'load-fail', cases: parsed, detail: tail };
     // 零用例：文件里没有测试（退出 0），或检查命令自身出错
-    return { outcome: 'unknown', cases: parsed, detail: run.stderr.slice(-300) };
+    return { outcome: 'unknown', cases: parsed, detail: tail };
   }
   if (passed === 0 && loadError && cases.every((c) => !c.ok && isFileLevel(c.name))) {
-    return { outcome: 'load-fail', cases, detail: run.stderr.slice(-300) };
+    return { outcome: 'load-fail', cases, detail: tail };
   }
   return { outcome: passed === cases.length ? 'pass' : 'test-fail', cases, detail: '' };
 }

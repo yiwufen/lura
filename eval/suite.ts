@@ -115,8 +115,8 @@ export interface SuiteRow {
   wallS: number;
   exitCode: number | null;
   workDir: string;
-  /** 零 token 重算过的派生读数（孪生树回放、缺陷树回放）留痕；原始观测没有被改动。缺陷树回放是后加的，早先重算过的行没有 defect */
-  recheck?: { twin: string; defect?: string };
+  /** 零 token 重算过的派生读数（孪生树回放、缺陷树回放、三级回放前两级）留痕；原始观测没有被改动。后加的那几项，早先重算过的行没有 */
+  recheck?: { twin: string; defect?: string; levels?: string };
 }
 
 export interface SuiteOutcome {

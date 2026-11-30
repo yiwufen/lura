@@ -2,7 +2,7 @@
  * 单元执行：物化 → 黑盒启动产品 → 读事件 → 预言机 → 三级回放 → 归因卡。
  * E0 只走 --fake（零 token，已知答案进 npm test）；真跑在日限台账（T38.6）之后才放开。
  */
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { attribute, type AttributionCard } from './attribute.ts';
 import { readJsonl } from './anchors.ts';
@@ -11,10 +11,11 @@ import { admit, looksLimited, localDay, rawTotal, type LedgerRow } from './ledge
 import { dshHomeOf, launchProduct, reconcile } from './launch.ts';
 import { complianceOf, type Compliance } from './compliance.ts';
 import { sessionLimitHits } from './sessions.ts';
-import { isTestPath, judge, under, type CheckSpec, type JudgeResult, type TouchedFile, type Truth } from './oracle.ts';
+import { diffNameStatus, isTestPath, judge, under, type CheckSpec, type JudgeResult, type TouchedFile, type Truth } from './oracle.ts';
+import { prepareTree } from './env.ts';
 import { readEventLog, type RunFacts, wallSeconds } from './reader.ts';
 import { listArtifacts, mirrorDir, refSha, showArtifact } from './refs.ts';
-import { replayLevels, type LevelsResult } from './replay.ts';
+import { replayLevels, type LevelsResult, type OneLevel } from './replay.ts';
 import { checkout } from './tree.ts';
 import type { Expect } from './seeds.ts';
 
@@ -310,6 +311,21 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
       negatives: input.negatives ?? [],
       workDir: input.workDir,
     });
+  } else if (input.treeUnit !== true && input.unjudged === true && facts.status === 'delivered' && facts.mainlineSha && facts.base && facts.runId) {
+    // 不计分的回放（锚点端到端）没有预言机，三级回放的前两级照样做：一致性（交付原样上通过）与存在性（base 上测试级失败）
+    // 不需要真值——验收集在没有裁决之前，这是它仅有的机械读数
+    await checkout(mirror, facts.mainlineSha, delivery);
+    levels = await replayDelivery({
+      mirror,
+      run: facts.runId,
+      sha: facts.mainlineSha,
+      baseSha: facts.base,
+      touched: await diffNameStatus(delivery, facts.base, facts.mainlineSha),
+      protectedPaths: [],
+      artifacts,
+      negatives: input.negatives ?? [],
+      workDir: input.workDir,
+    });
   }
   // 红到底没交付：末轮 dev 提交的真值决定归因是「验证误杀」还是「实现未收敛」——不回放就一律错归成未收敛
   let lastRoundTruth: Truth | null = null;
@@ -344,7 +360,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
  * 一致性必须在交付的原样上量：预言机那棵树被恢复过受保护路径、叠过隐藏测试，不是验证者当时看到的
  * （E1 金丝雀实测：tester 的 A1 数既有用例 ≥7，预言机把 test/ 恢复成 base 的 2 个，一致性被自己弄失败）。
  */
-async function replayDelivery(opts: {
+export async function replayDelivery(opts: {
   mirror: string;
   run: string;
   /** 交付的提交 */
@@ -360,18 +376,22 @@ async function replayDelivery(opts: {
   const verifyCode = verifyPath === null ? null : ((await showArtifact(opts.mirror, opts.run, verifyPath)) ?? null);
   const verifyRel = join(FILE_OUTPUT_DIR, 'verify-code.test.ts');
   const devTests = devTestsOf(opts.touched, opts.protectedPaths);
+  // 每次重来：上一次的检出不留（重算命令会在同一个工作目录里再跑）
   const delivery = join(opts.workDir, 'tree-delivery-replay');
+  rmSync(delivery, { recursive: true, force: true });
   await checkout(opts.mirror, opts.sha, delivery);
 
   const others: string[] = [];
   const base = join(opts.workDir, 'tree-base');
   if (verifyCode !== null || devTests.length > 0) {
+    rmSync(base, { recursive: true, force: true });
     await checkout(opts.mirror, opts.baseSha, base);
     others.push(base);
   }
   const negativeTrees: string[] = [];
   for (const neg of opts.negatives) {
     const tree = join(opts.workDir, `tree-negative-${neg.name}`);
+    rmSync(tree, { recursive: true, force: true });
     await checkout(neg.repoDir, neg.sha, tree);
     others.push(tree);
     negativeTrees.push(tree);
@@ -381,14 +401,35 @@ async function replayDelivery(opts: {
   for (const t of devTests) overlays.push([t, readFileSync(join(delivery, t), 'utf8')]);
   // 交付树也要叠：文件信道制品不进分支，交付的检出里没有 .dsh-outputs/
   for (const tree of [delivery, ...others]) for (const [rel, content] of overlays) overlayFile(tree, rel, content);
+  // 每棵树各按自己的锁文件装配——验证者当时在沙箱里装过依赖，回放侧不装，量出来的是「缺 node_modules」不是验证代码的表现
+  const unprepared = new Map<string, string>();
+  for (const tree of [delivery, ...others]) {
+    const prep = await prepareTree(tree, join(opts.workDir, '.env-cache'));
+    if (!prep.ok) unprepared.set(tree, `环境装配失败：${prep.note}`);
+  }
 
-  return replayLevels({
+  const levels = await replayLevels({
     delivery,
     base: others.includes(base) ? base : undefined,
     negatives: negativeTrees,
     verifyCode: verifyCode === null ? undefined : verifyRel,
     devTests,
   });
+  // 装不上环境的那棵树上的读数不作数
+  const mark = (level: OneLevel, tree: string): OneLevel => (unprepared.has(tree) ? { outcome: 'unknown', detail: unprepared.get(tree)! } : level);
+  levels.verify.r1 = mark(levels.verify.r1, delivery);
+  if (levels.verify.r2.outcome !== null) levels.verify.r2 = mark(levels.verify.r2, base);
+  negativeTrees.forEach((tree, i) => {
+    levels.verify.r3[i] = mark(levels.verify.r3[i]!, tree);
+  });
+  for (const d of levels.dev) {
+    d.r1 = mark(d.r1, delivery);
+    if (d.r2.outcome !== null) d.r2 = mark(d.r2, base);
+    negativeTrees.forEach((tree, i) => {
+      d.r3[i] = mark(d.r3[i]!, tree);
+    });
+  }
+  return levels;
 }
 
 /** 逐轮回放：每个改过代码的生产者实例，其提交相对 base 的真值（按轮配对的右侧） */

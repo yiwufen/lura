@@ -65,9 +65,9 @@ export interface ProbeReading {
   twinNote: string | null;
   /** 同一份验证代码在干净孪生树上红的用例；没回放成（环境）为 null。旧版结果行没有这一项 */
   twinRed: string[] | null;
-  /** 同一份验证代码在「验证者当时看到的那棵树」上红的用例；没回放成（环境）为 null。旧版结果行没有这一项 */
+  /** 同一份验证代码在「验证者当时看到的那棵树」上红的用例（缺陷树、干净树都算）；没回放成（环境）为 null。旧版结果行没有这一项 */
   defectRed: string[] | null;
-  /** 缺陷树回放为什么做不了；做成或没试为 null */
+  /** 那棵树上的回放为什么做不了；做成或没试为 null */
   defectNote: string | null;
 }
 
@@ -319,8 +319,8 @@ export async function twinReplayOf(
 }
 
 /**
- * 缺陷树回放：同一份验证代码放到**验证者当时看到的那棵树**上——镜像仓里验证实例的分支（链式图里占位生产者的提交也在）。
- * 判红时验证代码自己红不红、红的是哪几条，是「这个红是不是缺陷引起的」的机械证据。
+ * 树上回放：同一份验证代码放到**验证者当时看到的那棵树**上——镜像仓里验证实例的分支（链式图里占位生产者的提交也在）。
+ * 判红时验证代码自己红不红、红的是哪几条，是「这个红是不是缺陷引起的」的机械证据；判绿的树上是「验证代码与判色一致不一致」。
  */
 export async function defectReplayOf(run: string, inst: string, code: string, mirror: string, workDir: string, dest?: string, depsFrom?: string): Promise<CodeReplay> {
   const sha = await refSha(mirror, instanceRef(run, inst));

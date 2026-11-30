@@ -8,8 +8,8 @@
  *
  * 跑树里代码的进程环境只有一个出口（replayEnv）：依赖的安装脚本、构建、验证代码、隐藏测试都把 HOME / DSH_HOME 落进工作目录。
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { runProcess } from './proc.ts';
 
 /** 跑树里代码用的隔离 home 在工作目录里的落点（不在检出树里面——验证代码里有看变更面的用例） */
@@ -80,8 +80,8 @@ export function installArgv(tree: string, cacheDir: string): string[] | null {
 const SKIP_DIRS = new Set(['node_modules', '.git']);
 const MAX_DEPTH = 3;
 
-/** 自带锁文件的子包目录（相对树根，不含根）。找到一份锁文件就不再往下找；不进 node_modules 与隐藏目录 */
-export function subpackageLocks(tree: string): string[] {
+/** 自上而下找子包目录：命中判据就不再往下找；不进 node_modules 与隐藏目录 */
+function subpackageDirs(tree: string, hit: (dir: string) => boolean): string[] {
   const found: string[] = [];
   const walk = (dir: string, rel: string, depth: number): void => {
     if (depth > MAX_DEPTH) return;
@@ -89,12 +89,45 @@ export function subpackageLocks(tree: string): string[] {
       if (!e.isDirectory() || SKIP_DIRS.has(e.name) || e.name.startsWith('.')) continue;
       const sub = join(dir, e.name);
       const subRel = rel === '' ? e.name : `${rel}/${e.name}`;
-      if (existsSync(join(sub, 'package.json')) && hasLock(sub)) found.push(subRel);
+      if (hit(sub)) found.push(subRel);
       else walk(sub, subRel, depth + 1);
     }
   };
   walk(tree, '', 1);
   return found.sort();
+}
+
+/** 自带锁文件的子包目录（相对树根，不含根） */
+export function subpackageLocks(tree: string): string[] {
+  return subpackageDirs(tree, (dir) => existsSync(join(dir, 'package.json')) && hasLock(dir));
+}
+
+/**
+ * 子包已装的依赖在根 node_modules 里补软链（只补根没有的）。验证代码放在仓库根的 .dsh-outputs/ 下，从根上 import 的包
+ * 只能沿根 node_modules 解析；没有 workspaces 字段的仓，包级依赖装在各包自己的 node_modules 里。
+ * 验证者当时多半也是这么供给的（E1 实测：一份验证代码靠根上一条临时软链才跑得起来，报告的 unverified 里写着）——
+ * 量的是验证代码的判别力，不是评估器能不能把包解析对。
+ */
+export function hoistSubpackageDeps(tree: string): string[] {
+  const root = join(tree, 'node_modules');
+  if (!existsSync(root)) return [];
+  const linked: string[] = [];
+  for (const rel of subpackageDirs(tree, (dir) => existsSync(join(dir, 'node_modules')))) {
+    const from = join(tree, rel, 'node_modules');
+    for (const e of readdirSync(from, { withFileTypes: true })) {
+      if (e.name.startsWith('.')) continue;
+      const names = e.isDirectory() && e.name.startsWith('@') ? readdirSync(join(from, e.name)).filter((n) => !n.startsWith('.')).map((n) => `${e.name}/${n}`) : [e.name];
+      for (const name of names) {
+        const to = join(root, name);
+        if (existsSync(to)) continue;
+        mkdirSync(dirname(to), { recursive: true });
+        // 相对路径从链接自己所在的目录算起：带作用域的包深一层
+        symlinkSync(relative(dirname(to), join(from, name)), to, 'dir');
+        linked.push(name);
+      }
+    }
+  }
+  return linked.sort();
 }
 
 const INSTALL_TIMEOUT_MS = 15 * 60_000;
@@ -123,6 +156,8 @@ export async function prepareTree(tree: string, cacheDir: string, opts: { build?
       if (argv !== null && !(await run(argv, INSTALL_TIMEOUT_MS, dir, `[${rel}] `))) return { ok: false, steps, note: `依赖装配失败（${rel}）` };
     }
   }
+  const hoisted = hoistSubpackageDeps(tree);
+  if (hoisted.length > 0) steps.push({ cmd: `hoist subpackage deps to root: ${hoisted.join(', ')}`, exitCode: 0, seconds: 0 });
   // 构建失败不拦回放：依赖已就位，验证代码多半用得上；失败的构建步如实带在 note 里，读的人自己权衡
   if (opts.build !== false && hasScript(tree, 'build') && !(await run(['npm', 'run', 'build', '--silent'], BUILD_TIMEOUT_MS))) {
     return { ok: true, steps, note: '构建未完成' };

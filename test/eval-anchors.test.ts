@@ -365,6 +365,30 @@ test('eval anchors: 端到端回放——一次性源仓只到起点交付的 ba
   assert.match(text, /锚点回放 1 个（验收集，未裁决）：交付 1\/1/);
   assert.match(text, /完成需求率 \/ 检出缺陷率 \/ 正确交付：无数——真值是用户对每次新交付的裁决，待裁决 1 条/);
   assert.match(text, /交付率 \/ 完成需求率 \/ 检出缺陷率：无数（本栏没有常规题单元）/);
+  // 不计分的回放也做三级回放的前两级（验证代码在交付原样上一致、在 base 上有测试级失败）：不需要真值，
+  // 是验收集在没有裁决之前仅有的机械读数；第三级要等裁决给出被否的交付
+  const hasCode = row.artifacts.some((p) => p.endsWith('/verify-code.test.ts'));
+  assert.equal(row.levels != null, hasCode, '有验证代码就有前两级的读数');
+  if (hasCode) {
+    assert.ok(row.levels!.verify.r1.outcome);
+    assert.ok(row.levels!.verify.r2.outcome);
+    assert.deepEqual(row.levels!.verify.r3, [], '锚点回放没有反例：第三级为空');
+    assert.match(text, /验证代码三级回放的前两级（零 token，不需要裁决）：交付原样上一致/);
+  }
+  // 早先落盘的行没有这一项：补算命令零 token 补上，旧行保留；已有读数的行不重算
+  const again = join(dir, 'run-again');
+  mkdirSync(again);
+  writeFileSync(join(again, 'results.jsonl'), `${JSON.stringify({ ...row, levels: null })}\n`);
+  let said = '';
+  assert.equal(await main(['run', 'levels', '--dir', again], (x) => (said += x)), 0, said);
+  assert.match(said, /补算 1 行/);
+  const filled = readRows(join(again, 'results.jsonl'));
+  assert.equal(filled.length, 2);
+  assert.equal(filled[0]!.levels, null, '旧行没有被改动');
+  assert.deepEqual(filled[1]!.levels?.verify.r1.outcome, row.levels?.verify.r1.outcome);
+  assert.match(filled[1]!.recheck?.levels ?? '', /^\d{4}-/);
+  assert.equal(await main(['run', 'levels', '--dir', again], () => {}), 1);
+  assert.equal(await main(['run', 'levels'], () => {}), 2);
 
 test('eval anchors: 待办裁决的工作单——落在仓库外，按原因分节，每节带现成的裁决命令', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'm38-anchor-sheet-'));
