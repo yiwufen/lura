@@ -93,6 +93,9 @@ test('eval checks: 树的角色只认已确认裁决——推断处置与没有�
   assert.equal(roleOf(null), 'unconfirmed');
   assert.equal(roleOf(verdict('r', { origin: 'inferred', action: 'merged-as-is' })), 'unconfirmed');
   assert.equal(roleOf(verdict('r', {})), 'reference');
+  // 验收了的版本就是参考解：怎么落地不改变它——回放交付没有处置，验收了还没合并的也一样
+  assert.equal(roleOf(verdict('r', { action: 'unknown' })), 'reference');
+  assert.equal(roleOf(verdict('r', { action: 'rerun' })), 'reference');
   assert.equal(roleOf(verdict('r', { action: 'merged-after-fix' })), 'pre-fix');
   assert.equal(roleOf(verdict('r', { defects: [{ category: 'regression', note: '旧用例红了' }], action: 'discarded' })), 'rejected');
   // 「原样合并」但需求只完成一部分：不是参考解

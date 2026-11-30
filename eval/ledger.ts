@@ -62,9 +62,10 @@ function rawFigures(rows: readonly LedgerRow[], day: string, set: string): { spe
 
 export interface Admission {
   ok: boolean;
-  /** 折算口径的已花与预估 */
+  /** 折算口径的已花与预估（只记录） */
   spent: number;
   estimate: number;
+  /** 日限下还剩多少（原始口径——日限按它计） */
   remaining: number;
   /** 原始口径的已花与预估 */
   spentRaw: number;
@@ -72,7 +73,7 @@ export interface Admission {
   reason: string | null;
 }
 
-/** 准入：两种口径下「已花 + 预估」都不超日限，且熔断未触发（ignoreBreaker = 显式续跑标记：熔断后只放行一个单元探路） */
+/** 准入：原始口径下「已花 + 预估」不超日限，且熔断未触发（ignoreBreaker = 显式续跑标记：熔断后只放行一个单元探路）；折算口径只记录 */
 export function admit(
   rows: readonly LedgerRow[],
   opts: { set: string; cap?: number; day?: string; consecutiveLimited?: number; ignoreBreaker?: boolean },
@@ -84,13 +85,16 @@ export function admit(
   const raw = rawFigures(rows, day, opts.set);
   const spentRaw = raw.spentRaw;
   const estimateRaw = raw.estimateRaw;
-  const remaining = cap - spent;
+  // 日限按原始口径计（全部原样相加；ADR-028 决策 9，用户 2026-11-30 裁定）：没有原始读数的行按折算 × 7 估
+  const remaining = cap - spentRaw;
   const base: Admission = { ok: false, spent, estimate, remaining, spentRaw, estimateRaw, reason: null };
-  if (remaining <= 0) return { ...base, reason: `今日日限已用尽：已花 ${Math.round(spent)} / ${cap}（折算口径）` };
-  if (spent + estimate > cap) return { ...base, reason: `发起后会超日限：已花 ${Math.round(spent)} + 预估 ${estimate} > ${cap}` };
-  // 原始口径只在台账里有原始读数时才查（没有读数就无从折算；头一个单元折算下也远在日限内）
-  if (raw.observed > 0 && spentRaw + estimateRaw > cap) {
-    return { ...base, reason: `发起后会超日限（原始口径）：已花 ${Math.round(spentRaw)} + 预估 ${Math.round(estimateRaw)} > ${cap}` };
+  if (remaining <= 0) return { ...base, reason: `今日日限已用尽：已花 ${Math.round(spentRaw)} / ${cap}（原始口径）` };
+  if (spentRaw + estimateRaw > cap) {
+    return { ...base, reason: `发起后会超日限：已花 ${Math.round(spentRaw)} + 预估 ${Math.round(estimateRaw)} > ${cap}（原始口径）` };
+  }
+  // 台账里一条原始读数都没有时，原始口径的账全是估的：折算口径的硬账也查一遍，免得估低了
+  if (raw.observed === 0 && spent + estimate > cap) {
+    return { ...base, reason: `发起后会超日限：已花 ${Math.round(spent)} + 预估 ${estimate} > ${cap}（折算口径——台账里还没有原始读数）` };
   }
   const tripped = consecutiveLimited(rows, day) >= (opts.consecutiveLimited ?? 3);
   if (tripped && opts.ignoreBreaker !== true) {

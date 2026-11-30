@@ -4,7 +4,7 @@
  * 这里读出来的是「这一批单元上发生了什么」，不是产品质量的统计结论。
  */
 import { ATTRIBUTION_CLASSES, type AttributionClass } from './attribute.ts';
-import { DEFECT_CATEGORIES } from './anchors.ts';
+import { DEFECT_CATEGORIES, type Verdict } from './anchors.ts';
 import { discriminating, type ProbeOutcome, type ProbeReading, type TrueRedConfirmation } from './probe.ts';
 import type { ReplayOutcome } from './replay.ts';
 import type { Compliance } from './compliance.ts';
@@ -83,7 +83,34 @@ export interface AnchorReport {
   other: number;
   /** 三级回放的前两级（不需要真值，不计分的回放也做）：有读数的交付数、交付原样上一致的、base 上有测试级失败的 */
   levels: { seen: number; r1Pass: number; r2Fail: number };
-  seeds: { id: string; from: string; run: string | null; status: string | null; leak: string[]; r1: ReplayOutcome | null; r2: ReplayOutcome | null }[];
+  /** 质量读数：只来自已确认的裁决（推断处置只是提案，不进来）；交付了但没有已确认裁决的不进分母 */
+  quality: {
+    judged: number;
+    metYes: number;
+    metPartial: number;
+    metNo: number;
+    metUnknown: number;
+    /** 裁决里记了缺陷的交付数 */
+    withDefects: number;
+    /** 完成需求、且裁决里没有缺陷 */
+    correct: number;
+    defectCategories: { category: string; count: number }[];
+    /** 这批裁决里没有出现过的缺陷类——从裁决蒸馏出来的检查会继承裁决者的盲区 */
+    uncovered: string[];
+  };
+  seeds: {
+    id: string;
+    from: string;
+    run: string | null;
+    status: string | null;
+    leak: string[];
+    r1: ReplayOutcome | null;
+    r2: ReplayOutcome | null;
+    /** 已确认的裁决：完成需求 yes / partial / no；没有为 null */
+    met: string | null;
+    /** 已确认的裁决里记的缺陷数 */
+    defects: number;
+  }[];
 }
 
 export interface GroupReport {
@@ -303,15 +330,31 @@ function probeSection(rows: readonly SuiteRow[], confirmed: ReadonlyMap<string, 
   };
 }
 
-function anchorSection(rows: readonly SuiteRow[]): AnchorReport | null {
+function anchorSection(rows: readonly SuiteRow[], verdicts: ReadonlyMap<string, Verdict> = new Map()): AnchorReport | null {
   if (rows.length === 0) return null;
   const delivered = rows.filter((r) => r.status === 'delivered');
   const failed = rows.filter((r) => r.status === 'failed');
   const leveled = delivered.filter((r) => r.levels != null);
+  // 真值只认已确认的裁决；推断处置只是提案
+  const verdictOf = (r: SuiteRow): Verdict | null => (r.runId === null ? null : (verdicts.get(r.runId) ?? null));
+  const judged = delivered.map((r) => verdictOf(r)).filter((v): v is Verdict => v !== null);
+  const defectCategories = new Map<string, number>();
+  for (const v of judged) for (const d of v.defects) defectCategories.set(d.category, (defectCategories.get(d.category) ?? 0) + 1);
   return {
+    quality: {
+      judged: judged.length,
+      metYes: judged.filter((v) => v.requirementMet === 'yes').length,
+      metPartial: judged.filter((v) => v.requirementMet === 'partial').length,
+      metNo: judged.filter((v) => v.requirementMet === 'no').length,
+      metUnknown: judged.filter((v) => v.requirementMet === 'unknown').length,
+      withDefects: judged.filter((v) => v.defects.length > 0).length,
+      correct: judged.filter((v) => v.requirementMet === 'yes' && v.defects.length === 0).length,
+      defectCategories: [...defectCategories].map(([category, count]) => ({ category, count })).sort((a, b) => a.category.localeCompare(b.category)),
+      uncovered: DEFECT_CATEGORIES.filter((c) => !defectCategories.has(c)),
+    },
     n: rows.length,
     delivered: delivered.length,
-    pendingVerdict: delivered.length,
+    pendingVerdict: delivered.length - judged.length,
     leakClean: rows.filter((r) => (r.anchor?.leak.length ?? 0) === 0).length,
     exhausted: failed.length,
     processFailure: count(rows, (r) => r.attribution.root === 'process'),
@@ -329,6 +372,8 @@ function anchorSection(rows: readonly SuiteRow[]): AnchorReport | null {
       leak: r.anchor!.leak,
       r1: r.levels?.verify.r1.outcome ?? null,
       r2: r.levels?.verify.r2.outcome ?? null,
+      met: verdictOf(r)?.requirementMet ?? null,
+      defects: verdictOf(r)?.defects.length ?? 0,
     })),
   };
 }
@@ -401,6 +446,7 @@ export function summarizeGroup(
   fake: boolean,
   confirmed: ReadonlyMap<string, TrueRedConfirmation> = new Map(),
   superseded = 0,
+  verdicts: ReadonlyMap<string, Verdict> = new Map(),
 ): GroupReport {
   const valid = rows.filter((r) => r.invalid.length === 0);
   // 探针是树级单元、锚点回放没有隐藏检查：都不进常规题、该拦题与归因那几栏
@@ -421,7 +467,7 @@ export function summarizeGroup(
     invalid: rows.filter((r) => r.invalid.length > 0).map((r) => ({ unit: r.unit, reasons: r.invalid })),
     pass: p,
     intercept: interceptSection(intercept),
-    anchor: anchorSection(valid.filter((r) => r.anchor != null)),
+    anchor: anchorSection(valid.filter((r) => r.anchor != null), verdicts),
     compliance: complianceSection(valid),
     probe: probeSection(valid.filter((r) => r.probe != null), confirmed),
     attribution: section.attribution,
@@ -431,7 +477,11 @@ export function summarizeGroup(
 }
 
 /** 一个单元取最后一次观测；被重跑取代的早期观测只计数，不进读数（首次观测不会被覆盖：结果文件是追加式的） */
-export function summarize(rows: readonly SuiteRow[], confirmed: ReadonlyMap<string, TrueRedConfirmation> = new Map()): GroupReport[] {
+export function summarize(
+  rows: readonly SuiteRow[],
+  confirmed: ReadonlyMap<string, TrueRedConfirmation> = new Map(),
+  verdicts: ReadonlyMap<string, Verdict> = new Map(),
+): GroupReport[] {
   const latest = new Map<string, SuiteRow>();
   for (const row of rows) latest.set(row.unit, row);
   const superseded = rows.length - latest.size;
@@ -442,7 +492,7 @@ export function summarize(rows: readonly SuiteRow[], confirmed: ReadonlyMap<stri
   }
   return [...groups].map(([key, hit]) => {
     const [kind, fake] = key.split('|') as ['seed' | 'anchor', string];
-    return summarizeGroup(hit, kind, fake === 'true', confirmed, superseded);
+    return summarizeGroup(hit, kind, fake === 'true', confirmed, superseded, verdicts);
   });
 }
 
@@ -494,9 +544,17 @@ export function renderGroup(g: GroupReport): string[] {
   if (g.anchor !== null) {
     const a = g.anchor;
     out.push(
-      `锚点回放 ${a.n} 个（验收集，未裁决）：交付 ${rate(a.delivered, a.n)} · 未交付 ${a.n - a.delivered}：过程失败 ${a.processFailure}、红回环耗尽 ${a.exhausted}（没有隐藏检查，分不出验证误杀与实现未收敛）· 泄漏哨兵为空 ${rate(a.leakClean, a.n)}`,
+      `锚点回放 ${a.n} 个（验收集${a.quality.judged > 0 ? `，已裁决 ${a.quality.judged} 条` : '，未裁决'}）：交付 ${rate(a.delivered, a.n)} · 未交付 ${a.n - a.delivered}：过程失败 ${a.processFailure}、红回环耗尽 ${a.exhausted}（没有隐藏检查，分不出验证误杀与实现未收敛）· 泄漏哨兵为空 ${rate(a.leakClean, a.n)}`,
     );
-    out.push(`  完成需求率 / 检出缺陷率 / 正确交付：无数——真值是用户对每次新交付的裁决，待裁决 ${a.pendingVerdict} 条（anchors list --pending）`);
+    const q = a.quality;
+    if (q.judged > 0) {
+      out.push(
+        `  质量读数（只来自已确认的裁决：已裁决 ${q.judged} 条，未裁决 ${a.pendingVerdict} 条不进分母）：完成需求率 ${rate(q.metYes, q.judged)}（部分完成 ${q.metPartial} · 未完成 ${q.metNo}${q.metUnknown > 0 ? ` · 未定 ${q.metUnknown}` : ''}）· 检出缺陷率 ${rate(q.withDefects, q.judged)} · 正确交付率 ${rate(q.correct, q.judged)}（完成需求且裁决里没有缺陷）`,
+      );
+      out.push(`  缺陷类：${q.defectCategories.length > 0 ? q.defectCategories.map((c) => `${c.category} ${c.count}`).join(' · ') : '没有记缺陷'}；未覆盖的缺陷类：${q.uncovered.join('、')}`);
+    } else {
+      out.push(`  完成需求率 / 检出缺陷率 / 正确交付：无数——真值是用户对每次新交付的裁决，待裁决 ${a.pendingVerdict} 条（anchors list --pending）`);
+    }
     if (a.levels.seen > 0) {
       out.push(
         `  验证代码三级回放的前两级（零 token，不需要裁决）：交付原样上一致 ${rate(a.levels.r1Pass, a.levels.seen)} · base 上有测试级失败 ${rate(a.levels.r2Fail, a.levels.seen)}——` +
@@ -505,7 +563,7 @@ export function renderGroup(g: GroupReport): string[] {
     }
     for (const s of a.seeds) {
       out.push(
-        `    ${s.id}  起点 ${s.from} → 新交付 ${s.run ?? '-'}  ${s.status ?? '-'}${s.leak.length > 0 ? `  哨兵：${s.leak.join('、')}` : ''}${s.r1 === null ? '' : `  验证代码：交付上一致 ${s.r1} · base 上 ${s.r2}`}`,
+        `    ${s.id}  起点 ${s.from} → 新交付 ${s.run ?? '-'}  ${s.status ?? '-'}${s.leak.length > 0 ? `  哨兵：${s.leak.join('、')}` : ''}${s.r1 === null ? '' : `  验证代码：交付上一致 ${s.r1} · base 上 ${s.r2}`}${s.met === null ? '' : `  裁决：完成需求 ${s.met}${s.defects > 0 ? ` · 缺陷 ${s.defects}` : ''}`}`,
       );
     }
   } else if (g.kind === 'anchor') {

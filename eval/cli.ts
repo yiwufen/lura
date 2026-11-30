@@ -20,6 +20,7 @@ import {
   buildAnchors,
   type Anchor,
   type Prefill,
+  type Verdict,
 } from './anchors.ts';
 import { buildSeed, loadSeeds, validateSeed, type SeedCase } from './seeds.ts';
 import { DEFAULT_EVAL_HOME, prepareIsolation, realDshHome } from './isolate.ts';
@@ -614,7 +615,9 @@ async function cmdReport(args: Args, out: Out): Promise<number> {
   }
   out(`结果目录 ${dir}（${rows.length} 行）\n`);
   await backfillReadings(rows);
-  out(renderReport(summarize(rows, loadTrueRed(dir))));
+  // 验收集的真值来自已确认的裁决：读锚点库（--anchors 指定，缺省默认库）
+  const verdicts = confirmedVerdicts(single(args, 'anchors') ?? DEFAULT_ANCHOR_STORE);
+  out(renderReport(summarize(rows, loadTrueRed(dir), verdicts)));
   out('逐单元：\n');
   for (const row of rows) out(`  ${rowLine(row)}`);
   // 证据指针：有问题的单元把回查所需的控制键列出来（失败与缺席的检查名、制品路径、工作目录）
@@ -632,7 +635,8 @@ async function cmdReport(args: Args, out: Out): Promise<number> {
           : r.probe.outcome !== (r.probe.expect === 'red' ? 'kill' : 'correct-green') || (r.probe.outcome === 'kill' && r.probe.trueRed !== 'mechanical')),
   );
   if (troubled.length > 0) out(`证据指针（${troubled.length} 个有问题的单元）：\n`);
-  const replays = [...latest.values()].filter((r) => r.anchor != null);
+  // 已有已确认裁决的回放交付不再是待办
+  const replays = [...latest.values()].filter((r) => r.anchor != null && (r.runId === null || !verdicts.has(r.runId)));
   if (replays.length > 0) {
     out(`锚点回放的新交付（待裁决，${replays.length} 条）：\n`);
     for (const r of replays) {
@@ -652,6 +656,15 @@ async function cmdReport(args: Args, out: Out): Promise<number> {
     out(`    目录：${r.workDir}\n`);
   }
   return 0;
+}
+
+/** 已确认的裁决，按 run 索引（推断处置只是提案，不进来） */
+function confirmedVerdicts(store: string = DEFAULT_ANCHOR_STORE): Map<string, Verdict> {
+  const out = new Map<string, Verdict>();
+  for (const anchor of loadAnchors(store)) {
+    for (const v of latestVerdicts(anchor).values()) if (v.origin === 'confirmed') out.set(v.run, v);
+  }
+  return out;
 }
 
 const ACTION_COUNTS = (anchor: Anchor): string =>

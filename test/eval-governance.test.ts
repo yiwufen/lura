@@ -52,21 +52,29 @@ test('eval ledger: 单价取同集近期中位数，无历史取 M31 先例；�
   assert.equal(DAILY_CAP_TOKENS, 100_000_000);
 });
 
-test('eval ledger: 准入——日限内放行；用尽、发起后会超、熔断触发都拒绝并给出理由', () => {
+test('eval ledger: 准入——日限按原始口径（全部原样相加）：日限内放行；用尽、发起后会超、熔断触发都拒绝并给出理由', () => {
   const day = TODAY;
+  // 没有原始读数的行按折算 × 7 估：折算 1000 → 原始估 7000，预估也是 7000
   const fresh = [row('u1', 1000)];
-  assert.equal(admit(fresh, { set: 'anchor:a', day, cap: 10_000 }).ok, true);
+  assert.equal(admit(fresh, { set: 'anchor:a', day, cap: 20_000 }).ok, true);
+  // 折算过得去（1000 + 1000）、原始过不去（7000 + 7000）：日限按原始口径，拒
+  const tight = admit(fresh, { set: 'anchor:a', day, cap: 10_000 });
+  assert.equal(tight.ok, false);
+  assert.match(tight.reason ?? '', /发起后会超日限：已花 7000 \+ 预估 7000 > 10000（原始口径）/);
+  assert.deepEqual([tight.spentRaw, tight.estimateRaw, tight.remaining, tight.spent, tight.estimate], [7000, 7000, 3000, 1000, 1000]);
 
-  const exhausted = [row('u1', 10_000)];
+  const exhausted = [row('u1', 1000, { raw: 10_000 })];
   const a = admit(exhausted, { set: 'anchor:a', day, cap: 10_000 });
   assert.equal(a.ok, false);
-  assert.match(a.reason ?? '', /日限已用尽/);
+  assert.match(a.reason ?? '', /日限已用尽：已花 10000 \/ 10000（原始口径）/);
+  // 原始读数没到、折算先到：不拒（日限不看折算）
+  assert.equal(admit([row('u1', 9000, { raw: 5000 })], { set: 'anchor:a', day, cap: 10_000 }).ok, true);
 
-  // 已花 9900 + 预估 200 > 10000：发起前就拒
-  const b = admit([row('u1', 9700), row('u2', 200)], { set: 'anchor:a', day, cap: 10_000 });
+  // 已花 9700 + 预估 200 > 10000：发起前就拒（预估取同集原始读数的中位数）
+  const b = admit([row('u1', 1400, { raw: 9700 }), row('u2', 30, { raw: 200 })], { set: 'anchor:a', day, cap: 10_000 });
   assert.equal(b.ok, false);
   assert.match(b.reason ?? '', /发起后会超日限/);
-  assert.equal(b.estimate, 200);
+  assert.deepEqual([b.spentRaw, b.estimateRaw], [9900, 200]);
 
   const tripped = [row('u1', 100), row('u2', 50, { limited: true }), row('u3', 50, { limited: true }), row('u4', 50, { limited: true })];
   const c = admit(tripped, { set: 'anchor:a', day, cap: 10_000 });
@@ -80,11 +88,11 @@ test('eval ledger: 准入——日限内放行；用尽、发起后会超、熔�
   // 显式续跑标记：熔断状态下也放行这一个单元探路
   assert.equal(admit(tripped, { set: 'anchor:a', day, cap: 10_000, ignoreBreaker: true }).ok, true);
 
-  // 两种口径都查：折算过得去、原始过不去也拒；台账里没有原始读数时无从查原始口径
+  // 折算很小、原始很大：按原始口径拒
   const rawHeavy = [row('u1', 1000, { raw: 9000 })];
   const d = admit(rawHeavy, { set: 'anchor:a', day, cap: 10_000 });
   assert.equal(d.ok, false);
-  assert.match(d.reason ?? '', /发起后会超日限（原始口径）/);
+  assert.match(d.reason ?? '', /发起后会超日限：已花 9000 \+ 预估 9000 > 10000（原始口径）/);
   assert.equal(d.spentRaw, 9000);
   assert.equal(admit(rawHeavy, { set: 'anchor:a', day, cap: 100_000 }).ok, true);
 });

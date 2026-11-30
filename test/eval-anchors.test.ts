@@ -389,6 +389,20 @@ test('eval anchors: 端到端回放——一次性源仓只到起点交付的 ba
   assert.match(filled[1]!.recheck?.levels ?? '', /^\d{4}-/);
   assert.equal(await main(['run', 'levels', '--dir', again], () => {}), 1);
   assert.equal(await main(['run', 'levels'], () => {}), 2);
+  // 验收集的质量读数只来自已确认的裁决：裁决一进来就出数；推断处置只是提案，不进分母
+  assert.equal(await main(['verdict', '--anchors', S.store, '--run', row.runId!, '--met', 'yes', '--defect', 'scope:越界改动'], () => {}), 0);
+  said = '';
+  assert.equal(await main(['report', '--dir', runDir, '--anchors', S.store], (x) => (said += x)), 0);
+  assert.match(said, /锚点回放 1 个（验收集，已裁决 1 条）/);
+  assert.match(said, /已裁决 1 条，未裁决 0 条不进分母/);
+  assert.match(said, /完成需求率 1\/1.*检出缺陷率 1\/1 · 正确交付率 0\/1/);
+  assert.match(said, /缺陷类：scope 1；未覆盖的缺陷类：.*requirement-gap/);
+  assert.match(said, /裁决：完成需求 yes · 缺陷 1/);
+  assert.doesNotMatch(said, /锚点回放的新交付（待裁决/);
+  // 报告缺省读默认锚点库；这次裁决记在测试库里，不指定库时仍是无数（不替用户编数）
+  said = '';
+  assert.equal(await main(['report', '--dir', runDir, '--anchors', join(dir, 'no-such-store')], (x) => (said += x)), 0);
+  assert.match(said, /无数——真值是用户对每次新交付的裁决，待裁决 1 条/);
 
 test('eval anchors: 待办裁决的工作单——落在仓库外，按原因分节，每节带现成的裁决命令', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'm38-anchor-sheet-'));

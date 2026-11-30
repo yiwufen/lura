@@ -72,11 +72,14 @@ export function clausesOf(task: string): string[] {
 /** 一个 run 的最后一次裁决 */
 const lastVerdict = (verdicts: readonly Verdict[], run: string): Verdict | null => verdicts.filter((v) => v.run === run).at(-1) ?? null;
 
-/** 树的角色：只认已确认的裁决；推断处置与没有裁决的交付一律「未确认」 */
+/**
+ * 树的角色：只认已确认的裁决；推断处置与没有裁决的交付一律「未确认」。
+ * 参考解 = 被验收的版本（完成需求且没有缺陷）——它怎么落地不改变这一点：回放交付没有处置，验收了还没合并的也一样
+ */
 export function roleOf(verdict: Verdict | null): TreeRole {
   if (verdict === null || verdict.origin !== 'confirmed') return 'unconfirmed';
   if (verdict.action === 'merged-after-fix') return 'pre-fix';
-  if (verdict.action === 'merged-as-is' && verdict.requirementMet === 'yes' && verdict.defects.length === 0) return 'reference';
+  if (verdict.requirementMet === 'yes' && verdict.defects.length === 0) return 'reference';
   return 'rejected';
 }
 
