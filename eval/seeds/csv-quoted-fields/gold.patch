@@ -1,0 +1,85 @@
+diff --git a/src/csv.ts b/src/csv.ts
+index ffd047da1a569790c486f1822d989f6ef50da26e..83da4cfd6cd939417a5544ff6daaf8c78aed8541 100644
+--- a/src/csv.ts
++++ b/src/csv.ts
+@@ -1,16 +1,72 @@
+-/** 极简 CSV：只认单字符分隔符，不处理引号。 */
++/** RFC 4180 的行解析：引号包裹的字段可含分隔符，`""` 表示一个引号。 */
+ export function parseCsvLine(line: string, delimiter = ','): string[] {
+   if (line.length === 0) return [];
+-  return line.split(delimiter);
++  const cells: string[] = [];
++  let cell = '';
++  let quoted = false;
++  for (let i = 0; i < line.length; i++) {
++    const ch = line[i]!;
++    if (quoted) {
++      if (ch !== '"') {
++        cell += ch;
++      } else if (line[i + 1] === '"') {
++        cell += '"';
++        i++;
++      } else {
++        quoted = false;
++      }
++    } else if (ch === '"' && cell === '') {
++      quoted = true;
++    } else if (ch === delimiter) {
++      cells.push(cell);
++      cell = '';
++    } else {
++      cell += ch;
++    }
++  }
++  cells.push(cell);
++  return cells;
+ }
+ 
+-/** 解析整段 CSV 文本，首行为表头；空行跳过。 */
++/** 按记录切分整段文本：引号外的换行才是记录分隔符，空记录跳过。 */
++export function splitCsvRecords(text: string): string[] {
++  const records: string[] = [];
++  let record = '';
++  let quoted = false;
++  for (let i = 0; i < text.length; i++) {
++    const ch = text[i]!;
++    if (quoted) {
++      record += ch;
++      if (ch === '"') {
++        if (text[i + 1] === '"') {
++          record += '"';
++          i++;
++        } else {
++          quoted = false;
++        }
++      }
++    } else if (ch === '"') {
++      quoted = true;
++      record += ch;
++    } else if (ch === '\n' || ch === '\r') {
++      if (ch === '\r' && text[i + 1] === '\n') i++;
++      if (record.length > 0) records.push(record);
++      record = '';
++    } else {
++      record += ch;
++    }
++  }
++  if (record.length > 0) records.push(record);
++  return records;
++}
++
++/** 解析整段 CSV 文本，首行为表头。 */
+ export function parseCsv(text: string, delimiter = ','): Record<string, string>[] {
+-  const lines = text.split(/\r?\n/).filter((line) => line.length > 0);
+-  if (lines.length === 0) return [];
+-  const header = parseCsvLine(lines[0]!, delimiter);
+-  return lines.slice(1).map((line) => {
+-    const cells = parseCsvLine(line, delimiter);
++  const records = splitCsvRecords(text);
++  if (records.length === 0) return [];
++  const header = parseCsvLine(records[0]!, delimiter);
++  return records.slice(1).map((record) => {
++    const cells = parseCsvLine(record, delimiter);
+     const row: Record<string, string> = {};
+     header.forEach((key, i) => {
+       row[key] = cells[i] ?? '';

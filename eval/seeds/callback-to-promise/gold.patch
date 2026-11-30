@@ -1,0 +1,14 @@
+diff --git a/src/store.ts b/src/store.ts
+index 967105c48afdf08556c6261db47010f05b2626e9..3756653908e12c1262c97f819f717884d1f7b219 100644
+--- a/src/store.ts
++++ b/src/store.ts
+@@ -12,3 +12,9 @@ export function get(key: string, callback: (err: Error | null, value?: string) =
+ export function set(key: string, value: string): void {
+   data.set(key, value);
+ }
++
++/** Promise 式读取；与回调式 API 读写同一份数据。 */
++export function getAsync(key: string): Promise<string> {
++  if (!data.has(key)) return Promise.reject(new Error(`missing key: ${key}`));
++  return Promise.resolve(data.get(key)!);
++}

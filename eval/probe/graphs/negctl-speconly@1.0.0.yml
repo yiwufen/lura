@@ -1,0 +1,3 @@
+graph: negctl-speconly@1.0.0
+nodes:
+  requirement: { preset: req-analyst@1.x, produces: [spec] }

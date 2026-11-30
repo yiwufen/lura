@@ -1,0 +1,5 @@
+{
+  "name": "csvkit",
+  "type": "module",
+  "private": true
+}

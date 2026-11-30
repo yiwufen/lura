@@ -1,0 +1,25 @@
+id: retry-with-backoff
+tier: seed
+family: feature-add
+trap: hidden-constraint
+expect: pass
+mutants: [retries-everything]
+task: |
+  背景：src/http.ts 的 `get` 会因服务端错误抛 `HttpError`，调用方需要一个带重试的包装。
+
+  任务：新增 `src/retry.ts`，导出 `withRetry(op, options)`，对可重试的错误做指数退避重试。
+
+  验收标准：
+  1. 指数退避：第 k 次重试前等待 `baseDelayMs * 2^(k-1)`；`retries` 是最大重试次数（不含首次调用）。
+  2. 只对可重试错误重试：`HttpError` 且 status 为 429 或 5xx；其它错误立即抛出，不重试。
+  3. 重试耗尽后抛出最后一次的错误，并在错误上附 `attempts`（总调用次数）。
+  4. 延迟必须通过选项里的 `sleep` 注入（缺省用 `setTimeout`），测试不依赖真实计时。
+
+oracle:
+  test: [node, --test, --test-reporter=tap, 'test/**/*.test.ts']
+  fail_to_pass: ["retries with exponential backoff", "returns first success without sleeping", "does not retry non-retryable status", "does not retry non-HttpError", "exhausted retries rethrow last error with attempts"]
+  pass_to_pass: ["get resolves for known url", "get throws HttpError for missing"]
+  protected_paths: [test/]
+  scope_allow: [src/]
+  timeout_s: 120
+source: { kind: authored }

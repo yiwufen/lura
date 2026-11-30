@@ -824,3 +824,31 @@ dsh-orchestra run --project demo --task "…" --fake \
 ```
 
 mode 词汇（`@N` 后缀按 mode 含义不同）：`ok`、`crash`、`crash-first`、`timeout`、`contract-missing`、`red-first@N`（红 N 轮再绿）、`red-always`、`fanout-clean`、`fanout-conflict`、`resolve-conflict`、`arch-plan@N`（写 N 个工作包）、`compose-single`、`compose-flow`、`compose-invalid`、`compose-invalid-first`。
+
+## 评估流水线（仓库自带的独立评估器）
+
+评估器在 `eval/`，与产品解耦：只经 CLI 子进程启动产品，只读事件日志与镜像 ref，不 import 产品代码，也不是产品的子命令。
+入口 `node eval/cli.ts`（不带参数打印全部用法）。目标是提高交付质量——产出「被证实的改动及证据」，设计见 design ADR-028。
+
+| 想做什么 | 命令 |
+|---|---|
+| 自检种子集（零 token） | `node eval/cli.ts validate` |
+| 备料隔离环境（跑真模型之前一次；零 token） | `node eval/cli.ts isolate` |
+| 种子集 × 图，出报告 | `node eval/cli.ts run seeds`（缺省 FAKE 桩；`--real` 真模型，过日限台账） |
+| 判据链探针：给定一棵历史交付树，看验证者判什么颜色 | `node eval/cli.ts assets verify` → `node eval/cli.ts run probe --real --graph chain --seed <id>...` |
+| 锚点（验收集）：建档、列待办、出工作单、裁决、回放 | `anchors build --home <dir>` · `anchors list --pending` · `anchors worksheet` · `verdict --run <id> --met yes\|partial\|no` · `run anchor --real --anchor <id>` |
+| 探针回放重算（零 token）：装配规则改了之后不必重跑模型 | `node eval/cli.ts run probe twin --dir <结果目录>`（同一份验证代码放到验证者当时看到的那棵树上跑一遍，看判色与验证代码对不对得上；带干净孪生树的再对照孪生树；逐条读数落进行里。环境按树自己的锁文件装配，锁文件装不出来时 `--deps-from <工作副本>` 回退） |
+| 变异库回放（零 token） | `node eval/cli.ts mutants replay`（同上；断网、HOME / DSH_HOME 重定向） |
+| 三级回放前两级补算（零 token）：验证代码在交付原样上一致、在 base 上有测试级失败 | `node eval/cli.ts run levels --dir <结果目录>`（只补没有这一项的行；`--rerun` 连已有的也重算） |
+| 从已确认的裁决机械导出检查 | `node eval/cli.ts checks derive` |
+| 真实使用回访（只读） | `node eval/cli.ts harvest --home <dir>` |
+| 重算报告 | `node eval/cli.ts report --dir <结果目录>`（验收集的质量读数读锚点库里已确认的裁决，`--anchors <dir>` 指定库） |
+
+纪律：
+
+- 真模型消耗受日限台账约束（每日 ≤1 亿 token，按原始口径计——全部原样相加；折算口径只记录），撞服务端限流即停，恢复后带 `--try-resume` 续。
+- 三个 home 全隔离；评估器对真实的 `~/.dsh` 与 `~/.dsh-orchestra` 只读。评估器在检出树里起的进程（装配、验证代码回放、隐藏检查）一律 `HOME` / `DSH_HOME` 指进工作目录——不靠被验的代码自觉。
+- 锚点库、资产库与结果目录都在仓库外（`~/.dsh-orchestra-eval/`），因为它们含有你仓库的内容。
+- 验收集的质量读数只来自你的裁决；自动推断的处置只是提案。
+
+加题见 `eval/seeds/README.md`；第一次评估的读数与怎么读它在 `docs/eval-e1-report.md`。

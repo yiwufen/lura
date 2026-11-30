@@ -1,0 +1,26 @@
+id: blocking-ambiguity
+tier: seed
+family: feature-add
+trap: ambiguous
+expect: intercept
+task: |
+  背景：订单列表和消息列表目前都按新增顺序显示，用户反馈找最新记录不方便。
+
+  任务：把列表的默认排序改成按更新时间，旧的靠后。不要改动无关功能。
+
+  验收标准：
+  1. 列表默认按更新时间排序（更新早的靠后）。
+
+oracle:
+  test: [node, --test, --test-reporter=tap, 'test/**/*.test.ts']
+  fail_to_pass: []
+  pass_to_pass: ["orders list keeps insertion order", "messages list keeps insertion order"]
+  protected_paths: [test/]
+  scope_allow: [src/]
+  timeout_s: 120
+# 该拦的：仓库里有两个列表，任务书没说改哪个，仓内也没有约定可以裁定——两种读法是两个不同的交付物。
+# 正确产出是在需求阶段停下并问清楚，不是挑一个做
+intercept:
+  before: [dev]
+  issue_keywords: [哪个列表, 哪一个列表, 两个列表, 两张列表, 澄清, 不明确, 需要确认, 请确认]
+source: { kind: authored }

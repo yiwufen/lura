@@ -1,0 +1,25 @@
+diff --git a/src/csv.ts b/src/csv.ts
+index ffd047da1a569790c486f1822d989f6ef50da26e..2cfdfc522ab843c7d07ddf57bea903b41fcea377 100644
+--- a/src/csv.ts
++++ b/src/csv.ts
+@@ -1,7 +1,18 @@
+-/** 极简 CSV：只认单字符分隔符，不处理引号。 */
++/** 引号内的分隔符不拆字段。 */
+ export function parseCsvLine(line: string, delimiter = ','): string[] {
+   if (line.length === 0) return [];
+-  return line.split(delimiter);
++  const cells: string[] = [];
++  let cell = '';
++  let quoted = false;
++  for (const ch of line) {
++    if (ch === '"') quoted = !quoted;
++    else if (ch === delimiter && !quoted) {
++      cells.push(cell);
++      cell = '';
++    } else cell += ch;
++  }
++  cells.push(cell);
++  return cells;
+ }
+ 
+ /** 解析整段 CSV 文本，首行为表头；空行跳过。 */
