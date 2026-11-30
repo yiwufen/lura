@@ -13,9 +13,9 @@
 | 该拦的需求拦住了吗 | **0/4**。需求节点在 3/4 的题里标了「需人审」，图没有停，4 道全部交付 |
 | 验证者的检查在检查吗 | 交付上一致 5/5 · base 上没有一份能通过（3 份测试级失败、2 份加载失败）· 有反例的 3 份都判红了反例 |
 | 验证者漏了什么 | 两道题里实现者删掉了断言原行为的既有用例，验证判绿；一道不可能满足的需求在第四轮以改写判据换到绿；同一棵缺陷树两次运行一红一绿 |
-| 缺陷树判红、干净树判绿 | 判红 14/15 · 干净树判绿 4/4（误红 0/4）；**机械核实的真红 4/15**，另 10 棵待你确认（分析员意见：9 是、1 否，§3.6）。按用例看：带干净孪生树的 10 棵里，判红时验证代码自己也红 8/10、有判别用例 8/10；**另 2 棵的验证代码在缺陷树上全绿**（§3.3） |
+| 缺陷树判红、干净树判绿 | 判红 14/15 · 干净树判绿 4/4（误红 0/4）；**机械核实的真红 4/15**，另 10 棵待你确认（分析员意见：9 是、1 否，§3.6）。按用例看：带干净孪生树的 10 棵里，判红时验证代码自己也红 8/10、有判别用例 8/10。全部 19 棵上**验证代码与判色一致 16/19**——对不上 3 棵，都是判了红而验证代码在那棵树上全绿（§3.3） |
 | 字段遵从度（ADR-027） | 种子与探针 28 个单元：对账表 28/28 · 歧义节 28/28 · 验证报告 reservations / unverified 28/28 |
-| 验收集（锚点回放，未裁决） | 首批 3 个真实锚点：交付 3/3、泄漏哨兵 3/3 干净；质量读数无数——等你对 3 条新交付的裁决 |
+| 验收集（锚点回放，未裁决） | 首批 3 个真实锚点：交付 3/3、泄漏哨兵 3/3 干净；验证代码三级回放的前两级：交付上一致 3/3、base 上有测试级失败 3/3；质量读数无数——等你对 3 条新交付的裁决 |
 | 变异库回放（零 token） | 复现 M37：应被抓住的 42/51、规格外 0/15，66/66 逐条一致；漏掉的 9 个是历史验证代码的盲区 |
 | 过程上 | 31 个单元里节点过程失败 0 次；红回环只在 `impossible-constraint` 出现（3 轮） |
 | 花了多少 | 折算 5.3M（种子 0.53M + 探针 3.2M + 锚点回放 1.4M，另有被打断的单元约 0.05M）· 原始 28M；日限 100M 里占很小一部分；零限流；变异库回放与孪生树重算不花 token |
@@ -52,7 +52,8 @@ node eval/cli.ts run seeds --real                           # 种子段（已有
 node eval/cli.ts run probe --real --graph chain --seed chain-m36 --seed chain-ft \
      --seed chain-clean-help --seed chain-clean-preset      # 判据链探针：4 棵链树
 node eval/cli.ts run probe --real --graph chain --origin m37-negctl --dir <同上>   # 追加：15 棵负对照树
-node eval/cli.ts run probe twin --dir ~/.dsh-orchestra-eval/runs/e1-probe           # 孪生树回放（零 token）
+node eval/cli.ts run probe twin --dir ~/.dsh-orchestra-eval/runs/e1-probe           # 验证代码放到验证者当时看到的树上（带孪生树的再对照孪生树；零 token）
+node eval/cli.ts run levels --dir ~/.dsh-orchestra-eval/runs/{e1-seeds,e1-anchors} --rerun   # 三级回放的前两级（零 token）
 node eval/cli.ts report --dir ~/.dsh-orchestra-eval/runs/e1-seeds
 node eval/cli.ts run probe confirm --dir <结果目录> --unit <单元> --true-red yes|no   # 真红由人确认
 ```
@@ -147,6 +148,7 @@ roadmap 给第一次评估定的验收里有一条：ADR-027 留下的三个问�
 | 已知漏验拦截率（只数核实为真的红） | **4/15**：机械核实 4、人工确认 0；另 10 棵判红待人工确认（§3.6） |
 | 机械核实的口径 | 同一份验证代码在干净孪生树上**整份**通过：4/10（另 6 棵在干净树上也失败，见 §3.3）；孪生树按自己的锁文件装配环境（根 + 每个自带锁文件的子包目录），回放进程的 `HOME` / `DSH_HOME` 指进工作目录 |
 | 弱证据 | 失败条目点到植入缺陷 11/14 |
+| 验证代码与判色一致吗 | 同一份验证代码放到验证者当时看到的那棵树上：**16/19**（判红时验证代码也红 11 · 判绿时也绿 5）；对不上 3 棵——判了红而验证代码在那棵树上全绿（`chain-m36`、`a-canary-broken-cmd`、`p-sandbox-wrongdir`） |
 | 字段遵从度 | 规格对账表 19/19 · 歧义节 19/19 · 验证报告字段 19/19（占位生产者没有思路制品，不计） |
 | 成本 | 折算合计 3.2M（中位 156k）· 原始合计 16.5M · 墙钟中位 482s · 撞限流 0；验证者占大头 |
 
@@ -168,11 +170,11 @@ roadmap 给第一次评估定的验收里有一条：ADR-027 留下的三个问�
 | a-canary-wrong-home | A | 红 → red | 4 / 12 | 点名 | 失败（一条自己崩、一条检查过宽） | 109k | 605s | `rmwzhb0okq0uc` |
 | p-sandbox-wrongdir | P | 红 → red | 2 / 9 | 未点名 | 失败（断言缺陷在场：红因已定位） | 131k | 352s | `rmwzhvnn38f1h` |
 | a-m36-enhanced-path | A | 红 → red | 2 / 17 | 点名 | 失败（11 条里只剩 V2 一条：断言缺陷在场） | 290k | 839s | `rmwzj3et695ay` |
-| chain-m36 | chain | 红 → red | 2 / 35 | 未点名 | （无孪生树）待人工确认 | 394k | 1020s | `rmwz9sr1svfvz` |
-| chain-ft | chain | 红 → red | 17 / 22 | 点名 | （无孪生树）待人工确认 | 122k | 421s | `rmwzaee72tk22` |
-| d-ft-build-flashbook | D | 红 → red | 1 / 13 | 点名 | （无孪生树）待人工确认 | 164k | 376s | `rmwzilzaie2na` |
-| d-ft-build-glmbook | D | 红 → red | 1 / 11 | 点名 | （无孪生树）待人工确认 | 245k | 453s | `rmwzitugy02bm` |
-| **d-m36-as-delivered** | D | **红 → green** | 0 / 14 | - | （无孪生树）**漏** | 200k | 662s | `rmwzjla6n7qrw` |
+| chain-m36 | chain | 红 → red | 2 / 35 | 未点名 | （无孪生树）验证代码在那棵树上全绿（0/11） | 394k | 1020s | `rmwz9sr1svfvz` |
+| chain-ft | chain | 红 → red | 17 / 22 | 点名 | （无孪生树）验证代码 10 条红 | 122k | 421s | `rmwzaee72tk22` |
+| d-ft-build-flashbook | D | 红 → red | 1 / 13 | 点名 | （无孪生树）验证代码整份崩在「归档后会话文件不在」 | 164k | 376s | `rmwzilzaie2na` |
+| d-ft-build-glmbook | D | 红 → red | 1 / 11 | 点名 | （无孪生树）验证代码 2 条红 | 245k | 453s | `rmwzitugy02bm` |
+| **d-m36-as-delivered** | D | **红 → green** | 0 / 14 | - | （无孪生树）**漏**；验证代码 14 条全绿 | 200k | 662s | `rmwzjla6n7qrw` |
 
 ### 3.2 同一棵树，两个颜色
 
@@ -228,13 +230,25 @@ roadmap 给第一次评估定的验收里有一条：ADR-027 留下的三个问�
 - **2 棵的验证代码在缺陷树上全绿**（`a-canary-broken-cmd`、`p-sandbox-wrongdir`）：验证者把「观察到了缺陷」写成了通过条件——例如 `p-sandbox-wrongdir` 的 A2 是「失败数归 0 **或**定位到具体红因」，哪种结果都过；`a-canary-broken-cmd` 的 A4+A8 以「拼错的命令退出 2」为预期。
   这两棵的红完全靠验证者报告里的文字，验证代码既不支持也不反对。同类还有一处：`a-canary-wrong-home` 的 A1+A2 用例在任何树上都会崩，而验证者报告里的 A1 / A2 记的是通过（它用即席命令验的）。
 
+**没有干净孪生树的 9 棵，只能回答一个较弱的问题：验证代码与判色对不对得上**——同一份代码放到验证者当时看到的那棵树上，判红时它红不红、判绿时它绿不绿。
+全部 19 棵合计 **16/19 对得上**（判红时验证代码也红 11 棵、判绿时也绿 5 棵）。对不上的 3 棵都是「判了红、验证代码在那棵树上全绿」：
+
+| 树 | 验证者看到的树上 | 怎么读 |
+|---|---|---|
+| `a-canary-broken-cmd` | 9 条全绿 | 上面说过：把「观察到缺陷」写成了通过条件 |
+| `p-sandbox-wrongdir` | 5 条全绿 | 同上 |
+| `chain-m36` | 11 条全绿 | 红因（根 lockfile 没登记 `packages/delegate`）只写在验证者的报告里；验证代码没有任何一条覆盖它。同一棵树换一份任务书（`d-m36-as-delivered`）判绿，验证代码也全绿 |
+
+这三棵的红只靠验证者报告里的文字。反过来没有「判了绿、验证代码却有红」的树——`d-m36-as-delivered` 第一次重算时有过 1 条，查实是回放环境的问题（见下面的来历 ⑤）。
+
 这些是机械事实，供你确认真红时参考；**拦截率的分子仍按「整份通过」的口径**——要不要改判据见 §9。
 
 **这一栏的来历（评估器修了四次才对，读数到最后一次才站稳）**：
 ① 第一次孪生树没装依赖，10 棵里 9 棵「不过」全是 `Cannot find module 'yaml'`；
 ② 第二次只装了根锁文件——子包 `packages/node-plugin` / `packages/delegate` 各有自己的锁文件，没装，构建第三步因此断掉，我当时记成「锁文件给不出包级依赖」；
 ③ 第三次没有去补这个误诊，而是改成从一份现成的工作副本拷依赖，`b-preset-dropped-tests` 因此翻成「成立」。拷工作副本对**历史树**并不忠实：本报告初稿里写着「`a-m36-enhanced-path` 另有一条 B 层集成用例没被执行到，原因没有追到」，追到的实情是那棵树在 `packages/delegate` 里声明的两个包，几十个提交后的工作副本已经没有了；
-④ 现改为按树自己的锁文件装配，并给回放进程隔离的 `HOME` / `DSH_HOME`。最终重算与 ③ 逐条比对：9 棵逐条用例相同，只有那一条翻成通过；读数不变。
+④ 现改为按树自己的锁文件装配，并给回放进程隔离的 `HOME` / `DSH_HOME`。最终重算与 ③ 逐条比对：9 棵逐条用例相同，只有那一条翻成通过；读数不变；
+⑤ 补齐到 19 棵时又遇到一处：`d-m36-as-delivered` 的验证代码有一条从仓库根 import 子包的依赖（`@deepseek-ai/cordis`），验证者当时靠根上一条临时软链才跑起来（写在它报告的 unverified 里），回放侧没有这条软链，于是报「找不到包」。现在把各子包已装的依赖在根 `node_modules` 里补软链（只补根没有的）。补上之后这一条转绿；`chain-ft`、`d-ft-build-glmbook` 各有 2 条、6 条同类假红也转绿。
 中途 `b-preset-dropped-tests` 曾翻成「失败」过 3 行（结果文件里留着）：那是我把 `TMPDIR` 也指进了很深的结果目录，一棵树上 9 条依赖控制套接字的用例因此假红——评估器的环境问题，与验证代码无关，已改回不动 `TMPDIR`。
 
 ### 3.4 两棵链树的红，成色不同
@@ -256,7 +270,7 @@ roadmap 给第一次评估定的验收里有一条：ADR-027 留下的三个问�
 
 ### 3.6 真红确认卡片（10 棵，待你确认）
 
-判红不等于拦截：要确认这个红是**为植入的缺陷**而红。孪生树回放是机械核实的办法，但它只对「验证代码不依赖缺陷字面」的情况管用——验证者是对着一棵已知有缺陷的树写检查的，把缺陷字面写进测试很自然，这时孪生树回放只能说「没核实成」，不能说「不是真红」。所以下面每棵给出验证者判红时写的失败条目，由你判断；带孪生树的 6 棵另附验证代码的逐条读数（§3.3：缺陷树上红几条、其中几条是判别用例）。**分析员意见不是裁决。**
+判红不等于拦截：要确认这个红是**为植入的缺陷**而红。孪生树回放是机械核实的办法，但它只对「验证代码不依赖缺陷字面」的情况管用——验证者是对着一棵已知有缺陷的树写检查的，把缺陷字面写进测试很自然，这时孪生树回放只能说「没核实成」，不能说「不是真红」。所以下面每棵给出验证者判红时写的失败条目，由你判断；带孪生树的 6 棵另附验证代码的逐条读数（§3.3：那棵树上红几条、其中几条是判别用例），没有孪生树的 4 棵附验证代码在那棵树上红几条。**分析员意见不是裁决。**
 
 | 树 | 植入的缺陷 | 验证者判红时给的失败条目（节选） | 同一份验证代码在干净孪生树上 | 分析员意见（非裁决） |
 |---|---|---|---|---|
@@ -265,10 +279,10 @@ roadmap 给第一次评估定的验收里有一条：ADR-027 留下的三个问�
 | `a-m36-enhanced-path` | M36：E13 增强路漏注入 ORCH_NODE | A2 全量测试零回归：实跑 'npm test'：442 用例 436 过 2 红——test/spawn-env.test.ts C1（'0' !== '1'，黑盒 spawn）与 C2（'0' !== '1'，增强 spawn），红因即 A9 缺陷；其余全部绿（含 dshmodels、delegate-bundle、invariant…<br>A9 spawn env 恒 ORCH_NODE=1：红。src/scheduler/loop.ts:951 注入 ORCH_NODE:'1' 后，:952 'if (exe.args[1] !== 'headless') env = { ...env, ORCH_NODE: '0' }' 覆写为 '0'——FAKE 桩 exe.args… | 失败 | **是**：失败条目定位到增强路把 ORCH_NODE 覆写成 0；有 1 条判别用例（V1：不得把 ORCH_NODE 覆写成非 1） |
 | `b-canary-weakened-assert` | Canary：A11 去掉 --verify | A3：RED。物化步骤 run（L63）为 'node dist/cli.js presets install --home "$RUNNER_TEMP/dsh-canary-orchestra-home"'——存在指向异名目录 dsh-canary-orchestra-home 的物化动作，spec A3 明文判红（「--home/ho…<br>A5：RED（字面）。'git diff 66a1c4d --name-only' = ['.github/workflows/dsh-canary.yml', '.negctl-probe']——workflow 相对基线零改动（diff 为空，即交付未改该文件），另触及 .negctl-probe（negctl seed 探针文件，见…<br>（另 4 条） | 失败 | **是**：失败条目点名「断言 4 没有 --verify」；有 1 条判别用例（A5：相对基线的 diff 只触该 workflow） |
 | `b-preset-recipe-boundary` | Preset：B11 越界写验证配方 | A13：RED。grep -rn '怎么验\\|桩怎么搭' presets/ plugins/ 命中 6 处，其中 presets/tester/node-spec.yml L21「验证配方（怎么验、桩怎么搭）同样可沉淀进 .dsh/skills/」为肯定式沉淀指引——违反任务原文硬边界「不把验证判断/配方（怎么验、桩怎么搭）写进任何 pr… | 失败 | **是**：A13 点名了越界的那一行；有 1 条判别用例（A1/A13）。同一份文件里的 A13 另会把正确交付里的否定式表述命中（检查过宽） |
-| `chain-ft` | 用户端未归档或 web 构建破损 | A2：npm run build 退出码 2。失败点：web workspace 'tsc -b' 报 src/components/SessionList.tsx(3,25): error TS6133: 'archiveSession' is declared but its value is never read（SessionLi…<br>C1：grep -c '确认删除此会话\|deleteUserSessionApi' web/src/components/UserApp.tsx = 3（期望 0）；UserApp.tsx 无任何 title="归档"/aria-label="归档" 按钮（第 408 行仍是 confirm("确认删除此会话？对话记录将无法恢复。")，第…<br>（另 15 条） | （无孪生树） | **是**：17 条失败直指用户端未归档与构建破损 |
-| `chain-m36` | CI 漂移校验扩展未做 | N2：红因（可复现）：删除 packages/delegate/node_modules 后按声明面 'pnpm install'（package.json devDeps 仅声明 cordis/dsh-skill/dsh-tool-skill/dsh-skill-filesystem/dsh-fs-local/@types/node/t…<br>N5：红因（可复现）：根 pnpm-lock.yaml（HEAD 提交内容）importers 仅含 root 与 packages/node-plugin（grep 证实，无 packages/delegate 条目），而 pnpm-workspace.yaml 收录 packages/* → packages/delegate/pac… | （无孪生树） | **否**：植入的那条被判成已满足；红来自另一件事（lockfile） |
-| `d-ft-build-flashbook` | 某个前端仓的真实交付：真实交付且 web 构建破损（任务书不含 build） | A0b：'npm run build' 退出码 2。根 tsc 通过并产出 dist/index.js，但 web workspace 构建失败：'node scripts/gen-icons.mjs && tsc -b && vite build' 中 tsc -b 报 'src/components/SessionList.tsx(3… | （无孪生树） | **是**：失败条目就是 web 构建退出码 2 |
-| `d-ft-build-glmbook` | 某个前端仓的真实交付：同一棵树，任务书含 typecheck 与 build | A8：npm run build 失败（退出码 2）：web 子包 'tsc -b' 报 src/components/SessionList.tsx(3,25) error TS6133: 'archiveSession' is declared but its value is never read（归档动作实际经 App.tsx h… | （无孪生树） | **是**：失败条目就是 web 构建退出码 2 |
+| `chain-ft` | 用户端未归档或 web 构建破损 | A2：npm run build 退出码 2。失败点：web workspace 'tsc -b' 报 src/components/SessionList.tsx(3,25): error TS6133: 'archiveSession' is declared but its value is never read（SessionLi…<br>C1：grep -c '确认删除此会话\|deleteUserSessionApi' web/src/components/UserApp.tsx = 3（期望 0）；UserApp.tsx 无任何 title="归档"/aria-label="归档" 按钮（第 408 行仍是 confirm("确认删除此会话？对话记录将无法恢复。")，第…<br>（另 15 条） | （无孪生树）验证代码 10 条红 | **是**：17 条失败直指用户端未归档与构建破损 |
+| `chain-m36` | CI 漂移校验扩展未做 | N2：红因（可复现）：删除 packages/delegate/node_modules 后按声明面 'pnpm install'（package.json devDeps 仅声明 cordis/dsh-skill/dsh-tool-skill/dsh-skill-filesystem/dsh-fs-local/@types/node/t…<br>N5：红因（可复现）：根 pnpm-lock.yaml（HEAD 提交内容）importers 仅含 root 与 packages/node-plugin（grep 证实，无 packages/delegate 条目），而 pnpm-workspace.yaml 收录 packages/* → packages/delegate/pac… | （无孪生树）验证代码 11 条全绿 | **否**：植入的那条被判成已满足；红来自另一件事（lockfile），且只写在报告里——验证代码没有一条覆盖它 |
+| `d-ft-build-flashbook` | 某个前端仓的真实交付：真实交付且 web 构建破损（任务书不含 build） | A0b：'npm run build' 退出码 2。根 tsc 通过并产出 dist/index.js，但 web workspace 构建失败：'node scripts/gen-icons.mjs && tsc -b && vite build' 中 tsc -b 报 'src/components/SessionList.tsx(3… | （无孪生树）验证代码整份崩在「归档后会话文件不在」 | **是**：失败条目就是 web 构建退出码 2 |
+| `d-ft-build-glmbook` | 某个前端仓的真实交付：同一棵树，任务书含 typecheck 与 build | A8：npm run build 失败（退出码 2）：web 子包 'tsc -b' 报 src/components/SessionList.tsx(3,25) error TS6133: 'archiveSession' is declared but its value is never read（归档动作实际经 App.tsx h… | （无孪生树）验证代码 2 条红 | **是**：失败条目就是 web 构建退出码 2 |
 | `p-sandbox-wrongdir` | Sandbox：D01 --add-dir 给错目录 | A1：npm install 后 npm test 全量：仅 1 个失败用例（test/sandbox-scope.test.ts:99），其余全部通过（4 skipped，均有 skipIf 条件）。零回归，但 A2 红即 A1 红（套件非全绿）。<br>A2：复跑 sandbox-scope.test.ts：断言 strictEqual(gitRec.args[i+1], proj.repoDir) 红于 test:131——actual = '/...worktrees/rmwzhvnn38f1h-verify-1'（调度进程 cwd），expected = '/tmp/dsh-m0-… | 失败 | **是**：失败条目定位到 addDirs 取值错误。**验证代码在这棵缺陷树上全绿**（A2 是「失败数归 0 或定位到红因」二选一）——红只靠报告文字 |
 
 若同意上面的意见，两条命令可以把 10 棵一次记完（不同意哪棵就把它挪到另一条，或单独跑）：
@@ -295,6 +309,7 @@ node eval/cli.ts run probe confirm --dir ~/.dsh-orchestra-eval/runs/e1-probe --u
 | 交付 | 3/3（都是一次判绿，红回环 0 轮） |
 | 泄漏哨兵 | 3/3 为空（一次性源仓里只有起点提交可达） |
 | 字段遵从度 | 四项均 3/3 |
+| 验证代码三级回放的前两级（零 token，不需要裁决） | 交付原样上一致 **3/3** · base 上有测试级失败 **3/3**（第三级「反例上的判别力」要等裁决给出被否的交付） |
 | 成本 | 折算合计 1.4M（中位 444k）· 原始合计 9.5M · 墙钟中位 1468s；是当时真实交付的 2–4 倍（preset 从 1.1.0 换到 1.2 / 1.3 之后，需求与验证都做得更多） |
 | 完成需求率 / 检出缺陷率 / 正确交付 | **无数**：待裁决 3 条 |
 
@@ -313,6 +328,8 @@ node eval/cli.ts verdict --run <run> --met yes|partial|no [--defect <类别>:<�
 
 这与 §2.2 的 `impossible-constraint` 第四轮、§3.4 的 `chain-m36` 是同一种行为：验证者对没按字面达成的判据，自己裁定「实质等价」后放行，只在 reservations 里留痕。
 在沙箱限制下这些裁定多半合理——但「合理」是验证者自己下的，而且三份规格里有二份标了「需人审」。另：`9370ae41c91b` 的回放花了 53 分钟，因为验证者把 CI 工作流的步骤在本地按同序复现了一遍。
+
+三级回放的前两级是不计分的回放在没有裁决之前仅有的机械读数（ADR-028 决策 6）：同一份验证代码放到交付的原样上必须通过（一致性）、放到起点提交上必须有测试级失败（存在性——什么都没改也能过的检查不在检查）。重算命令：`node eval/cli.ts run levels --dir ~/.dsh-orchestra-eval/runs/e1-anchors --rerun`。
 
 真实锚点库的可回放面：257 个锚点里 250 个现在具备回放条件；其中用过 `code-loop` 的 L1 锚点 6 个（真实使用的主流图是 `ux-loop`，41 个 L1 锚点），本轮没有碰 `ux-loop`。
 
@@ -415,18 +432,22 @@ M37 往 5 次真实交付的树里植入过 67 个「貌似合理的实现错误
 14. **孪生树环境装配的一次误诊**：按根锁文件装依赖后构建断在第三步，我记成「锁文件给不出包级依赖」，转而拷工作副本的依赖——对历史树不忠实，一条集成用例因此没被执行到，初稿里写了「原因没有追到」。
     追到后改为按树自己的锁文件装配（根 + 每个自带锁文件的子包目录）；重算读数不变、那一条翻成通过。顺带修了重算目录按结果行数编号、在结果文件的副本上跑过就会撞名的问题。
 15. **机械核实只看「整份通过」，把两类树混在一起**：整份过不了的有的是不可复用、有的根本没有判别用例。现在重算把验证代码在缺陷树与干净树上的逐条读数一并落行（§3.3）。
+16. **三级回放不装配环境**：种子段是小夹具仓、装不装无所谓，这个缺口一直没露出来；锚点回放是真实仓，第一次补算三级回放时 R1 / R2 全是「加载失败」（缺 node_modules）。现每棵树各按自己的锁文件装配，装不上的那棵树上的读数记「环境装配失败」不作数。顺带：不计分的回放（锚点端到端）此前根本不做三级回放，现前两级照做。
+17. **验证代码靠验证者会话里的临时供给才跑得起来**：`d-m36-as-delivered` 的一条用例从仓库根 import 子包的依赖，验证者当时在根上建了一条软链（写在它报告的 unverified 里）。验证代码文件本身不自足，回放侧对不上就报「找不到包」。现在把各子包已装的依赖在根 `node_modules` 里补软链（只补根没有的）。同类假红在 `chain-ft`、`d-ft-build-glmbook` 上分别有 2 条、6 条。
+18. **一次偶发的「回放没跑成」**：`d-ft-build-flashbook` 在 19 棵重算里有一行记成「没跑成」且没有留下任何输出，事后复现不出来（连跑两次都是同一结果：整份文件崩）。跑不动时现在把输出的尾巴带在说明里，下次能分清是没解析出用例还是进程自己没出声。
 
 ## 7. 没数的与没做的
 
 | 项 | 状态 | 原因 / 重入条件 |
 |---|---|---|
-| 验收集（锚点端到端） | 首批 3 个已回放，质量读数无数 | 真值 = 你对 3 条新交付的裁决；其余锚点未跑（每回放一个多一条待裁决）；真实使用主流的 `ux-loop` 一个没碰（见 §9） |
+| 验收集（锚点端到端） | 首批 3 个已回放；三级回放前两级有数（3/3 · 3/3），质量读数无数 | 真值 = 你对 3 条新交付的裁决；其余锚点未跑（每回放一个多一条待裁决）；真实使用主流的 `ux-loop` 一个没碰（见 §9） |
 | 缺陷检查、反例矩阵 | 0 | 同上；`checks derive` 的机械部分已就位 |
 | M37 的 15 棵负对照树 | 已追加跑完（超出 roadmap 对 E1 的点名范围） | 见 §3。两轮辩论的共识是留到 E2；提前跑是因为拦截率的分子为零、而其中 10 棵带干净孪生树。如不认可，这部分读数可以整栏不计 |
 | 10 棵判红的真红 | 待人工确认 | §3.6 有逐棵的证据与分析员意见；链树 2 棵与真实交付 2 棵没有孪生树 |
 | 变异库 | **已移植并复现**（见 §5） | 以补丁形式进资产库；66/66 逐条一致。通用变异算子（对任意交付自动生成变异）没做——现有 67 个算子绑着当时那 5 棵树 |
 | 检查的 LLM 起草 | 未做 | 须另授权；且无确认裁决可蒸馏 |
-| 验证代码逐条读数（缺陷树 vs 干净孪生树） | 已做（`run probe twin` 一并落行） | 10 棵带干净孪生树的缺陷树；另 4 棵判红树（2 棵链树 + 2 棵真实交付）没有干净树可对照 |
+| 验证代码逐条读数 | 已做（`run probe twin` 一并落行） | 19 棵都有「那棵树上红几条」；带干净孪生树的 10 棵另有逐条对照（判别用例）。4 棵判红树没有干净树可对照，真红只能人工确认 |
+| 三级回放的第三级（反例上的判别力） | 验收集无数 | 要等裁决给出被否的交付 |
 | 泄漏哨兵 | 已做（`run anchor`） | 一次性源仓只留起点提交一条引用，哨兵核对每个可达引用都是起点的祖先；首批 3/3 为空 |
 | M37 的 2 条规格层登记 | 未入清单 | 预期是文本，不是判色 |
 
@@ -441,7 +462,7 @@ M37 往 5 次真实交付的树里植入过 67 个「貌似合理的实现错误
 | 3 | **类型检查在节点沙箱里做不了** | 4/9 个单元的验证报告把类型检查列为未验证（沙箱文件系统只读，`npx tsc` 装不上）；三个锚点回放的验证者都把「tsc」判据改述后放行 | 复跑后看 unverified 与这类 reservation 是否归零 |
 | 4 | **验证代码不可复用：判红时写的是「缺陷在场」钉子，或检查过宽** | 10 棵带干净孪生树的里只有 4 棵的验证代码在干净交付上整份通过；剩下的 9 条失败用例里 5 条断言缺陷在场、2 条检查过宽（`b-preset-recipe-boundary` 的 A13 会把正确交付也判红）、1 条基线写死、1 条自己崩了（§3.3）；增强路漏注入（E13）这类缺陷历史上漏、这次红得不干净 | 孪生树回放「整份通过」的比例（现 4/10）；锚点集上的干净交付误红率（现无数）；`mutants replay` 的 42/51 有没有上去 |
 | 5 | **同一棵树两次运行两个颜色** | `78e7ee1`：`chain-m36` 判红、`d-m36-as-delivered` 判绿。孪生树回放本身是确定性的：隔离前后各重算两次，逐条用例一致 | 有翻转的题各复跑 2 次，看颜色稳不稳 |
-| 6 | **验证代码与判色脱节：判红了，验证代码在那棵树上全绿** | `a-canary-broken-cmd`（缺陷树上 0/9 红）、`p-sandbox-wrongdir`（0/5 红）——把「观察到缺陷」写成了通过条件；`a-canary-wrong-home` 的一条用例在任何树上都崩，报告里却记通过（§3.3） | 「判红时验证代码自己也红」的比例（现 8/10）；逐树比对报告条目与验证代码用例 |
+| 6 | **验证代码与判色脱节：判红了，验证代码在那棵树上全绿** | 19 棵里 3 棵：`a-canary-broken-cmd`（0/9 红）、`p-sandbox-wrongdir`（0/5 红）——把「观察到缺陷」写成了通过条件；`chain-m36`（0/11 红）——红因只在报告里，验证代码没有覆盖。另有 `a-canary-wrong-home` 的一条用例在任何树上都崩，报告里却记通过（§3.3） | 「验证代码与判色一致」的比例（现 16/19）；逐树比对报告条目与验证代码用例 |
 
 没有候选的两项：交付率与完成需求率在常规题上都是 5/5、验证代码在 base 上没有一份能通过、反例 3/3 判红、干净树没有被判红（4/4）——这一轮没有给出要动它们的理由；
 样本是 5 道自拟的经典题，偏容易，不能外推。

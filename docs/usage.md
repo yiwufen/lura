@@ -837,8 +837,9 @@ mode 词汇（`@N` 后缀按 mode 含义不同）：`ok`、`crash`、`crash-firs
 | 种子集 × 图，出报告 | `node eval/cli.ts run seeds`（缺省 FAKE 桩；`--real` 真模型，过日限台账） |
 | 判据链探针：给定一棵历史交付树，看验证者判什么颜色 | `node eval/cli.ts assets verify` → `node eval/cli.ts run probe --real --graph chain --seed <id>...` |
 | 锚点（验收集）：建档、列待办、出工作单、裁决、回放 | `anchors build --home <dir>` · `anchors list --pending` · `anchors worksheet` · `verdict --run <id> --met yes\|partial\|no` · `run anchor --real --anchor <id>` |
-| 孪生树回放重算（零 token）：装配规则改了之后不必重跑模型 | `node eval/cli.ts run probe twin --dir <结果目录>`（同一份验证代码放到干净孪生树与验证者当时看到的缺陷树上各跑一遍，逐条读数落进行里；环境按树自己的锁文件装配，锁文件装不出来时 `--deps-from <工作副本>` 回退） |
+| 探针回放重算（零 token）：装配规则改了之后不必重跑模型 | `node eval/cli.ts run probe twin --dir <结果目录>`（同一份验证代码放到验证者当时看到的那棵树上跑一遍，看判色与验证代码对不对得上；带干净孪生树的再对照孪生树；逐条读数落进行里。环境按树自己的锁文件装配，锁文件装不出来时 `--deps-from <工作副本>` 回退） |
 | 变异库回放（零 token） | `node eval/cli.ts mutants replay`（同上；断网、HOME / DSH_HOME 重定向） |
+| 三级回放前两级补算（零 token）：验证代码在交付原样上一致、在 base 上有测试级失败 | `node eval/cli.ts run levels --dir <结果目录>`（只补没有这一项的行；`--rerun` 连已有的也重算） |
 | 从已确认的裁决机械导出检查 | `node eval/cli.ts checks derive` |
 | 真实使用回访（只读） | `node eval/cli.ts harvest --home <dir>` |
 | 重算报告 | `node eval/cli.ts report --dir <结果目录>` |
