@@ -336,21 +336,6 @@ mainline: refs/heads/run/&lt;run-id&gt;/mainline@…
 run: rmtmggnvcv1r8</code></pre>
     </figure>
 
-    <div class="block" data-od-id="runs">
-      <h3>真实交付记录（均 delivered）</h3>
-      <div class="tbl">
-        <table>
-          <thead><tr><th scope="col">run</th><th scope="col">图</th><th scope="col" class="num">墙钟</th><th scope="col" class="num">token</th><th scope="col">真实交付物</th></tr></thead>
-          <tbody>
-            <tr><td class="mono" data-label="run">rmw4ddp9yncyx</td><td class="mono" data-label="图">code-loop-pilot@1.0.0</td><td class="num" data-label="墙钟">714s</td><td class="num" data-label="token">160.5k</td><td data-label="真实交付物">status --json 机器可读输出 + 78 行 node:test + 文档同步；tester 判 green 经<b>人工四步复核零偏差</b>（npm test 独立复跑逐字一致、diff 零夹带）——旗舰 code-loop 的前身试点</td></tr>
-            <tr><td class="mono" data-label="run">rmtitx9so8mri</td><td class="mono" data-label="图">dev-flow@1.1.0</td><td class="num" data-label="墙钟">201s</td><td class="num" data-label="token">513.4k</td><td data-label="真实交付物">truncate / words 双功能 + README 示例 + 7 个 node:test，fetch 快进回源仓库</td></tr>
-            <tr><td class="mono" data-label="run">rmtirmho7ot60</td><td class="mono" data-label="图">dev-flow@1.1.0</td><td class="num" data-label="墙钟">356s</td><td class="num" data-label="token">781.7k</td><td data-label="真实交付物">calc.py + 141 行测试 + README，3/3 节点单次尝试</td></tr>
-            <tr><td class="mono" data-label="run">rmti6gzq4162a</td><td class="mono" data-label="图">dev-flow@1.0.0</td><td class="num" data-label="墙钟">173s</td><td class="num" data-label="token">—</td><td data-label="真实交付物">tester verdict green 来自真实独立验证：导入检查、自测脚本跑通、<b>破坏性验证（故意改错断言，确认测试真的会红）</b>、回归</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
     <div class="block" data-od-id="cases">
       <h3>案例回放：点开运行现场</h3>
       <div class="case-grid">
@@ -373,7 +358,7 @@ run: rmtmggnvcv1r8</code></pre>
           </div>
         </a>
       </div>
-      <p class="pending">回放 = 产品原界面的静态只读快照（图监督 · 节点会话实录 · 制品审阅 · 交付报告），数据与上表同源的真跑记录；写操作已停用，本地路径以占位符呈现。</p>
+      <p class="pending">回放 = 产品原界面的静态只读快照（图监督 · 节点会话实录 · 制品审阅 · 交付报告），数据来自真跑记录；写操作已停用，本地路径以占位符呈现。</p>
     </div>
   </div>
 </section>
@@ -394,7 +379,7 @@ run: rmtmggnvcv1r8</code></pre>
             <tr><td class="mono" data-label="需要">推荐 WSL2</td><td data-label="说明">全程开发与实测的主形态。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险——暂不推荐。</td></tr>
             <tr><td class="mono" data-label="需要">Node.js ≥ 24 · git</td><td data-label="说明">运行时基线</td></tr>
             <tr><td class="mono" data-label="需要">dsh 在 PATH + 模型凭据</td><td data-label="说明">凭据沿用 <code>~/.dsh</code> 原位，orchestra 不复制、不代管任何密钥</td></tr>
-            <tr><td data-label="需要">真实 token 成本</td><td data-label="说明"><code>presets install</code> 默认写入冒烟档模型；一次 code-loop 交付环的真实量级：约 160k token（实测，见<a href="#demo">示例区</a>）</td></tr>
+            <tr><td data-label="需要">真实 token 成本</td><td data-label="说明"><code>presets install</code> 默认写入冒烟档模型；一次 code-loop 交付环的真实量级：约 160k token（实测）</td></tr>
           </tbody>
         </table>
       </div>
@@ -410,7 +395,7 @@ run: rmtmggnvcv1r8</code></pre>
       <h3>浏览器里的五步</h3>
       <ol class="steps">
         <li><div><b>添加项目</b>：侧栏「＋ 添加项目」→ 目录浏览器选中你的 git 仓库（标「git」的是仓库根）→ 确认即自动注册为交付基座——等价 CLI <code>init</code>，项目名取目录名，你的工作副本不被直接触碰；</div></li>
-        <li><div><b>发起</b>：工作台页首表单——任务描述 + 图下拉选 <code>code-loop</code>（旗舰交付环：需求 → 实现 ⇄ 独立验证红回环），提交即真跑，耗真实 token，量级见<a href="#demo">示例区</a>；</div></li>
+        <li><div><b>发起</b>：工作台页首表单——任务描述 + 图下拉选 <code>code-loop</code>（旗舰交付环：需求 → 实现 ⇄ 独立验证红回环），提交即真跑，耗真实 token，量级见<a href="#start">上面的「开始前」</a>；</div></li>
         <li><div><b>监督</b>：提交后自动跳转 run 会话——实时图监督，点开节点看实例明细与智能体工作过程回放；</div></li>
         <li><div><b>收敛</b>：验证红回环自动回炉重修（最多 3 轮）——run 直达 delivered，无需值守；点开验证节点看独立结论与验证代码；</div></li>
         <li><div><b>取回</b>：run 页审阅制品树（逐件溯源），delivered 页三选一——同步到本地 / 合并进本地 / 推送并开 PR，交付落回你的仓库。</div></li>
