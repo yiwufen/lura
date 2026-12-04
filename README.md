@@ -35,7 +35,7 @@ https://github.com/user-attachments/assets/c1783166-0eb6-4616-8cc3-9a487ba55f54
 |---|---|---|
 | Node.js | ≥ 24 | 运行时 |
 | git | 在 PATH | 项目基座与代码制品信道 |
-| dsh | 在 PATH | 真实运行（`--fake` 离线模式不需要） |
+| dsh | 在 PATH | 节点智能体的运行底座（要求 ≥ 0.2） |
 | pnpm | 可选 | 节点代理增强模式（插件已随包，pnpm 仅用于 profile 装配）；缺失自动降级黑盒模式，不影响交付 |
 | docker | 可选 | 仅 `gc` 的镜像回收 |
 
@@ -72,7 +72,7 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-
 
 [重型] `dev-flow`（需求 → 架构 → 并行编码 → 部署）适合大型可分解任务——它带部署前人工门禁，跑到门禁会暂停等 `confirm` 放行（或 `confirm --abort` 显式放弃），见 [docs/usage.md](docs/usage.md) 的「中断、恢复与人工门禁」。
 
-不传 `--graph` 时默认走 compose 两段式：composer 节点权衡「token 成本 × 失败面 × 归因难度」，在单节点图、内置图、现场构图之间做结构粒度决策。开发调试用的桩执行（`--fake`，零 token）与故障注入见 [docs/usage.md](docs/usage.md) 的「命令行模式」章节。
+不传 `--graph` 时默认走 compose 两段式：composer 节点权衡「token 成本 × 失败面 × 归因难度」，在单节点图、内置图、现场构图之间做结构粒度决策。
 
 ## Web 界面
 
@@ -86,7 +86,7 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-
 | `projects` | 列全部已注册项目（slug、源、run 数、最新状态——slug 找回与跨项目概览读口） |
 | `presets install` | 安装内置 preset 与模型配置 |
 | `run --project --task` | 跑一个任务（默认 compose 两段式，可 `--graph` 指定、`--base` 选起点分支） |
-| `resume --project --run` | 续跑被中断的 run（孤儿尝试按 crash 收敛；执行身份缺省跟随 `--fake` 记录） |
+| `resume --project --run` | 续跑被中断的 run（孤儿尝试按 crash 收敛） |
 | `confirm --project --run` | 人工门禁放行续跑；`--abort` 显式放弃 |
 | `stop --project --run` | 停止运行中的 run（Ctrl+C 语义命令化；run 驻留非终态，可 resume / confirm --abort） |
 | `status --project [--run]` | 列项目全部 run / 看单个 run 逐节点状态 |

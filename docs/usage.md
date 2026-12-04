@@ -1,247 +1,278 @@
 # dsh-orchestra 用户手册
 
-面向使用者视角。命令行为以源码为准（`src/cli.ts` 及各模块），本文所有示例输出均为实测。
+你把一个任务交给 dsh-orchestra，它组织几个 dsh 智能体分着做完（分析需求、写代码、独立验证），结果是一条 git 分支，由你取回自己的仓库。第一次用，照[快速上手](#快速上手web-模式)走；其余章节当参考查。命令行和网页界面是同一个程序的两个入口，两边都写。
 
-> CLI 帮助与版本入口：`-v` / `--version` 打印 `dsh-orchestra <版本>`（退出码 0）；`-h` / `--help` 打印多行使用说明（全部子命令各一行说明 + 常用示例，退出码 0）；裸调用或输入未知命令打印同一份使用说明（退出码 2）；`<cmd> -h`（或 `<cmd> --help`）打印单命令用法（`graphs -h` 为子子命令清单），退出码 0。各命令缺必填参数时仍打印各自的 usage 行（退出码 2）。
+## 从哪读起
+
+- 第一次装、想尽快跑通一个任务：先看[环境与安装](#环境与安装)，再照[快速上手（Web 模式）](#快速上手web-模式)做。
+- dsh 怎么装、模型凭据怎么配、想用自己的模型或者只给某个节点换模型：[环境与安装](#环境与安装)、[模型与凭据](#模型与凭据)。
+- 只在终端里用：[命令行模式](#命令行模式)。挑哪张图，看[内置图](#内置图)。
+- 一次要花多少 token、怎么设上限：[花费与预算](#花费与预算)。
+- run 跑到一半停了、断了，或者停下来等人确认：[中断、恢复与人工门禁](#中断恢复与人工门禁)。
+- 跑完了，想把结果拿回自己的仓库：[取回交付](#取回交付)。
+- 跑失败了：[故障排查](#故障排查)。开头是「失败之后怎么办」，重试规则也在那里。
+- 磁盘满了，或者想知道它在硬盘上放了什么：[产物与目录布局](#产物与目录布局)。
+- 自己写图、写 preset：[自建图指南](#自建图指南)、[自建 preset 指南](#自建-preset-指南)。
+- 查某个命令的参数：[命令参考](#命令参考)。
 
 ## 目录
 
-- [核心概念](#核心概念)
 - [环境与安装](#环境与安装)
+- [模型与凭据](#模型与凭据)
 - [快速上手（Web 模式）](#快速上手web-模式)
+- [核心概念](#核心概念)
 - [命令行模式](#命令行模式)
 - [Web 界面](#web-界面)
 - [命令参考](#命令参考)
 - [退出码](#退出码)
 - [内置图](#内置图)
 - [内置 preset 一览](#内置-preset-一览)
+- [花费与预算](#花费与预算)
 - [自建图指南](#自建图指南)
 - [自建 preset 指南](#自建-preset-指南)
 - [中断、恢复与人工门禁](#中断恢复与人工门禁)
+- [取回交付](#取回交付)
 - [产物与目录布局](#产物与目录布局)
 - [故障排查](#故障排查)
-- [高级：故障注入（--inject）](#高级故障注入-inject)
+- [评估流水线（仓库自带的独立评估器）](#评估流水线仓库自带的独立评估器)
 
 ---
 
-## 核心概念
-
-| 概念 | 说明 |
-|---|---|
-| **project** | 一次注册对应一个交付对象。`init` 把你的仓库克隆成编排 home 下的 bare 基座仓，之后所有 run 都从基座出发，你的工作副本不被直接触碰。 |
-| **run** | 一次任务执行。事件日志（`events/<run>.jsonl`）是唯一事实来源，所有状态、报告、恢复都从日志推导；run id 是 base36 时间序字符串。 |
-| **preset 节点** | 图的节点是 dsh preset：一个带人格与工具禁用清单的 agent 角色（需求分析师、编码工程师……），外加一份 `node-spec.yml` 契约侧车（消耗/产出制品、预算、环境要求）。 |
-| **制品契约** | 节点输出只有两种信道：**file 信道**（写进工作区 `.dsh-outputs/` 约定路径的文件）与 **git 信道**（提交到节点分支的代码）。运行时按契约收集并登记，不解析模型 stdout。 |
-| **图** | 图是 YAML 数据（`graph/description/nodes/edges/failure_routes/interrupts/retry`——description 为可选人读元数据），加载时过完整静态验证，执行器只跑冻结后的图。 |
-| **mainline** | run 成功后的集成线（`refs/heads/run/<id>/mainline`）。`fetch` 把它物化为你仓库的**同名分支**，`merge` / `pr` 出口把它合入 main（本地合并或 PR，同一集成语义）。 |
-
-两个「home」不要混淆：
-
-| 路径 | 归属 | 内容 |
-|---|---|---|
-| `~/.dsh-orchestra`（`--home` 可覆盖） | 编排运行时 | projects、presets 注册表、模型配置、缓存 |
-| `$DSH_HOME`（默认 `~/.dsh`） | dsh 本体 | 模型凭据（原位沿用）、orchestra-node profile |
-
 ## 环境与安装
 
-| 依赖 | 要求 | 说明 |
-|---|---|---|
-| 运行环境 | 推荐 WSL2 | 全程开发与实测的主形态。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险，暂不推荐 |
-| Node.js | ≥ 24 | 运行时基线 |
-| git | 在 PATH | 基座仓、代码制品信道、fetch/gc 全部依赖 |
-| dsh | 在 PATH，**≥ 0.2** | 仅真实运行需要；`--fake` 离线模式不检查。orchestra 仅支持 dsh ≥0.2（0.2 起配置存 profile patch，旧 settings.yaml 机制已废弃——ADR-025）；更旧版本会在真跑前被显式拒载并提示升级 |
-| pnpm | 可选 | 装配节点代理增强模式 profile（插件本体已随 npm 包发布，无需本地构建）；缺失或失败仅警告并保持黑盒模式 |
-| docker | 可选 | 仅 `gc` 的镜像回收使用 |
+需要：
+
+- Node.js 24 或更高
+- git，在 PATH 里
+- dsh 0.2 或更高，在 PATH 里。每个节点都是一次 dsh 进程，装法见下一小节。版本太旧会在启动前被拒绝，并提示升级
+- 可选：pnpm。装了它，`presets install` 会把节点代理插件接进 dsh（增强模式）；没装也能用，只是退回黑盒模式，按退出码和时限判断节点成败，用量归因没那么细
+- 可选：docker。只有 `gc` 回收 deploy 节点构建的镜像时才用
+
+Windows 上推荐用 WSL2。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险，暂不推荐。
+
+### 装 dsh 与配模型凭据
+
+```bash
+npm install -g @deepseek-ai/dsh@latest
+```
+
+API key 也归 dsh 管，怎么配见[模型与凭据](#模型与凭据)。
+
+### 装 dsh-orchestra
 
 ```bash
 npm install -g @lihangcz/dsh-orchestra
 ```
 
-安装物四块：`dist/`（编译产物）、`graphs/`（内置图）、`presets/`（preset 模板）、`packages/node-plugin/`（节点代理插件，增强模式用）。
-
-在 dsh 会话里还可装**委托操作面原生插件**（dsh-orchestra skill 注册进 dsh 会话目录，触发语义与四宿主单源一致；不走 npm、不进市场清单，git 子路径安装——`<profile>` 换成你启动会话用的 profile 名，详见 [plugins/README.md](../plugins/README.md) 的 dsh 安装节）：
+想在 dsh 会话里让 agent 也能操作 dsh-orchestra，再装一份它的 skill 插件（`<profile>` 换成你启动 dsh 时用的 profile 名，细节见 [plugins/README.md](../plugins/README.md)）：
 
 ```bash
 dsh plugin --profile <profile> add github:yiwufen/dsh-orchestra-plugins#path:plugins/dsh-delegate
 ```
 
+## 模型与凭据
+
+API key 由 dsh 管，orchestra 不复制也不代管任何密钥。key 在 `~/.dsh/.credentials.yaml` 里，来源有两种：在 `dsh web` 里登录一次（它会写这个文件），或者在模型配置里用 `apiKeyEnv` 指向一个环境变量，这时启动 orchestra 的终端里要有这个变量。不确定配好没有，跑 `dsh-orchestra doctor`，它会告诉你凭据文件在不在。
+
+没特别配置时，所有节点用 `deepseek-official/deepseek-v4-flash`。全局缺省模型写在 dsh 的 orchestra-node profile 里（`~/.dsh/profiles/orchestra-node/cordis.patch.yml` 的 `agent-default-model`，有 provider、model 和思考深度三个字段），想换就改这一项。`dsh-orchestra models` 列出你这里实际能用的全部型号。
+
+想用自己的模型或第三方 API：先在 dsh 里把 provider 配好（在 `dsh web` 的设置里配最方便），再跑 `dsh-orchestra doctor --fix`，它把 dsh web 那边的模型配置抄给 orchestra-node profile（重跑 `presets install` 也会同步）。这一步不能省，在 dsh web 里配的模型属于 web profile，不抄过来 orchestra 读不到；`doctor` 会检查这一点。
+
+只想给某个节点换模型：发起时先选一张具体的图，再逐节点覆盖。网页上是在发起表单的图配置面板里点节点，改模型、思考深度、token 上限或时限；命令行用 `--node-model <节点>=<provider>/<型号>`（另有 `--node-effort`、`--node-budget`、`--node-time`）。不选图的时候节点还没定下来，所以没法逐节点覆盖。
+
 ## 快速上手（Web 模式）
 
-多数操作在浏览器里完成；终端只负责两条引导命令与启动操作面，项目注册、发起、监督、门禁放行、交付取回全在浏览器里完成。以下输出为实测。
+下面从 dsh、dsh-orchestra 都装好、模型 key 也配好之后开始，见[环境与安装](#环境与安装)和[模型与凭据](#模型与凭据)。中间的步骤会真的调用模型。
 
 ```bash
-# 1. 安装
-npm install -g @lihangcz/dsh-orchestra
-
-# 2. 装入内置 preset 与模型配置（幂等，可重复执行）
 dsh-orchestra presets install
-# installed: arch, coder, composer, conflict-resolver, deployer, generalist, req-analyst, tester, ux-dev, ux-eval
+# installed: arch, coder, composer, conflict-resolver, deployer, generalist, implementer, req-analyst, tester, ux-dev, ux-eval, verifier
 # presets: ~/.dsh-orchestra/presets
-# model patch: ~/.dsh-orchestra/dsh/model.patch.yml
+# model profile patch: ~/.dsh/profiles/orchestra-node/cordis.patch.yml
 # node profile: 增强模式就绪（profile orchestra-node）
 
-# 3. 打开操作面（本机图形界面）
 dsh-orchestra web
-# web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
+# web: http://127.0.0.1:8787
 ```
 
-添加项目时（界面「＋ 添加项目」，等价 CLI `init`）源仓库有未提交变更会打警告清单——未提交内容默认不参与交付，只有已提交的基线进入基座仓。
+### 添加项目
 
-浏览器里的第一次任务（真跑，耗真实 token）：
+打开 http://127.0.0.1:8787，点侧栏的「＋ 添加项目」，选一个本地 git 仓库，目录浏览器里标「git」的是仓库根。项目出现在侧栏的「项目」组里，标着「无 run」。仓库里有未提交的改动时，界面会列出警告，这些改动不参与交付。
 
-1. 侧栏「＋ **添加项目**」：目录浏览器选中本地 git 仓库（标「git」的是仓库根），确认即自动注册为交付基座——项目名取目录名，工作副本不被直接触碰；或切「Git URL」形态手填远程地址（等价 CLI `init <url>`，ADR-021——拉取远程仓库作基座，此后每次 run 启动需连通该远程；登记即信任，确认文案会明示节点将执行其中的构建配置）；
-2. 工作台页首**发起表单**：填任务描述，图下拉选 `code-loop`——旗舰交付环：需求 → 实现 ⇄ 独立验证红回环，验证不过关自动带证据回炉；提交即真跑（耗真实 token，模型凭据沿用 `~/.dsh` 原位）；
-3. 提交后自动跳转 run 会话：实时图监督（节点着色、验证结论角标、token 用量），点击节点看实例明细，可点开**节点会话**只读回放智能体的工作过程；
-4. 验证红回环自动收敛（最多 3 轮）——run 直达 delivered，无需值守；[重型] `dev-flow` 的部署前人工门禁除外：工作台「等待确认」区行内**放行**（或放弃）；
-5. run 会话页审阅**制品树**（逐件 `.meta` 溯源、内容就地展开），然后取回交付——delivered 页三动作「同步到本地 / 合并进本地 / 推送并开 PR」（语义与 `fetch` / `merge` / `pr` 一致，ADR-015），起点是缺省 main，产出分支合入 main 是完整主干闭环：
+用远程仓库也行：切到「Git URL」填地址。确认框会提醒你，注册之后节点会执行这个仓库里的构建配置。这样注册的项目，每次 run 启动时都要能连上那个远程。
+
+### 发起第一个任务
+
+工作台顶部就是发起表单。项目选刚才加的那个，图选 `code-loop`，任务写一句，量级是「一个小功能，带上测试」，比如：
+
+> 给登录接口补上参数校验，并加两条测试。
+
+提交。页面会跳到这次 run，图上是三个节点：需求、实现、验证。验证不过时，它带着测试报告回去重修，最多 3 轮，中间不需要你操作。跑完，状态变成 delivered。图上能看到每个节点的状态、验证结论和 token 用量，点一个节点能看它做了什么。花多少见[花费与预算](#花费与预算)。
+
+### 取回结果
+
+delivered 之后，页面顶部多出取回交付的按钮。点「同步到本地」，用本地目录加的项目不用再填路径，页面顶上出一条结果提示。回到你的仓库：
 
 ```bash
-dsh-orchestra fetch --project demo --into /path/to/your-repo
-# 已物化：run rmtmgg0ou1kyp 的 mainline（ba16ec0f8b）→ 本地分支 run/rmtmgg0ou1kyp/mainline
-# 集成：merge …（合入当前检出分支）/ pr …（推送并开 PR）/ 或自行 merge、cherry-pick
-dsh-orchestra merge --project demo --into /path/to/your-repo   # 本地出口：--no-ff 合入当前检出分支
+git log --oneline main..run/<id>/mainline
 ```
 
-`presets install` / `gc` 走 CLI（项目注册走界面「＋ 添加项目」，CLI `init` 同样可用）；`fetch` / `merge` / `pr` 是交付出口便捷命令（web delivered run 页有同语义三按钮）；`pr` 需要副本有 origin 与 `gh`（**URL 源项目免副本——镜像直推，ADR-022**）。首任务建议「一个功能 + 附带测试」量级；过小的任务在缺省「现场构图」（compose 两段式）下会被收敛为单节点一杆到底。界面全景与各视图细节见[Web 界面](#web-界面)。
+能看到这次交付的提交。怎么合进 main，见[取回交付](#取回交付)。
+
+### 继续
+
+- [取回交付](#取回交付)：三个出口怎么选
+- [命令行模式](#命令行模式)：同样的事在终端里怎么做
+- [Web 界面](#web-界面)：其余页面
+- [核心概念](#核心概念)：project、run、制品、图这几个词
+
+## 核心概念
+
+后文反复用到这几个词：
+
+- project：交付对象，一个仓库注册成一个 project。`init` 把仓库克隆成编排目录下的一个 bare 仓库（下文叫基座仓），每次 run 都从基座仓出发。
+- run：一次任务执行。过程写成事件日志（`events/<run>.jsonl`），状态、报告、恢复都是从这份日志算出来的。
+- preset：节点用的 agent 角色。一个目录，里面有一份人格和工具清单，和一份 `node-spec.yml`（它吃进什么、产出什么、预算多少、要什么环境）。
+- 制品：节点的产出，只有两种形式：写进工作区 `.dsh-outputs/` 的文件，或者提交到这个节点自己的分支上的代码。运行时按 `node-spec.yml` 里的声明去收集。
+- 图：一个 YAML 文件，写明有哪些节点、制品怎么传、失败了转到哪、哪里停下来等人确认。加载时完整校验一遍，跑的过程中不会改。
+- 现场构图（compose）：发起时不选图，就先由 composer 节点读任务，决定这次用哪种结构（一个节点、某条内置图，或者现场写一张图），再照它交付。想自己定流程，发起时选图，或者去图工坊画一张。
+- mainline：run 成功后得到的那条分支（`refs/heads/run/<id>/mainline`），也就是你要取回的东西。`fetch` 把它变成你仓库里的同名分支，`merge` 和 `pr` 把它合进 main。
+
+两个目录别搞混：
+
+| 路径 | 归属 | 内容 |
+|---|---|---|
+| `~/.dsh-orchestra`（`--home` 可覆盖） | 编排运行时 | projects、presets 注册表、图、缓存 |
+| `$DSH_HOME`（默认 `~/.dsh`） | dsh 本体 | 模型凭据与模型配置（orchestra-node profile，见[模型与凭据](#模型与凭据)） |
 
 ## 命令行模式
 
-CLI 与 web 同一运行时、同一命令面；习惯终端的用户可全程 CLI。
+网页界面做的每一步，命令行都有对应的命令。下面是用命令行跑一个任务的过程。
 
 ### 真实运行
 
-真跑前的 fail-fast 检查（不通过直接报错，不派发）：
+发起前会先检查两件事，不过就直接报错：`presets install` 跑过没有（每个节点的 `node.patch.yml` 得在），以及图里要求的命令（内置 preset 都要求 dsh 在 PATH 里）和守护进程在不在。
 
-1. `presets install` 已执行（模型 patch 与各节点 `node.patch.yml` 就位）；
-2. 图里声明的 `environment.requires`（内置 preset 均要求 dsh 在 PATH）与 `environment.daemons` 探活通过。
+启动时会打一行当前是哪种模式。装了节点代理插件（需要 pnpm）是增强模式，每个节点的用量和结束原因统计得更细；没装就是黑盒模式，按退出码和时限判断节点成败。两种模式的交付结果一样。
 
-启动时打印模式行：
-
-- `增强模式：orchestra-node profile（节点代理协议…）` —— 节点代理插件就绪，用量/终态归因更准；
-- `黑盒模式：墙钟预算 + 退出码判定（v1 语义）` —— 插件缺失（或 `--no-plugin` 强制）时的完备回退，交付语义不变。
-
-模型配置：`presets install` 写入冒烟档模型 `deepseek-official/deepseek-v4-flash`（`<home>/dsh/settings.yaml`），凭据沿用 `~/.dsh` 原位，不在编排 home 里复制任何密钥。
+模型没配的话用的是 `deepseek-official/deepseek-v4-flash`。换模型见[模型与凭据](#模型与凭据)。
 
 ```bash
-# 旗舰交付环（需求 → 实现 ⇄ 独立验证红回环；验证红自动回炉重修，最多 3 轮）
+# 需求 → 实现 → 独立验证；验证不过带着测试报告回去重修，最多 3 轮
 dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-loop
 # delivered: 图 code-loop@1.0.0 全部 3 个节点成功交付
 # mainline: refs/heads/run/rmtmggnvcv1r8/mainline@…
 # run: rmtmggnvcv1r8
 ```
 
-[重型] `dev-flow`（需求 → 架构 → 并行编码 → 部署，含 fanout 与冲突解决路由）适合大型可分解任务——跑到部署前人工门禁会暂停（退出码 0）等 `confirm` 放行或 `--abort` 放弃，见[中断、恢复与人工门禁](#中断恢复与人工门禁)。
+`dev-flow` 是五个节点的流水线：需求、架构、并行编码、验证、部署。跑到部署之前它会停下（退出码 0），等你 `confirm` 放行或者 `confirm --abort` 放弃，见[中断、恢复与人工门禁](#中断恢复与人工门禁)。任务能拆成互不干扰的几块时用它；一般写代码，`code-loop` 就够。
 
-### 桩执行（--fake，开发设施）
+### 拆成多次 run（原子图接力）
 
-`--fake` 用内置桩节点替代真实 dsh preset：不检查 dsh、不消耗 token，全链路（含制品收集、合并、mainline、fetch）真实执行。定位是开发调试设施——自建 preset/图的作者离线验证契约与路由（配 `--inject` 故障注入，见[高级](#高级故障注入-inject)），测试套件与 canary 同款桩；不是面向使用者的演示模式。以下输出为实测。
+`code-loop` 把「写完再验证、不过再修」放在一次 run 里自动循环。你也可以把它拆成几次 run，一轮一轮自己发起（或者交给你的 agent 会话）：先用 `code-single` 交付，再用 `verify-single` 对着这次交付做独立验证，红了就再发一轮修复。每次 run 有自己的工作树和报告，上一轮的代码通过 `--base` 接进来。
 
-```bash
-dsh-orchestra run --project demo --task "给仓库加一个 hello 函数" --fake
-# delivered: 图 single@1.0.0 全部 1 个节点成功交付
-# mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
-# run: rmtmgg0ou1kyp
-
-dsh-orchestra status --project demo
-# rmtmgg0ou1kyp  single@1.0.0  delivered  2/2 inst  「给仓库加一个 hello 函数」
-dsh-orchestra report --project demo --run rmtmgg0ou1kyp
-dsh-orchestra fetch --project demo --into /path/to/your-repo   # 取回与真跑同一条命令
-```
-
-不传 `--graph` 时的默认路径是**两段式**——先跑 composer 节点，它读任务与机器事实，在「单节点图 / 内置图 / 现场构图」之间做结构粒度经济决策（本例任务小，选了单节点图），产出的图制品过与内置图完全相同的静态验证后冻结为执行图，再继续执行。传 `--graph` 即跳过 composer，用户已决策。
-
-### 会话层动态派发（原子图接力与持环）
-
-原子图（`code-single` / `verify-single`）+ `--base` 叠加交付链组合使用，把「coding 完成后再验证、验证红了再修」的环拆成由你（或 agent 会话）逐轮调度的多个独立 run——每个 run 各自冻结、各自独立 worktree、各自完整报告，跨 run 的「边」由发起方持有，不进运行时（ADR-026）。两个典型用法：
-
-**直通**——影响面小的明确小改动，跳过 composer 尽调一杆到底：
+改动很小、范围明确时，可以不用 composer 先去判断，直接一个节点做完：
 
 ```bash
 dsh-orchestra run --project demo --task "把超时从 3s 调到 10s 并补一条用例" --graph code-single
 ```
 
-**接力与持环**——coding 单发交付后，基于该交付单发独立验证；verdict 红，读报告要点再发一轮修复：
+要独立验证，就接着发第二轮：
 
 ```bash
-# 第一跳：交付
+# 第一轮：交付
 dsh-orchestra run --project demo --task "实现 X，验收：…逐条可判定…" --graph code-single
 # delivered: mainline = run/<id1>/mainline
 
-# 第二跳：基于交付独立验证（待验证代码经 --base 进工作树；验收标准写进任务书）
+# 第二轮：对着第一轮的交付做独立验证（待验证的代码经 --base 进工作树；验收标准写进任务）
 dsh-orchestra run --project demo --task "独立验证当前检出的 X 实现。验收标准：…逐条…。
   结论必须写入 test-report，red 时逐条列失败要点" --graph verify-single --base run/<id1>/mainline
 
-# 读结论决定下一步（verdict 是制品事实，run delivered ≠ 验证通过）：
+# 看结论再决定下一步。run 是 delivered 只说明验证跑完了，不代表验证通过：
 dsh-orchestra report --project demo --run <id2>
-#   green → fetch/merge/pr 集成（人审点不变）
-#   red   → 再发一轮修复，证据转述进任务书：
+#   green → fetch / merge / pr
+#   red   → 再发一轮修复，把报告里的失败要点写进任务：
 dsh-orchestra run --project demo --task "修复 <id2> 报告的失败要点：…（逐条），改完跑通相关测试"
   --graph code-single --base run/<id1>/mainline
 ```
 
-何时整环（`code-loop`）何时持环（原子图接力）：
+什么时候用哪种：
 
-| 场景 | 选择 | 理由 |
-|---|---|---|
-| 验收可外化、追求无人值守自动收敛 | `code-loop` | 图内红回环 max 3 自动回炉，零轮间人力 |
-| 轮间要人工/智能判断、逐轮独立审计、发散多验证 | 原子图接力 | 每轮零结构、判断权在发起方；一交付可并行发多个不同视角的 verify run |
-| 影响面小的明确小改动 | `code-single` 直通 | 跳过尽调最省；需要独立验证就再补一跳 verify-single |
-| 规模不确定 | 缺省两段式 | composer 现场决策粒度 |
+| 你的情况 | 用什么 |
+|---|---|
+| 验收标准能写清楚，希望它自己修到过为止 | `code-loop`，最多自动重修 3 轮 |
+| 每一轮之间要自己看一眼、单独审一次，或者想从几个角度各验一遍 | 拆成多次 run；同一次交付可以并行发几个 `verify-single` |
+| 改动很小 | `code-single`，需要的话再补一轮 `verify-single` |
+| 拿不准 | 不选图，让 composer 判断 |
 
-边界：file 证据（test-report 要点、spec 摘录）跨 run 靠任务书转述，git 交付靠 `--base` 链——不建跨 run 制品解析机制（复杂性预算，ADR-026 决策 4）；轮间信息衰减由任务书撰写纪律对冲（要点逐条转述，不写「看上轮报告」这类无指针引用）。
+拆开以后有一点要注意：上一轮的测试报告、规格摘要不会自动传给下一轮，要把要点写进下一轮的任务描述里；代码靠 `--base` 接续。
 
 ## Web 界面
-
-`web` 命令起本机图形操作面——dsh web 同构的工作区式壳层（仅绑定 `127.0.0.1`，无认证无远程访问，本机自用）：
 
 ```bash
 dsh-orchestra web
 # web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
 ```
 
-前置与 CLI 一致：项目已在册（侧栏「＋ 添加项目」图形化注册，等价 `init`；或首个 run 带 `--source`），真跑/自建图前先 `presets install`——**注册表缺 preset 时从 web 发起的 run 会立即失败且不出现在列表**（CLI 子进程起不来、无事件日志；表单 15s 未发现新 run 会查询子进程退出态并如实给根因——如「preset 缺失，先 presets install」，不再只有泛泛提示）。
+只监听本机的 127.0.0.1，没有登录，不要暴露到外网。用之前先 `presets install`；没装就发起，run 会立刻失败，而且不会出现在列表里，表单等大约 15 秒没看到新 run，会去查原因并告诉你。项目可以在界面上加，也可以用 `init`。
 
-界面 = 左侧**工作区栏** + 右侧内容区（hash 路由，可直达、刷新、回退；侧栏可收起为窄条，收起态保留「发起 run」「图工坊」「图库」图标入口）：
+界面左边是工作区栏，右边是内容区。地址栏的 hash 可以直接访问、刷新和回退；侧栏能收成一条窄条，收起后留着发起 run、图工坊、图库三个图标。
 
-- **工作区栏**：顶部「发起 run」按钮与搜索框；下方三组自上而下——**「进行中」**（跨项目的活跃 run：等门禁/运行中，状态点脉冲，打开侧栏即看到「谁在跑、谁等我」）、**「构图」**（图工坊 / 图库两个入口）、**「项目」**（按项目分组列出 run 会话，项目按最近活跃排序——每行一个 run，状态点（运行中/等门禁/已交付/失败；失败为菱形，不靠颜色也能认）+ 任务摘要 + 相对时间，5s 轮询刷新新 run；零 run 的项目也列出（标注「无 run」））。搜索态下「进行中」组隐去、只留命中项目。
-- **发起 run**：两个入口同一张表单（语义单源）——工作台页首的**紧凑内嵌表单**（打开即填）与侧栏按钮的**弹层**（可从任意页呼出）。表单为 hero 形态（M26，蓝本 = dsh 新建会话）：**前置条件做成标题下的小 chip 行**——项目 / 图 / 起点分支三个 pill 选择器（图下拉缺省 = agent 现场构图、两段式交付；起点分支**缺省 = main 并显式展示**——缺省不是隐形协议，选项随所选项目加载，发起即 CLI `--base`，解析结果随 run 启动行 `base: <ref>@<sha>` 展示，见 [run](#run)）；**任务输入卡是主角**（大号文本域）；底部控件行收「高级」折叠（run 级 token 预算默认 0.8M——仅构图节点的决策输入事实，不对节点执法；节点级执法 = preset 预算档位，可经节点级覆盖调整，ADR-009 决策 7 / ADR-016 / 并发槽）与「发起」按钮。提交后自动发现新 run 并跳转。
-- **节点级覆盖（M26，ADR-016 修订二/修订三）**：选了具体图（非现场构图）后，表单内嵌**图配置面板**——分层 SVG 图示各节点当前**实际会用的模型**（节点默认型号或全局缺省档），**点击任一节点**展开配置卡：**模型**下拉（`default (…)` = 有效缺省；其余按 **provider 分组**列出 dsh 环境实际可用的全部型号——与 dsh web 模型列表同源，如 deepseek-official 的 flash/pro、zai-coding-cn 的 glm 系列）、**思考深度**下拉（`default (…)` / off / high / max）、**token 上限**输入（placeholder = preset 契约上限，清空 = 跟随）与**时限**输入（单位秒，placeholder = preset 契约墙钟折算，清空 = 跟随）。已覆盖节点在图上高亮并显示 `≤N`（token）/ `⏱N`（时限）标注，配置卡下方 chip 清单可单条清除。发起即 CLI `--node-model` / `--node-effort` / `--node-budget` / `--node-time`（只带显式覆盖项）；覆盖事实记入 run 事件，resume/confirm 自动回放。紧凑形态下图配置折叠收起（选图后自动展开，控制落地页首屏高度）。
-
+工作区栏从上到下是「发起 run」按钮、搜索框，然后三组。「进行中」是所有项目里正在跑或者在等确认的 run；「构图」是图工坊和图库的入口；「项目」按项目列出 run，每个 run 一行，有状态点、任务摘要和相对时间，每 5 秒刷新，搜索时只显示命中的项目。没跑过 run 的项目也会列出来。
 
 | 路由 | 视图 |
 |---|---|
-| `#/` | 工作台（落地页：发起 + 等待确认 + 进行中 + 最近） |
-| `#/graphs` | 图库（注册图 + 内置图，M21） |
+| `#/` | 工作台（发起 + 等待确认 + 进行中 + 最近） |
+| `#/graphs` | 图库（注册图 + 内置图） |
 | `#/graphs/<图id>` | 图库深链：直达该图的预览 |
 | `#/p/<slug>/r/<run-id>` | run 会话（图监督） |
 | `#/p/<slug>/r/<run-id>/n/<inst>` | 节点会话（该实例内的 dsh 会话档） |
-| `#/studio` | 图工坊（聊天构图，M22） |
-| `#/studio/<会话id>` | 构图会话（图画布 + 聊天列实时呈现） |
+| `#/studio` | 图工坊（聊天构图） |
+| `#/studio/<会话id>` | 构图会话（左边图画布，右边聊天） |
 
-**工作台**（`#/` 落地页）：打开即用的任务面，排版原则 = 「对象先撞进眼睛，动作贴着对象」。自上而下：**发起表单**（页首常驻，见上）→ **等待确认**（停在人工门禁的 run，行内直接给「放行 / 放弃」按钮——处理门禁不用进 run 页滚动寻找）→ **进行中**（未终态 run）→ **最近**（终态 run 按时间倒序，上限 12 条；新失败天然置顶、红徽标 + 失败菱形标）。全部为空时回落产品介绍空态。
+### 工作台
 
-**图库**（侧栏「图库」入口）：注册图（`<home>/graphs/`）与内置图并列成清单（来源徽标 + 节点数 + 描述行——图文件里可选的 `description` 字段，一句话用途/适用场景，没写则不显示），点击预览图结构（分层 SVG + 元信息：节点/边/路由/门禁 + 描述全文），预览里**点击任一节点**展开**节点契约卡**——一句话人话行打头（preset 中文名 + 职责描述，如「架构师：读规格产出冻结接口与工作包分解 arch.yml」），后跟这节点能做什么（preset 引用与注册表命中版本）、产出什么（逐产出类型的信道：git = 实例分支提交 / file = 输出文件路径）、吃进什么、证据伴随、预算，以及完成标准/指令原文（写给节点内模型的作业指令，深折叠按需展开）；边/路由/门禁等关系不重复呈现（图上已可见）。图库是**读面**（有哪些图、长什么样），不带发起按钮——要拿某张图发起 run，在「发起 run」表单的图下拉里选它；图多了由列表自身内滚，页面高度不随图数增长。路径与命令行说明收在「数据与命令行」折叠里。注册图的写入口在 CLI（`graphs register` / run 详情沉淀按钮 / 图工坊定稿）——web 是呈现面。preset 注册表未命中或版本不在引用范围时契约卡如实标注、按图内声明展示。
+落地页 `#/`，从上到下四块：发起表单、等待确认、进行中、最近。
 
-**图工坊**（侧栏「构图」组入口，`#/studio`）：与 agent 聊天制作和调整图。会话视图排版 = **图画布占主列**（草稿图就是对象）：验证徽标（绿「验证通过」/ 红「静态验证未通过」）与「定稿入图库」按钮挂画布头，图结构预览占主视口（预览里点击节点可展开**节点契约卡**——看这节点能做什么、产出什么，与图库预览同一呈现），红态错误清单原文贴画布下方，构图决策记录画布下折叠；**聊天退窄侧列**（气泡按轮拼接，你的消息为主行、组装上下文全文折叠可展开），发送框贴聊天列底部不随聊天滚动。流程：写首条消息（描述想要的图）→ 每轮消息后 agent 更新图工件 → 工件过**与运行时完全相同的静态验证** → 满意后「定稿入图库」（= CLI `graphs register`，幂等）→ 图库可预览，发起 run 时在图下拉里选它。机制（ADR-013）：每轮一次受管 headless 进程（composer 人格，双 `--patch`），会话由 dsh 自身持久化；上一轮的图现状与验证结果原文会随下一轮携带（agent 可见），但修正与否由你的消息主导——系统不自动打回。**会话列表**行 = 首条消息摘要 + 轮数/验证态/失败轮标记 + 相对时间（首轮即失败的会话也在列——降透明弱化并标注「未完成首轮」，点开可看死因 stderr）。创建即真会话（消耗真模型 token，且需 `presets install` 已装、dsh 凭据在位）。边界：server 重启后历史会话只读（继续对话开新会话），失败轮死因属内存观测面、重启后不可回看；每轮全量上下文重组，token 随轮线性增长（构图会话轮数量级小）；会话产物就是 `<home>/studio/<id>/.dsh-outputs/graph.yml` 文件——删目录即删会话（演示模式的对话档也在该目录 `.dsh-sessions/` 下，随目录一并删除；真会话的对话档由 dsh 存于 `~/.dsh/sessions/`）。
+发起表单（侧栏按钮打开的是同一张）先选项目和起点分支，起点分支默认是 main，它会显示在 run 的启动行里（`base: <ref>@<sha>`）。图那一栏默认是 agent 现场构图；选了一张具体的图，才会出现图配置面板，上面每个节点标着它实际会用的模型，点一个节点就能改它的模型、思考深度、token 上限和时限，对应命令行的 `--node-model`、`--node-effort`、`--node-budget`、`--node-time`。输入框清空就回到 preset 的默认值，改过的节点会高亮。这些覆盖会记进 run 的事件，resume 时不用重填。任务框下面的「高级」里能填 run 级的 token 预算（默认 0.8M），它只是给 composer 的参考，不是硬上限，见[花费与预算](#花费与预算)。提交后页面自动跳到新的 run。
 
-**run 会话**以图为中心（图对全部运行状态打头，正文不按终态重排；失败 run 在图前保留一条终态横幅——死因与 mainline 是 run 级事实）：内容头常驻 = **run id**（标题锚点；任务是变长的内容不作标题，全文在概要行折叠）+ 状态徽标 + **动作按钮**（等待门禁时「放行 / 放弃」、否则「resume」、delivered 时「同步到本地」——不用滚动就能拍板）。头部下方的概要行：实例进度「N/M 实例结束（含失败数）」+ 人读时长 + token 总量/分项 + 任务全文折叠；**合入决策的依据在图与节点卡里**（见下），交付报告为完整存档。
+等待确认里是停在人工门禁的 run，每一行直接有「放行」「放弃」按钮。进行中是还没结束的 run。最近是最多 12 条已结束的 run，按时间倒序，新失败的排在最上面。什么都没有的时候显示介绍页。
 
-- **图（冻结图 + 执行叠加，可交互)**：从冻结图数据机械生成的只读 SVG——最长路径分层布局（层深 = 到入口的最长数据边距离），节点标 preset 与 fanout 声明，数据边标 `when` 出口谓词，人工门禁徽标与路由回边（`on/goto/max/with`）挂靠其引用边绘制；执行随事件流实时叠加：节点着色（绿=成功、黄=进行、蓝=就绪、红=失败、无实例不着色）、fanout 轨数（×N）、attempt、token（叠加行只留总量，四桶分项悬停该行可见全文，明细仍在节点卡过程区）；**验证节点带结论角标**（右上角绿/红实心圆——扫图即答「验证过没过」；红 = 独立验证报告 red，是路由事实不改相位色；角标取节点最新 attempt，修复环的中间轮红不冒充终态红）。图来源三形态：采纳图制品 / 内置图可完整呈现；**显式路径图诚实降级**——不画假图，给一句人话解释 + 图库同名图跳转（注明另一版本仅供参考）+「为什么画不出？以后怎么看？」折叠（含 `graphs register` 注册指引）。**点击节点**：选中高亮 + 右侧**节点注意力卡**（fanout 多轨/重试多 attempt 逐实例成卡，五区按序）——**结论区**（验证节点才有：green/red 徽标 + summary 原文 + 「证据」直达测试报告制品）、**制品区**（该实例登记的制品，点击在卡内就地展开——内容不出右栏；正文制品树的点击仍在原位展开）、**过程区**（attempt / fanout 轨 / 相位 / 分支 / token / 失败原因 / worktree 路径）、**会话入口**（「查看会话」进入节点会话视图）、**契约区**（preset 契约：能做什么/产出什么——与图库预览同一张节点契约卡，无实例的未调度节点也有完整内容）；再点同一节点或按 Esc 取消。
-- **实例时间线**（相位/attempt/分支/token/失败原因一列）与**制品**树（按实例分组 + `.meta` 溯源 + 点击文件就地展开内容并滚入视口，超 512KB 截断；**截图等图片制品按图片渲染**，png/jpg/jpeg/gif/webp/svg；再点已打开的制品收起，拉取失败再点重试）。compose 两段式的 run 在概要区「采纳切换」行有**「沉淀入图库」**按钮（= CLI `graphs save`，幂等）——把 composer 现场构的图沉淀为可复用的命名资产。
-- **交付报告**（折叠，终态 run）：`report` 命令的同一份文案（头部**规格对账一节**（需求制品的任务原文对账表与歧义假设原文——判据是否忠于任务原文）、**解决思路一节**（生产者 approach 首行摘要与指针，另上浮歧义解读 / 已知限制两节原文）与**验证结论一节**（verdict + summary 原文，验证节点的独立结论；其下逐条验收计数、失败明细、保留项（报而不红）与未验证项）/ mainline / 节点时间线 / 制品溯源 / token 成本 / 失败归因与重跑建议），展开时按需拉取——合并决策的完整存档面。
-- **交付出口三动作**（delivered run 内容头，与放行/放弃/resume 同一位置；均 spawn CLI 同语义命令，ADR-015）：**同步到本地**（= `fetch`：物化 `run/<id>/mainline` 同名分支，只写运行时命名空间，当前分支/工作区零触碰）→ **合并进 main**（= `merge`：合入目标分支——缺省 main 与 run 起点对偶，按钮旁 `▾` 展开分支清单可改目标；`--no-ff` 合并 commit 可整体 revert；冲突 abort 停摆给手工指引不代决）→ **推送并开 PR**（= `pr`：push origin + `gh pr create --base main`；缺 gh/无 origin/失败诚实给出手工等价命令。**钮随分流出现**（ADR-018 同一探测）：纯本地副本（无 `origin`）无远程可推，此钮不出现）。目标推导**零输入**——本地路径注册的项目按钮直达源仓库；远程源的项目点击后才展开一次路径输入（按项目记住，之后又是纯按钮）；**URL 源项目的 pr 钮不问路径直达**（镜像直推免副本，ADR-022——fetch/merge 仍按上述输入流，它们真的需要本地路径）。在途动作在各自按钮上显示进行中文案；结果以**轻量反馈条**呈现于正文顶部（状态点 + 一行摘要，CLI 原文默认折叠，可关闭）——成功不打扰，停摆/失败才提高存在感。
-- **集成状态行**（delivered run 概要区，紧随终态行）：三出口做完后「进 main 没、推没推、PR 咋样」的持续对账面。**徽章按 merge 出口同一分流分发**（ADR-018，探测你的工作副本有无 `origin`）：**有 `origin`（PR 工作流形态）只显示远程组**——**已合入 main**（绿，悬停注明判定来源：PR 已合并或 git ancestry）/ **未合入 main**（灰）/ **PR #N open / 已合并 / 已关闭**（蓝/绿/红，可直接点开）/ **已推送·未开 PR**（蓝，含 pr 出口 push 成功而建 PR 失败的悬置态）/ **未推送**（灰——推送只发生在显式 pr 出口，「明示才推」）；本地 main 只是快进镜像，物化/合入对账对它无意义。**无 `origin`（纯本地形态）只显示本地组**——**本地 main 已合入**（绿）/ **已物化本地分支**（蓝，尚未合入目标）/ **未同步本地**（灰）；origin/PR 概念对无 origin 副本不适用。工作副本路径未知（未探测）时全组呈现——远程组按项目源远程判定恒可得，本地组那枚「本地未知」是指路徽章（用一次交付出口动作即有本地视角）。判定来源：远程身份沿镜像 origin 追链取终点——本地路径源的项目会取到工作副本的 origin（如 GitHub），推送/PR 按它判定（物化进工作副本不算推送）；合入基线分支缺省 main（与 merge/pr 出口同源）。判定全部查 git/gh 既有事实（gh PR 状态优先，`ls-remote` / `merge-base` 兜底；web 服务进程需能访问该远程——gh 与网络可达时 PR 徽章才可见），源同步失败、gh 缺失、远程不可达一律如实显示「未知」并在悬停给原因——不猜不造假；交付出口动作完成后自动重拉对账。
-- **细节**（折叠）：决策记录（composer 现场构图的产物；直接指定图时如实说明没有）、人工门禁与路由触发记录。
+### 图库
 
-**节点会话**（`…/n/<inst>`）：只读回放该实例里 dsh 智能体的工作过程——记录按用户注意力收敛，呈现正文对话：user 任务与 assistant 回复（assistant 走 markdown 渲染：标题/表格/代码块/列表（含缩进嵌套）/引用/粗体；思考过程折叠可展开），**工具调用不显示**（工具行与无正文的纯工具回合一并折叠，头部注明收敛条数）。运行中的实例走 SSE 增量推送（live），终态走归档全量。**诚实降级**：演示模式（FAKE 桩）节点不产生 dsh 会话；真跑实例若会话档缺失（未产生/被清理）或格式版本不识别，只显示原因不显示内容。会话档读取尊重 `$DSH_HOME`（缺省 `~/.dsh`），web 对其只读。
+`#/graphs`，列出内置图和注册到 `<home>/graphs/` 的图，每行有来源、节点数和描述。点一张图能看它的结构；点图上的节点能看这个节点的契约：用哪个 preset、产出什么（git 提交，还是哪个路径的文件）、吃进什么、预算多少，以及写给它的作业指令。图库只能看，想用某张图发起 run，去发起表单的图下拉里选。注册新图用命令行的 `graphs register`。preset 的版本对不上时，节点的契约卡上会标出来。
 
-**实时性**：run 会话与节点会话均 SSE 驱动自动刷新（防抖合并），5s 保险轮询兜底断连；run 终态即停订阅；图工坊会话视图 SSE 快照流（每轮一帧）。
+### 图工坊（聊天构图）
 
-**边界**：web 是呈现面不是机制层——图不可拖拽编辑（构图走图工坊的构图会话），不能干预执行中的节点；**交付出口已界面化**（delivered run 页三动作：同步到本地 / 合并进本地 / 推送并开 PR，语义与 `fetch` / `merge` / `pr` 完全一致，ADR-014/015）；**项目注册已界面化**（侧栏「＋ 添加项目」，服务端代为执行 CLI `init`；目录选择与 Git URL 手填双形态——URL 形态经服务端前缀白名单判定并拒绝内嵌凭据，确认文案显式登记信任，ADR-021）；`presets install` / `gc` 仍走 CLI。
+`#/studio`，和 agent 聊天把图画出来。左边是图，右边是对话。你描述想要的图，agent 每轮改一版，改完立刻用和运行时一样的规则校验，画布顶上显示「验证通过」或者「静态验证未通过」，没通过的错误就列在图下面。满意了点「定稿入图库」，等于命令行的 `graphs register`。
+
+每一轮都会真的调用模型，所以要先 `presets install`，dsh 的凭据也得在。每一轮都带着之前所有轮的内容，轮数越多越费 token。server 重启以后，以前的会话只能看，要接着聊得开新的。会话存在 `<home>/studio/<id>/` 下，删掉目录就是删会话。
+
+### run 会话（图监督）
+
+`#/p/<slug>/r/<run-id>`。页面顶部是 run id、状态和动作按钮：等确认时是「放行 / 放弃」，其他时候是「resume」，交付后多出取回交付的按钮（见[取回交付](#取回交付)）。点了按钮，结果条会出现在正文顶部，命令行的原始输出默认折叠在里面。按钮下面一行是进度、时长和 token 用量。
+
+页面主体是这次 run 的图。节点按执行的先后分层排，颜色是状态（绿成功、黄进行中、蓝就绪、红失败）；验证节点的右上角有绿色或红色的圆点，一眼能看出验证过没过。失败的 run 在图上方有一条横幅，写明原因。点一个节点，右边展开一张卡：它每次尝试的结论、登记的制品（点开就地看内容）、过程信息（第几次尝试、分支、token、失败原因、工作树路径）和 preset 契约；有会话记录的话，可以从这里进节点会话。
+
+图下面是实例时间线、制品树和交付报告。制品树里的文件点开就能看，图片按图片显示，超过 512KB 的会截断。交付报告只有 run 结束后才有，和 `report` 命令是同一份内容。如果这次 run 是现场构的图，概要区还有「沉淀入图库」按钮，等于命令行的 `graphs save`。
+
+交付后的 run 在概要区还有一行状态，显示有没有合进 main、推送了没有、PR 是什么状态。仓库有 `origin` 的看远程这一组，没有的看本地这一组；查不到的时候显示「未知」，鼠标放上去能看到原因。
+
+有一种情况画不出图：run 用的是按文件路径加载的图（`--graph /path/to/x.yml`）。这时页面只给一句说明和一个到图库同名图的链接。以后想看图，先用 `graphs register` 把它注册进去。
+
+### 节点会话
+
+`…/n/<inst>`，只读回放这个节点里 agent 的工作过程：你给它的任务和它的回复（markdown 渲染，思考过程默认折叠）。工具调用不显示，只在顶部注明收起了多少条。实例还在跑时内容实时更新。会话记录不存在或者格式认不出来时，页面只显示原因。记录从 `$DSH_HOME`（默认 `~/.dsh`）读，web 只读不写。
+
+### 实时性与边界
+
+页面靠服务器推送自动刷新，断了的话每 5 秒轮询一次补上；run 结束后就停。
+
+网页界面做不到的几件事：图不能在上面拖拽修改（要改图去图工坊），也没法干预正在跑的节点；`presets install` 和 `gc` 只有命令行。加项目时填的 Git URL 只接受 `https://`、`git@`、`ssh://`、`file://` 这几种开头，地址里带着账号密码的会被拒绝。
 
 ## 命令参考
 
-usage 行即源码原文；缺必填参数时 CLI 打印同一行并退出 2；`<cmd> -h` 打印该命令的单命令帮助（含 usage 行与说明，退出码 0）。
+下面的 `usage:` 行和命令自己的帮助文本一致。`-v` 看版本，`-h` 看全部子命令，`<cmd> -h` 看单个命令，它们的退出码都是 0。不带参数、命令拼错或者缺必填参数时，会打印用法并以退出码 2 退出。
 
 ### init
 
@@ -249,13 +280,13 @@ usage 行即源码原文；缺必填参数时 CLI 打印同一行并退出 2；`
 usage: init <git-url|本地路径> [--name <slug>] [--home <dir>]
 ```
 
-注册项目：把源仓克隆为 `<home>/projects/<slug>/repo.git`（bare）。源可以是本地路径或 git URL（`https://`、`git@`、`ssh://`、`file://`）；本地源必须是已有 git 仓库。`--name` 缺省取路径/URL 尾段去 `.git`。
+注册项目：把源仓库克隆成 `<home>/projects/<slug>/repo.git`（bare）。源可以是本地路径或 git URL（`https://`、`git@`、`ssh://`、`file://`），本地源必须已经是 git 仓库。`--name` 默认取路径或 URL 的最后一段，去掉 `.git`。
 
-- 输出 `project:` / `repo:` / `base:` 三行；base 是本次交付的起点 commit。
-- 源仓未提交变更会列警告清单（默认不参与交付）。
-- 基座仓自动写提交身份 `dsh-orchestra <orchestra@local>`，不依赖你的全局 git 配置。
-- init 之后基座仓会在**每次 run 启动前自动从源同步**（`git fetch origin`，本地路径源零成本；URL 源失败诚实报错）——基线永远是源仓库当前状态，本地新提交/新分支无需手动 push 进基座仓。
-- 不 `init` 也能直接 `run --source <本地路径>` 隐式注册（URL 源必须先 `init`）。
+- 输出 `project:`、`repo:`、`base:` 三行，base 是这次交付的起点 commit。
+- 源仓库有未提交的改动时会列出警告，这些改动不参与交付。
+- 基座仓里的提交身份固定是 `dsh-orchestra <orchestra@local>`，不用你的全局 git 配置。
+- 以后每次 run 启动前，基座仓都会先从源同步一次，所以本地的新提交、新分支不用手动弄进来。URL 源同步失败时 run 会报错。
+- 不 `init` 也能直接 `run --source <本地路径>`，顺手注册；URL 源必须先 `init`。
 
 ### projects
 
@@ -263,7 +294,7 @@ usage: init <git-url|本地路径> [--name <slug>] [--home <dir>]
 usage: projects [--home <dir>]
 ```
 
-只读，列全部已注册项目，每项目一行，按最近活跃排序（最新 run id 降序；无 run 的排最后按 slug）：
+只读，列出全部已注册的项目，一行一个，按最近活跃排序（最新 run 在前的靠前，没跑过 run 的排最后）：
 
 ```
 demo    /home/user/proj            12 runs  latest rmtmgg0ou1kyp delivered
@@ -271,9 +302,7 @@ webapp  git@github.com:acme/w.git   3 runs  latest rmtxxxx1234 awaiting-confirm
 old     /home/user/legacy           0 runs  —
 ```
 
-- slug 来自 `<home>/projects/` 目录名；source = 镜像仓 `repo.git` 的 origin remote（init 时记录的本地路径或 git URL；empty 入口项目无 origin 显示 `—`，remote 不可读显示「未知」，不猜）；
-- runs = `events/*.jsonl` 计数；latest = 最新 run 的 fold 状态（与 `status` 同一推导路径），无 run 显示 `—`。
-- 用途：跨项目概览与 slug 找回的 CLI 读口（web 侧栏「进行中」组的对偶）——跨会话恢复时按 source 匹配工作目录即可定位项目。
+slug 是 `<home>/projects/` 下的目录名。source 是 `init` 时记下的本地路径或 git URL，读不到时显示「未知」。runs 是事件日志的个数；latest 是最新一次 run 的状态，算法和 `status` 一样，没跑过显示 `—`。忘了项目名的时候，按 source 那一栏找到你的仓库目录就行。
 
 ### presets install
 
@@ -281,13 +310,12 @@ old     /home/user/legacy           0 runs  —
 usage: presets install [--home <dir>] [--presets <src-dir>]
 ```
 
-把随包 `presets/` 8 个模板整目录复制到 `<home>/presets/`（先清空旧副本，幂等），并写 dsh 运行资产：
+把随包 `presets/` 里的 12 个模板整个复制到 `<home>/presets/`，旧的先清掉，重复执行没问题。另外做两件事：
 
-- `<home>/dsh/settings.yaml`：冒烟档模型选择（凭据仍在 `~/.dsh` 原位）；
-- `<home>/dsh/model.patch.yml`：把 dsh settings 文档指向 orchestra 自有副本的 patch；
-- 顺带装配 orchestra-node profile 到 `$DSH_HOME/profiles/orchestra-node`（pnpm link 到随包插件，最多 180s）；失败仅警告，保持黑盒模式。
+- 在 `$DSH_HOME/profiles/orchestra-node` 装 orchestra-node profile（用 pnpm link 到随包的插件，最多等 180 秒）。失败只是警告，退回黑盒模式。
+- 把别的 dsh profile（比如 dsh web）里已经配好的模型配置，同步到这个 profile 的 `cordis.patch.yml`。旧版本留在 `<home>/dsh/settings.yaml` 里的全局配置会被一次性迁移过来，原文件改名成 `.migrated` 留着。模型和凭据见[模型与凭据](#模型与凭据)。
 
-`--presets <src-dir>` 在这里是**安装源**目录覆盖（默认随包 `presets/`）。输出 `installed:` / `presets:` / `model patch:` / `node profile:` 四行。
+`--presets <src-dir>` 换一个安装源目录（默认是随包的 `presets/`）。输出 `installed:`、`presets:`、`model profile patch:`、`node profile:` 四行。
 
 ### run
 
@@ -297,24 +325,22 @@ usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>
 
 | 选项 | 说明 |
 |---|---|
-| `--project` / `--task` | 必填。task 是任务原文，会作为节点任务文本送达各节点。 |
-| `--source` | 项目不存在时的隐式注册源（仅本地路径）。 |
-| `--graph` | 图选择（见下）。缺省 = 内置 `compose` 两段式。 |
-| `--base` | 起点分支 / commit（rev-parse 可解析即可，含内部 `run/<id>/mainline`——叠加交付链）。**缺省 = main（ADR-015 显式缺省，不是隐形协议）**：解析结果随启动行 `base: <ref>@<sha10>` 打印，镜像无 main（源仓无 main / 仓库为空）且未显式指定时诚实拒绝。**每次 run 启动前先从源同步镜像**——本地路径源写你本地当前分支名即可拿到最新 tip；基线 commit 钉进 `run_started` 事件，resume/confirm 不受后续分支移动影响。 |
-| `--budget` | 正整数 token 数。**只是 composer 决策的输入事实，运行时不执法**——真正的墙钟/token 上限在每个 preset 的 `budget:` 段。 |
-| `--node-model` | **节点级模型覆盖（ADR-016 修订二）**：`<节点>=<provider>/<型号>[,...]`，直选具体型号，值域 = **dsh 环境聚合目录**（与 dsh web 模型列表同源：deepseek-official + 你 settings 里配置的 llm-pi-ai providers 等），如 `zai-coding-cn/glm-4.7`。未覆盖节点走「节点默认型号（preset `model:` 声明）或全局缺省档（flash）」；spawn 时生成实例 settings 文档（**你 dsh settings 的其余段全量透传**——llm-pi-ai 等插件配置随之生效）+ patch。型号选择自由，**唯一约束 = 能力拦截（ADR-016 修订四）**：preset 声明 `model_requires: [vision]` 的节点（如 ux-eval），有效型号（覆盖 ?? 节点默认 ?? 全局缺省）在目录内可解析且**无 image 输入声明**时发起即拒（dsh 运行时本就拒图，拦截只是把它提前到发起时刻）；型号不在目录内 = 无声明事实，放行并提示。想让某 vision 型号可选且被正确判定，在 dsh settings 里为它声明 `inputModalities`/`input`（dsh web 设置面同款）。**要求显式 `--graph`**；节点名须在图中、未知型号诚实拒绝。覆盖记入 `run_started`，resume/confirm 从日志回放。 |
-| `--node-effort` | **节点级思考深度覆盖（ADR-016 修订）**：`<节点>=<off\|high\|max>[,...]`（dsh reasoningEffort 词汇，缺省 high）。约束同 `--node-model`。 |
-| `--node-budget` | **节点级 token 上限覆盖（ADR-016）**：`<节点>=<正整数>[,...]`，替换该节点 `budget.max_tokens` 进入预算执法（软线 80% 收尾注入 / 硬限 cancel，机制不变）；max_attempts 不覆盖。约束同 `--node-model`（显式 `--graph`、节点名在图中）。 |
-| `--node-time` | **节点级墙钟时限覆盖（ADR-016 修订三）**：`<节点>=<正整数秒>[,...]`，替换该节点 `budget.wall_clock_s`（到点 SIGTERM→宽限→SIGKILL 序列不变）。任务难时单独放宽某节点时限用，如 `dev=3600`。约束同 `--node-model`（显式 `--graph`、节点名在图中）；覆盖记入 `run_started`，resume/confirm 从日志回放。 |
-| `--fake` | 桩执行（离线、不耗 token）。run 级身份：记入 `run_started` 事件，后续 `resume`/`confirm` 缺省跟随（见下）。 |
-| `--inject` | 故障注入，必须伴随 `--fake`，见[高级](#高级故障注入-inject)。 |
-| `--jobs` | 并发槽位。缺省 = `max(1, min(8, 总内存/2/300MB, CPU数-1))`。 |
-| `--no-plugin` | 强制黑盒模式（不用节点代理插件）。 |
-| `--presets` | preset 注册表目录（默认 `<home>/presets`）。 |
+| `--project` / `--task` | 必填。task 是任务原文，原样发给每个节点。 |
+| `--source` | 项目还没注册时，用这个本地路径顺手注册。 |
+| `--graph` | 用哪张图，见下。不填就是现场构图（内置的 `compose`）。 |
+| `--base` | 起点分支或 commit，默认 main，也可以写 `run/<id>/mainline`。解析结果会打在启动行里（`base: <ref>@<sha10>`）；镜像里没有 main 又没指定时报错。每次 run 启动前会先从源同步镜像，所以本地路径源直接写你当前的分支名，就能拿到最新的提交。基线 commit 记在 `run_started` 事件里，之后分支再动，不影响 resume 和 confirm。 |
+| `--budget` | 正整数，单位 token。只是 composer 决定结构时的一个参考，运行时不会拿它卡任何节点。真正卡节点的是 preset 的预算，见[花费与预算](#花费与预算)。 |
+| `--node-model` | 给单个节点换模型：`<节点>=<provider>/<型号>[,...]`，比如 `zai-coding-cn/glm-4.7`。型号必须在 `models` 列出来的目录里，不在会报「未知模型」并列出你能选的。没写的节点用它 preset 里的默认型号，preset 也没写就用全局缺省。还有一个限制：preset 声明了 `model_requires: [vision]` 的节点（比如 ux-eval），选的型号没有声明支持图片输入时，发起时就会拒绝。要用它，发起时得用 `--graph` 选定一张图；节点名不在图里会报错。覆盖会记进 `run_started`，resume 和 confirm 时自动沿用。 |
+| `--node-effort` | 单个节点的思考深度：`<节点>=<off\|high\|max>[,...]`，默认 high。其余和 `--node-model` 一样。 |
+| `--node-budget` | 单个节点的 token 上限：`<节点>=<正整数>[,...]`，替换 preset 里的 `budget.max_tokens`（用到 80% 时提醒收尾，到上限取消这个实例）。重试次数不归它管。其余和 `--node-model` 一样。 |
+| `--node-time` | 单个节点的时限，单位秒：`<节点>=<正整数>[,...]`，替换 preset 里的 `budget.wall_clock_s`。任务难的时候可以单独放宽，比如 `dev=3600`。其余和 `--node-model` 一样。 |
+| `--jobs` | 并发数，默认 `max(1, min(8, 总内存/2/300MB, CPU数-1))`。 |
+| `--no-plugin` | 强制用黑盒模式，不用节点代理插件。 |
+| `--presets` | preset 注册表目录，默认 `<home>/presets`。 |
 
-`--graph` 解析语义：**参数值是存在的文件路径就按路径加载，否则按图名解析（注册处 `<home>/graphs/` → 内置图，同一套语义）**——裸名取最高版本（`dev-flow`）、`@1.x` 区间内最高（`dev-flow@1.x`）、`@1.0.0` 精确。注册图与内置图走同一条加载与静态验证路径；同名同时出现在两处会以解析歧义如实报错（不静默择一）。自定义图用 `graphs register` 命名注册后即可按名引用。
+`--graph` 的值如果是存在的文件路径，就按路径加载；否则当图名找，注册到 `<home>/graphs/` 的和内置图都在范围内。`dev-flow` 取最高的版本，`dev-flow@1.x` 取 1.x 里最高的，`dev-flow@1.0.0` 要精确对上。同一个名字在注册图和内置图里都有，会报歧义。想让自建的图能按名字引用，先 `graphs register`。
 
-结束时打印终态与 `mainline`、`run` id；`delivered` 退出 0，`failed` 退出 1，门禁暂停（`awaiting-confirm`）退出 0。
+结束时打印终态、`mainline` 和 run id。`delivered` 退出 0，`failed` 退出 1，停在门禁（`awaiting-confirm`）也退出 0。
 
 ### resume
 
@@ -322,11 +348,9 @@ usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>
 usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]
 ```
 
-续跑未终态的 run（中断、崩溃、断电后）。图回查优先级：显式 `--graph` > 采纳图制品（compose 两段式冻结的现场图，从 run 登记树重载）> 日志里的 graph id 回查注册处/内置（已注册的自定义图免重传；未注册的临时路径图会要求重传 `--graph` 或先 `graphs register`）。
+接着跑一个没结束的 run（中断、崩溃、断电之后）。用哪张图按这个顺序找：`--graph` 给的；现场构图那次采纳的图；run 日志里记的图 id，去注册图和内置图里找。所以注册过的自定义图不用重传；当时按临时路径加载、没注册的图，要重传 `--graph`，或者先 `graphs register`。
 
-执行身份缺省跟随：`--fake` 启动的 run，resume 不带 `--fake` 也以桩续跑（会打一行「fake 身份跟随」提示，此态下 `--inject` 合法）；真跑 run 同理按真跑续跑。旧版本启动的 run（`run_started` 未记录身份）按真跑处理并提示——若原为 `--fake` run 请显式传 `--fake`。
-
-中断时还在跑的实例（孤儿 attempt）统一按 crash 收敛——有 crash 重试额度的节点自动重试，无额度的按诚实地板判死。对已终态 run 幂等：直接返回既有终态。
+中断时还在跑的那些实例按崩溃处理：节点有崩溃重试额度就重试，没有就判失败。对已经结束的 run，`resume` 什么都不做，直接返回原来的终态。
 
 ### confirm
 
@@ -334,12 +358,7 @@ usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs
 usage: confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]
 ```
 
-人工门禁的处置：
-
-- 不带 `--abort`：放行并续跑（与 `resume` 同一条续跑路径——刻意动作即确认；执行身份同样缺省跟随 `run_started` 记录，`--fake` run 忘带旗标不会再以真节点收尾）。
-- `--abort`：显式放弃，run 终态 `aborted`（主动放弃 ≠ 失败），退出码 0；下游节点不再执行。
-
-对已终态 run 幂等。
+处理停在人工门禁的 run。不带参数是放行，接着往下跑；`--abort` 是放弃，run 的终态是 `aborted`（不算失败），退出码 0，后面的节点不再执行。对已经结束的 run 什么都不做。
 
 ### stop
 
@@ -347,11 +366,9 @@ usage: confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fa
 usage: stop --project <slug> --run <id> [--home <dir>]
 ```
 
-运行中 run 的停止入口——Ctrl+C 语义的命令化（design §6.12）：**生命周期信号转发，非写者**（不取写者锁、不改图与参数）。web 发起的 run 无终端可 Ctrl+C，stop 是运行中任务的合法中断入口。
+停掉一个正在跑的 run，相当于在终端里按 Ctrl+C。从网页发起的 run 没有终端可以按，就用这个命令。停了以后 run 不算结束，之后可以 `resume` 接着跑，或者 `confirm --abort` 放弃。
 
-- 读锁探活：supervisor 活着 → 发 SIGINT 优雅关闭（终止在跑进程组）→ 等退出后如实报告。run **驻留非终态**：后续 `resume` 续跑，或 `confirm --abort` 放弃（对非门禁的非终态 run 同样合法）。
-- 无 supervisor：已终态幂等返回既有终态；崩溃遗留（锁残留 pid 已亡）诚实报告状态与下一步。
-- 30 秒内未退出 → 提示稍后重试 `stop` 或手工处置（`kill <pid>`），退出码 1。
+supervisor 还活着时，它发 SIGINT 让进程组退出，退了以后报告一声。supervisor 已经不在了（比如崩溃留下的残留锁），会告诉你现在的状态和下一步。30 秒还没退出，就提示你稍后再试，或者自己 `kill <pid>`，退出码 1。
 
 ### status
 
@@ -359,13 +376,13 @@ usage: stop --project <slug> --run <id> [--home <dir>]
 usage: status --project <slug> [--run <id>] [--home <dir>]
 ```
 
-不带 `--run`：列项目全部 run（新在前），行格式：
+不带 `--run`：列出项目全部 run，新的在前，每行是：
 
 ```
 <run-id>  <图>  <状态>  <完成>/<总数> inst  [⏸门禁待确认][⚠N 在跑未收敛]  「任务截断24字」
 ```
 
-带 `--run`：逐实例 `phase (attempt N) [分支] ⚡用量`，run 级 token 合计、路由记录（`routed …`）、门禁（`gate …`）、`terminal:` 与 `mainline:`。例：
+带 `--run`：每个实例一行（状态、第几次尝试、分支、用量），后面是 token 合计、路由记录、门禁记录和终态。例：
 
 ```
 run rmtmgg0ou1kyp graph single@1.0.0 — delivered
@@ -381,7 +398,7 @@ mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
 usage: report --project <slug> --run <id> [--home <dir>]
 ```
 
-交付报告 / 失败归因的可读文案（纯读侧，不改任何状态）：头部（任务、图、状态、总时长、图采纳、**路由决策**——composer 决策记录的选中形态、三维理由、否决项，从 run 登记树制品读出）、**规格对账**（需求制品 `spec.md` 的任务原文对账表与歧义假设两节原文，ADR-027——需求节点登记后即可读，发车方据此判断要不要停）、**解决思路**（生产者节点的 `approach.md` 首行摘要与登记树指针——人审判断交付合理性的依据；另上浮「歧义解读」「已知限制」两节原文）、**验证结论**（每个验证节点的 verdict + summary 原文，其下逐条验收计数、失败明细、**保留项**（报而不红）与**未验证项**——带保留的 green 不等于全绿；单发验证 `verify-single` 的结论同在此节，verdict 不执法只呈现）、节点时间线（每次尝试的 ✓交付 / ✗失败类别 / 制品清单）、制品树与逐件溯源、token 成本、路由记录、失败归因（composer 选中单节点图后诚实失败时附**重跑建议**：以显式图 `--graph code-loop` 重跑是误路由唯一补救）；未终态时提示可 `resume`。
+打印一次 run 的报告，只读，不改任何状态。里面有：任务、图、状态、总时长；composer 选结构的记录；规格对账（需求节点把任务原文逐条对了一遍，列出它做的假设，需求节点一跑完就能看，发现理解偏了可以及时停）；解决思路（实现节点写了它怎么想的，还有它标出来的歧义解读和已知限制）；验证结论（每个验证节点的结论和原话，逐条验收的计数、失败明细、保留项和未验证项；带着保留项的 green 不等于全绿）；每个节点每次尝试的结果和制品；token 花费；失败的话还有归因和重跑建议，如果是 composer 选了单节点图之后失败的，会建议用 `--graph code-loop` 重跑。单独发的 `verify-single`，结论也在这里。run 没结束时提示可以 `resume`。
 
 ### fetch
 
@@ -389,7 +406,9 @@ usage: report --project <slug> --run <id> [--home <dir>]
 usage: fetch --project <slug> --into <本地仓库路径> [--run <id>] [--home <dir>]
 ```
 
-**物化**（ADR-015）：把 run 的 mainline 写成你工作副本的**同名分支** `run/<id>/mainline`——只写运行时命名空间，你的当前分支与工作区零触碰；分支起点即 run 基线，分叉结构上不可能。同名分支已被你移动/改写时诚实拒绝不覆盖（重置：`git branch -f run/<id>/mainline <sha>`）。`--run` 缺省取最新 delivered run；只认 delivered（未交付的没有可集成的 mainline）。集成决策（合到哪、怎么合）完全归你——`merge` / `pr` 出口，或自行 git。**web 端 delivered run 页「同步到本地」按钮即此命令**（目标推导：本地源项目零输入直达源仓库；远程源界面填一次并按项目记忆）。
+把 run 的 `mainline` 写成你仓库里的同名分支 `run/<id>/mainline`。只加这一条分支，你当前检出的分支和工作区都不动。同名分支已经存在、又指向别的 commit 时，会拒绝覆盖；确实不要旧的，用 `git branch -f run/<id>/mainline <sha>` 重置后再来。`--run` 默认取最近一次 delivered 的 run；没交付的 run 没有 mainline，所以只认 delivered。拿到分支之后怎么合，由你决定。
+
+网页上「同步到本地」按钮就是这个命令。用本地路径注册的项目不用填路径；用 Git URL 注册的要填一次，界面会记住。
 
 ### merge
 
@@ -397,13 +416,15 @@ usage: fetch --project <slug> --into <本地仓库路径> [--run <id>] [--home <
 usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch main] [--home <dir>]
 ```
 
-**本地集成出口**：物化 + 按你工作副本**有无 `origin` 分流**（ADR-018）：
+把 mainline 合进你的仓库。按仓库有没有远程分两种：
 
-- **无 `origin`（纯本地仓库）**：合入**目标分支（缺省 main，`--branch` 可选）**——缺省与 run 的 base 缺省同源对偶（run 从 main 起跑 → 交付合回 main），不借道你当前所在的分支；目标非当前检出分支时先 `git checkout <目标>`（检出成功后驻留目标分支），再 `git merge --no-ff`——合并提交即集成线（可整体 `git revert -m 1`）。目标分支不存在时诚实报错。纯本地只有一个 main，合入 main 本身就是集成的完成。
-- **有 `origin`（维护远程、走 PR 工作流）**：方向反转——检出 `run/<id>/mainline`，把**本地 main 合进 run 分支**（合并提交 `orchestra: merge main into run <id>`，零网络），测试集成在 run 分支上进行；**本地 main 不再被此命令写入**——它从此只由「远程 PR 合入 + `git pull --ff-only`」更新（本地与远程两个 main 都可写 = 同一份内容合并两次、SHA 必不相同，分叉是结构性必然）。收尾提示：测试通过后走 `pr` 出口推送开 PR；本地 main 落后 `origin/main` 时提示先 `git pull --ff-only` 再集成。`main` 分支不存在时跳过合入步不挡路（run 分支即最新状态）。
-- **逃逸口**：有 `origin` 时显式 `--branch` 尊重你的指令走上一条旧形态，但输出警示——此路径会产生不同 SHA 的双合并、本地 main 与 origin/main 分叉，对齐命令 = `git fetch origin && git reset --hard origin/main`（注意先处理未提交改动）。
+- 没有 `origin`：合入目标分支（默认 main，`--branch` 可改）。目标不是当前分支时会先 `git checkout` 过去，再用 `--no-ff` 合并，所以这个合并提交可以整体 `git revert -m 1`。目标分支不存在会报错。
+- 有 `origin`：方向反过来。它检出 `run/<id>/mainline`，把本地 main 合进这条 run 分支（提交信息 `orchestra: merge main into run <id>`，不走网络），让你在 run 分支上测试。你的本地 main 不会被这个命令改写，之后它只通过远程 PR 合入后的 `git pull --ff-only` 更新。不然同一个合并会发生两次，SHA 不同，本地和远程的 main 必然分叉。测试通过后用 `pr` 推送开 PR。本地 main 落后 `origin/main` 时，会提示先 `git pull --ff-only`。没有 main 分支时跳过合并这一步，不挡路。
+- 有 `origin`、但你明确写了 `--branch`：按第一种方式做，不过会警告，因为这样本地 main 和 `origin/main` 会分叉。想对齐回去用 `git fetch origin && git reset --hard origin/main`，先把未提交的改动处理掉。
 
-两形态共同口径：检出被本地未提交变更挡路 = 诚实停摆给指引（退出码 1）；幂等（已在历史内 = 已是最新，退出 0）；冲突 = `merge --abort` 回滚 + 手工指引诚实停摆（不代决）。**web 端按钮随分流**：无 origin 形态为「合并进 main」钮（旁 `▾` 展开分支清单可改目标）；有 origin 形态为「检出测试分支」单钮（动作恒定：检出 run 分支并把 main 合进来，main 不会被写入——无可选项，动作详情在悬停与反馈条里，测试通过后推送并开 PR）。
+三种情况相同的地方：工作区有未提交的改动挡住了 checkout，就停下并给提示，退出码 1；要合的内容已经在目标分支的历史里，什么都不做，退出码 0；冲突时 `git merge --abort` 回滚，停下来给出手工处理的提示，不会替你决定怎么解。
+
+网页上的按钮也跟着分：没有 `origin` 时叫「合并进本地」，旁边的 `▾` 可以换目标分支；有 `origin` 时叫「检出测试分支」。
 
 ### pr
 
@@ -411,14 +432,14 @@ usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch
 usage: pr --project <slug> [--into <本地仓库路径>] [--run <id>] [--base main] [--gh <path>] [--home <dir>]
 ```
 
-**托管集成出口，按项目源形态分流（ADR-022）**：
+把 run 分支推到远程并开 PR。按项目是怎么注册的分两种：
 
-- **URL 源项目（镜像 origin 即托管仓）——镜像直推，免 `--into`**：`git push origin run/<id>/mainline` 直接从镜像仓发起（分支落托管仓即物化；`fetch` 同步到本地降为可选出口），随后 `gh pr create --repo <owner/name> --base <main> --head run/<id>/mainline`。显式传 `--into` 会被拒绝（该形态不需要也不接受副本）。
-- **本地路径源项目——现形态**：物化 + 从 `--into` 副本 `git push origin` + 副本内 `gh pr create`。
+- 用 Git URL 注册的项目：镜像仓库的 origin 就是托管仓库，直接从镜像推（`git push origin run/<id>/mainline`），不需要本地副本，也不要传 `--into`，传了会被拒绝。推完用 `gh pr create --repo <owner/name> --base <main> --head run/<id>/mainline` 开 PR。
+- 用本地路径注册的项目：先 fetch 到 `--into` 那个副本，再从副本 `git push origin`，在副本里 `gh pr create`。
 
-推远程只发生在此显式命令内（「明示才推」）。两形态共同护栏：`gh` 前置检查**先于推送**（缺 gh 不推、不开 PR，避免悬置分支）；无 origin / 推送失败 / 建 PR 失败（如同 head 的 PR 已存在、凭据/网络）/ URL 源镜像 origin 非 GitHub 形态（自建 GitLab、file:// 等）= 诚实报错并给出等价手工命令，退出码 1。推送前刷新对基线的视角（副本形态 = fetch origin；直推形态 = 源同步镜像），run 基线落后 `<base>` 时给警示不阻断（冲突在 PR 层消化）。`--base` 缺省 main；`--gh` 覆盖 gh 可执行路径（或环境变量 `DSH_ORCHESTRA_GH`）。**web 端「推送并开 PR」按钮即此命令**（URL 源项目免路径直达；gh 可执行继承运行 `web` 的环境）。
+只有这个命令会推远程。推之前先检查 `gh` 在不在，没有 `gh` 就不推也不开 PR，免得远程留一条没开 PR 的分支。没有 origin、推送失败、开 PR 失败（比如同一个 head 的 PR 已经存在）、镜像的 origin 不是 GitHub（自建 GitLab、`file://` 等），都会报错并给出等价的手工命令，退出码 1。推送前会先刷新对基线的视角；run 的基线落后于 `<base>` 时给警告但不拦，冲突留到 PR 里解决。`--base` 默认 main；`--gh` 指定 gh 的路径，也可以用环境变量 `DSH_ORCHESTRA_GH`。网页上「推送并开 PR」按钮就是这个命令。
 
-与 merge 出口的分流（ADR-018）配套：有 origin 仓库的推荐闭环 = `merge`（测试集成在 run 分支）→ `pr`（推送并开 PR）→ GitHub 合入后 `git pull --ff-only` 更新本地 main——全程无分叉。
+有 `origin` 的仓库，推荐的顺序是 `merge`（在 run 分支上测）、`pr`（推送开 PR）、在 GitHub 上合并、`git pull --ff-only` 更新本地 main，这样全程不会分叉。
 
 ### gc
 
@@ -426,14 +447,14 @@ usage: pr --project <slug> [--into <本地仓库路径>] [--run <id>] [--base ma
 usage: gc --project <slug> [--dry-run] [--cache-limit <MiB>] [--home <dir>]
 ```
 
-四层回收，逐项打印「将回收 / 保留（原因）」：
+清理运行产物、释放磁盘空间用 `gc`。它分四层回收，每一项都打印「将回收」还是「保留（原因）」：
 
-1. **worktree**：终态 run 的执行 worktree；
-2. **ref**：成功 run 长期保留 `mainline` 与 `artifacts`（交付历史/证据），回收实例分支；失败/aborted run 的 ref 全量保留最近 5 个；
-3. **缓存**：`<home>/caches/` LRU，默认限额 10 GiB（`--cache-limit` 单位 MiB）；
-4. **镜像**：docker 镜像中只回收带 `org.dsh-orchestra.run` label 的（deploy 节点的构建产物按此契约登记）。
+1. 已经结束的 run 的执行 worktree。
+2. 分支。成功的 run 长期保留 `mainline` 和 `artifacts`，只回收各节点的实例分支；失败或放弃的 run，分支全量保留最近 5 个的。
+3. `<home>/caches/` 里的缓存，按最近使用情况清，默认最多 10 GiB（`--cache-limit` 改，单位 MiB）。
+4. docker 镜像，只回收带 `org.dsh-orchestra.run` 标签的（deploy 节点构建出来的镜像都带）。
 
-`--dry-run` 只报不动；实清后跑 `git gc --prune=now` 压实对象库。
+`--dry-run` 只看不删。真删之后会跑一次 `git gc --prune=now` 压实对象库。哪些东西放在哪，见[产物与目录布局](#产物与目录布局)。
 
 ### graphs
 
@@ -443,11 +464,11 @@ usage: graphs register <file.yml> [--home <dir>] [--presets <dir>]
 usage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]
 ```
 
-图注册处 `<home>/graphs/` 的清单读口与写入口（删除 = 删文件）：
+管 `<home>/graphs/` 下的图。删图就是删文件。
 
-- `list`：只读，列注册图与内置图（**并列枚举**，同名多目录都列出、来源标签区分——与解析的「不遮蔽」纪律一致），每行 `name@version  来源  N 节点  [⏸门禁]  description`。节点数/门禁/description 从图文件 YAML 元数据读取（description 缺席则空；YAML 解析失败的行如实标注，合法性归 loader 单点裁决——list 不做静态验证）。
-- `register`：把本地图文件注册为命名资产——过与运行时完全相同的静态验证 → 内置名保留（`compose`/`dev-flow` 等 name 级保留字，不论版本都拒）→ 同 id 拒重名（同内容重复注册幂等跳过；异内容拒绝，提示改版本或先删文件）→ 原样字节写入 `<home>/graphs/<名>@<版本>.yml`。注册后 `--graph <名>` 按名引用、resume/confirm 自动回查、web 图库可预览与一键发起。
-- `save`：把 compose 两段式 run 采纳的图制品沉淀为命名资产（composer 现场构图的可复用化）——从 run 登记树读图制品，同样过验证与重名执法；幂等同 register。非 composer 路径或尚未采纳的 run 如实拒绝。web run 详情的「沉淀入图库」按钮即此命令。
+- `list`：列注册图和内置图。同一个名字在两处都有会各列一行，用来源标签区分。每行是 `name@version  来源  N 节点  [⏸门禁]  description`。节点数、门禁和 description 读的是图文件本身；`list` 不做完整校验，YAML 坏了的行会标出来。
+- `register`：把一个图文件注册成能按名字引用的图。先过和运行时一样的静态校验；内置图的名字（`compose`、`dev-flow` 等）不能占用；同一个 id 同内容重复注册会跳过，内容不同会拒绝，提示你改版本号或者先删旧文件。通过后原样写到 `<home>/graphs/<名>@<版本>.yml`。注册以后 `--graph <名>` 就能用，resume 和 confirm 能自动找到，图库里能预览。
+- `save`：把一次现场构图的 run 采纳的那张图存成命名图，校验和重名规则同 `register`。不是现场构图的 run、或者还没采纳，都会拒绝。网页 run 页的「沉淀入图库」按钮就是这个命令。
 
 ### models
 
@@ -455,7 +476,7 @@ usage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]
 usage: models [--home <dir>]
 ```
 
-只读，列 **dsh 环境聚合模型目录**（`--node-model` 的值域，与 dsh web 模型列表同源：deepseek-official 官方目录 + 你 settings 配置的 llm-pi-ai providers 等）。按 provider 分组，每行 `<provider>/<型号>` 复合 id（即 `--node-model` 取值形态），标注全局缺省档与 vision（image 输入声明）：
+列出你能用的全部型号，按 provider 分组，每行是 `<provider>/<型号>`，也就是 `--node-model` 要写的样子。会标出哪个是全局缺省、哪些支持图片输入：
 
 ```
 deepseek-official
@@ -466,10 +487,11 @@ zai-coding-cn
   zai-coding-cn/glm-4.7v                · vision
 ```
 
-- 模型目录聚合自 orchestra-node profile patch（`~/.dsh/profiles/orchestra-node/cordis.patch.yml` 的 `llm-pi-ai`/`llm-deepseek` entry）+ dsh 包内 pi-ai 内置数据（ADR-025：dsh ≥0.2 配置 per-profile，无全局 settings.yaml——在 dsh web 里配的第三方模型属于 web profile，orchestra 读不到，`doctor` 会检测并指路）。
-- 全局缺省档取同一 patch 的 `agent-default-model` entry（坏形/缺席回落冒烟档 `deepseek-official/deepseek-v4-flash`）——未被覆盖且无节点默认型号的节点用它。
-- 能力 = 声明（ADR-016 修订四）：`· vision` 仅在 patch/目录数据显式声明 image 输入时标注；未声明一律按 text 对待。
-- 想让某 vision 型号可选且被正确判定，在 profile patch 里为它声明 `inputModalities`/`input`（dsh web 设置面同款字段）。
+- 目录来自两处：orchestra-node profile 的 patch（`~/.dsh/profiles/orchestra-node/cordis.patch.yml` 里的 `llm-pi-ai`、`llm-deepseek`）和 dsh 包里内置的数据。在 dsh web 里配的第三方模型属于 web profile，这里看不到，`doctor` 会提醒。
+- 全局缺省是同一个 patch 里的 `agent-default-model`；没写或者写坏了，就是 `deepseek-official/deepseek-v4-flash`。
+- `· vision` 只在明确声明了图片输入时才标，没声明的一律当纯文本。想让某个视觉型号被认出来，在 patch 里给它声明 `inputModalities` 或 `input`（和 dsh web 设置里是同一个字段）。
+
+换模型的做法见[模型与凭据](#模型与凭据)。
 
 ### doctor
 
@@ -477,10 +499,10 @@ zai-coding-cn
 usage: doctor [--verify] [--fix] [--home <dir>]
 ```
 
-dsh 集成面体检（ADR-025）：dsh 定位与版本窗口（≥0.2）、orchestra-node profile patch 与全局缺省档、模型目录聚合结果、配置矛盾清单（0.1.x 残留 settings / 第三方配置落在其他 profile）、凭据文件原位、pi-ai 数据源。发现红项退出码 1。
+检查 dsh 这边配好没有。装完先跑一次，几秒钟跑完，不花 token。查的是：找不找得到 dsh、版本是不是 0.2 以上；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。
 
-- `--verify`：追加换档 patch 生效核验（跑一次 `dsh --dump-config` 文本级比对注入值，秒级、零 token）。
-- `--fix`：**配置同步**（ADR-025 修订）——把其他 profile（dsh web 为主阵地）的 llm-pi-ai 配置自动镜像进 orchestra-node patch：provider 字典合并（源覆盖同名、orchestra 特有保留、源删不跟删）、全局档只补缺不覆盖。`presets install` 也会自动做同一同步；在 dsh web 里改过模型配置后跑一次 `doctor --fix` 即可跟上。
+- `--verify`：再跑一次 `dsh --dump-config`，核对上面那些模型配置真的被注进去了。
+- `--fix`：把别的 profile（主要是 dsh web）里的 `llm-pi-ai` 配置抄进 orchestra-node 的 patch。provider 合并，同名的以源为准，orchestra 自己有的保留，源里删掉的不跟着删；全局缺省只补空缺，不覆盖已有值。`presets install` 也会做同样的同步，所以在 dsh web 里改过模型配置以后，跑一次 `doctor --fix` 就行。
 
 ### web
 
@@ -488,40 +510,40 @@ dsh 集成面体检（ADR-025）：dsh 定位与版本窗口（≥0.2）、orche
 usage: web [--port <n>] [--home <dir>] [--presets <dir>]
 ```
 
-起本机 web 界面（见[Web 界面](#web-界面)）：默认端口 8787，仅绑定 `127.0.0.1`。读侧从事件日志 fold（与 status/report 同源；交付报告、制品内容、分支清单为只读端点），节点会话视图另只读 `$DSH_HOME/sessions`（缺省 `~/.dsh`，只读不写）；发起 / 门禁 / resume / 同步到本地（fetch）动作 spawn CLI 子进程——CLI 是唯一写路径。Ctrl-C 优雅关闭——在跑 run 不受影响，重启 web 后可继续查看或 resume。
+启动网页界面，默认端口 8787，只绑定 127.0.0.1。页面上的数据都是从事件日志算出来的，和 `status`、`report` 一致；发起、放行、resume、同步到本地这些操作，底层是去调用同名的命令行命令。Ctrl-C 停掉 web 不影响正在跑的 run，重启以后接着看。界面说明见[Web 界面](#web-界面)。
 
 ## 退出码
 
 | 码 | 含义 |
 |---|---|
-| 0 | `delivered`；`awaiting-confirm`（门禁暂停是预期暂停）；`aborted`；status/report/gc/presets install/init/fetch 物化成功/merge 成功或已是最新/pr 成功开 PR/projects/graphs list/models/--version 与 -v/-h/--help 及 `<cmd> -h`/stop 已停止或状态报告 |
-| 1 | `failed`；运行时异常（输出 `error: <原因>`）；merge 冲突停摆（不代决，附手工指引）；pr 缺件/失败停摆（附手工等价命令）；fetch 同名分支冲突拒绝；stop 30 秒内 supervisor 未退出 |
-| 2 | usage 错误 / 未知命令（裸跑与未知命令打印使用说明，见引言） |
-| 130 / 143 | SIGINT / SIGTERM 中断（run 未终态，可 resume） |
+| 0 | `delivered`；`awaiting-confirm`（停在门禁是正常的）；`aborted`；`status`、`report`、`gc`、`presets install`、`init`、`fetch`、`merge`、`pr`、`projects`、`graphs list`、`models` 成功，以及各种帮助命令；`stop` 停完了或者报告了状态 |
+| 1 | `failed`；运行时出错（输出 `error: <原因>`）；`merge` 冲突（附手工处理的提示）；`pr` 缺东西或失败（附手工等价命令）；`fetch` 同名分支冲突；`stop` 等 30 秒 supervisor 没退出 |
+| 2 | 用法错误或未知命令：会打印用法，见[命令参考](#命令参考)开头 |
+| 130 / 143 | 被 SIGINT / SIGTERM 打断，run 没结束，可以 resume |
 
 ## 内置图
 
-| 名字 | 版本 | 形态 |
+| 名字 | 版本 | 是什么 |
 |---|---|---|
-| `compose` | 1.0.0 | [机制图] 默认路径第一跳：composer 做结构粒度经济决策——不选图时自动走它，无需手动选择 |
-| `code-loop` | 1.0.0 | **旗舰**·通用代码交付环：需求 → 实现 ⇄ 独立验证红回环；惰性补丁交付，fetch/merge 即人审点（ADR-024） |
-| `code-single` | 1.0.0 | [原子] 单节点直通：generalist 一杆到底（→ `patch`）——影响面小的明确小改动跳过 composer 尽调直通执行（ADR-026） |
-| `verify-single` | 1.0.0 | [原子] 单节点独立验证：verifier 按任务书验收标准对验当前检出（→ `test-report`）——verdict 是制品事实不执法，回炉决策权在发起方（ADR-026） |
-| `dev-flow` | 1.3.0 | [重型] 完整流水线：需求 → 架构 → 并行编码（fanout）→ 独立验证 → 部署 + 门禁 + 冲突路由——适合大型可分解、需接口先行冻结的任务；常规交付用 code-loop 更经济 |
-| `ux-loop` | 1.0.0 | 视觉迭代环：页面改进 ⇄ 模拟用户体验（视觉验收）红回环 + `.dsh/skills/` 经验沉淀 |
+| `compose` | 1.0.0 | 不选图时自动走的那张：composer 先决定这次 run 用什么结构 |
+| `code-loop` | 1.0.0 | 需求、实现、独立验证三个节点；验证不过，带着测试报告回去重修。日常写代码用它 |
+| `code-single` | 1.0.0 | 一个节点（generalist）从头做到尾，产出 `patch`。改动小、范围明确时用 |
+| `verify-single` | 1.0.0 | 一个节点（verifier），按任务里写的验收标准验证当前检出的代码，产出 `test-report`。结论只写进报告，要不要重修由你决定 |
+| `dev-flow` | 1.3.0 | 需求、架构、并行编码、验证、部署五个节点；部署前有人工确认，并行结果合并冲突时转给 conflict-resolver。要先把接口定下来的大任务用它 |
+| `ux-loop` | 1.0.0 | 改页面、模拟用户看效果，两个节点来回；同时把经验写进项目的 `.dsh/skills/` |
 
-### code-loop@1.0.0 细读（旗舰）
+### code-loop@1.0.0 细读
 
 ```
 requirement(req-analyst) → dev(implementer) ⇄ verify(tester)
                               ↑ verdict:red 反馈环(max 3，证据回带 test-report)
 ```
 
-- **交付环**（ADR-024，M31 实测 gate 通过）：一次轻规格翻译（requirement 产 spec 作为验证判据锚定物）+ 实现 ⇄ 独立验证的红回环——每轮验证即一次计划修正机会，不要求前置完美计划；
-- **红回环**：verify 交付 red 时，test-report 证据回带 dev 重修，最多 3 轮；
-- **无门禁**：无外部不可逆动作则无门禁位——人审点 = 集成出口（fetch 物化后 merge/pr，PR 形态人审 diff 为闸门）；
-- **判据对账**（ADR-027）：req-analyst 的 spec 必带任务原文对账表与歧义假设两节（`report` 的「规格对账」节可读）；tester 以任务原文为上位判据，只在原文要求未满足、交付与原文矛盾（含范围收窄）、验收不过或仓库标准检查（构建 / 既有测试）失败时判红，其余疑点进 test-report 的保留项 / 未验证项（报而不红，`report` 原样上浮）；
-- **retry**：dev crash 1 次；verify crash 2 次（ADR-027——验证节点首次尝试的崩溃率高：服务端限流、连接错误、模型吐出格式坏的工具调用参数都会让 dsh 以错误结束整轮；dev 产出已登记，多重试一次只多付一次 verify）。
+req-analyst 先把任务写成一份规格（`spec`），tester 拿它当验收依据。实现和验证来回：verify 判红时，把 test-report 带回给 dev 重修，最多 3 轮。中间没有人工确认，你审代码的时候就是取回的时候。
+
+req-analyst 的规格里有「任务原文对账表」和「歧义假设」两节，`report` 里能看。tester 以你的任务原文为准，只有原文的要求没做到、交付和原文矛盾（包括悄悄缩小了范围）、验收不过，或者构建和已有测试跑不过，才判红。拿不准的写进 test-report 的保留项和未验证项，不判红。
+
+重试：dev 崩溃重试 1 次，verify 崩溃重试 2 次。verify 多给一次，是因为验证节点更容易因为限流、断连这类原因崩，而这时 dev 的产出已经登记好了，多重试一次只多花一次 verify 的钱。
 
 ### dev-flow@1.3.0 细读
 
@@ -531,11 +553,7 @@ requirement(req-analyst) → architecture(arch) → coding(coder, fanout=工作�
 门禁：testing->deploy on manual-confirm
 ```
 
-- **fanout**：`coding` 按 `architecture` 产出的 `work_packages` 清单展开为并行轨（每轨独立实例、独立分支，合并由流水线负责）；
-- **verdict 反馈环**：`testing` 交付 red 时，test-report 证据回带 `coding` 全轨修复，最多 2 轮；
-- **conflict 路由**：fan-in 试合并冲突时现场直送 `resolve` 节点解决；
-- **人工门禁**：部署前暂停等 `confirm`；
-- **retry**：`coding` 2 次（crash/contract），其余节点 crash 1 次。
+`coding` 按 `architecture` 产出的工作包清单（`work_packages`）拆成并行轨，每轨一个实例、一个分支，最后由流水线合并。`testing` 判红时把 test-report 带回给 `coding` 各轨修，最多 2 轮。并行轨合并冲突时转给 `resolve`（conflict-resolver）解决。部署前停下等 `confirm`。重试：`coding` 2 次（崩溃或契约问题），其余节点崩溃 1 次。
 
 ### ux-loop@1.0.0 细读（视觉迭代环）
 
@@ -544,10 +562,9 @@ dev(ux-dev) → ux(ux-eval)
    ↑ verdict:red 反馈环(max 3) · with 回带 screenshot + ux-report
 ```
 
-- **形态** = 终端验证者 + verdict 红回路由（v1 dev-flow@1.0 原始骨架换预言机）；无人工门禁——交付是惰性补丁分支，`fetch` 时人审页面 diff 与技能 diff；
-- **ux-eval**：vision 模型档 + mcp-playwright（浏览器截图看图，模拟用户操作验收）；报告 `ux-report.json` 出 green/red，截图集伴随（`.dsh-outputs/screenshots/` 目录，多张按视图语义命名，至少一张）；服务起不来等 blocked = 非零退出 + stderr 死因（不冒充 red）；
-- **经验沉淀**：项目仓库 `.dsh/skills/` 下的技能文件（dsh 原生项目级技能发现，每个节点会话开工自动广告）——ux-eval 是唯一执笔者，沉淀 = **归纳维护**：把实测中可复用的知识融入现有技能（合并去重、按读者的任务组织，不追加「本轮实测」式轮次日志）、失效当场修正、**没有可写的就零提交（稳态安静合法）**；fetch 合入后下个 run 的所有节点自动携带；
-- 首条技能建议手写 bootstrap（如「如何构建并启动本项目页面」），之后由环维护。
+两个节点来回，没有人工确认，取回的时候审页面和技能文件的改动。ux-eval 用能看图的模型，借助 mcp-playwright 在浏览器里操作、截图，产出 `ux-report.json`（green 或 red）和一组截图（`.dsh-outputs/screenshots/`，至少一张）。页面服务起不来这类情况算 blocked：节点以非零退出码结束并留下原因，不写成 red。
+
+它还会把这次学到的、以后用得上的东西写进项目仓库的 `.dsh/skills/`，合并进已有的技能文件，不另起一篇流水账；没东西可写就不提交。这些文件取回、合进你的仓库以后，下一次 run 的所有节点都能看到。第一条技能建议你自己手写，比如「怎么构建并启动本项目的页面」，之后交给它维护。
 
 ### code-single@1.0.0 / verify-single@1.0.0 细读（原子图族）
 
@@ -556,37 +573,47 @@ code-single:   code(generalist) → patch
 verify-single: verify(verifier) → test-report
 ```
 
-- **原子形态**（ADR-026）：各一个节点，无图内边、无门禁、retry crash 1 次。`code-single` = generalist 一杆到底产 `patch`；`verify-single` = verifier 独立验证产 `test-report`（+ 验证代码 `verify-code` 随制品收集，人审可复核）；
-- **直通语义**：显式 `--graph` = 调用方已决策，跳过 composer 尽调（对比缺省两段式先付 800k/1800s 档尽调）——适合调用方（用户或 agent 会话）自己就能判断「结构开销为零最经济」的任务；
-- **verify-single 的 verdict 不执法**：单节点图无 failure_routes，green/red 结论是 `test-report` 制品里的事实，run 照常 delivered——回炉、放行还是发散多验证，由发起方读 report 决定（「插件零路由、判断在 supervisor」的会话层版本）；
-- **会话层动态派发**：原子图 + `--base` 叠加交付链 = 跨 run 编排的原材料，见[会话层动态派发](#会话层动态派发原子图接力与持环)。
+这两个只有一个节点的图叫原子图。各一个节点，没有边，没有门禁，崩溃重试 1 次。`code-single` 由 generalist 产 `patch`；`verify-single` 由 verifier 产 `test-report`，验证时写的代码（`verify-code`）也一起收集，方便你复核。显式写 `--graph` 选它们，等于你已经决定不用 composer 先去判断，省掉这一步的时间和 token。`verify-single` 的结论不会触发任何路由，这张图没有 `failure_routes`：green 或 red 都只是报告里的事实，run 照样是 delivered。重修、放行还是再验一次，由你看报告决定。把它们和 `--base` 连起来用，见[拆成多次 run（原子图接力）](#拆成多次-run原子图接力)。
 
 ## 内置 preset 一览
 
-| preset | 版本 | 角色 | 消耗 → 产出 | 预算（墙钟 / token） |
+| preset | 版本 | 干什么 | 吃进 / 产出 | 预算（时间 / token） |
 |---|---|---|---|---|
-| `req-analyst` | 1.2.0 | 需求分析师：通读工作区产需求规格（验收标准 = 逐条可机检清单，ADR-024；附任务原文对账表与歧义假设两节，ADR-027） | — → `spec`（file） | 900s / 600k |
-| `implementer` | 1.2.0 | 交付工程师：交付环实现节点（ADR-024），按规格实现，git 提交交付 + test-report 伴随 + 思路制品（固定「歧义解读」「已知限制」两节，ADR-027），红回环按报告修复 | `spec` → `patch`（git）+ test-report | 3600s / 60M，2 attempts |
-| `arch` | 1.1.0 | 架构师：冻结共享接口 + 工作包分解（并行分工唯一依据） | `spec` → `arch`（file） | 900s / 600k |
-| `coder` | 2.1.0 | 编码工程师：按规格实现，git 提交交付，伴随内环测试报告 | `spec`,`arch` → `patch`（git）+ test-report | 3600s / 60M，2 attempts |
-| `tester` | 1.3.0 | 测试工程师：独立验证——任务原文为上位判据，按 spec 验收清单逐条对验并对账原文，仓库标准检查失败即 red，其余疑点进保留项 / 未验证项（报而不红，ADR-027）；green/red 结论（red 是路由事实不是失败）；环境事实纪律：项目级 `.dsh/skills/verify-*.md` 为准不重复试错，新事实经 test-report notes 回写供人审固化 | `spec`,`patch` → `test-report` + `verify-code`（file，验证代码随制品收集——人审可复核） | 3600s / 60M |
-| `conflict-resolver` | 1.0.0 | 冲突解决者：在冲突现场解决合并并提交剩余分支 | `patch` → `patch`（git） | 1800s / 1M |
-| `deployer` | 1.0.0 | 部署工程师：构建打包 + 部署记录，test-report 非 green 拒部署 | `patch`,`test-report` → `deploy-record`（file） | 1800s / 1M |
-| `composer` | 1.0.0 | 组合节点：结构粒度经济决策，产图 + 决策记录 | — → `graph`,`routing-decision`（file） | 1800s / 1M |
-| `generalist` | 1.0.0 | 通用交付工程师：单节点图一杆到底 | — → `patch`（git） | 1800s / 1.2M |
-| `verifier` | 1.0.0 | 自足验证者：按任务书验收标准独立验证当前检出（单发形态，ADR-026）——与 tester 分工：tester 吃 spec 制品（图内环），verifier 吃任务书 | — → `test-report` + `verify-code`（file，验证代码随制品收集） | 3600s / 60M |
-| `ux-dev` | 1.0.0 | 前端体验开发：按视觉验收报告改进页面 | — → `page`（git） | 3600s / 60M |
-| `ux-eval` | 1.1.0 | 视觉体验验收（vision 档）：模拟用户操作看图验收 + `.dsh/skills/` 唯一执笔 | `page` → `page`（git 传递）+ `ux-report`,`screenshot`（目录集） | 1800s / 60M |
+| `req-analyst` | 1.2.0 | 需求分析师。通读工作区写出需求规格，验收标准是逐条可检查的清单，另附任务原文对账表和歧义假设两节 | 无 / `spec`（file） | 900s / 600k |
+| `implementer` | 1.2.0 | 交付工程师。按规格实现，用 git 提交交付，附一份测试报告和思路说明（固定写「歧义解读」「已知限制」两节）；验证判红时按报告修 | `spec` / `patch`（git）+ test-report | 3600s / 60M，2 attempts |
+| `arch` | 1.1.0 | 架构师。定下共享接口，拆工作包，并行分工就按它拆的来 | `spec` / `arch`（file） | 900s / 600k |
+| `coder` | 2.1.0 | 编码工程师。按规格实现，git 提交交付，附一份自己跑的测试报告 | `spec`、`arch` / `patch`（git）+ test-report | 3600s / 60M，2 attempts |
+| `tester` | 1.3.0 | 测试工程师，独立验证。以任务原文为准，按 spec 的验收清单逐条对验；构建或已有测试跑不过就判 red，其余疑点写进保留项和未验证项。项目里 `.dsh/skills/verify-*.md` 记着这个项目怎么验证，照着做，不重复踩坑；新发现的经验通过 test-report 的 notes 带回来，由你决定要不要写进技能文件 | `spec`、`patch` / `test-report` + `verify-code`（file） | 3600s / 60M |
+| `conflict-resolver` | 1.0.0 | 冲突解决者。在冲突现场解决合并，提交剩下的分支 | `patch` / `patch`（git） | 1800s / 1M |
+| `deployer` | 1.0.0 | 部署工程师。构建、打包、写部署记录；test-report 不是 green 就不部署 | `patch`、`test-report` / `deploy-record`（file） | 1800s / 1M |
+| `composer` | 1.0.0 | 读任务，决定这次 run 的结构，产出图和决策记录 | 无 / `graph`、`routing-decision`（file） | 1800s / 1M |
+| `generalist` | 1.0.0 | 通用交付工程师。单节点图里从头做到尾 | 无 / `patch`（git） | 1800s / 1.2M |
+| `verifier` | 1.0.0 | 独立验证者。按任务里写的验收标准验证当前检出的代码。和 tester 的区别：tester 读 spec（在图里），verifier 读任务书（单独发） | 无 / `test-report` + `verify-code`（file） | 3600s / 60M |
+| `ux-dev` | 1.0.0 | 前端开发。按视觉验收报告改页面 | 无 / `page`（git） | 3600s / 60M |
+| `ux-eval` | 1.1.0 | 视觉验收，要用能看图的模型。在浏览器里模拟用户操作、截图验收；`.dsh/skills/` 只由它写 | `page` / `page`（git）+ `ux-report`、`screenshot`（目录） | 1800s / 60M |
 
-全部 preset `requires: [dsh]`（`--fake` 模式不消费该检查）。
+所有 preset 都要求 dsh 在 PATH 里。
 
-token 预算口径（ADR-017）：**未命中输入 + 输出 + 缓存写 + 缓存读 × 0.1**——缓存读的边际成本远低于未命中输入，按 0.1 折算使预算贴近真实成本（全额计入曾使长上下文会话的名义用量远超真实消耗）。status/report/web 显示的用量总量同口径（分项中缓存读标注 ×0.1，仍为原始读数）；预算软着陆（80% 注入收尾 / 硬限取消）与显示用同一数字。
+token 怎么计：没命中缓存的输入、输出、缓存写全算，缓存读只算十分之一，因为它便宜得多。`status`、`report` 和网页上显示的用量都是这个算法，分项里缓存读一栏仍是原始读数。
+
+## 花费与预算
+
+一次 run 花多少，取决于任务大小和用哪张图。两个实测的例子，都用 flash 档模型：
+
+- `code-loop`（试点版，需求、实现、验证三个节点）：给 `status` 加一个 `--json` 旗标并补测试，12 分钟，16 万 token。
+- `dev-flow`：实现一个计算器模块（`calc.py`，带 141 行测试），6 分钟，78 万 token。
+
+这是 2026 年 9 月和 11 月的数字，之后 preset 改过，只当量级参考。
+
+真正会卡住 run 的上限只有节点这一级。每个 preset 自带预算，比如 implementer 是 3600 秒、6000 万 token（全表见[内置 preset 一览](#内置-preset-一览)）。增强模式下 token 用到 80% 会提醒节点收尾，到上限就取消这个实例；黑盒模式只看时间。想给某个节点单独放宽或收紧，选一张具体的图，用 `--node-budget` 或 `--node-time`，网页上是在发起表单的图配置面板里改。
+
+发起时的 `--budget`（网页「高级」里，默认 0.8M）不是上限，只是交给 composer 的一个参考数字，运行时不拿它卡任何东西。
 
 ## 自建图指南
 
-图是 YAML 数据，顶层只允许六个字段，加载时全量静态验证（preset 版本命中、类型流覆盖、DAG、成环路由必须带反馈预算、环境检查）。**制品契约（输出路径、信道、预算）不在图里声明——它来自 preset 的 `node-spec.yml`**，图只声明节点间的类型流。
+图是一个 YAML 文件，顶层六个字段。加载时会完整校验一遍：preset 版本对不对得上、上游的产出够不够下游用、有没有成环、成环的路由带没带次数上限、环境要求。节点产出什么、预算多少，这些写在 preset 的 `node-spec.yml` 里，图只管节点之间怎么传。
 
-最小可用图（单节点，实测 delivered）：
+最小的图，一个节点：
 
 ```yaml
 graph: spec-only@1.0.0
@@ -599,7 +626,7 @@ edges: []
 
 ```yaml
 graph: mygraph@1.0.0        # 必填：<名>@<semver>
-description: 一句话写图的用途与适用场景   # 可选人读元数据：图库清单/预览与图下拉悬停展示，不影响执行
+description: 一句话写图的用途与适用场景   # 可选，给人看的：图库清单和预览里显示，不影响执行
 
 nodes:                       # 必填，至少一个
   <节点名>:
@@ -624,7 +651,7 @@ retry:                       # 可选，每节点重试额度；on 省略 = 全�
   <节点名>: { max: 2, on: [crash, timeout, contract, budget-exhausted] }
 ```
 
-进阶样例（交付环变体：多节点 + 反馈环 + retry，与随包 preset 契约一致——旗舰 code-loop 改名收紧预算的教学版）：
+再复杂一点的例子，三个节点加一个验证不过就回去重修的环，和 `code-loop` 是同一个形状：
 
 ```yaml
 graph: review-loop@1.0.0
@@ -641,41 +668,41 @@ retry:
   dev: { max: 2, on: [crash, timeout] }
 ```
 
-改动点对照旗舰：反馈预算 max 3→1（验收严的任务收紧回环成本）、retry 扩到 timeout——环形态的旋钮就这两个。注意 `implementer` 的 `consumes` 含 `spec`——自建环若少了 `requirement` 节点会被静态验证拒绝（错误清单会逐条指出：preset 版本未命中 / 类型流缺 `spec`），按清单补节点或调版本即可。旗舰原图见 `graphs/code-loop@1.0.0.yml`；`fanout` 并行声明留给 [重型] 场景自建（参考 `graphs/dev-flow@1.3.0.yml`）；仓库测试里的内联图（`test/gate.test.ts` 等）走 fixtures 注册表（`coder@1.x`），契约以随包 `presets/` 为准。
+和 `code-loop` 相比，这里的环最多只转 1 次，重试多了超时这一类。`implementer` 的 `consumes` 里有 `spec`，所以少了 `requirement` 节点会被校验拒绝，错误清单会逐条告诉你缺什么。`code-loop` 的原图在 `graphs/code-loop@1.0.0.yml`；要并行（`fanout`）参考 `graphs/dev-flow@1.3.0.yml`。
 
-用法：`dsh-orchestra run --graph /path/to/mygraph.yml …`（存在即按路径加载）。要按名引用：`dsh-orchestra graphs register /path/to/mygraph.yml` 注册进 `<home>/graphs/`，之后 `--graph mygraph` 即可（详见 [graphs](#graphs)）。
+用法：`dsh-orchestra run --graph /path/to/mygraph.yml …`，路径存在就按路径加载。想按名字引用，先 `dsh-orchestra graphs register /path/to/mygraph.yml` 注册进 `<home>/graphs/`，之后 `--graph mygraph` 就行，见 [graphs](#graphs)。
 
 ## 自建 preset 指南
 
-内置 preset 覆盖「代码交付」的角色谱系（见[内置 preset 一览](#内置-preset-一览)）；要扩场景——新角色、新产出类型（文档、规格、迁移脚本……）——就自建 preset。preset = 一个目录，图节点经 `preset: <id>@<版本区间>` 引用；自建 preset 与内置同权：同一注册表解析、同一静态验证、同一契约收集与预算执法。
+内置的 preset 都是写代码这一路的。要加新角色，或者新的产出类型（文档、迁移脚本之类），就自己写一个 preset。它是一个目录，图里用 `preset: <id>@<版本区间>` 引用，和内置的走同一套加载、校验和预算规则。
 
 ### 目录三件套
 
 | 文件 | 必需性 | 作用 |
 |---|---|---|
-| `node-spec.yml` | **必需** | 契约侧车（身份、制品契约、预算、环境）——注册表唯一读取的文件，图静态验证与运行时执法全以它为准 |
-| `preset.yml` | 可选（建议） | 人读元数据：`name`（中文名）+ `description`（一句话职责）——web 节点契约卡「人话行」的数据源；缺席不报错，契约卡按 id 展示 |
-| `node.patch.yml` | 真跑必需 | dsh 组装叠加：`system-prompt` 人格 + 工具裁剪清单；真跑 spawn 前逐节点检查（`--fake` 不检查），缺失即拒载 |
+| `node-spec.yml` | 必需 | 契约：身份、产出什么、预算、环境。注册表只读这个文件，图的校验和运行时的预算都按它来 |
+| `preset.yml` | 可选，建议有 | 给人看的：`name`（中文名）和 `description`（一句话职责），图库里节点卡片第一行显示的就是它。没有也不报错，卡片上显示 id |
+| `node.patch.yml` | 必需 | 给 dsh 的装配动作：人格（`system-prompt`）和禁用哪些工具。每个节点启动前都会检查，缺了就不加载 |
 
 ### node-spec.yml 字段（闭集，未知字段拒绝）
 
 | 字段 | 必需 | 说明 |
 |---|---|---|
-| `id` | ✓ | preset id，**必须等于目录名**，词法 `[a-z0-9][a-z0-9-]*` |
-| `version` | ✓ | semver `X.Y.Z`——图里 `@1.x` / `@1.2.x` / `@1.2.3` 区间按它命中 |
-| `consumes` | — | 消耗的制品类型清单（缺省空） |
+| `id` | ✓ | preset id，必须等于目录名，只能用小写字母、数字和连字符，且以字母或数字开头 |
+| `version` | ✓ | semver `X.Y.Z`。图里的 `@1.x`、`@1.2.x`、`@1.2.3` 按它来对 |
+| `consumes` | — | 吃进的制品类型清单，缺省为空 |
 | `produces` | ✓ 非空 | 产出的制品类型清单 |
-| `outputs` | ✓ | 逐产出类型的收集约定：`{ channel: git }`（实例分支提交即制品，无其他字段）或 `{ channel: file, path: <工作区相对路径> }`（过安全校验：无 `..`/绝对路径/反斜杠）；file 可加 `multiple: true` = 目录形态（顶层常规文件集，不递归）；basename 互相碰撞 / 落在 multiple 目录内 = 拒绝（制品树地址必须唯一） |
-| `completion` | ✓ 非空 | 作业指令原文，逐字进节点任务文本——写给节点内模型的完成标准（见下[写好 completion 与人格](#写好-completion-与人格)） |
-| `evidence` | — | 证据伴随：`{ <产出类型>: { requires: <outputs 键> } }`——产报告必须连带产出证据（如 ux-eval 报告必伴随截图） |
-| `environment` | — | `requires`（PATH 可执行名清单）+ `daemons`（须存活守护进程，run 前探活 `<exe> info`） |
-| `budget` | ✓ | `wall_clock_s`（必填正整数秒）+ `max_tokens`（可选，ADR-017 口径：未命中输入 + 输出 + 缓存写 + 缓存读 × 0.1）+ `max_attempts`（仅解析不执法——重试权威在图 `retry`） |
-| `model` | — | 节点默认型号 id（ADR-016）；缺席走全局缺省档 |
-| `model_requires` | — | 节点所需输入能力，封闭词汇 `[vision]`——发起期对有效型号做 image 声明硬拦截 |
+| `outputs` | ✓ | 每种产出怎么收集。`{ channel: git }`：实例分支上的提交就是制品，没有别的字段。`{ channel: file, path: <工作区相对路径> }`：路径不能有 `..`、不能是绝对路径、不能用反斜杠。file 还可以加 `multiple: true`，表示一个目录（只算顶层的普通文件，不递归）。文件名撞了，或者落进 `multiple` 目录里，都会拒绝，制品树里每个位置只能有一样东西 |
+| `completion` | ✓ 非空 | 作业指令原文，逐字进节点的任务文本，写给节点里的模型看。怎么写见[写好 completion 与人格](#写好-completion-与人格) |
+| `evidence` | — | 证据伴随：`{ <产出类型>: { requires: <outputs 键> } }`。比如 ux-eval 出报告必须连带截图 |
+| `environment` | — | `requires`：PATH 里要有的可执行文件；`daemons`：要先跑起来的守护进程，run 前用 `<exe> info` 探活 |
+| `budget` | ✓ | `wall_clock_s`：必填，正整数秒。`max_tokens`：可选，算法见[内置 preset 一览](#内置-preset-一览)。`max_attempts`：只解析，不管重试，重试次数以图的 `retry` 为准 |
+| `model` | — | 这个节点的默认型号；没写就用全局缺省 |
+| `model_requires` | — | 节点要的输入能力，现在只有 `[vision]`。发起时会检查实际用的型号有没有声明图片输入 |
 
-### 最小可用 preset（实测 delivered）
+### 最小可用 preset
 
-单目录三件套 + 一张单节点图：
+一个目录三个文件，加一张单节点的图：
 
 ```yaml
 # <源目录>/doc-writer/node-spec.yml
@@ -719,7 +746,7 @@ description: 通读工作区产出项目结构说明 doc.md；无执行/网络�
 ```yaml
 # docs-only.yml——引用它的最小图
 graph: docs-only@1.0.0
-description: 教学样例：单文档节点一杆到底
+description: 教学样例：一个节点写一份文档
 nodes:
   writer: { preset: doc-writer@1.x, produces: [doc] }
 edges: []
@@ -727,128 +754,143 @@ edges: []
 
 ```bash
 dsh-orchestra run --project demo --source /path/to/repo --task "写一份项目结构说明" \
-  --graph /path/to/docs-only.yml --fake --presets <源目录>
-# base: main@f80467a235
-# delivered: 图 docs-only@1.0.0 全部 1 个节点成功交付
-# run: rmw5y38bcky5j
+  --graph /path/to/docs-only.yml --presets <源目录>
 ```
 
-`--fake` 桩按 node-spec 输出约定替节点写产物，零 token 全链路验证契约与图；真跑去掉 `--fake`（前置同[命令行模式](#命令行模式)：`presets install`、dsh 在 PATH、凭据在位）。
+跑它之前同样要 `presets install`，dsh 在 PATH 里，凭据配好。
 
 ### 安装：放进注册表
 
-注册表 = `<home>/presets/`（`run --presets <dir>` 可指向别的目录），**一目录一 preset，目录名 = `id`**。两点纪律：
+注册表是 `<home>/presets/`（`run --presets <dir>` 可以指到别的目录），一个目录一个 preset，目录名就是 `id`。两件事容易踩坑：
 
-- **`presets install` 先清空注册表再复制随包模板**——自定义 preset 直接放 `<home>/presets/` 会在下次 install 被清掉。耐久做法二选一：
-  1. 自定义 preset 源放自己的目录（建议版本控制），每次 install 后重新拷入：`cp -r <源目录>/doc-writer ~/.dsh-orchestra/presets/`；
-  2. 维护**合并源目录**（内置模板 + 自定义 preset），一条命令装齐：`presets install --presets <合并源目录>`（install 以该目录为唯一安装源）。
-- 注册表下**每个子目录都必须是完整 preset**——缺 `node-spec.yml`、id 与目录名不符、字段不合法，注册表整体加载失败，所有命令当场报错（错误逐条带字段定位，按清单修）。
+- `presets install` 会先清空注册表，再复制随包的模板。把自定义 preset 直接放进 `<home>/presets/`，下次 install 就被清掉了。耐久的做法二选一：源放在自己的目录里（建议进版本控制），每次 install 之后重新拷进去，`cp -r <源目录>/doc-writer ~/.dsh-orchestra/presets/`；或者维护一个合并源目录（内置模板加自定义的），一条命令装齐：`presets install --presets <合并源目录>`。
+- 注册表下每个子目录都必须是完整的 preset。缺 `node-spec.yml`、id 和目录名对不上、字段不合法，整个注册表都加载不了，所有命令都会报错。错误会逐条带字段定位，照着改。
 
-### 做「验证者」preset（进红回环）
+### 做「验证者」preset
 
-要参与 verdict 红回环（`failure_routes` 的 `on: verdict:red`、边的 `when: verdict:green`），验证报告必须是**单文件 file 信道**输出，且 JSON 顶层带 `"verdict": "green" | "red"` 字段——运行时从该文件读结论（`checks`/`defects` 等其余字段自定）。verdict 载体类型 = 路由 `with` 清单中最后一个属于触发节点 outputs 的类型（静态验证保证存在）。内置参考实现：`tester`（`test-report.json`：verdict + summary + checks 逐条对验，另有可选 `reservations` / `unverified`——报而不红的保留项与未验证项，`report` 原样上浮，ADR-027）与 `ux-eval`（`ux-report.json` + 截图证据伴随）。注意：图未声明任何 verdict 路由而节点交付 red = run 直接判失败——未通过的交付不能按成功处理。
+想让一个节点的验证结论能被图拿来路由（`failure_routes` 里的 `on: verdict:red`、边上的 `when: verdict:green`），它的报告必须是一个文件，JSON 顶层有 `"verdict"` 字段，值是 `"green"` 或 `"red"`。运行时只读这一个字段，其余字段随你。节点产出多种类型时，以路由 `with` 清单里属于它的最后一个类型为准。内置的参考实现是 `tester`（`test-report.json`：verdict、summary、逐条 checks，另有可选的 `reservations` 和 `unverified`）和 `ux-eval`（`ux-report.json` 加截图）。图里没声明任何 verdict 路由时，节点交了 red，run 直接失败。
 
 ### 写好 completion 与人格
 
-- `completion` 是交付质量的主要杠杆，逐字对照内置 preset 是最快的上手方式。必备要素：产出路径与非空要求、内容结构、verdict 语义（red = 有效交付不是节点失败，仍必须如实写报告）、「交付 = 写进 `.dsh-outputs/` 即完成，不要执行 git commit——沙箱不允许写 git 元数据，commit 必然失败」纪律。
-- `node.patch.yml` 人格一句话说清三件事：角色、独立性（不向用户提问）、工具边界；只读分析型按 req-analyst 全禁 bash/pwsh/web，编码型保留 bash/editor 满足内环测试（参考 coder）。
+`completion` 最影响交付质量。不知道怎么写，就照内置的 preset 改。要写到的东西：产出的路径和非空要求；内容结构；verdict 的意思（red 是一份有效的交付，不是节点失败，该红就写红）；还有这句「交付 = 写进 `.dsh-outputs/` 即完成，不要执行 git commit」。最后这句能省不少钱，实测过一个验证节点：结论早就写出来了，之后又花了约 16 万 token（占它那次用量的 53%）在两次失败的 `git commit` 和排查上，因为沙箱不允许写 git 元数据。
+
+`node.patch.yml` 里的人格用一句话说清三件事：角色、独立性（不向用户提问）、工具边界。只读分析型的照 req-analyst 来，把 bash、pwsh、web 全禁掉；要写代码的留着 bash 和 editor，让它能跑测试（参考 coder）。
 
 ## 中断、恢复与人工门禁
 
-- **Ctrl-C / SIGTERM**：优雅停派发并终止在跑进程组；run 不终态，退出码 130/143。第二次信号立即退出。
-- **resume**：`dsh-orchestra resume --project <slug> --run <id>`；中断时在跑的实例按 crash 收敛，有 crash 重试额度的自动重试。图不用重传（compose 采纳图、内置图与已注册的自定义图都能自动回查；未注册且文件已移动的需重传 `--graph`）。
-- **人工门禁**：run 打印 `awaiting-confirm`（退出码 0）后停住；`confirm` 放行续跑，`confirm --abort` 显式放弃（终态 `aborted`，退出码 0）。门禁是一次性的：verdict 红重臂后不再重复拦截。
+按 Ctrl-C（或者收到 SIGTERM）会停掉正在跑的进程。run 不算结束，退出码 130 或 143；再按一次立刻退出。之后用 `dsh-orchestra resume --project <slug> --run <id>` 接着跑：中断时在跑的实例按崩溃处理，节点有崩溃重试额度就重试。图不用重传，现场构的图、内置图和注册过的自定义图都能自动找回来；只有当时按文件路径加载、又没注册的图要重传 `--graph`。
+
+人工门禁是图里声明的一处暂停，只有带部署前确认的图才有，比如 `dev-flow`。run 会打印 `awaiting-confirm`（退出码 0）然后停住，等你 `confirm` 放行，或者 `confirm --abort` 放弃（终态 `aborted`，退出码 0）。网页上这一栏叫「等待确认」，按钮是「放行 / 放弃」。门禁只拦一次，之后验证判红绕回来，不会再停。
+
+## 取回交付
+
+run 交付以后，结果是一条分支 `run/<id>/mainline`。拿回自己仓库的办法有三个，网页上交付后的 run 页有对应的按钮：
+
+| 按钮 | 命令 | 做什么 |
+|---|---|---|
+| 同步到本地 | `fetch` | 把 `run/<id>/mainline` 写成你仓库里的同名分支。你当前的分支和工作区不动 |
+| 合并进本地 | `merge` | 仓库没有远程：用 `--no-ff` 合进目标分支（默认 main）。仓库有远程：按钮变成「检出测试分支」，它检出 run 分支、把 main 合进来，你的本地 main 不动 |
+| 推送并开 PR | `pr` | `git push origin run/<id>/mainline`，再 `gh pr create`。要装了 `gh` |
+
+仓库没有远程，合并进本地就完事了。有远程（比如 GitHub）一般这样走：检出测试分支，在本地跑一遍测试；没问题就推送并开 PR；在 GitHub 上合并；最后 `git pull --ff-only` 把本地 main 更新。
+
+推送只发生在你点「推送并开 PR」的时候，另外两个按钮不碰远程。run 页上还会显示一行状态：合进 main 没有、推了没有、PR 是什么状态。
+
+用 Git URL 注册的项目没有本地副本，`pr` 直接从镜像推，不用填路径；`fetch` 和 `merge` 需要你填一次本地路径，界面会记住。冲突了怎么办、各个参数什么意思，见 [fetch](#fetch)、[merge](#merge)、[pr](#pr)。
 
 ## 产物与目录布局
+
+`init` 把你的仓库克隆成 `<home>/projects/<slug>/repo.git`（bare），节点在旁边的 `worktrees/` 里干活，交付物先落在基座仓的 run 分支上，等你取回。所以 run 期间你的工作副本不会被改。
+
+npm 包里带四样东西：`dist/`（编译产物）、`graphs/`（内置图）、`presets/`（preset 模板）、`packages/node-plugin/`（节点代理插件）。运行期生成的东西都在 `~/.dsh-orchestra/` 下：
 
 ```
 ~/.dsh-orchestra/                  # 编排 home（--home 可覆盖）
 ├── projects/<slug>/
 │   ├── repo.git/                  # bare 基座仓（fetch 的来源）
-│   ├── events/<run>.jsonl         # 事件日志——状态的唯一事实来源
-│   └── worktrees/                 # 节点执行 worktree（run 终态后由 gc 回收）
+│   ├── events/<run>.jsonl         # 事件日志，状态都从这里算出来
+│   └── worktrees/                 # 节点执行 worktree（run 结束后由 gc 回收）
 ├── graphs/                        # 图注册处（graphs register / save 写入；--graph 按名引用）
 ├── presets/                       # preset 注册表（presets install 装入）
-├── dsh/                           # settings.yaml + model.patch.yml（编排自有的 dsh 资产）
-└── caches/                        # 节点缓存（gc LRU 回收，默认限额 10 GiB）
+└── caches/                        # 节点缓存（gc 按大小清理，默认限额 10 GiB）
 ```
 
-基座仓内的 run 相关 ref：
+基座仓里和 run 有关的 ref：
 
 ```
-refs/heads/run/<id>/mainline     # 集成线——fetch 拉取的目标
+refs/heads/run/<id>/mainline     # 集成线，fetch 拉的就是它
 refs/heads/run/<id>/<inst>       # 各节点实例分支（如 coding-i1a1 = fanout 轨 1）
-refs/run/<id>/artifacts          # 制品树（file 信道制品 + 溯源，report 的数据源）
+refs/run/<id>/artifacts          # 制品树（文件制品 + 溯源，report 的数据源）
 ```
 
-`status`/`report` 随时可跑（纯读侧，从事件日志推导）；成功 run 的 mainline 与制品树长期保留。
+`status` 和 `report` 随时可以跑，它们只读事件日志。磁盘紧了用 `gc`：它回收已经结束的 run 的 worktree 和超限的缓存；成功的 run 的 mainline 和制品树不删。
 
 ## 故障排查
 
-所有运行时异常统一输出 `error: <原因>` 并退出 1。常见类别：
+### 失败之后怎么办
 
-| 报错 | 含义与处置 |
+1. 先看报告：`dsh-orchestra report --project <slug> --run <id>`。「失败归因」一节写的是哪个节点、第几次尝试、哪类失败（crash、timeout、contract、budget-exhausted），还有重跑建议。网页 run 页的「交付报告」是同一份内容。
+2. 它自己会不会重试，看图里 `retry` 字段给这个节点声明了几次，没声明的节点不重试。内置图的额度写在[内置图](#内置图)每张图的细读里，比如 code-loop 的 dev 崩溃重试 1 次、verify 2 次。
+3. 额度用完，图里给这个节点声明了后续路由（`failure_routes`）就转过去；没声明，run 就失败了。
+4. 验证判红（verdict red）不是节点崩溃，是另一条路：带着验证报告回去重修，最多图里声明的轮数（code-loop 是 3 轮）。轮数用完还是红，又没有别的路由，run 同样失败。
+5. 重跑：修好任务描述或者图以后，重新发起一个 run。失败的 run 已经结束，`resume` 对它没用；想接着用上次交付的部分，用 `--base` 指到它的 mainline，见[拆成多次 run（原子图接力）](#拆成多次-run原子图接力)。
+
+### 报错对照
+
+运行时出错都是 `error: <原因>` 这一种格式，退出码 1。常见的几类：
+
+| 报错 | 怎么办 |
 |---|---|
-| `dsh <版本> < 0.2：orchestra 仅支持 dsh ≥0.2…` | dsh 版本窗口拒载（ADR-025）——升级 dsh（`npm install -g @deepseek-ai/dsh@latest`）或降级 dsh-orchestra |
-| `检测到 llm-pi-ai 配置在别处…` / `检测到 dsh 0.1.x 时代的 ~/.dsh/settings.yaml` | dsh ≥0.2 配置 per-profile：跑 `presets install` 或 `doctor --fix` 自动把 dsh web 等处的模型配置镜像进 orchestra-node patch（`doctor` 可复检） |
+| `dsh <版本> < 0.2：orchestra 仅支持 dsh ≥0.2…` | dsh 太旧。升级 dsh（`npm install -g @deepseek-ai/dsh@latest`），或者降级 dsh-orchestra |
+| `检测到 llm-pi-ai 配置在别处…` / `检测到 dsh 0.1.x 时代的 ~/.dsh/settings.yaml` | dsh 0.2 以后模型配置按 profile 存。跑 `presets install` 或 `doctor --fix`，它会把 dsh web 那边的模型配置抄过来，再跑 `doctor` 确认 |
 | `preset '<id>' missing node.patch.yml at …; run 'presets install' first` | 真跑前先 `presets install` |
-| `preset '<id>' not installed (looked in <dir>)` | 图引用的 preset 不在注册表；`presets install` 或 `--presets` 指向正确目录 |
-| `graph <名>@<版本> rejected (N errors): …` | 图静态验证失败，错误全量列出（节点/边定位）：类型流缺口（`type break — …`）、环（`cycle in edges …`）、路由缺 `max`、preset 版本未命中等；按清单修图 |
-| `environment requires 'dsh' not found on PATH` | 真跑需要 dsh；或加 `--fake` 离线跑 |
-| `environment daemons '<exe>' not alive ('<exe> info' failed) — 启动守护进程后重试` | 图声明的守护进程未运行 |
-| `project '<slug>' not initialized at …; pass --source <git-url\|path> or run init first` | 先 `init`（或 run 带 `--source`） |
-| `no event log for run '<id>' at <path>` | run id 不属于该项目（`status --project <slug>` 查全部 run id） |
-| `run '<id>' used graph '…' which is neither registered nor builtin; …` | resume/confirm 找不到 run 用的自定义图——重传 `--graph`，或先 `graphs register` 注册（之后按 id 自动回查） |
-| `project '<slug>' 没有 delivered run——无可拉取的 mainline` | fetch/merge/pr 只认 delivered run |
-| `本地分支 run/<id>/mainline 已存在且 tip 不一致…不覆盖` | 你移动过该物化分支——确认废弃可 `git branch -f run/<id>/mainline <sha>` 重置后重试 |
-| `镜像中解析不到 main…传 --base <ref> 显式指定起点` | 源仓无 main 分支（或空仓）而 `--base` 未显式指定（ADR-015 缺省 = main 不静默回退） |
-| `目标分支 <branch> 在 … 不存在` | merge 的 `--branch` 写了不存在的分支——指定已有分支或先 `git branch <branch> <起点>` |
-| `无法切换到 <branch>（本地未提交变更挡路）` | merge 要切到目标分支但工作区不干净——先提交或 stash，再重试或手工 `git checkout <branch> && git merge run/<id>/mainline` |
-| `合并没有完成（<target> 与 run/<id>/mainline 冲突）——运行时不代决` | 在 `--into` 里手工 `git merge run/<id>/mainline`，就地解冲突提交 |
-| `gh 不可用（不在 PATH…）——不推送、不开 PR` | 装 gh 或用输出里的手工等价命令（`git push` + `gh pr create`）；也可 `--gh <path>` 指定可执行 |
-| `节点 '<node>' 第 N 次尝试失败（<kind>）… 按诚实地板判 run 终态失败` | 重试耗尽且图未声明升级路由——不静默降级；看 `report` 的失败归因，修任务或图后重跑 |
-| `--inject requires --fake` / `--budget 须为正整数 token 数…` / `bad --inject spec …` | 参数错误，见 usage 行 |
-| `--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph…` | 节点级覆盖仅显式选图可用——缺省路径由 composer 现场构图，节点在发起时未定（ADR-016） |
-| `未知模型 '<模型>'` / `未知思考深度 '<深度>'` | 模型值域 = `<provider>/<型号>`（dsh 环境聚合目录）；深度 = off/high/max，检查拼写 |
-| `节点 '<node>' 声明的默认型号 '…' 不在模型清单…重跑 presets install` | 旧 home 的 preset 未刷新——重跑 `presets install` |
-| `节点覆盖引用了图中不存在的节点 '<node>'` | 覆盖键 = 图内节点名，检查拼写（发起表单经图示点击选择不会触发） |
-| `git <args> failed (exit N): …` | git 调用失败，附 stderr 尾部；多为源仓状态问题 |
-
-## 高级：故障注入（--inject）
-
-仅 `--fake` 模式下可用，同属开发设施——离线验证图的路由/重试/门禁设计（测试套件同款桩）：
-
-```bash
-dsh-orchestra run --project demo --task "…" --fake \
-  --inject testing=red-first@2,architecture=arch-plan@3
-```
-
-mode 词汇（`@N` 后缀按 mode 含义不同）：`ok`、`crash`、`crash-first`、`timeout`、`contract-missing`、`red-first@N`（红 N 轮再绿）、`red-always`、`fanout-clean`、`fanout-conflict`、`resolve-conflict`、`arch-plan@N`（写 N 个工作包）、`compose-single`、`compose-flow`、`compose-invalid`、`compose-invalid-first`。
+| `preset '<id>' not installed (looked in <dir>)` | 图引用的 preset 不在注册表里。跑 `presets install`，或者用 `--presets` 指到正确的目录 |
+| `graph <名>@<版本> rejected (N errors): …` | 图没过校验，错误会全列出来，带节点和边的位置：类型接不上（`type break — …`）、成环（`cycle in edges …`）、路由缺 `max`、preset 版本对不上等。照着清单改 |
+| `environment requires 'dsh' not found on PATH` | 找不到 dsh。回到[环境与安装](#环境与安装)装好再来 |
+| `environment daemons '<exe>' not alive ('<exe> info' failed) — 启动守护进程后重试` | 图里要求的守护进程没在跑 |
+| `project '<slug>' not initialized at …; pass --source <git-url\|path> or run init first` | 先 `init`，或者 run 时带 `--source` |
+| `no event log for run '<id>' at <path>` | 这个 run id 不属于该项目。用 `status --project <slug>` 查所有的 run id |
+| `run '<id>' used graph '…' which is neither registered nor builtin; …` | resume 或 confirm 找不到这个 run 用过的自定义图。重传 `--graph`，或者先 `graphs register`，注册后按 id 就能自动找到 |
+| `project '<slug>' 没有 delivered run——无可拉取的 mainline` | fetch、merge、pr 只认 delivered 的 run |
+| `本地分支 run/<id>/mainline 已存在且 tip 不一致…不覆盖` | 你动过这条分支。确定不要旧的，`git branch -f run/<id>/mainline <sha>` 重置后重试 |
+| `镜像中解析不到 main…传 --base <ref> 显式指定起点` | 源仓库没有 main 分支（或者是空仓库），又没写 `--base`。默认起点就是 main，不会自动换成别的分支 |
+| `目标分支 <branch> 在 … 不存在` | merge 的 `--branch` 写了一个不存在的分支。指定已有的分支，或者先 `git branch <branch> <起点>` |
+| `无法切换到 <branch>（本地未提交变更挡路）` | merge 要切到目标分支，但工作区不干净。先提交或者 stash，再重试；也可以手工 `git checkout <branch> && git merge run/<id>/mainline` |
+| `合并没有完成（<target> 与 run/<id>/mainline 冲突）——运行时不代决` | 在 `--into` 里手工 `git merge run/<id>/mainline`，就地解冲突、提交 |
+| `gh 不可用（不在 PATH…）——不推送、不开 PR` | 装 gh，或者按输出里的手工命令来（`git push` 加 `gh pr create`）；也可以用 `--gh <path>` 指定可执行文件 |
+| `节点 '<node>' 第 N 次尝试失败（<kind>）… 按诚实地板判 run 终态失败` | 重试次数用完，图里也没声明接下来的路由。看 `report` 的失败归因，修任务或者图以后重跑 |
+| `--budget 须为正整数 token 数…` | 参数写错了，见 usage 行 |
+| `--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph…` | 逐节点覆盖只在显式选图时可用。不选图时由 composer 现场构图，发起时节点还没定 |
+| `未知模型 '<模型>'` / `未知思考深度 '<深度>'` | 模型写成 `<provider>/<型号>`，可选的见 `models`；深度只有 off、high、max。检查拼写 |
+| `节点 '<node>' 声明的默认型号 '…' 不在模型清单…重跑 presets install` | 旧 home 里的 preset 没刷新。重跑 `presets install` |
+| `节点覆盖引用了图中不存在的节点 '<node>'` | 覆盖的键是图里的节点名，检查拼写。在发起表单里点图选节点不会出这个错 |
+| `git <args> failed (exit N): …` | git 命令失败了，后面跟着 stderr 的最后几行，多半是源仓库的状态有问题 |
 
 ## 评估流水线（仓库自带的独立评估器）
 
-评估器在 `eval/`，与产品解耦：只经 CLI 子进程启动产品，只读事件日志与镜像 ref，不 import 产品代码，也不是产品的子命令。
-入口 `node eval/cli.ts`（不带参数打印全部用法）。目标是提高交付质量——产出「被证实的改动及证据」，设计见 design ADR-028。
+这一节写给要给本仓库贡献图或 preset 的开发者：评估器拿一批固定任务去跑图，出质量报告，不参与日常交付。只是拿 dsh-orchestra 干活的话，可以跳过。
+
+评估器在 `eval/`，和产品是分开的：它只通过命令行启动产品，只读事件日志和镜像里的 ref，不 import 产品的代码，也不是产品的子命令。入口 `node eval/cli.ts`，不带参数会打印全部用法。设计见 `docs/design.md` 的 ADR-028。
 
 | 想做什么 | 命令 |
 |---|---|
-| 自检种子集（零 token） | `node eval/cli.ts validate` |
-| 备料隔离环境（跑真模型之前一次；零 token） | `node eval/cli.ts isolate` |
-| 种子集 × 图，出报告 | `node eval/cli.ts run seeds`（缺省 FAKE 桩；`--real` 真模型，过日限台账） |
+| 自检种子集（不花 token） | `node eval/cli.ts validate` |
+| 备料隔离环境（跑真模型之前做一次；不花 token） | `node eval/cli.ts isolate` |
+| 种子集 × 图，出报告 | `node eval/cli.ts run seeds`（默认用 FAKE 桩；`--real` 用真模型，过日限台账） |
 | 判据链探针：给定一棵历史交付树，看验证者判什么颜色 | `node eval/cli.ts assets verify` → `node eval/cli.ts run probe --real --graph chain --seed <id>...` |
 | 锚点（验收集）：建档、列待办、出工作单、裁决、回放 | `anchors build --home <dir>` · `anchors list --pending` · `anchors worksheet` · `verdict --run <id> --met yes\|partial\|no` · `run anchor --real --anchor <id>` |
-| 探针回放重算（零 token）：装配规则改了之后不必重跑模型 | `node eval/cli.ts run probe twin --dir <结果目录>`（同一份验证代码放到验证者当时看到的那棵树上跑一遍，看判色与验证代码对不对得上；带干净孪生树的再对照孪生树；逐条读数落进行里。环境按树自己的锁文件装配，锁文件装不出来时 `--deps-from <工作副本>` 回退） |
-| 变异库回放（零 token） | `node eval/cli.ts mutants replay`（同上；断网、HOME / DSH_HOME 重定向） |
-| 三级回放前两级补算（零 token）：验证代码在交付原样上一致、在 base 上有测试级失败 | `node eval/cli.ts run levels --dir <结果目录>`（只补没有这一项的行；`--rerun` 连已有的也重算） |
+| 探针回放重算（不花 token）：装配规则改了之后不必重跑模型 | `node eval/cli.ts run probe twin --dir <结果目录>`。同一份验证代码放到验证者当时看到的那棵树上跑一遍，看判色与验证代码对不对得上；带干净孪生树的再对照孪生树；逐条读数落进行里。环境按树自己的锁文件装配，锁文件装不出来时用 `--deps-from <工作副本>` |
+| 变异库回放（不花 token） | `node eval/cli.ts mutants replay`（同上；断网，HOME / DSH_HOME 重定向） |
+| 三级回放的前两级补算（不花 token）：验证代码在交付原样上一致、在 base 上有测试级失败 | `node eval/cli.ts run levels --dir <结果目录>`（只补没有这一项的行；`--rerun` 连已有的也重算） |
 | 从已确认的裁决机械导出检查 | `node eval/cli.ts checks derive` |
-| 真实使用回访（只读） | `node eval/cli.ts harvest --home <dir>` |
+| 看真实使用的情况（只读） | `node eval/cli.ts harvest --home <dir>` |
 | 重算报告 | `node eval/cli.ts report --dir <结果目录>`（验收集的质量读数读锚点库里已确认的裁决，`--anchors <dir>` 指定库） |
 
-纪律：
+几条规矩：
 
-- 真模型消耗受日限台账约束（每日 ≤1 亿 token，按原始口径计——全部原样相加；折算口径只记录），撞服务端限流即停，恢复后带 `--try-resume` 续。
-- 三个 home 全隔离；评估器对真实的 `~/.dsh` 与 `~/.dsh-orchestra` 只读。评估器在检出树里起的进程（装配、验证代码回放、隐藏检查）一律 `HOME` / `DSH_HOME` 指进工作目录——不靠被验的代码自觉。
-- 锚点库、资产库与结果目录都在仓库外（`~/.dsh-orchestra-eval/`），因为它们含有你仓库的内容。
+- 真模型消耗受日限台账约束，每天最多 1 亿 token，按原始口径计（全部原样相加；折算口径只记录）。撞服务端限流就停，恢复后带 `--try-resume` 接着跑。
+- 三个 home 全隔离，评估器对真实的 `~/.dsh` 和 `~/.dsh-orchestra` 只读。评估器在检出树里起的进程（装配、验证代码回放、隐藏检查）一律把 `HOME`、`DSH_HOME` 指进工作目录。
+- 锚点库、资产库和结果目录都在仓库外（`~/.dsh-orchestra-eval/`），因为它们里面有你自己仓库的内容。
 - 验收集的质量读数只来自你的裁决；自动推断的处置只是提案。
 
-加题见 `eval/seeds/README.md`；第一次评估的读数与怎么读它在 `docs/eval-e1-report.md`。
+加题见 `eval/seeds/README.md`；第一次评估的读数和怎么读它在 `docs/eval-e1-report.md`。
