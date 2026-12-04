@@ -62,6 +62,40 @@ test('品牌资产: web 面两套主题取色与两个主文件同值', () => {
   }
 });
 
+/** 只比 <svg> 内部的图元：开标签上的 xmlns / 尺寸 / 无障碍属性由各使用场景自己写 */
+const primitives = (s: string): string => geom(s).replace(/^<svg[^>]*>/, '<svg>');
+/** 站点页面里随主题取色的内联徽标（website/index.html 导航与页脚各一处，取第一处；文档页的从主页现取） */
+const siteMark = (): string => {
+  const m = /<svg viewBox="0 0 64 64"[^>]*>.*?<\/svg>/.exec(read('website/index.html'));
+  if (m === null) throw new Error('website/index.html 里找不到内联徽标');
+  return m[0];
+};
+/** website/assets/style.css 里某个主题层的品牌 token 取值（浅色在 :root{ 基座，深色在 :root[data-theme="dark"]{ 覆盖） */
+const siteToken = (layer: 'dark' | 'light', name: string): string => {
+  const css = read('website/assets/style.css');
+  const split = css.indexOf('\n:root[data-theme="dark"] {');   // 带上花括号：文件头注释里也提到这个选择器
+  const scope = layer === 'light' ? css.slice(0, split) : css.slice(split);
+  const m = new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`).exec(scope);
+  if (m === null) throw new Error(`style.css 的 ${layer} 层缺 ${name}`);
+  return m[1];
+};
+
+test('品牌资产: 站点内联徽标与主文件同几何', () => {
+  strictEqual(
+    primitives(siteMark()),
+    primitives(read('brand/svg/mark.svg')),
+    'website/index.html 的内联徽标几何与 brand/svg/mark.svg 漂移（站点取色写 CSS 变量，故只比图元）',
+  );
+});
+
+test('品牌资产: 站点两套主题取色与两个主文件同值', () => {
+  for (const [layer, svg] of [['dark', read('brand/svg/mark.svg')], ['light', read('brand/svg/mark-light.svg')]] as const) {
+    strictEqual(siteToken(layer, '--track'), colorOf(svg, 'path'), `${layer} 层 --track 与主文件不符`);
+    strictEqual(siteToken(layer, '--unit'), colorOf(svg, 'circle'), `${layer} 层 --unit 与主文件不符`);
+    strictEqual(siteToken(layer, '--accent'), colorOf(svg, 'rect'), `${layer} 层 --accent 与主文件不符`);
+  }
+});
+
 test('品牌资产: PNG 导出的像素尺寸与文件名档位一致', () => {
   for (const size of [16, 20, 24, 32, 48, 64, 128, 180, 512]) {
     const buf = readFileSync(join(root, 'brand', 'png', `icon-${size}.png`));

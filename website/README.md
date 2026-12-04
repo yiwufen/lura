@@ -6,20 +6,44 @@
 
 ```
 website/
-  index.html            # 单页七屏：Hero / 为什么 / 机制 / 示例 / 上手 / 边界 / Footer
-  docs/                 # 使用手册产物目录（生成物不入 git，镜像构建期自动渲染）
-  cases/                # 案例回放（生成物入 git，采集器产物；真 UI + API 快照，见下文）
-  scripts/render-docs.mjs # 零依赖 md→html 渲染器（只覆盖本项目文档 markdown 子集）
-  scripts/snapshot-case.mjs # 案例回放采集器（真跑 run → 静态快照 + shim 注入）
-  assets/style.css      # 深色工程风，零框架
-  assets/docs.css       # 文档页内容样式（复用主站变量）
-  assets/main.js        # 滚动显现 + 导航态 + code-loop 交付环动画时序（零依赖）
-  assets/img/mark.svg        # 品牌微 logo 裸标，导航用（源 brand/svg/mark.svg）
-  assets/img/mark-badge.svg  # 品牌微 logo 徽标版，favicon 用（源 brand/svg/mark-badge.svg）
-  assets/img/icon-180.png    # apple-touch-icon（源 brand/png/icon-180.png）
+  index.html              # 主页（单页）：首屏 + 交付环示意 / 为什么 / 机制 / 示例 / 上手 / 边界 / 收尾
+  docs/                   # 使用手册产物目录（生成物不入 git，镜像构建期自动渲染）
+  cases/                  # 案例回放（生成物入 git，采集器产物；真 UI + API 快照，见下文）
+  scripts/render-docs.mjs     # 零依赖 md→html 渲染器 + 文档页页面壳（共用件从 index.html 现取）+ 构建期自检
+  scripts/build-font.py       # 标题字体子集重建（开发机工具，需要 fontTools；不参与站点构建）
+  scripts/snapshot-case.mjs   # 案例回放采集器（真跑 run → 静态快照 + shim 注入）
+  scripts/verify-case-replay.mjs  # 案例回放 shim 端到端校验
+  assets/style.css        # 两页共用：令牌 / 基座 / 按钮 / 导航 / 页脚（缺省浅色，深色是 :root 的覆盖）
+  assets/home.css         # 主页专属样式
+  assets/docs.css         # 文档页专属样式（两栏版式、正文排版、窄屏目录弹层）
+  assets/main.js          # 两页共用脚本：主题切换 / 复制 / 导航与阅读进度 / 主页交付环示意 / 文档页大纲
+  assets/fonts/noto-serif-sc-web.woff2      # 标题字体子集（只含两页标题用字，wght 600）
+  assets/fonts/noto-serif-sc-web.chars.txt  # 子集的字表（渲染器构建期拿它核对标题用字）
+  assets/fonts/LICENSE-NotoSerifSC.txt      # 字体的 SIL Open Font License 1.1 全文
+  assets/img/mark.svg        # 品牌微 logo 裸标（与 brand/ 主文件一致的静态副本，test/brand.test.ts 钉住）
+  assets/img/mark-badge.svg  # 品牌微 logo 徽标版，favicon 用（同上）
+  assets/img/icon-180.png    # apple-touch-icon（同上）
+  assets/img/launch-poster.jpg        # 发布视频封面
+  assets/img/case-*.jpg               # 案例回放卡的截图
+  assets/video/launch.mp4   # 发布视频（60 秒解说版，1080p 网页编码，约 7.4 MB）
   Dockerfile            # nginx:alpine 多阶段：builder（node）渲染 docs，nginx 层交付
-  nginx.conf            # utf-8 + gzip + 静态资产缓存
+  nginx.conf            # utf-8 + gzip + 协商缓存
+  DEPLOY.md             # 部署文档
 ```
+
+页面里的品牌徽标是随主题取色的内联 SVG（圆 = 智能单元、方 = 交付制品）；`assets/img/mark.svg` 是与 `brand/svg/mark.svg` 一致的静态副本，`test/brand.test.ts` 的品牌漂移守卫同时钉着静态副本、页面内联徽标的几何和两套主题的取色。
+
+## 主题与标题字体
+
+- **缺省浅色，深色可切换**（缺省浅色为用户 2026-12-04 拍板）。令牌在 `assets/style.css`：浅色在 `:root`，深色在 `:root[data-theme="dark"]` 覆盖；判定规则「没写 dark 就算浅色」，与产品 web 面（`src/web/ui/theme.ts`）同一规则。选择存在 localStorage 的 `dsh-site-theme`，主页与文档页互通。主题在首帧前落定（两页 `<head>` 里各有一段内联脚本），没有脚本时是浅色。
+- **标题用品牌宋体**：Noto Serif SC 的子集，字重 600，内部改名 "Noto Serif SC Web"（OFL 对修改版的要求），许可全文随字体放在 `assets/fonts/`。
+- 用这款字体的位置：主页的 h1 / h2 与「为什么」一节的引语，使用手册的一、二级标题。**标题改了用字要重跑**：
+
+  ```bash
+  python website/scripts/build-font.py   # 需要 fontTools + brotli；找不到字体文件时用 --font 指定路径
+  ```
+
+  新字不在子集里会掉到系统宋体，所以 `render-docs.mjs` 在镜像构建期拿字表核对，缺字就让构建停下并点名是哪几个字。
 
 ## 文档同步（闭源：无公开仓库，文档住官网）
 
@@ -30,6 +54,14 @@ website/
 ```bash
 node website/scripts/render-docs.mjs   # 产物 website/docs/usage.html（已 gitignore）
 ```
+
+文档页的页面壳（导航、主题按钮、右侧大纲、页脚）写在 `render-docs.mjs` 里。其中与主页共用的件——徽标、主题按钮、阅读进度线、页脚事实、npm 链接——构建时从 `index.html` 现取，两页不各存一份；所以版本号只在 `index.html` 里改（首屏、页脚各一处），文档页页脚会跟着变。
+
+渲染器每页自检三件事，任何一件不过，镜像构建就停下：
+
+1. markdown 里的块数 = 渲染出的块数（渲染器没丢内容）；
+2. 页内链接逐个有落点（标题一改名，断链第一时间现形）；
+3. 标题用字都在字体子集的字表里（见「主题与标题字体」）。
 
 `design.md` / `implementation.md` 默认**不发布**（内部设计真理；闭源策略下公开全套设计推导是独立决策，要发布时在脚本 PAGES 里加一行）。
 
@@ -43,7 +75,9 @@ node website/scripts/render-docs.mjs   # 产物 website/docs/usage.html（已 gi
 6. **闭源策略**（用户拍板）：代码不公开、无公开仓库——官网**零 GitHub 链接**；使用手册住官网 `/docs/`（`design.md`/`implementation.md` 不发布）；事实徽标只说真话（不放「文档全公开」「源码可通读」类假话）。
    - **2026-11-12 补注（发布视频挂载裁决）**：示例区发布视频的落版画面含插件市场 URL——属**视频内容**而非站内链接，站点自身仍零 GitHub 链接/文字引用；视频自托管 `assets/video/launch.mp4`，不外链任何 GitHub 资源。
    - **2026-11-23 补注（解说版换装）**：示例区视频换为 60 秒原速解说版（原挂的 35.7s 为同一支片的加速版；画面同源，新增解说与垫乐音轨），同名自托管文件整体替换——落版画面仍含插件市场 URL（同上条：属视频内容，站点自身仍零 GitHub 链接）；主 README / 插件 README 的公开直链随版换新。
+   - **2026-12-04 补注（网页编码）**：同一支 60 秒解说版换为网页编码——1080p H.264（CRF 23）+ AAC 128 kbps，7.4 MB，moov 前置；内容不变，57.7 MB 的母版不再入库（需要时从 git 历史取）。
 7. **案例回放只放真跑终态**（用户拍板，2026-09-14）：回放页 = 产品原 UI bundle + 只读 API 快照，只收**非 fake、已终态**的真跑（采集器强制断言）；写操作一律只读拒绝、不冒充可操作；快照内本地路径/用户名脱敏为占位符；回放里的 UI bundle 与 npm 发行版同一构建出片（生成物与 `dist/web` 同 commit 原子再生成），避免「官网演示与装到的不一致」。
+8. **2026-12-04 重设计落地后的两条事实**：① 首屏「运行面板」是**机制示意**——节点与路由规则取自 `graphs/code-loop@1.0.0.yml`，时序为叙述编排，面板内已如实标注并指向示例区（延续旧站首屏图动画「机制示意」的先例，不属于证据区）；② 旧站页脚的「414 项离线测试」与问答的「0.0.x 早期阶段」两条文案，按用户 2026-12-04 的建议删除，新版里没有。
 
 ## 案例回放（生成物）
 
@@ -64,6 +98,7 @@ node website/scripts/verify-case-replay.mjs     # ⑤ shim 端到端校验（52 
 ## 本地预览
 
 ```bash
+node website/scripts/render-docs.mjs          # 先渲染文档页（在仓库根目录跑）
 cd website
 python3 -m http.server 8123   # http://127.0.0.1:8123
 ```
@@ -91,11 +126,11 @@ docker run -d -p 80:80 ghcr.io/yiwufen/dsh-orchestra-web:latest
 ## 与主仓的隔离
 
 - npm 发布白名单 `files: ["dist", "graphs", "presets"]` 不包含 website/（`npm pack --dry-run` 可复核）；
-- 测试通配 `test/*.test.ts` 扫不到本目录；
-- 本目录无 package.json（文档渲染零依赖、在镜像构建期完成），不触碰主仓零依赖纪律。
+- 测试里只有两份读本目录：`test/brand.test.ts`（品牌资产漂移守卫）与 `test/website.test.ts`（文档渲染器在镜像构建期的出页 / 停建行为）；其余测试扫不到本目录；
+- 本目录无 package.json（文档渲染零依赖、在镜像构建期完成），不触碰主仓零依赖纪律。`scripts/build-font.py` 需要 fontTools，是开发机上重建字体时才跑的工具。
 
 ## 待办资产
 
-- [ ] code-loop 真跑完整录屏（可选：示例区已上线两个 ux-loop 交互回放（2026-09-14），录屏降为锦上添花；建议压缩为短循环 MP4/WebM，总量 <10MB，长片走 release 资产外链，避免 git 仓库膨胀）
+- [ ] code-loop 真跑完整录屏（可选：示例区已上线两个 ux-loop 交互回放（2026-09-14），录屏降为锦上添花；再上视频沿用现有做法——1080p 网页编码，单文件控制在 10 MB 以内）
 - [ ] 域名定后：根 `README.md` 的文档链接从仓库相对路径改为官网 `/docs/` 绝对地址（闭源后仓库路径外网不可达），website 补 canonical / og:url
 - [ ] i18n（中文首发；出现真实英文受众需求时再引入，不为可能性付复杂度）
