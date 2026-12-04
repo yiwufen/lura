@@ -1,48 +1,317 @@
-/* 文档页样式 — 复用主站变量与导航，内容列 860px。 */
+/* 文档页样式 — 两栏版式（正文 + 右侧大纲）、markdown 正文排版、窄屏目录弹层。
+   令牌、按钮、导航、页脚等两页共用的部分在 assets/style.css，先加载它再加载本文件。 */
 
-.docs-nav { position: sticky; }
-.docs-nav .brand { font-weight: 700; }
-
-.md {
-  max-width: 860px;
-  margin: 0 auto;
-  padding: 48px 24px 80px;
-  font-size: 15px;
+/* 目录条目由脚本生成；没有脚本时不摆一个空弹层 */
+.toc[hidden], .toc:has(.toc-pop:empty) { display: none; }
+.toc-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 60;
+  width: max-content;
+  min-width: 200px;
+  max-width: min(88vw, 320px);
+  max-height: min(72vh, 600px);
+  overflow: auto;
+  display: grid;
+  gap: 2px;
+  padding: var(--sp-2);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-m);
 }
+.toc-pop .outline-list {
+  border: 0;
+}
+/* 弹层里整棵树都展开：三级小标题缩进一级，内边距收一档 */
+.toc-pop .outline-sub {
+  margin: 0 0 2px var(--sp-3);
+  border: 0;
+}
+.toc-pop .outline-sub a { padding: 6px var(--sp-3); }
 
-.md h1 { margin: 8px 0 24px; font-size: 30px; line-height: 1.3; }
+/* ===== 文档页 ===== */
+.docs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 232px;
+  gap: var(--sp-7);
+  align-items: start;
+  padding-top: var(--sp-8);
+  padding-bottom: var(--sp-9);
+}
+.md {
+  min-width: 0;
+  max-width: 840px;
+}
+.md [id] { scroll-margin-top: calc(var(--nav-h) + var(--sp-5)); }
+.md h1 {
+  font-size: var(--fs-h1);
+  line-height: var(--lh-display);
+  margin: 0 0 var(--sp-5);
+  max-width: 20em;
+  word-break: keep-all;
+}
+/* 窄屏只在空格处折行，「用户手册」不被拆开 */
+.md h1 + p {
+  font-size: var(--fs-18);
+  line-height: var(--lh-lead);
+  color: var(--fg-2);
+  max-width: 40em;
+  margin: 0 0 var(--sp-6);
+}
 .md h2 {
-  margin: 48px 0 16px; padding-bottom: 10px; font-size: 22px; line-height: 1.35;
+  font-size: var(--fs-h2);
+  line-height: var(--lh-heading);
+  margin: var(--sp-9) 0 0;
+  padding-top: var(--sp-7);
+  border-top: 1px solid var(--line);
+}
+.md h3 {
+  font-family: var(--font-text);
+  font-size: var(--fs-18);
+  line-height: 1.5;
+  font-weight: 600;
+  margin: var(--sp-7) 0 var(--sp-3);
+}
+.md h4 {
+  font-family: var(--font-text);
+  font-size: var(--fs-16);
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--muted);
+  margin: var(--sp-5) 0 var(--sp-2);
+}
+.md p {
+  margin: 0 0 var(--sp-4);
+  color: var(--fg-2);
+  max-width: 46em;
+}
+.md a { overflow-wrap: anywhere; }
+.md ul, .md ol {
+  margin: 0 0 var(--sp-4);
+  padding-left: 1.5em;
+  color: var(--fg-2);
+}
+.md li { margin: var(--sp-1) 0; }
+.md li::marker { color: var(--muted); }
+.md hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: var(--sp-7) 0;
+}
+.md blockquote {
+  margin: 0 0 var(--sp-5);
+  padding: var(--sp-4) var(--sp-5);
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--unit);
+  border-radius: var(--r-m);
+  background: var(--surface);
+  color: var(--fg-2);
+}
+.md blockquote p {
+  margin: 0;
+  max-width: none;
+}
+.md .md-nolink {
+  color: var(--fg);
+  border-bottom: 1px dotted var(--line-strong);
+}
+.md h2 + * { margin-top: var(--sp-5); }
+
+/* 正文自带的目录清单（脚本识别：整列都是页内锚点的列表）→ 两栏索引 */
+.md .md-toc {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--sp-6);
+}
+.md .md-toc li {
+  margin: 0;
   border-bottom: 1px solid var(--line);
 }
-.md h3 { margin: 32px 0 12px; font-size: 17px; }
-.md h4 { margin: 24px 0 10px; font-size: 15px; color: var(--muted); }
-.md p { margin: 0 0 14px; color: var(--muted); }
-.md a { word-break: break-all; }
-.md b { color: var(--text); }
-.md ul, .md ol { margin: 0 0 14px; padding-left: 24px; color: var(--muted); }
-.md li { margin: 4px 0; }
-.md hr { border: none; border-top: 1px solid var(--line); margin: 36px 0; }
-.md blockquote {
-  margin: 0 0 16px; padding: 12px 18px;
-  border-left: 3px solid var(--blue); border-radius: 0 8px 8px 0;
-  background: rgba(88, 166, 255, .06); color: var(--muted);
+.md .md-toc a {
+  display: block;
+  padding: 10px 0;
+  color: var(--fg);
+  text-decoration: none;
 }
-.md .table-wrap { margin: 0 0 18px; }
-.md .table-wrap td { font-size: 14px; }
-/* 长报错串首列不沿用首页的 nowrap——表格最小宽度被撑爆、右列被裁不可读；
-   只放空格折行，code 片不断词（参数名保持完整） */
-.md .table-wrap td:first-child { white-space: normal; }
-.md .md-pre {
-  margin: 0 0 18px; padding: 16px 18px; overflow-x: auto;
-  background: #0b0f16; border: 1px solid var(--line); border-radius: 10px;
-  font-family: var(--mono); font-size: 13px; line-height: 1.75; color: var(--text);
-  white-space: pre-wrap; word-break: break-word;
-}
-.md .md-nolink { color: var(--text); border-bottom: 1px dotted var(--line-2); }
-.md code { font-size: 0.9em; }
+.md .md-toc a:hover { text-decoration: underline; }
 
-.docs-foot {
-  max-width: 860px; margin: 0 auto; padding: 24px 24px 60px;
-  color: #5c6b82; font-size: 12.5px; font-family: var(--mono);
+/* 代码块：留出右上角给复制按钮 */
+.md pre {
+  position: relative;
+  margin: 0 0 var(--sp-5);
+  padding: var(--sp-4) 48px var(--sp-4) var(--sp-5);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  font-family: var(--font-mono);
+  font-size: var(--fs-14);
+  line-height: 1.75;
+  color: var(--fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+.md pre code {
+  display: block;
+  font-size: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+.pre-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  min-height: 32px;
+  padding: 0 var(--sp-2);
+  opacity: .6;
+}
+.pre-copy:hover, .pre-copy:focus-visible { opacity: 1; }
+
+/* 表格：首列允许折行（长报错串不撑爆表宽）；小屏由脚本补列名后逐行堆叠 */
+.md .table-wrap {
+  margin: 0 0 var(--sp-5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface);
+  overflow-x: auto;
+}
+.md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-14);
+  line-height: 1.65;
+}
+.md th, .md td {
+  text-align: left;
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.md tr:last-child td { border-bottom: 0; }
+.md th {
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface-2);
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.md td {
+  color: var(--fg-2);
+  white-space: normal;
+}
+.md td:first-child { color: var(--fg); }
+
+/* 选项表的首列别被长说明挤成一字一行 */
+@media (min-width: 721px) {
+  .md th:first-child, .md td:first-child { min-width: 10em; }
+}
+.md th code, .md td code { font-size: inherit; }
+
+/* 右侧大纲：列二级标题，滚到哪一节亮哪一条，并在那一节下面展开它的三级小标题 */
+.side {
+  position: sticky;
+  top: calc(var(--nav-h) + var(--sp-6));
+  min-width: 0;
+}
+.outline {
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  max-height: calc(100vh - var(--nav-h) - var(--sp-9));
+  overflow: auto;
+}
+.outline:empty { display: none; }
+.outline-title {
+  margin: 0 0 var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-14);
+  color: var(--muted);
+}
+.outline-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-inline-start: 1px solid var(--line);
+}
+.outline a {
+  display: block;
+  margin-inline-start: -1px;
+  padding: 6px var(--sp-3);
+  border-inline-start: 2px solid transparent;
+  color: var(--muted);
+  text-decoration: none;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.outline a:hover { color: var(--fg); }
+.outline a[aria-current="true"] {
+  color: var(--fg);
+  border-inline-start-color: var(--accent);
+}
+.outline-list > li.is-open > a { color: var(--fg); }
+.outline-sub {
+  list-style: none;
+  margin: 0 0 var(--sp-2) var(--sp-4);
+  padding: 0;
+  border-inline-start: 1px solid var(--line);
+}
+.outline-sub[hidden] { display: none; }
+.outline .outline-sub a { padding: 4px var(--sp-2); }
+
+/* ===== 响应式 ===== */
+@media (max-width: 1099px) {
+  .docs { grid-template-columns: minmax(0, 1fr); }
+  .side { display: none; }
+  .toc { display: block; }
+}
+
+@media (max-width: 720px) {
+  .docs {
+    padding-top: var(--sp-7);
+    padding-bottom: var(--sp-8);
+  }
+  .md h2 {
+    margin-top: var(--sp-8);
+    padding-top: var(--sp-6);
+  }
+  .md h3 { margin-top: var(--sp-6); }
+  .md .md-toc { grid-template-columns: minmax(0, 1fr); }
+  .md pre { padding: 36px 14px 14px; }
+  .pre-copy {
+    top: 4px;
+    right: 4px;
+  }
+  .md .is-labelled table, .md .is-labelled tbody, .md .is-labelled tr, .md .is-labelled td { display: block; }
+  .md .is-labelled thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .md .is-labelled tr { border-bottom: 1px solid var(--line); }
+  .md .is-labelled tr:last-child { border-bottom: 0; }
+  .md .is-labelled td {
+    border-bottom: 0;
+    padding: var(--sp-2) var(--sp-4);
+  }
+  .md .is-labelled td:first-child { padding-top: var(--sp-4); }
+  .md .is-labelled tr td:last-child { padding-bottom: var(--sp-4); }
+  .md .is-labelled td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    font-family: var(--font-mono);
+    font-size: var(--fs-14);
+    color: var(--muted);
+  }
+  .md .is-labelled td code { overflow-wrap: anywhere; }
+}
+
+/* ===== 动效只留状态反馈；减弱动效时一律即时 ===== */
+@media (prefers-reduced-motion: reduce) {
+  .outline a { transition: none; }
 }

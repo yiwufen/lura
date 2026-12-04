@@ -1,328 +1,476 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light" data-zcode-design>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light dark">
   <title>dsh-orchestra — 把任务交出去，把经过验证的交付收回来</title>
   <meta name="description" content="一句话任务，dsh-orchestra 自组织一条「需求 → 实现 ⇄ 独立验证」的 AI 交付环：验证不过带着证据回炉重修，交付以 git 提交收回到你的仓库。">
   <meta property="og:title" content="dsh-orchestra — 把任务交出去，把经过验证的交付收回来">
   <meta property="og:description" content="AI 端到端交付运行时，跑在你自己的机器上。">
   <meta property="og:type" content="website">
+  <!-- 标题字体：Noto Serif SC 子集（wght 600，内部改名 "Noto Serif SC Web"）；SIL Open Font License 1.1，许可全文在 assets/fonts/LICENSE-NotoSerifSC.txt -->
   <link rel="icon" href="assets/img/mark-badge.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/img/icon-180.png">
   <link rel="stylesheet" href="assets/style.css">
+  <link rel="stylesheet" href="assets/home.css">
+  <script>
+  /* 主题先于首帧落定（与产品 web 面同一做法）：缺省浅色，显式选择持久于 localStorage */
+  (function(){try{var t=localStorage.getItem('dsh-site-theme');if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t)}}catch(e){}})();
+  </script>
 </head>
 <body>
 <a class="skip" href="#main">跳到内容</a>
 
-<nav class="nav">
-  <div class="nav-inner">
+<header class="nav" id="nav" data-od-id="nav">
+  <div class="wrap nav-inner">
     <a class="brand" href="#top" aria-label="dsh-orchestra 首页">
-      <img src="assets/img/mark.svg" width="22" height="22" alt="">
+      <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M 14 17 L 48 32" fill="none" stroke="var(--track)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M 14 47 L 48 32" fill="none" stroke="var(--track)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="14" cy="17" r="5.2" fill="var(--unit)"/><circle cx="14" cy="47" r="5.2" fill="var(--unit)"/><rect x="41.1" y="25.1" width="13.8" height="13.8" rx="3.9" fill="var(--accent)"/></svg>
       <span>dsh-orchestra</span>
     </a>
-    <div class="nav-links">
-      <a href="#why">为什么</a>
-      <a href="#how">机制</a>
-      <a href="#demo">示例</a>
-      <a href="#start">上手</a>
-    </div>
+    <nav aria-label="页面分区">
+      <ul class="nav-links">
+        <li><a href="#why" data-spy>为什么</a></li>
+        <li><a href="#how" data-spy>机制</a></li>
+        <li><a href="#demo" data-spy>示例</a></li>
+        <li><a href="#start" data-spy>上手</a></li>
+      </ul>
+    </nav>
     <div class="nav-actions">
-      <a class="btn ghost" href="docs/usage.html">文档</a>
-      <a class="btn primary" href="#demo">看一次真实交付</a>
-    </div>
-  </div>
-</nav>
-
-<header class="hero" id="top">
-  <div class="hero-inner">
-    <p class="kicker">AI 端到端交付运行时 · 跑在你自己的机器上</p>
-    <h1>把任务交出去，<br>把经过验证的交付收回来。</h1>
-    <p class="sub">一句话任务，dsh-orchestra 自组织一条「需求 → 实现 ⇄ 独立验证」的交付环——验证不过带着证据回炉重修，交付以 git 提交收回到你的仓库。</p>
-    <div class="cta-row">
-      <a class="btn primary lg" href="#demo">看一次真实交付</a>
-      <a class="btn ghost lg" href="docs/usage.html">阅读使用手册</a>
-    </div>
-    <p class="install-chip"><code>npm install -g @lihangcz/dsh-orchestra</code></p>
-    <p class="ver-note">当前 v0.4.1 · 推荐在 WSL2 中运行</p>
-
-    <figure class="graph-fig reveal">
-      <div class="graph-frame">
-        <div class="flow-status"><span id="flowDot" class="dot idle"></span><span id="flowStatus">code-loop@1.0.0 · 交付环旗舰</span></div>
-        <svg id="flowSvg" viewBox="0 -18 980 330" role="img" aria-label="code-loop 交付环：需求、实现、独立验证，验证红回环带证据回炉重修">
-          <defs>
-            <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/>
-            </marker>
-          </defs>
-
-          <!-- 数据边 -->
-          <path id="e-rd"  class="edge" d="M204,150 H404" marker-end="url(#arr)"/>
-          <path id="e-dv"  class="edge" d="M590,150 H744" marker-end="url(#arr)"/>
-          <!-- fan-in：spec 直连 verify（验证判据的锚定物） -->
-          <path id="e-rv"  class="edge" d="M160,178 C160,270 828,270 828,180" marker-end="url(#arr)"/>
-
-          <!-- 路由边：verdict 红回环 -->
-          <path id="e-fb" class="edge route red" d="M828,122 C828,10 497,10 497,120" marker-end="url(#arr)"/>
-
-          <text x="662" y="30" class="rlabel" text-anchor="middle">on: verdict:red → 证据回带 dev 重修 · max 3</text>
-          <text x="494" y="296" class="glabel" text-anchor="middle">spec 验收清单 = 独立验证的判据锚定</text>
-
-          <!-- 节点 -->
-          <g id="n-req" class="gnode"><rect x="36" y="122" width="168" height="56" rx="10"/><text x="120" y="146" class="nname">requirement</text><text x="120" y="164" class="nsub">req-analyst</text></g>
-          <g id="n-dev" class="gnode"><rect x="406" y="122" width="184" height="56" rx="10"/><text x="498" y="146" class="nname">dev</text><text x="498" y="164" class="nsub">implementer</text></g>
-          <g id="n-ver" class="gnode"><rect x="746" y="122" width="164" height="56" rx="10"/><text x="828" y="146" class="nname">verify</text><text x="828" y="164" class="nsub">tester</text></g>
-        </svg>
-        <div class="legend">
-          <span><i class="sw blue"></i>就绪</span>
-          <span><i class="sw yellow"></i>进行中</span>
-          <span><i class="sw green"></i>成功</span>
-          <span><i class="sw red"></i>失败 / 红回</span>
-          <span class="lg-route">⤳ 红回环（证据回带）</span>
+      <button type="button" class="icon-btn" id="themeToggle" aria-label="浅色配色" aria-pressed="true" title="浅色 / 深色配色">
+        <svg class="i i-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg class="i i-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+      </button>
+      <a class="btn btn-ghost btn-sm" href="docs/usage.html">文档</a>
+      <details class="toc" id="toc">
+        <summary>目录</summary>
+        <div class="toc-pop">
+          <a href="#why" data-spy>为什么</a>
+          <a href="#how" data-spy>机制</a>
+          <a href="#demo" data-spy>示例</a>
+          <a href="#start" data-spy>上手</a>
+          <a href="#bounds" data-spy>边界</a>
         </div>
-      </div>
-      <figcaption>code-loop@1.0.0 的结构与路由规则——动画为机制示意，真实交付记录见<a href="#demo">示例区</a>。</figcaption>
-    </figure>
+      </details>
+      <a class="btn btn-key btn-sm nav-cta" href="#start">上手</a>
+    </div>
   </div>
+  <div class="progress" aria-hidden="true"><i class="progress-line"></i><i class="progress-dot"></i></div>
 </header>
 
 <main id="main">
 
-<section id="why" class="section">
-  <div class="section-inner">
-    <h2 class="reveal">为什么把整个任务丢给一个 agent，兑现不了</h2>
-    <p class="lead reveal">你已经试过：把大任务直接交给一个 AI agent。三种结局你都见过——这不是运气问题，是结构问题。</p>
-    <div class="cards">
-      <article class="card reveal">
-        <h3>「它说做完了，你不敢信」</h3>
-        <p>写代码的和验收的是同一个 agent：自我批改的验证不是验证。最后你还是逐行人审——你自己成了整条流水线的瓶颈。</p>
-        <p class="answer">▸ 验证者是<b>独立节点</b>：tester 与 coder 不同人格、不同契约；red 是路由事实，不是失败。</p>
-      </article>
-      <article class="card reveal">
-        <h3>「一口气做完，错了才发现」</h3>
-        <p>验证只出现在最后——错误在长链条里越滚越大，返工时规格、实现、测试全要重来。每一步都「看起来对」，不等于每一步都对。</p>
-        <p class="answer">▸ <b>交付环</b>：实现与验证是小步循环——每轮验证即一次纠偏机会，红了带着证据回炉（反馈预算封顶），错误在小步里被发现、在小步里修掉。</p>
-      </article>
-      <article class="card reveal">
-        <h3>「它做到哪了，你只能猜」</h3>
-        <p>任务状态活在对话里，没有事实面：做到哪一步、卡在哪儿、还差什么，只能等它自己汇报，或者往下翻聊天记录。</p>
-        <p class="answer">▸ <b>事件溯源</b>：状态是推导的不是存的——每个节点什么状态、哪条路由为什么触发，图上实时可见，全程可回放。</p>
-      </article>
+<section class="hero" id="top" data-od-id="hero">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <p class="kicker"><span class="track" aria-hidden="true"></span>AI 端到端交付运行时 · 跑在你自己的机器上</p>
+      <h1>把任务交出去，<br>把经过验证的<br>交付收回来。</h1>
+      <p class="sub">一句话任务，dsh-orchestra 自组织一条「需求 → 实现 ⇄ 独立验证」的交付环——验证不过带着证据回炉重修，交付以 git 提交收回到你的仓库。</p>
+      <div class="cta-row">
+        <a class="btn btn-key" href="#demo">看一次真实交付</a>
+        <a class="btn btn-ghost" href="docs/usage.html">阅读使用手册</a>
+      </div>
+      <div class="cmd"><code>npm install -g @lihangcz/dsh-orchestra</code><button type="button" class="copy" data-copy="npm install -g @lihangcz/dsh-orchestra" aria-label="复制安装命令"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></div>
+      <p class="ver-note">当前 v0.7.0 · 推荐在 WSL2 中运行</p>
     </div>
-    <p class="hook reveal">三种结局都是结构问题——结构问题，要用结构回答 ↓</p>
+
+    <div class="run" id="run" data-step="8" role="group" aria-label="code-loop 交付环示意：点事件行，图回到那一刻" data-od-id="run">
+      <div class="run-bar">
+        <span class="run-dot" id="runDot" data-tone="ok" aria-hidden="true"></span>
+        <span class="run-status" id="runStatus" role="status">mainline 已就绪 · 取回方式三选一</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="runPlay" aria-label="按时间顺序回放这次交付">
+          <svg class="i i-play" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+          <svg class="i i-pause" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 5v14M15 5v14"/></svg>
+          <span class="play-label">回放</span>
+        </button>
+      </div>
+      <div class="run-canvas">
+        <svg class="run-svg run-svg--h" viewBox="0 0 720 240" aria-hidden="true" focusable="false">
+          <defs>
+            <marker id="mh-track" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="mk-track" d="M0,0 L8,4 L0,8 Z"/></marker>
+            <marker id="mh-bad" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="mk-bad" d="M0,0 L8,4 L0,8 Z"/></marker>
+          </defs>
+          <path class="edge" data-e="rv" data-state="active" d="M110,164 V206 H610 V164"/>
+          <text class="edge-label" x="360" y="197" text-anchor="middle">spec · 验证判据的锚定</text>
+          <path class="edge" data-e="rd" data-state="active" d="M208,128 H262"/>
+          <path class="edge" data-e="dv" data-state="active" d="M458,128 H512"/>
+          <g class="route" data-e="fb" data-state="taken">
+            <path class="edge" d="M610,92 V58 Q610,36 588,36 H384 Q362,36 362,58 V92"/>
+            <text class="route-label" x="486" y="24" text-anchor="middle">on verdict:red → dev · max 3 · with test-report</text>
+          </g>
+          <g class="node" data-n="req" data-state="ok">
+            <rect x="12" y="92" width="196" height="72" rx="8"/>
+            <circle class="ndot" cx="192" cy="108" r="4.5"/>
+            <text class="nname" x="26" y="118">requirement</text>
+            <text class="nsub" x="26" y="137">req-analyst@1.x</text>
+            <text class="nstate" data-t="req" x="26" y="156">1 · succeeded</text>
+          </g>
+          <g class="node" data-n="dev" data-state="ok">
+            <rect x="262" y="92" width="196" height="72" rx="8"/>
+            <circle class="ndot" cx="442" cy="108" r="4.5"/>
+            <text class="nname" x="276" y="118">dev</text>
+            <text class="nsub" x="276" y="137">implementer@1.x</text>
+            <text class="nstate" data-t="dev" x="276" y="156">2 · succeeded</text>
+          </g>
+          <g class="node" data-n="ver" data-state="ok">
+            <rect x="512" y="92" width="196" height="72" rx="8"/>
+            <circle class="ndot" cx="692" cy="108" r="4.5"/>
+            <text class="nname" x="526" y="118">verify</text>
+            <text class="nsub" x="526" y="137">tester@1.x</text>
+            <text class="nstate" data-t="ver" x="526" y="156">2 · verdict green</text>
+          </g>
+        </svg>
+        <svg class="run-svg run-svg--v" viewBox="0 0 360 436" aria-hidden="true" focusable="false">
+          <defs>
+            <marker id="mv-track" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="mk-track" d="M0,0 L8,4 L0,8 Z"/></marker>
+            <marker id="mv-bad" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="mk-bad" d="M0,0 L8,4 L0,8 Z"/></marker>
+          </defs>
+          <path class="edge" data-e="rv" data-state="active" d="M44,48 H28 Q12,48 12,66 V342 Q12,360 28,360 H44"/>
+          <text class="edge-label" x="12" y="420">spec</text>
+          <path class="edge" data-e="rd" data-state="active" d="M156,84 V168"/>
+          <path class="edge" data-e="dv" data-state="active" d="M156,240 V324"/>
+          <g class="route" data-e="fb" data-state="taken">
+            <path class="edge" d="M268,360 H322 Q340,360 340,342 V222 Q340,204 322,204 H268"/>
+            <text class="route-label" x="168" y="266">on verdict:red</text>
+            <text class="route-label" x="168" y="284">→ dev · max 3</text>
+            <text class="route-label" x="168" y="302">with test-report</text>
+          </g>
+          <g class="node" data-n="req" data-state="ok">
+            <rect x="44" y="12" width="224" height="72" rx="8"/>
+            <circle class="ndot" cx="252" cy="28" r="4.5"/>
+            <text class="nname" x="58" y="38">requirement</text>
+            <text class="nsub" x="58" y="57">req-analyst@1.x</text>
+            <text class="nstate" data-t="req" x="58" y="76">1 · succeeded</text>
+          </g>
+          <g class="node" data-n="dev" data-state="ok">
+            <rect x="44" y="168" width="224" height="72" rx="8"/>
+            <circle class="ndot" cx="252" cy="184" r="4.5"/>
+            <text class="nname" x="58" y="194">dev</text>
+            <text class="nsub" x="58" y="213">implementer@1.x</text>
+            <text class="nstate" data-t="dev" x="58" y="232">2 · succeeded</text>
+          </g>
+          <g class="node" data-n="ver" data-state="ok">
+            <rect x="44" y="324" width="224" height="72" rx="8"/>
+            <circle class="ndot" cx="252" cy="340" r="4.5"/>
+            <text class="nname" x="58" y="350">verify</text>
+            <text class="nsub" x="58" y="369">tester@1.x</text>
+            <text class="nstate" data-t="ver" x="58" y="388">2 · verdict green</text>
+          </g>
+        </svg>
+      </div>
+      <ol class="run-log" aria-label="事件记录">
+        <li><button type="button" class="ev" data-step="1" data-kind="ok"><span class="ev-seq" aria-hidden="true">01</span><span class="ev-dot" aria-hidden="true"></span><span class="ev-node">requirement</span><span class="ev-text">通读工作区，产出 spec：验收清单逐条可机检</span></button></li>
+        <li><button type="button" class="ev" data-step="2" data-kind="ok"><span class="ev-seq" aria-hidden="true">02</span><span class="ev-dot" aria-hidden="true"></span><span class="ev-node">dev</span><span class="ev-text">按规格实现，交付 patch（git 提交）</span></button></li>
+        <li><button type="button" class="ev" data-step="3" data-kind="bad"><span class="ev-seq" aria-hidden="true">03</span><span class="ev-dot" aria-hidden="true"></span><span class="ev-node">verify</span><span class="ev-text">独立验证：verdict red，测试报告随制品登记</span></button></li>
+        <li><button type="button" class="ev" data-step="4" data-kind="bad"><span class="ev-seq" aria-hidden="true">04</span><span class="ev-dot" aria-hidden="true"></span><span class="ev-node">route</span><span class="ev-text">on verdict:red · 携 test-report 回带 dev 重修（1/3）</span></button></li>
+        <li><button type="button" class="ev" data-step="5" data-kind="ok"><span class="ev-seq" aria-hidden="true">05</span><span class="ev-dot" aria-hidden="true"></span><span class="ev-node">dev</span><span class="ev-text">按验证报告逐条修复，重新交付 patch</span></button></li>
+        <li><button type="button" class="ev" data-step="6" data-kind="ok"><span class="ev-seq" aria-hidden="true">06</span><span class="ev-dot" aria-hidden="true"></span><span class="ev-node">verify</span><span class="ev-text">二轮独立验证：verdict green</span></button></li>
+        <li><button type="button" class="ev" data-step="7" data-kind="ok"><span class="ev-seq" aria-hidden="true">07</span><span class="ev-dot" aria-hidden="true"></span><span class="ev-node">delivered</span><span class="ev-text">图 code-loop@1.0.0 全部 3 个节点成功交付</span></button></li>
+        <li><button type="button" class="ev" data-step="8" data-kind="ok" aria-current="true"><span class="ev-seq" aria-hidden="true">08</span><span class="ev-dot" aria-hidden="true"></span><span class="ev-node">mainline</span><span class="ev-text">集成分支已就绪，取回方式三选一</span></button></li>
+      </ol>
+      <p class="run-foot">机制示意：节点与路由规则取自 code-loop@1.0.0，时序为叙述编排。点任一行回到那一刻；真实交付记录见<a href="#demo">示例</a>。</p>
+    </div>
   </div>
 </section>
 
-<section id="how" class="section alt">
-  <div class="section-inner">
-    <h2 class="reveal">结构如何兑现承诺</h2>
-    <p class="lead reveal">四个机制，每个都把「不可靠的智能单元」钉进可验证的结构里。</p>
-    <div class="mech-grid">
-      <article class="card reveal">
+<section id="why" class="sec" data-od-id="why">
+  <div class="wrap">
+    <header class="sec-head">
+      <h2>为什么把整个任务丢给一个 agent，兑现不了</h2>
+      <p class="lead">你已经试过：把大任务直接交给一个 AI agent。三种结局你都见过——这不是运气问题，是结构问题。</p>
+    </header>
+    <ol class="failures">
+      <li class="fail" data-od-id="why-1">
+        <div class="fail-pain"><span class="idx" aria-hidden="true">01</span><div><h3 class="fail-quote">「它说做完了，你不敢信」</h3><p>写代码的和验收的是同一个 agent：自我批改的验证不是验证。最后你还是逐行人审——你自己成了整条流水线的瓶颈。</p></div></div>
+        <div class="fail-fix"><p>验证者是<b><a href="#m-loop">独立节点</a></b>：tester 与 coder 不同人格、不同契约；red 是路由事实，不是失败。</p></div>
+      </li>
+      <li class="fail" data-od-id="why-2">
+        <div class="fail-pain"><span class="idx" aria-hidden="true">02</span><div><h3 class="fail-quote">「一口气做完，错了才发现」</h3><p>验证只出现在最后——错误在长链条里越滚越大，返工时规格、实现、测试全要重来。每一步都「看起来对」，不等于每一步都对。</p></div></div>
+        <div class="fail-fix"><p><b><a href="#m-loop">交付环</a></b>：实现与验证是小步循环——每轮验证即一次纠偏机会，红了带着证据回炉（反馈预算封顶），错误在小步里被发现、在小步里修掉。</p></div>
+      </li>
+      <li class="fail" data-od-id="why-3">
+        <div class="fail-pain"><span class="idx" aria-hidden="true">03</span><div><h3 class="fail-quote">「它做到哪了，你只能猜」</h3><p>任务状态活在对话里，没有事实面：做到哪一步、卡在哪儿、还差什么，只能等它自己汇报，或者往下翻聊天记录。</p></div></div>
+        <div class="fail-fix"><p><b><a href="#m-events">事件溯源</a></b>：状态是推导的不是存的——每个节点什么状态、哪条路由为什么触发，图上实时可见，全程可回放。</p></div>
+      </li>
+    </ol>
+    <p class="hook">三种结局都是结构问题——结构问题，<a href="#how">要用结构回答 ↓</a></p>
+  </div>
+</section>
+
+<section id="how" class="sec" data-od-id="how">
+  <div class="wrap">
+    <header class="sec-head">
+      <h2>结构如何兑现承诺</h2>
+      <p class="lead">四个机制，每个都把「不可靠的智能单元」钉进可验证的结构里。</p>
+    </header>
+    <div class="mech">
+      <article class="m" id="m-contract" data-od-id="mech-contract">
+        <svg class="m-fig" viewBox="0 0 280 104" aria-hidden="true" focusable="false">
+          <rect class="sk-box" x="8" y="10" width="72" height="52" rx="8"/>
+          <circle class="sk-unit" cx="22" cy="24" r="4"/>
+          <line class="sk-line" x1="32" y1="24" x2="66" y2="24"/>
+          <line class="sk-line" x1="22" y1="42" x2="58" y2="42"/>
+          <path class="sk-track" d="M80,28 H118 Q126,28 126,20 Q126,12 134,12 H150"/>
+          <path class="sk-track" d="M80,44 H118 Q126,44 126,52 Q126,60 134,60 H150"/>
+          <path class="sk-art" d="M150,2 h20 l12,12 v18 h-32 z"/>
+          <path class="sk-art" d="M170,2 v12 h12"/>
+          <line class="sk-line" x1="158" y1="20" x2="174" y2="20"/>
+          <line class="sk-line" x1="158" y1="27" x2="170" y2="27"/>
+          <line class="sk-track" x1="150" y1="60" x2="184" y2="60"/>
+          <circle class="sk-art" cx="167" cy="60" r="9"/>
+          <circle class="sk-art-f" cx="167" cy="60" r="3"/>
+          <path class="sk-line sk-dash" d="M44,62 V80"/>
+          <text class="sk-t" x="8" y="98">stdout</text>
+          <line class="sk-bad" x1="5" y1="94" x2="55" y2="94"/>
+        </svg>
         <h3>制品契约</h3>
         <p>节点输出只有两种信道：约定路径的<b>文件</b>与 <b>git 提交</b>。运行时按契约收集登记，永不解析模型 stdout——「做完了」必须以制品的形式存在，才算数。</p>
       </article>
-      <article class="card reveal">
+      <article class="m" id="m-loop" data-od-id="mech-loop">
+        <svg class="m-fig" viewBox="0 0 280 104" aria-hidden="true" focusable="false">
+          <rect class="sk-box" x="8" y="44" width="104" height="44" rx="8"/>
+          <circle class="sk-unit" cx="22" cy="58" r="4"/>
+          <line class="sk-line" x1="32" y1="58" x2="96" y2="58"/>
+          <line class="sk-line" x1="22" y1="74" x2="70" y2="74"/>
+          <rect class="sk-box" x="168" y="44" width="104" height="44" rx="8"/>
+          <circle class="sk-unit" cx="182" cy="58" r="4"/>
+          <line class="sk-line" x1="192" y1="58" x2="256" y2="58"/>
+          <line class="sk-line" x1="182" y1="74" x2="230" y2="74"/>
+          <line class="sk-track" x1="112" y1="66" x2="160" y2="66"/>
+          <path class="sk-fill-track" d="M160,62 l8,4 l-8,4 z"/>
+          <path class="sk-bad sk-dash" d="M220,44 V32 Q220,24 212,24 H68 Q60,24 60,32 V38"/>
+          <path class="sk-fill-bad" d="M56,36 l4,6 l4,-6 z"/>
+          <text class="sk-t" x="140" y="17" text-anchor="middle">证据回带</text>
+          <text class="sk-t" x="60" y="101" text-anchor="middle">dev</text>
+          <text class="sk-t" x="220" y="101" text-anchor="middle">verify</text>
+        </svg>
         <h3>独立验证 + 红回环</h3>
         <p>verify 与 dev 是不同节点、不同人格。verdict red 时验证报告作为证据回带实现节点重修，反馈预算封顶——不收敛就诚实失败，绝不带红交付。验证代码随制品收集，人审可复核。</p>
       </article>
-      <article class="card reveal">
+      <article class="m" id="m-events" data-od-id="mech-events">
+        <svg class="m-fig" viewBox="0 0 280 104" aria-hidden="true" focusable="false">
+          <line class="sk-track" x1="12" y1="52" x2="150" y2="52"/>
+          <circle class="sk-unit" cx="24" cy="52" r="4.5"/>
+          <circle class="sk-unit" cx="62" cy="52" r="4.5"/>
+          <circle class="sk-unit" cx="100" cy="52" r="4.5"/>
+          <circle class="sk-unit" cx="138" cy="52" r="4.5"/>
+          <path class="sk-fill-track" d="M148,48 l8,4 l-8,4 z"/>
+          <rect class="sk-box" x="172" y="34" width="100" height="36" rx="8"/>
+          <circle class="sk-art-f" cx="188" cy="52" r="4.5"/>
+          <line class="sk-line" x1="200" y1="52" x2="258" y2="52"/>
+          <text class="sk-t" x="12" y="98">events</text>
+          <text class="sk-t" x="172" y="98">推导出的状态</text>
+        </svg>
         <h3>事件溯源</h3>
         <p>状态不是存出来的，是从事件日志<b>推导</b>出来的。断电、休眠、OOM 之后 resume 续跑；每一次路由与门禁决策全程留痕、可回放。</p>
       </article>
-      <article class="card reveal">
+      <article class="m" id="m-git" data-od-id="mech-git">
+        <svg class="m-fig" viewBox="0 0 280 104" aria-hidden="true" focusable="false">
+          <line class="sk-track" x1="8" y1="76" x2="272" y2="76"/>
+          <circle class="sk-unit" cx="44" cy="76" r="5"/>
+          <circle class="sk-unit" cx="140" cy="76" r="5"/>
+          <circle class="sk-art-f" cx="236" cy="76" r="6"/>
+          <path class="sk-track" d="M44,76 C56,76 62,68 62,58 V48 Q62,34 76,34 H206 Q220,34 220,48 V58 C220,68 224,74 229,75"/>
+          <circle class="sk-unit" cx="112" cy="34" r="5"/>
+          <circle class="sk-unit" cx="166" cy="34" r="5"/>
+          <text class="sk-t" x="140" y="20" text-anchor="middle">run/&lt;id&gt;/mainline</text>
+          <text class="sk-t" x="8" y="98">main</text>
+        </svg>
         <h3>git mainline 交付</h3>
         <p>每个 run 产出一条集成线；交付出口三选一——物化本地分支、合并进你的分支、推送开 PR——分叉时不代决、给手工指引，合并策略永远是你的 git 语义。</p>
       </article>
     </div>
-    <div class="graph-data reveal">
-      <div class="graph-data-text">
+    <div class="gdata" data-od-id="graph-data">
+      <div>
         <h3>图是数据，不是代码</h3>
         <p>交付流程编码为一份六个字段的 YAML，加载时过完整静态验证（类型流覆盖、DAG、成环路由必须带反馈预算……），执行器只跑冻结后的图。</p>
         <p>想改流程：改数据，不改程序。</p>
       </div>
-      <pre class="term-code"><code>graph: code-loop@1.0.0
+      <div>
+<pre class="code" data-od-id="graph-yaml"><code>graph: code-loop@1.0.0
+description: 通用代码交付环（旗舰）：需求 → 实现 ⇄ 独立验证红回环；交付为惰性补丁分支，fetch/merge 即人审点。适合需要独立验证的常规代码交付任务。
 nodes:
-  requirement: { preset: req-analyst@1.x, produces: [spec] }
-  dev:         { preset: implementer@1.x, consumes: [spec], produces: [patch] }
-  verify:      { preset: tester@1.x, consumes: [spec, patch], produces: [test-report] }
+  requirement:
+    preset: req-analyst@1.x
+    produces: [spec]
+  dev:
+    preset: implementer@1.x
+    consumes: [spec]
+    produces: [patch]
+  verify:
+    preset: tester@1.x
+    consumes: [spec, patch]
+    produces: [test-report]
 edges:
   - { from: requirement, to: dev }
   - { from: [requirement, dev], to: verify }
 failure_routes:
-  - { edge: dev->verify, on: verdict:red, goto: dev, with: [test-report], max: 3 }
+  - { edge: dev-&gt;verify, on: verdict:red, goto: dev, with: [test-report], max: 3 }
 retry:
-  dev:    { max: 1, on: [crash] }
-  verify: { max: 1, on: [crash] }
-<span class="c"># 旗舰交付环全文——大型可分解任务另有 [重型] dev-flow（并行轨）可选</span></code></pre>
+  dev: { max: 1, on: [crash] }
+  verify: { max: 2, on: [crash] }</code></pre>
+        <p class="code-note">旗舰交付环全文（省略注释）——大型可分解任务另有 [重型] dev-flow（并行轨）可选</p>
+      </div>
     </div>
   </div>
 </section>
+<section id="demo" class="sec" data-od-id="demo">
+  <div class="wrap">
+    <header class="sec-head">
+      <h2>一次交付，长这样</h2>
+      <p class="lead">真模型真跑的交付环：需求产出验收清单、实现交付补丁、独立验证逐条对验——验证不过带着证据回炉重修，绿了 mainline 收回到你的仓库。</p>
+    </header>
 
-<section id="demo" class="section">
-  <div class="section-inner">
-    <h2 class="reveal">一次交付，长这样</h2>
-    <p class="lead reveal">真模型真跑的交付环：需求产出验收清单、实现交付补丁、独立验证逐条对验——验证不过带着证据回炉重修，绿了 mainline 收回到你的仓库。</p>
+    <figure class="video block" data-od-id="video">
+      <video controls playsinline preload="metadata" width="1280" height="720" poster="assets/img/launch-poster.jpg" src="assets/video/launch.mp4"></video>
+      <figcaption>发布视频 · 60s 解说版</figcaption>
+    </figure>
 
-    <div class="term reveal video-card">
-      <div class="term-head"><i></i><i></i><i></i><span>发布视频 · 60s 解说版</span></div>
-      <video controls playsinline preload="metadata" src="assets/video/launch.mp4"></video>
-    </div>
-
-    <div class="term reveal">
-      <div class="term-head"><i></i><i></i><i></i><span>code-loop@1.0.0 · 验证红回环自动收敛</span></div>
-      <pre class="term-code"><code><span class="p">$</span> dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-loop
-<span class="c">…requirement 产出 spec（验收清单）→ dev 实现 → verify 独立验证：</span>
-<span class="c">若 verdict red，测试报告作为证据回带 dev 重修（最多 3 轮），无需值守</span>
+    <figure class="term block" data-od-id="term">
+      <figcaption class="term-head">code-loop@1.0.0 · 验证红回环自动收敛</figcaption>
+<pre class="code"><code><span class="p">$</span> dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-loop
+<span class="c">…requirement 产出 spec（验收清单）→ dev 实现 → verify 独立验证：
+若 verdict red，测试报告作为证据回带 dev 重修（最多 3 轮），无需值守</span>
 <span class="ok">delivered: 图 code-loop@1.0.0 全部 3 个节点成功交付</span>
 mainline: refs/heads/run/&lt;run-id&gt;/mainline@…
 run: rmtmggnvcv1r8</code></pre>
-    </div>
+    </figure>
 
-    <div class="runs reveal">
-      <h3>真实交付记录（均 delivered）</h3>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>run</th><th>图</th><th>墙钟</th><th>token</th><th>真实交付物</th></tr></thead>
-          <tbody>
-            <tr><td class="mono">rmw4ddp9yncyx</td><td>code-loop-pilot@1.0.0</td><td>714s</td><td>160.5k</td><td>status --json 机器可读输出 + 78 行 node:test + 文档同步；tester 判 green 经<b>人工四步复核零偏差</b>（npm test 独立复跑逐字一致、diff 零夹带）——旗舰 code-loop 的前身试点</td></tr>
-            <tr><td class="mono">rmtitx9so8mri</td><td>dev-flow@1.1.0</td><td>201s</td><td>513.4k</td><td>truncate / words 双功能 + README 示例 + 7 个 node:test，fetch 快进回源仓库</td></tr>
-            <tr><td class="mono">rmtirmho7ot60</td><td>dev-flow@1.1.0</td><td>356s</td><td>781.7k</td><td>calc.py + 141 行测试 + README，3/3 节点单次尝试</td></tr>
-            <tr><td class="mono">rmti6gzq4162a</td><td>dev-flow@1.0.0</td><td>173s</td><td>—</td><td>tester verdict green 来自真实独立验证：导入检查、自测脚本跑通、<b>破坏性验证（故意改错断言，确认测试真的会红）</b>、回归</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <div class="cases reveal">
+    <div class="block" data-od-id="cases">
       <h3>案例回放：点开运行现场</h3>
-      <div class="cards">
-        <a class="card case-card" href="cases/rmtwfb7m5au64/#/p/orchestra/r/rmtwfb7m5au64">
-          <h3>节点错误直达页面</h3>
-          <p>任务：模型实际不可达时，web 页面只会报「进程崩溃」。两个节点交付修复——节点自报错误（认证过期、配额、超时）原样浮出到失败现场。它自己制品里的截图，就是修复前的错误呈现取证。</p>
-          <p class="case-meta mono">ux-loop@1.0.0 · delivered · 24 min · 2.4M tok · 2 实例</p>
-          <span class="case-cta">打开回放 →</span>
+      <div class="case-grid">
+        <a class="case" href="cases/rmtwfb7m5au64/#/p/orchestra/r/rmtwfb7m5au64">
+          <img src="assets/img/case-node-error.jpg" width="1120" height="630" alt="回放截图：一次失败的运行现场，节点自报的错误（AUTH 401）原样浮出在页面顶部">
+          <div class="case-body">
+            <h3>节点错误直达页面</h3>
+            <p>任务：模型实际不可达时，web 页面只会报「进程崩溃」。两个节点交付修复——节点自报错误（认证过期、配额、超时）原样浮出到失败现场。它自己制品里的截图，就是修复前的错误呈现取证。</p>
+            <p class="case-meta">ux-loop@1.0.0 · delivered · 24 min · 2.4M tok · 2 实例</p>
+            <span class="case-cta">打开回放 →</span>
+          </div>
         </a>
-        <a class="card case-card" href="cases/rmtu370x955ek/#/p/orchestra/r/rmtu370x955ek">
-          <h3>图库归档功能，带一次打回重修</h3>
-          <p>任务：自制图无法归档。独立验证首轮 verdict 红，证据（截图 + 体验报告）回带 dev 重修，二次验证通过后交付——制品截图即「已归档」分组上线后的图库界面。</p>
-          <p class="case-meta mono">ux-loop@1.0.0 · delivered · 53 min · 1.7M tok · 4 实例（verdict 红 → 重修 → green）</p>
-          <span class="case-cta">打开回放 →</span>
+        <a class="case" href="cases/rmtu370x955ek/#/p/orchestra/r/rmtu370x955ek">
+          <img src="assets/img/case-graph-archive.jpg" width="1120" height="630" alt="回放截图：图库页面新增的「已归档」分组，归档的自制图可逐张恢复">
+          <div class="case-body">
+            <h3>图库归档功能，带一次打回重修</h3>
+            <p>任务：自制图无法归档。独立验证首轮 verdict 红，证据（截图 + 体验报告）回带 dev 重修，二次验证通过后交付——制品截图即「已归档」分组上线后的图库界面。</p>
+            <p class="case-meta">ux-loop@1.0.0 · delivered · 53 min · 1.7M tok · 4 实例（verdict 红 → 重修 → green）</p>
+            <span class="case-cta">打开回放 →</span>
+          </div>
         </a>
       </div>
-      <p class="pending">回放 = 产品原界面的静态只读快照（图监督 · 节点会话实录 · 制品审阅 · 交付报告），数据与上表同源的真跑记录；写操作已停用，本地路径以占位符呈现。</p>
+      <p class="pending">回放 = 产品原界面的静态只读快照（图监督 · 节点会话实录 · 制品审阅 · 交付报告），数据来自真跑记录；写操作已停用，本地路径以占位符呈现。</p>
     </div>
   </div>
 </section>
 
-<section id="start" class="section alt">
-  <div class="section-inner">
-    <h2 class="reveal">上手：三条命令，然后进浏览器</h2>
-    <p class="lead reveal">终端只负责安装与启动，此后一切——注册项目、发起、图监督、门禁放行、制品审阅、交付取回——都在浏览器里完成。第一次就见完整形态。</p>
+<section id="start" class="sec" data-od-id="start">
+  <div class="wrap">
+    <header class="sec-head">
+      <h2>上手：三条命令，然后进浏览器</h2>
+      <p class="lead">终端只负责安装与启动，此后一切——注册项目、发起、图监督、门禁放行、制品审阅、交付取回——都在浏览器里完成。第一次就见完整形态。</p>
+    </header>
 
-    <div class="prereq reveal">
+    <div class="block" data-od-id="prereq">
       <h3>开始前（如实）</h3>
-      <div class="table-wrap">
+      <div class="tbl">
         <table>
-          <thead><tr><th>需要</th><th>说明</th></tr></thead>
+          <thead><tr><th scope="col">需要</th><th scope="col">说明</th></tr></thead>
           <tbody>
-            <tr><td class="mono">推荐 WSL2</td><td>全程开发与实测的主形态。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险——暂不推荐。</td></tr>
-            <tr><td class="mono">Node.js ≥ 24 · git</td><td>运行时基线</td></tr>
-            <tr><td class="mono">dsh 在 PATH + 模型凭据</td><td>凭据沿用 <code>~/.dsh</code> 原位，orchestra 不复制、不代管任何密钥</td></tr>
-            <tr><td>真实 token 成本</td><td><code>presets install</code> 默认写入冒烟档模型；一次 code-loop 交付环的真实量级：约 160k token（实测，见<a href="#demo">示例区</a>）</td></tr>
+            <tr><td class="mono" data-label="需要">推荐 WSL2</td><td data-label="说明">全程开发与实测的主形态。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险——暂不推荐。</td></tr>
+            <tr><td class="mono" data-label="需要">Node.js ≥ 24 · git</td><td data-label="说明">运行时基线</td></tr>
+            <tr><td class="mono" data-label="需要">dsh 在 PATH + 模型凭据</td><td data-label="说明">凭据沿用 <code>~/.dsh</code> 原位，orchestra 不复制、不代管任何密钥</td></tr>
+            <tr><td data-label="需要">真实 token 成本</td><td data-label="说明"><code>presets install</code> 默认写入冒烟档模型；一次 code-loop 交付环的真实量级：约 160k token（实测）</td></tr>
           </tbody>
         </table>
       </div>
     </div>
 
-    <div class="term reveal">
-      <div class="term-head"><i></i><i></i><i></i><span>引导 · 三条命令，进浏览器</span></div>
-      <pre class="term-code"><code><span class="c"># 1. 安装</span>
-<span class="p">$</span> npm install -g @lihangcz/dsh-orchestra
-
-<span class="c"># 2. 装入内置 preset 与模型配置（幂等；凭据沿用 ~/.dsh 原位）</span>
-<span class="p">$</span> dsh-orchestra presets install
-
-<span class="c"># 3. 打开操作面</span>
-<span class="p">$</span> dsh-orchestra web
-web: http://127.0.0.1:8787</code></pre>
-    </div>
-
-    <ol class="web-steps reveal">
-      <li><b>添加项目</b>：侧栏「＋ 添加项目」→ 目录浏览器选中你的 git 仓库（标「git」的是仓库根）→ 确认即自动注册为交付基座——等价 CLI <code>init</code>，项目名取目录名，你的工作副本不被直接触碰；</li>
-      <li><b>发起</b>：工作台页首表单——任务描述 + 图下拉选 <code>code-loop</code>（旗舰交付环：需求 → 实现 ⇄ 独立验证红回环），提交即真跑，耗真实 token，量级见<a href="#demo">示例区</a>；</li>
-      <li><b>监督</b>：提交后自动跳转 run 会话——实时图监督，点开节点看实例明细与智能体工作过程回放；</li>
-      <li><b>收敛</b>：验证红回环自动回炉重修（最多 3 轮）——run 直达 delivered，无需值守；点开验证节点看独立结论与验证代码；</li>
-      <li><b>取回</b>：run 页审阅制品树（逐件溯源），delivered 页三选一——同步到本地 / 合并进本地 / 推送并开 PR，交付落回你的仓库。</li>
+    <ol class="cmds block" data-od-id="cmds" aria-label="三条命令">
+      <li><span class="idx" aria-hidden="true">1</span><div><code class="cmd-text">npm install -g @lihangcz/dsh-orchestra</code><small>安装</small></div><button type="button" class="copy" data-copy="npm install -g @lihangcz/dsh-orchestra" aria-label="复制命令：安装"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></li>
+      <li><span class="idx" aria-hidden="true">2</span><div><code class="cmd-text">dsh-orchestra presets install</code><small>装入内置 preset 与模型配置（幂等；凭据沿用 <code>~/.dsh</code> 原位）</small></div><button type="button" class="copy" data-copy="dsh-orchestra presets install" aria-label="复制命令：装入内置 preset 与模型配置"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></li>
+      <li><span class="idx" aria-hidden="true">3</span><div><code class="cmd-text">dsh-orchestra web</code><small>打开操作面：http://127.0.0.1:8787</small></div><button type="button" class="copy" data-copy="dsh-orchestra web" aria-label="复制命令：打开操作面"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></li>
     </ol>
-    <p class="cli-note reveal">习惯命令行？CLI 同样全程可用：<code>init</code> 注册项目，<code>dsh-orchestra run --project demo --task "…" --graph code-loop</code> 直跑同一条交付环——见<a href="docs/usage.html">使用手册 · 命令行模式</a>。</p>
 
-    <div class="callout reveal">
-      <b>首任务建议：</b>给「一个功能 + 附带测试」量级的任务（如给 CLI 加一个带参数校验的子命令、给页面加一个带校验的表单），让需求、实现、独立验证、红回环都有登场机会；过小的任务在缺省「现场构图」下会被收敛为单节点一杆到底。
+    <div class="block" data-od-id="steps">
+      <h3>浏览器里的五步</h3>
+      <ol class="steps">
+        <li><div><b>添加项目</b>：侧栏「＋ 添加项目」→ 目录浏览器选中你的 git 仓库（标「git」的是仓库根）→ 确认即自动注册为交付基座——等价 CLI <code>init</code>，项目名取目录名，你的工作副本不被直接触碰；</div></li>
+        <li><div><b>发起</b>：工作台页首表单——任务描述 + 图下拉选 <code>code-loop</code>（旗舰交付环：需求 → 实现 ⇄ 独立验证红回环），提交即真跑，耗真实 token，量级见<a href="#start">上面的「开始前」</a>；</div></li>
+        <li><div><b>监督</b>：提交后自动跳转 run 会话——实时图监督，点开节点看实例明细与智能体工作过程回放；</div></li>
+        <li><div><b>收敛</b>：验证红回环自动回炉重修（最多 3 轮）——run 直达 delivered，无需值守；点开验证节点看独立结论与验证代码；</div></li>
+        <li><div><b>取回</b>：run 页审阅制品树（逐件溯源），delivered 页三选一——同步到本地 / 合并进本地 / 推送并开 PR，交付落回你的仓库。</div></li>
+      </ol>
+      <p class="note">习惯命令行？CLI 同样全程可用：<code>init</code> 注册项目，<code>dsh-orchestra run --project demo --task "…" --graph code-loop</code> 直跑同一条交付环——见<a href="docs/usage.html#命令行模式">使用手册 · 命令行模式</a>。</p>
     </div>
 
-    <div class="callout payoff reveal">
-      <b>最后一步不是命令，是打开你的仓库：</b>一串不是你写的、每个都过了独立验证的 commit，已经交付到你的集成分支。取回三出口就在 delivered run 页——同步到本地 / 合并进本地 / 推送并开 PR，与 CLI <code>fetch</code> / <code>merge</code> / <code>pr</code> 同语义；合并方式永远由你决定，<code>report</code> 可逐件核对制品与溯源。
-    </div>
+    <div class="panel" data-od-id="first-task"><p><b>首任务建议：</b>给「一个功能 + 附带测试」量级的任务（如给 CLI 加一个带参数校验的子命令、给页面加一个带校验的表单），让需求、实现、独立验证、红回环都有登场机会；过小的任务在缺省「现场构图」下会被收敛为单节点一杆到底。</p></div>
   </div>
 </section>
 
-<section id="bounds" class="section">
-  <div class="section-inner">
-    <h2 class="reveal">边界与代价（如实）</h2>
-    <div class="faq">
-      <details class="reveal">
-        <summary>0.0.x 早期阶段意味着什么？</summary>
-        <p>命令面已稳定，能力面还窄。数据全部落在本机编排 home（默认 <code>~/.dsh-orchestra</code>），删目录即删数据——早期使用请把交付基座放在可重建的位置。</p>
+<section id="bounds" class="sec" data-od-id="bounds">
+  <div class="wrap">
+    <header class="sec-head"><h2>边界与代价（如实）</h2></header>
+    <div class="faq" data-od-id="faq">
+      <details>
+        <summary>成本与凭据怎么算？<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6"/></svg></summary>
+        <div class="faq-body"><p>模型凭据沿用 <code>~/.dsh</code> 原位配置，orchestra 不复制、不代管任何密钥；token 消耗真实发生、由你的模型账号结算。<code>presets install</code> 默认写入冒烟档模型，控制首次体验成本。</p></div>
       </details>
-      <details class="reveal">
-        <summary>成本与凭据怎么算？</summary>
-        <p>模型凭据沿用 <code>~/.dsh</code> 原位配置，orchestra 不复制、不代管任何密钥；token 消耗真实发生、由你的模型账号结算。<code>presets install</code> 默认写入冒烟档模型，控制首次体验成本。</p>
+      <details>
+        <summary>为什么推荐 WSL2，不推荐 Windows 原生？<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6"/></svg></summary>
+        <div class="faq-body"><p>WSL2 是本项目全程开发与实测的主形态，交付保证的语义以它为准。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险——暂不推荐。</p></div>
       </details>
-      <details class="reveal">
-        <summary>为什么推荐 WSL2，不推荐 Windows 原生？</summary>
-        <p>WSL2 是本项目全程开发与实测的主形态，交付保证的语义以它为准。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险——暂不推荐。</p>
+      <details>
+        <summary>它不代决你的 git 语义<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6"/></svg></summary>
+        <div class="faq-body"><p>「同步到本地」只物化 <code>run/&lt;id&gt;/mainline</code> 同名分支，不碰你的当前分支与工作区；「合并进本地」走 <code>--no-ff</code>（可整体 revert），冲突即停摆并给手工指引。合并、rebase 还是 cherry-pick，永远由你决定。</p></div>
       </details>
-      <details class="reveal">
-        <summary>它不代决你的 git 语义</summary>
-        <p>「同步到本地」只物化 <code>run/&lt;id&gt;/mainline</code> 同名分支，不碰你的当前分支与工作区；「合并进本地」走 <code>--no-ff</code>（可整体 revert），冲突即停摆并给手工指引。合并、rebase 还是 cherry-pick，永远由你决定。</p>
+      <details>
+        <summary>web 界面只在本机<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6"/></svg></summary>
+        <div class="faq-body"><p><code>dsh-orchestra web</code> 仅绑定 <code>127.0.0.1</code>，无认证、无远程访问——本机自用形态，不把你的代码暴露到网络上。</p></div>
       </details>
-      <details class="reveal">
-        <summary>web 界面只在本机</summary>
-        <p><code>dsh-orchestra web</code> 仅绑定 <code>127.0.0.1</code>，无认证、无远程访问——本机自用形态，不把你的代码暴露到网络上。</p>
-      </details>
-      <details class="reveal">
-        <summary>代码不出本机</summary>
-        <p>这是特性，不是妥协：验证跑在你真实的工具链与环境上（信号保真），仓库与凭据始终留在本机（数据本地性）。</p>
+      <details>
+        <summary>代码不出本机<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6"/></svg></summary>
+        <div class="faq-body"><p>这是特性，不是妥协：验证跑在你真实的工具链与环境上（信号保真），仓库与凭据始终留在本机（数据本地性）。</p></div>
       </details>
     </div>
-    <div class="callout honest reveal">
-      <b>诚实地板：</b>失败永远说真话。重试耗尽且无路由兜底时如实判死，report 给出失败归因与重跑建议——结构不保证永远成功，但保证失败不被美化。
+    <div class="panel" data-od-id="honest"><p><b>诚实地板：</b>失败永远说真话。重试耗尽且无路由兜底时如实判死，report 给出失败归因与重跑建议——结构不保证永远成功，但保证失败不被美化。</p></div>
+  </div>
+</section>
+
+<section class="closing" id="closing" data-od-id="closing">
+  <div class="wrap">
+    <h2>最后一步不是命令，<br>是打开你的仓库。</h2>
+    <p class="lead">一串不是你写的、每个都过了独立验证的 commit，已经交付到你的集成分支。取回三出口就在 delivered run 页——同步到本地 / 合并进本地 / 推送并开 PR，与 CLI <code>fetch</code> / <code>merge</code> / <code>pr</code> 同语义；合并方式永远由你决定，<code>report</code> 可逐件核对制品与溯源。</p>
+    <div class="cta-row">
+      <div class="cmd"><code>npm install -g @lihangcz/dsh-orchestra</code><button type="button" class="copy" data-copy="npm install -g @lihangcz/dsh-orchestra" aria-label="复制安装命令"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></div>
+      <a class="btn btn-key" href="#start">上手</a>
+      <a class="btn btn-ghost" href="docs/usage.html">阅读使用手册</a>
     </div>
   </div>
 </section>
 
 </main>
 
-<footer class="footer">
-  <div class="footer-inner">
+<footer class="footer" data-od-id="footer">
+  <div class="wrap footer-grid">
     <div class="footer-brand">
-      <span class="mono">dsh-orchestra</span>
+      <a class="brand" href="#top" aria-label="回到页首">
+        <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M 14 17 L 48 32" fill="none" stroke="var(--track)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M 14 47 L 48 32" fill="none" stroke="var(--track)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="14" cy="17" r="5.2" fill="var(--unit)"/><circle cx="14" cy="47" r="5.2" fill="var(--unit)"/><rect x="41.1" y="25.1" width="13.8" height="13.8" rx="3.9" fill="var(--accent)"/></svg>
+        <span>dsh-orchestra</span>
+      </a>
       <p>把不可靠的智能单元，组装成可保证交付质量的图系统。</p>
     </div>
-    <div class="facts">
-      <span class="fact">414 项离线测试</span>
-      <span class="fact">Apache-2.0 许可</span>
-      <span class="fact">npm 公开分发 · v0.4.1</span>
+    <div>
+      <ul class="facts">
+        <li>Apache-2.0 许可</li>
+        <li>npm 公开分发 · v0.7.0</li>
+      </ul>
+      <ul class="flinks">
+        <li><a href="docs/usage.html">使用手册</a></li>
+        <li><a href="https://www.npmjs.com/package/@lihangcz/dsh-orchestra" target="_blank" rel="noopener">npm 包</a></li>
+      </ul>
     </div>
-    <div class="footer-links">
-      <a href="docs/usage.html">使用手册</a>
-      <a href="https://www.npmjs.com/package/@lihangcz/dsh-orchestra" target="_blank" rel="noopener">npm 包</a>
-      <span class="footer-plain">Apache-2.0</span>
-    </div>
-    <p class="footer-note">本站零依赖、纯静态、无构建链——官网即「薄运行时」哲学的现场演示。</p>
   </div>
+  <div class="wrap"><p class="foot-note">本站零依赖、纯静态、无构建链——官网即「薄运行时」哲学的现场演示。</p></div>
 </footer>
 
 <script src="assets/main.js"></script>
