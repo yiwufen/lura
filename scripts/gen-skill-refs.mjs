@@ -28,7 +28,7 @@ const note = (title) =>
 
 const generated = {
   'commands.md': note('命令参考') + section('## 命令参考', '## 退出码') + '\n',
-  'errors.md': note('故障排查') + section('## 故障排查', '## 高级：故障注入（--inject）') + '\n',
+  'errors.md': note('故障排查') + section('## 故障排查', '## 评估流水线（仓库自带的独立评估器）') + '\n',
   'graphs.md': note('内置图 + 内置 preset 一览') + section('## 内置图', '## 自建图指南') + '\n',
 };
 

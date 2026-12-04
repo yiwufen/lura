@@ -2,27 +2,27 @@
 
 ## 内置图
 
-| 名字 | 版本 | 形态 |
+| 名字 | 版本 | 是什么 |
 |---|---|---|
-| `compose` | 1.0.0 | [机制图] 默认路径第一跳：composer 做结构粒度经济决策——不选图时自动走它，无需手动选择 |
-| `code-loop` | 1.0.0 | **旗舰**·通用代码交付环：需求 → 实现 ⇄ 独立验证红回环；惰性补丁交付，fetch/merge 即人审点（ADR-024） |
-| `code-single` | 1.0.0 | [原子] 单节点直通：generalist 一杆到底（→ `patch`）——影响面小的明确小改动跳过 composer 尽调直通执行（ADR-026） |
-| `verify-single` | 1.0.0 | [原子] 单节点独立验证：verifier 按任务书验收标准对验当前检出（→ `test-report`）——verdict 是制品事实不执法，回炉决策权在发起方（ADR-026） |
-| `dev-flow` | 1.3.0 | [重型] 完整流水线：需求 → 架构 → 并行编码（fanout）→ 独立验证 → 部署 + 门禁 + 冲突路由——适合大型可分解、需接口先行冻结的任务；常规交付用 code-loop 更经济 |
-| `ux-loop` | 1.0.0 | 视觉迭代环：页面改进 ⇄ 模拟用户体验（视觉验收）红回环 + `.dsh/skills/` 经验沉淀 |
+| `compose` | 1.0.0 | 不选图时自动走的那张：composer 先决定这次 run 用什么结构 |
+| `code-loop` | 1.0.0 | 需求、实现、独立验证三个节点；验证不过，带着测试报告回去重修。日常写代码用它 |
+| `code-single` | 1.0.0 | 一个节点（generalist）从头做到尾，产出 `patch`。改动小、范围明确时用 |
+| `verify-single` | 1.0.0 | 一个节点（verifier），按任务里写的验收标准验证当前检出的代码，产出 `test-report`。结论只写进报告，要不要重修由你决定 |
+| `dev-flow` | 1.3.0 | 需求、架构、并行编码、验证、部署五个节点；部署前有人工确认，并行结果合并冲突时转给 conflict-resolver。要先把接口定下来的大任务用它 |
+| `ux-loop` | 1.0.0 | 改页面、模拟用户看效果，两个节点来回；同时把经验写进项目的 `.dsh/skills/` |
 
-### code-loop@1.0.0 细读（旗舰）
+### code-loop@1.0.0 细读
 
 ```
 requirement(req-analyst) → dev(implementer) ⇄ verify(tester)
                               ↑ verdict:red 反馈环(max 3，证据回带 test-report)
 ```
 
-- **交付环**（ADR-024，M31 实测 gate 通过）：一次轻规格翻译（requirement 产 spec 作为验证判据锚定物）+ 实现 ⇄ 独立验证的红回环——每轮验证即一次计划修正机会，不要求前置完美计划；
-- **红回环**：verify 交付 red 时，test-report 证据回带 dev 重修，最多 3 轮；
-- **无门禁**：无外部不可逆动作则无门禁位——人审点 = 集成出口（fetch 物化后 merge/pr，PR 形态人审 diff 为闸门）；
-- **判据对账**（ADR-027）：req-analyst 的 spec 必带任务原文对账表与歧义假设两节（`report` 的「规格对账」节可读）；tester 以任务原文为上位判据，只在原文要求未满足、交付与原文矛盾（含范围收窄）、验收不过或仓库标准检查（构建 / 既有测试）失败时判红，其余疑点进 test-report 的保留项 / 未验证项（报而不红，`report` 原样上浮）；
-- **retry**：dev crash 1 次；verify crash 2 次（ADR-027——验证节点首次尝试的崩溃率高：服务端限流、连接错误、模型吐出格式坏的工具调用参数都会让 dsh 以错误结束整轮；dev 产出已登记，多重试一次只多付一次 verify）。
+req-analyst 先把任务写成一份规格（`spec`），tester 拿它当验收依据。实现和验证来回：verify 判红时，把 test-report 带回给 dev 重修，最多 3 轮。中间没有人工确认，你审代码的时候就是取回的时候。
+
+req-analyst 的规格里有「任务原文对账表」和「歧义假设」两节，`report` 里能看。tester 以你的任务原文为准，只有原文的要求没做到、交付和原文矛盾（包括悄悄缩小了范围）、验收不过，或者构建和已有测试跑不过，才判红。拿不准的写进 test-report 的保留项和未验证项，不判红。
+
+重试：dev 崩溃重试 1 次，verify 崩溃重试 2 次。verify 多给一次，是因为验证节点更容易因为限流、断连这类原因崩，而这时 dev 的产出已经登记好了，多重试一次只多花一次 verify 的钱。
 
 ### dev-flow@1.3.0 细读
 
@@ -32,11 +32,7 @@ requirement(req-analyst) → architecture(arch) → coding(coder, fanout=工作�
 门禁：testing->deploy on manual-confirm
 ```
 
-- **fanout**：`coding` 按 `architecture` 产出的 `work_packages` 清单展开为并行轨（每轨独立实例、独立分支，合并由流水线负责）；
-- **verdict 反馈环**：`testing` 交付 red 时，test-report 证据回带 `coding` 全轨修复，最多 2 轮；
-- **conflict 路由**：fan-in 试合并冲突时现场直送 `resolve` 节点解决；
-- **人工门禁**：部署前暂停等 `confirm`；
-- **retry**：`coding` 2 次（crash/contract），其余节点 crash 1 次。
+`coding` 按 `architecture` 产出的工作包清单（`work_packages`）拆成并行轨，每轨一个实例、一个分支，最后由流水线合并。`testing` 判红时把 test-report 带回给 `coding` 各轨修，最多 2 轮。并行轨合并冲突时转给 `resolve`（conflict-resolver）解决。部署前停下等 `confirm`。重试：`coding` 2 次（崩溃或契约问题），其余节点崩溃 1 次。
 
 ### ux-loop@1.0.0 细读（视觉迭代环）
 
@@ -45,10 +41,9 @@ dev(ux-dev) → ux(ux-eval)
    ↑ verdict:red 反馈环(max 3) · with 回带 screenshot + ux-report
 ```
 
-- **形态** = 终端验证者 + verdict 红回路由（v1 dev-flow@1.0 原始骨架换预言机）；无人工门禁——交付是惰性补丁分支，`fetch` 时人审页面 diff 与技能 diff；
-- **ux-eval**：vision 模型档 + mcp-playwright（浏览器截图看图，模拟用户操作验收）；报告 `ux-report.json` 出 green/red，截图集伴随（`.dsh-outputs/screenshots/` 目录，多张按视图语义命名，至少一张）；服务起不来等 blocked = 非零退出 + stderr 死因（不冒充 red）；
-- **经验沉淀**：项目仓库 `.dsh/skills/` 下的技能文件（dsh 原生项目级技能发现，每个节点会话开工自动广告）——ux-eval 是唯一执笔者，沉淀 = **归纳维护**：把实测中可复用的知识融入现有技能（合并去重、按读者的任务组织，不追加「本轮实测」式轮次日志）、失效当场修正、**没有可写的就零提交（稳态安静合法）**；fetch 合入后下个 run 的所有节点自动携带；
-- 首条技能建议手写 bootstrap（如「如何构建并启动本项目页面」），之后由环维护。
+两个节点来回，没有人工确认，取回的时候审页面和技能文件的改动。ux-eval 用能看图的模型，借助 mcp-playwright 在浏览器里操作、截图，产出 `ux-report.json`（green 或 red）和一组截图（`.dsh-outputs/screenshots/`，至少一张）。页面服务起不来这类情况算 blocked：节点以非零退出码结束并留下原因，不写成 red。
+
+它还会把这次学到的、以后用得上的东西写进项目仓库的 `.dsh/skills/`，合并进已有的技能文件，不另起一篇流水账；没东西可写就不提交。这些文件取回、合进你的仓库以后，下一次 run 的所有节点都能看到。第一条技能建议你自己手写，比如「怎么构建并启动本项目的页面」，之后交给它维护。
 
 ### code-single@1.0.0 / verify-single@1.0.0 细读（原子图族）
 
@@ -57,28 +52,38 @@ code-single:   code(generalist) → patch
 verify-single: verify(verifier) → test-report
 ```
 
-- **原子形态**（ADR-026）：各一个节点，无图内边、无门禁、retry crash 1 次。`code-single` = generalist 一杆到底产 `patch`；`verify-single` = verifier 独立验证产 `test-report`（+ 验证代码 `verify-code` 随制品收集，人审可复核）；
-- **直通语义**：显式 `--graph` = 调用方已决策，跳过 composer 尽调（对比缺省两段式先付 800k/1800s 档尽调）——适合调用方（用户或 agent 会话）自己就能判断「结构开销为零最经济」的任务；
-- **verify-single 的 verdict 不执法**：单节点图无 failure_routes，green/red 结论是 `test-report` 制品里的事实，run 照常 delivered——回炉、放行还是发散多验证，由发起方读 report 决定（「插件零路由、判断在 supervisor」的会话层版本）；
-- **会话层动态派发**：原子图 + `--base` 叠加交付链 = 跨 run 编排的原材料，见[会话层动态派发](#会话层动态派发原子图接力与持环)。
+这两个只有一个节点的图叫原子图。各一个节点，没有边，没有门禁，崩溃重试 1 次。`code-single` 由 generalist 产 `patch`；`verify-single` 由 verifier 产 `test-report`，验证时写的代码（`verify-code`）也一起收集，方便你复核。显式写 `--graph` 选它们，等于你已经决定不用 composer 先去判断，省掉这一步的时间和 token。`verify-single` 的结论不会触发任何路由，这张图没有 `failure_routes`：green 或 red 都只是报告里的事实，run 照样是 delivered。重修、放行还是再验一次，由你看报告决定。把它们和 `--base` 连起来用，见[拆成多次 run（原子图接力）](#拆成多次-run原子图接力)。
 
 ## 内置 preset 一览
 
-| preset | 版本 | 角色 | 消耗 → 产出 | 预算（墙钟 / token） |
+| preset | 版本 | 干什么 | 吃进 / 产出 | 预算（时间 / token） |
 |---|---|---|---|---|
-| `req-analyst` | 1.2.0 | 需求分析师：通读工作区产需求规格（验收标准 = 逐条可机检清单，ADR-024；附任务原文对账表与歧义假设两节，ADR-027） | — → `spec`（file） | 900s / 600k |
-| `implementer` | 1.2.0 | 交付工程师：交付环实现节点（ADR-024），按规格实现，git 提交交付 + test-report 伴随 + 思路制品（固定「歧义解读」「已知限制」两节，ADR-027），红回环按报告修复 | `spec` → `patch`（git）+ test-report | 3600s / 60M，2 attempts |
-| `arch` | 1.1.0 | 架构师：冻结共享接口 + 工作包分解（并行分工唯一依据） | `spec` → `arch`（file） | 900s / 600k |
-| `coder` | 2.1.0 | 编码工程师：按规格实现，git 提交交付，伴随内环测试报告 | `spec`,`arch` → `patch`（git）+ test-report | 3600s / 60M，2 attempts |
-| `tester` | 1.3.0 | 测试工程师：独立验证——任务原文为上位判据，按 spec 验收清单逐条对验并对账原文，仓库标准检查失败即 red，其余疑点进保留项 / 未验证项（报而不红，ADR-027）；green/red 结论（red 是路由事实不是失败）；环境事实纪律：项目级 `.dsh/skills/verify-*.md` 为准不重复试错，新事实经 test-report notes 回写供人审固化 | `spec`,`patch` → `test-report` + `verify-code`（file，验证代码随制品收集——人审可复核） | 3600s / 60M |
-| `conflict-resolver` | 1.0.0 | 冲突解决者：在冲突现场解决合并并提交剩余分支 | `patch` → `patch`（git） | 1800s / 1M |
-| `deployer` | 1.0.0 | 部署工程师：构建打包 + 部署记录，test-report 非 green 拒部署 | `patch`,`test-report` → `deploy-record`（file） | 1800s / 1M |
-| `composer` | 1.0.0 | 组合节点：结构粒度经济决策，产图 + 决策记录 | — → `graph`,`routing-decision`（file） | 1800s / 1M |
-| `generalist` | 1.0.0 | 通用交付工程师：单节点图一杆到底 | — → `patch`（git） | 1800s / 1.2M |
-| `verifier` | 1.0.0 | 自足验证者：按任务书验收标准独立验证当前检出（单发形态，ADR-026）——与 tester 分工：tester 吃 spec 制品（图内环），verifier 吃任务书 | — → `test-report` + `verify-code`（file，验证代码随制品收集） | 3600s / 60M |
-| `ux-dev` | 1.0.0 | 前端体验开发：按视觉验收报告改进页面 | — → `page`（git） | 3600s / 60M |
-| `ux-eval` | 1.1.0 | 视觉体验验收（vision 档）：模拟用户操作看图验收 + `.dsh/skills/` 唯一执笔 | `page` → `page`（git 传递）+ `ux-report`,`screenshot`（目录集） | 1800s / 60M |
+| `req-analyst` | 1.2.0 | 需求分析师。通读工作区写出需求规格，验收标准是逐条可检查的清单，另附任务原文对账表和歧义假设两节 | 无 / `spec`（file） | 900s / 600k |
+| `implementer` | 1.2.0 | 交付工程师。按规格实现，用 git 提交交付，附一份测试报告和思路说明（固定写「歧义解读」「已知限制」两节）；验证判红时按报告修 | `spec` / `patch`（git）+ test-report | 3600s / 60M，2 attempts |
+| `arch` | 1.1.0 | 架构师。定下共享接口，拆工作包，并行分工就按它拆的来 | `spec` / `arch`（file） | 900s / 600k |
+| `coder` | 2.1.0 | 编码工程师。按规格实现，git 提交交付，附一份自己跑的测试报告 | `spec`、`arch` / `patch`（git）+ test-report | 3600s / 60M，2 attempts |
+| `tester` | 1.3.0 | 测试工程师，独立验证。以任务原文为准，按 spec 的验收清单逐条对验；构建或已有测试跑不过就判 red，其余疑点写进保留项和未验证项。项目里 `.dsh/skills/verify-*.md` 记着这个项目怎么验证，照着做，不重复踩坑；新发现的经验通过 test-report 的 notes 带回来，由你决定要不要写进技能文件 | `spec`、`patch` / `test-report` + `verify-code`（file） | 3600s / 60M |
+| `conflict-resolver` | 1.0.0 | 冲突解决者。在冲突现场解决合并，提交剩下的分支 | `patch` / `patch`（git） | 1800s / 1M |
+| `deployer` | 1.0.0 | 部署工程师。构建、打包、写部署记录；test-report 不是 green 就不部署 | `patch`、`test-report` / `deploy-record`（file） | 1800s / 1M |
+| `composer` | 1.0.0 | 读任务，决定这次 run 的结构，产出图和决策记录 | 无 / `graph`、`routing-decision`（file） | 1800s / 1M |
+| `generalist` | 1.0.0 | 通用交付工程师。单节点图里从头做到尾 | 无 / `patch`（git） | 1800s / 1.2M |
+| `verifier` | 1.0.0 | 独立验证者。按任务里写的验收标准验证当前检出的代码。和 tester 的区别：tester 读 spec（在图里），verifier 读任务书（单独发） | 无 / `test-report` + `verify-code`（file） | 3600s / 60M |
+| `ux-dev` | 1.0.0 | 前端开发。按视觉验收报告改页面 | 无 / `page`（git） | 3600s / 60M |
+| `ux-eval` | 1.1.0 | 视觉验收，要用能看图的模型。在浏览器里模拟用户操作、截图验收；`.dsh/skills/` 只由它写 | `page` / `page`（git）+ `ux-report`、`screenshot`（目录） | 1800s / 60M |
 
-全部 preset `requires: [dsh]`（`--fake` 模式不消费该检查）。
+所有 preset 都要求 dsh 在 PATH 里。
 
-token 预算口径（ADR-017）：**未命中输入 + 输出 + 缓存写 + 缓存读 × 0.1**——缓存读的边际成本远低于未命中输入，按 0.1 折算使预算贴近真实成本（全额计入曾使长上下文会话的名义用量远超真实消耗）。status/report/web 显示的用量总量同口径（分项中缓存读标注 ×0.1，仍为原始读数）；预算软着陆（80% 注入收尾 / 硬限取消）与显示用同一数字。
+token 怎么计：没命中缓存的输入、输出、缓存写全算，缓存读只算十分之一，因为它便宜得多。`status`、`report` 和网页上显示的用量都是这个算法，分项里缓存读一栏仍是原始读数。
+
+## 花费与预算
+
+一次 run 花多少，取决于任务大小和用哪张图。两个实测的例子，都用 flash 档模型：
+
+- `code-loop`（试点版，需求、实现、验证三个节点）：给 `status` 加一个 `--json` 旗标并补测试，12 分钟，16 万 token。
+- `dev-flow`：实现一个计算器模块（`calc.py`，带 141 行测试），6 分钟，78 万 token。
+
+这是 2026 年 9 月和 11 月的数字，之后 preset 改过，只当量级参考。
+
+真正会卡住 run 的上限只有节点这一级。每个 preset 自带预算，比如 implementer 是 3600 秒、6000 万 token（全表见[内置 preset 一览](#内置-preset-一览)）。增强模式下 token 用到 80% 会提醒节点收尾，到上限就取消这个实例；黑盒模式只看时间。想给某个节点单独放宽或收紧，选一张具体的图，用 `--node-budget` 或 `--node-time`，网页上是在发起表单的图配置面板里改。
+
+发起时的 `--budget`（网页「高级」里，默认 0.8M）不是上限，只是交给 composer 的一个参考数字，运行时不拿它卡任何东西。
