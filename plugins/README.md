@@ -24,11 +24,11 @@ dsh 形态：装进哪个 profile，哪个 profile 的会话获得 dsh-orchestra
 
 前置：`dsh-orchestra` CLI ≥ 0.7.0（`npm i -g @lihangcz/dsh-orchestra`；skill 发车前会探测版本，未装/过旧会征得同意后安装或升级）；真跑还需 `dsh` ≥ 0.2 在 PATH、模型凭据在 `~/.dsh` 原位——环境拿不准跑 `dsh-orchestra doctor` 体检指路（配置在别处时 `doctor --fix` 自动镜像同步）。
 
-## ▶ 60s 看懂它
+## ▶ 90s 看懂它
 
-https://github.com/user-attachments/assets/c1783166-0eb6-4616-8cc3-9a487ba55f54
+https://github.com/user-attachments/assets/76bb2f71-7016-4954-9732-47dc5acf6dd6
 
-片里就是这条链路：issue 交给 agent → 调本插件发车 → 流水线交付 → PR 回来等你审。
+片尾讲了插件派发：装好插件，对 agent 说一句话就能发车——发车单确认 → 交付环运行 → PR 回来等你审。
 
 ## 什么时候用
 

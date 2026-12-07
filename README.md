@@ -4,9 +4,9 @@ AI 端到端交付运行时：以 dsh preset 为唯一节点形态，用「制�
 
 你把一个任务交给它，它把任务组织成一张交付环（需求 → 实现 ⇄ 独立验证的红回环——验证不过关带着证据回炉重修；小任务收敛为单节点一杆到底，大型可分解任务走带并行轨的重型流水线），逐节点执行、按契约收集制品、合并成集成线，最后把交付主线物化进你的仓库（`run/<id>/mainline` 同名分支，本地 `merge` 或 `pr` 合入 main——每次交付是可整体回退的集成单元）。节点输出走文件与 git 提交（不是解析模型 stdout），状态由事件日志推导——交付质量由结构保证，不靠运气。
 
-## ▶ 60s 看懂 dsh-orchestra
+## ▶ 90s 看懂 dsh-orchestra
 
-https://github.com/user-attachments/assets/c1783166-0eb6-4616-8cc3-9a487ba55f54
+https://github.com/user-attachments/assets/76bb2f71-7016-4954-9732-47dc5acf6dd6
 
 - npm 包：`@lihangcz/dsh-orchestra`，安装后可执行名为 `dsh-orchestra`
 - 当前版本 0.0.x（早期阶段）：命令面已稳定，文档见 [docs/usage.md](docs/usage.md)
