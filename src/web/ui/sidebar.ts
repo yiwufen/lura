@@ -11,6 +11,7 @@
  * 数据 = api.projects()（5s 轮询 + 路由切换即刷）；搜索为客户端过滤（搜索态进行中组隐去）。
  */
 import { api, type ProjectsResp, type RunSummary } from './api.ts';
+import { iconElement } from './icon.ts';
 import { el, dotClass, relativeTimeLabel, truncate } from './util.ts';
 import { hrefGraphs, hrefRun, hrefStudio, type Route } from './router.ts';
 import { openLaunch } from './launch.ts';
@@ -72,7 +73,7 @@ function sessionRow(
     awaitingGate: boolean;
     titleText: string;
     timeText: string;
-    actLabel: string;
+    actLabel: string | HTMLElement;
     actTip: string;
     onAct: () => void;
   },
@@ -96,7 +97,8 @@ function sessionRow(
   parts.dot.className = `dot ${dotClass(opts.status, opts.awaitingGate)}`;
   parts.title.textContent = opts.titleText;
   parts.time.textContent = opts.timeText;
-  parts.act.textContent = opts.actLabel;
+  if (typeof opts.actLabel === 'string') parts.act.textContent = opts.actLabel;
+  else parts.act.replaceChildren(opts.actLabel);
   parts.act.title = opts.actTip;
   parts.act.setAttribute('aria-label', opts.actTip);
   parts.act.onclick = (e: Event) => {
@@ -107,7 +109,7 @@ function sessionRow(
 }
 
 /** 项目行动作按钮（贴对象的小按钮；点击不冒泡触发行折叠切换） */
-function actBtn(label: string, tip: string, onClick: () => void): HTMLButtonElement {
+function actBtn(label: string | HTMLElement, tip: string, onClick: () => void): HTMLButtonElement {
   const b = el('button', { class: 'wbProjAct', type: 'button', title: tip, 'aria-label': tip }, [label]) as HTMLButtonElement;
   b.addEventListener('click', (e: Event) => {
     e.stopPropagation();
@@ -117,23 +119,23 @@ function actBtn(label: string, tip: string, onClick: () => void): HTMLButtonElem
 }
 
 export function renderSidebar(): SidebarHandle {
-  const input = el('input', { type: 'search', placeholder: '搜索 run…', 'aria-label': '搜索 run' }) as HTMLInputElement;
+  const input = el('input', { type: 'search', placeholder: '搜索任务或项目', 'aria-label': '搜索任务或项目' }) as HTMLInputElement;
   const list = el('div', { class: 'wbList' });
   const studioRow = el('a', { class: 'wbStudioRow', href: hrefStudio, role: 'link' }, [
-    el('span', { class: 'glyph' }, ['✦']),
-    el('span', { class: 'title' }, ['图工坊 · 聊着做图']),
+    el('span', { class: 'glyph' }, [iconElement('sparkles')]),
+    el('span', { class: 'title' }, ['图工坊']),
   ]);
   const libraryRow = el('a', { class: 'wbStudioRow', href: hrefGraphs, role: 'link' }, [
-    el('span', { class: 'glyph' }, ['◇']),
-    el('span', { class: 'title' }, ['图库 · 注册图 / 内置图']),
+    el('span', { class: 'glyph' }, [iconElement('diagram')]),
+    el('span', { class: 'title' }, ['图库']),
   ]);
 
   // wbRoot：补齐 sbRegion→wbList 的 flex 高度链（本层若无 flex 约束，wbList 随内容长高、
   // 溢出被 sbRegion 裁剪——run 多时底部项与栏脚不可达，且滚动条隐藏后形似内容消失）
   const node = el('div', { class: 'wbRoot' }, [
-    el('div', { class: 'wbSearch' }, [input]),
+    el('div', { class: 'wbSearch' }, [iconElement('search'), input]),
     el('div', { class: 'wbSection' }, [
-      el('div', { class: 'wbGroupLabel' }, ['构图']),
+      el('div', { class: 'wbGroupLabel' }, ['资产']),
       studioRow,
       libraryRow,
     ]),
@@ -188,15 +190,15 @@ export function renderSidebar(): SidebarHandle {
       const revealed = revealedBatches.get(p.slug) ?? 0;
       const { shown, hidden } = paginateRuns(p.runs, revealed);
       const head = el('div', { class: 'wbProjectRow', ...(open ? { 'data-open': true } : {}) }, [
-        el('span', { class: 'arrow' }, ['▶']),
+        el('span', { class: 'arrow' }, [iconElement('chevron-right', 'icon icon-sm')]),
         el('span', { class: 'pname', title: p.slug }, [p.slug]),
         el('span', { class: 'count' }, [String(p.runs.length)]),
         el('span', { class: 'wbProjActs' }, [
           ...(archivedRow
             ? [actBtn('恢复', `恢复 ${p.slug}（重新显示在项目列表）`, () => setProjectArchived(p.slug, false))]
             : [
-              actBtn('新建任务', `在 ${p.slug} 发起新 run`, () => openLaunch(p.slug)),
-              actBtn('归档', `归档 ${p.slug}（从列表隐藏，可在「已归档」恢复）`, () => setProjectArchived(p.slug, true)),
+                actBtn(iconElement('plus', 'icon icon-sm'), `在 ${p.slug} 发起新 run`, () => openLaunch(p.slug)),
+                actBtn(iconElement('archive', 'icon icon-sm'), `归档 ${p.slug}（从列表隐藏，可在「已归档」恢复）`, () => setProjectArchived(p.slug, true)),
             ]),
         ]),
       ]);
@@ -218,7 +220,7 @@ export function renderSidebar(): SidebarHandle {
           awaitingGate: r.awaitingGate,
           titleText: title(r),
           timeText: r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '',
-          actLabel: archivedView ? '恢复' : '归档',
+          actLabel: archivedView ? '恢复' : iconElement('archive', 'icon icon-sm'),
           actTip: archivedView
             ? `恢复 ${p.slug} · ${r.run}（重新显示在任务列表）`
             : `归档 ${p.slug} · ${r.run}（从任务列表隐藏，可在本项目「已归档任务」恢复）`,
@@ -277,7 +279,7 @@ export function renderSidebar(): SidebarHandle {
         type: 'button',
         title: '添加项目：选择本地 git 仓库目录，自动执行初始化（等价 CLI dsh-orchestra init）',
         'aria-label': '添加项目',
-      }, ['＋']);
+      }, [iconElement('plus', 'icon icon-sm')]);
       addBtn.addEventListener('click', () => openAddProject({ onAdded: () => void refresh() }));
       return el('div', { class: 'wbGroupHead' }, [el('span', { class: 'wbGroupLabel' }, ['项目']), addBtn]);
     };
@@ -305,7 +307,7 @@ export function renderSidebar(): SidebarHandle {
               awaitingGate: r.awaitingGate,
               titleText: title(r),
               timeText: r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '',
-              actLabel: '归档',
+              actLabel: iconElement('archive', 'icon icon-sm'),
               actTip: `归档 ${slug} · ${r.run}（从任务列表隐藏，可在该项目「已归档任务」恢复）`,
               onAct: () => setRunArchived(slug, r.run, true),
             }),

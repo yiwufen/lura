@@ -167,8 +167,8 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
   const dirModeBtn = el('button', { type: 'button', class: 'apModeBtn cur', role: 'tab', 'aria-selected': 'true' }, ['本地目录']);
   const urlModeBtn = el('button', { type: 'button', class: 'apModeBtn', role: 'tab', 'aria-selected': 'false' }, ['Git URL']);
   const modeBar = el('div', { class: 'apMode', role: 'tablist' }, [dirModeBtn, urlModeBtn]);
-  const DIR_SUB = '选择本地 git 仓库目录——确认后自动初始化并注册为项目（名称取目录名，等价 CLI dsh-orchestra init <路径>）；标「git」的是仓库根。';
-  const URL_SUB = '粘贴远程仓库地址——确认后克隆并注册为项目（名称取 URL 尾段剥 .git，等价 CLI dsh-orchestra init <url>，ADR-021）。';
+  const DIR_SUB = '选择本地 git 仓库目录，确认后自动初始化并注册为项目。';
+  const URL_SUB = '粘贴远程仓库地址，确认后克隆并注册为项目。';
   const subText = el('span', {}, [DIR_SUB]);
   const urlInput = el('input', {
     class: 'apUrlInput',
@@ -319,7 +319,7 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
     drivesBar.replaceChildren();
     const drives: FsVolume[] = level?.drives ?? [];
     drivesBar.classList.toggle('apDrivesEmpty', drives.length === 0);
-    subHint.textContent = drives.length === 0 ? '' : '「位置」行可切到其它磁盘（C:/D: 等），或直接回用户主目录。';
+    subHint.textContent = ''; // 盘符行自解释，不再复述
     if (drives.length === 0) return;
     const cur = level !== null ? volumeRootOf(level.path) : null;
     const home = level?.home ?? '';

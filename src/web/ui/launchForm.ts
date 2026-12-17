@@ -40,7 +40,7 @@ export function buildLaunchForm(opts: {
   // 草稿的起点分支不能开窗即设——分支选项随项目异步到达，选项就位前设 select.value 会被浏览器丢弃
   let pendingBase: string | null = draft !== null && draft.base !== '' ? draft.base : null;
   const slugSel = el('select') as HTMLSelectElement;
-  const task = el('textarea', { placeholder: '要交付什么？（任务文本，必填）' }) as HTMLTextAreaElement;
+  const task = el('textarea', { placeholder: '描述你要交付的任务…' }) as HTMLTextAreaElement;
   const graphSel = el('select') as HTMLSelectElement;
   const baseSel = el('select') as HTMLSelectElement;
   const budget = el('input', { type: 'number', min: '1', placeholder: '清空 = CLI 默认（不设预算）' }) as HTMLInputElement;
@@ -123,16 +123,16 @@ export function buildLaunchForm(opts: {
     compact
       ? [
         ...(heading !== undefined ? [el('h2', {}, [heading])] : []),
-        chipsRow,
         el('div', { class: 'row' }, [task]),
+        chipsRow,
         graphArea,
         el('div', { class: 'foot dashFoot' }, [advDetails, el('span', { class: 'grow' }), submit]),
         status,
       ]
       : [
         ...(heading !== undefined ? [el('h2', {}, [heading])] : []),
-        chipsRow,
         el('div', { class: 'row' }, [task]),
+        chipsRow,
         graphArea,
         advDetails,
         status,

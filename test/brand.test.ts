@@ -23,11 +23,15 @@ const colorOf = (svg: string, tag: string): string => {
   if (m === null) throw new Error(`主文件里找不到 <${tag}> 的取色`);
   return m[1];
 };
-/** style.ts 里某个主题层内的品牌 token 取值（同名 token 在两层各定义一次） */
+/** style.ts 里某个主题层内的品牌 token 取值（同名 token 在两层各定义一次）：
+ *  亮色 = `:root {` 基座（缺省主题，首帧预置恒落 data-theme）；暗色 = `:root[data-theme='dark'] {` 覆盖块。
+ *  只在该块的花括号体内找，避免被文件别处的同名 token 或注释误导。 */
 const themeToken = (css: string, layer: 'dark' | 'light', name: string): string => {
-  const split = css.indexOf(":root[data-theme='light']");
-  const scope = layer === 'light' ? css.slice(split) : css.slice(0, split);
-  const m = new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`).exec(scope);
+  const sel = layer === 'dark' ? /:root\[data-theme='dark'\]\s*\{/ : /:root\s*\{/;
+  const block = sel.exec(css);
+  if (block === null) throw new Error(`style.ts 缺 ${layer} 层主题块`);
+  const body = css.slice(block.index + block[0].length, css.indexOf('}', block.index));
+  const m = new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`).exec(body);
   if (m === null) throw new Error(`style.ts 的 ${layer} 层缺 ${name}`);
   return m[1];
 };

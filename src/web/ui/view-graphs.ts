@@ -28,17 +28,15 @@ export function renderGraphs(main: HTMLElement, preselect?: string): void {
       { class: 'contentScroll' },
       [
         errBox,
-        el('div', { class: 'muted', style: 'margin:4px 0 10px' }, [
-          '可用的交付流程图都在这里：注册图（图工坊定稿 / run 沉淀）与内置图。点一张图预览结构，点图上的节点看它能做什么、产出什么。要用某张图发起 run，在「＋ 发起 run」表单的图下拉里选它。',
-          el('details', { style: 'margin-top:4px' }, [
-            el('summary', {}, ['数据与命令行']),
-            el('div', { class: 'muted', style: 'margin-top:4px' }, [
-              '注册图存于 <home>/graphs/（CLI：graphs register 注册，run 详情「沉淀入图库」）；改图 = 改数据文件，删除 = 删文件。',
-              '不想再出现在列表里的自制图可归档（行上「归档」）——仅隐藏，数据保留，「已归档」视图可恢复；内置图不提供归档。',
-            ]),
+        el('p', { class: 'gLibIntro' }, ['注册图与内置图都在这里。点一张图预览结构，点图上的节点看它能做什么、产出什么。']),
+        el('div', { class: 'gLib' }, [listBox, previewBox]),
+        el('details', { class: 'fold' }, [
+          el('summary', {}, ['数据与命令行']),
+          el('div', { class: 'muted', style: 'margin-top:8px' }, [
+            '注册图存于 <home>/graphs/（CLI：graphs register 注册，run 详情「沉淀入图库」）；改图 = 改数据文件，删除 = 删文件。',
+            '不想再出现在列表里的自制图可归档（行上「归档」）——仅隐藏，数据保留，「已归档」视图可恢复；内置图不提供归档。',
           ]),
         ]),
-        el('div', { class: 'gLib' }, [listBox, previewBox]),
       ],
     ),
   );
