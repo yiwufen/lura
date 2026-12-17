@@ -565,62 +565,78 @@ pre {
 .exitBranch.cur { color: var(--dsw-static-green-400); }
 .exitBranchEmpty { font-size: 12px; padding: 4px 8px; }
 
-/* 图视图（M19 刀 3 遗产，类名不动、重着色到暗色 token；光晕改底色防边线穿字） */
+/* 图视图：状态只落在角标，边框留给悬停和选择。 */
 #graph-view { overflow-x: auto; }
-/* 图可视化居中展示：svg 独立成块，比容器窄时左右留白对称（宽过容器回落贴边 + 容器内滚动） */
-.gsvg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
-.gsvg text { paint-order: stroke; stroke: var(--dsw-static-neutral-bluish-950); stroke-width: 3px; stroke-linejoin: round; }
-.glegend { margin: 2px 0 6px; font-size: 12px; }
-.lgspan { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.lg { display: inline-block; width: 10px; height: 10px; border-radius: 3px; border: 1.5px solid var(--dsw-static-neutral-bluish-600); }
-.lg-ok { border-color: var(--dsw-static-green-500); background: rgba(34, 197, 94, 0.15); }
-.lg-run { border-color: var(--dsw-static-deepseek-450); background: rgba(86, 134, 254, 0.15); }
-.lg-ready { border-color: var(--dsw-static-blue-400); background: rgba(96, 165, 250, 0.12); }
-.lg-fail { border-color: var(--dsw-static-red-400); background: rgba(242, 90, 90, 0.12); }
-/* 验证结论角标（D-14）：节点右上角实心圆 + 图例圆点——red 是路由事实，与相位色（attempt 失败）语义分离 */
-.lg-vgreen, .lg-vred { width: 10px; height: 10px; border-radius: 50%; border: none; }
-.lg-vgreen { background: var(--dsw-static-green-500); }
-.lg-vred { background: var(--dsw-static-red-400); }
-.gsvg .gv { stroke: var(--dsw-alias-bg-base); stroke-width: 1.5; }
-.gsvg .gv-green { fill: var(--dsw-static-green-500); }
-.gsvg .gv-red { fill: var(--dsw-static-red-400); }
+.gsvg-wrap { width: 100%; min-width: 0; overflow: auto; }
+.gsvg { display: block; margin: 0 auto; max-width: 100%; height: auto; font: 11.5px var(--font-sans); }
+/* 可交互的窄面板保留自然字号，滚动只发生在画布内。 */
+/* 图一律原尺寸呈现（缩放会把 11px 次级字缩成 8px）：放不下就在 .gsvg-wrap 内横向滚动——run 页 / 发起面板 / 图库预览 / 图工坊同一规则 */
+.gsvg { min-width: max-content; }
+.gsvg-wrap { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.gsvg-wrap::-webkit-scrollbar { display: block; height: 6px; }
+/* 节点抽屉（fixed 420px）打开时：图的滚动区右侧留等宽余量，被盖住的节点能滚进可见区 */
+#graph-view.drawerOpen .gsvg-wrap { padding-right: 440px; }
+.gsvg .gnode { cursor: pointer; }
+.gsvg .gnode rect {
+  fill: var(--surface); stroke: var(--line-2); stroke-width: 1;
+  filter: drop-shadow(var(--shadow-sm));
+}
+.gsvg .gnode:hover rect { stroke: var(--ink-3); }
+.gsvg .gnode.gsel rect { stroke: var(--info); stroke-width: 1.75; }
+.gsvg .gname { font: 600 13.5px var(--font-sans); fill: var(--ink); }
+.gsvg .gpreset, .gsvg .gmodel { font: 11.5px var(--font-sans); fill: var(--ink-2); }
+.gsvg .goverlay { font: 11px var(--font-mono); fill: var(--ink-2); }
+.gsvg .gstatus { fill: var(--ink-3); }
+.gsvg .gn-ok .gstatus { fill: var(--ok); }
+.gsvg .gn-run .gstatus { fill: var(--info); animation: gn-breathe 2.4s ease-in-out infinite; }
+@keyframes gn-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .gsvg .gn-run .gstatus { animation: none; } }
+.gsvg .gn-ready .gstatus { fill: var(--surface); stroke: var(--info); stroke-width: 1.5; }
+.gsvg .gn-idle .gstatus { fill: var(--surface); stroke: var(--ink-2); stroke-dasharray: 3 2; }
+.gsvg .gn-fail .gstatus { fill: var(--danger); }
+.gsvg .gv-green { fill: var(--ok); }
+.gsvg .gv-red { fill: var(--danger); }
+.gsvg .gv path { fill: none; stroke: var(--surface); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.gsvg .gclear { stroke: var(--surface-2); stroke-width: 7; fill: none; }
+.gsvg .gedge { stroke: var(--ink-3); stroke-width: 1.35; fill: none; marker-end: url(#arr); }
+.gsvg .groute { stroke: var(--ink-3); stroke-width: 1.2; stroke-dasharray: 4 4; fill: none; marker-end: url(#arr); }
+.gsvg .groute-on { stroke: var(--danger); stroke-width: 1.5; fill: none; marker-end: url(#arr); }
+.gsvg :is(.gwhen, .ggate, .ggate-on, .groute-label, .groute-label-on) { fill: var(--ink-2); font-weight: 500; }
+.gsvg :is(.gwhen, .ggate, .ggate-on, .groute-label, .groute-label-on) rect { fill: var(--surface); stroke: var(--line-2); }
+.gsvg .ggate-on, .gsvg .groute-label-on { font-weight: 600; }
+.gsvg .ggate-on text { fill: var(--warn); }
+.gsvg .ggate-on rect { fill: var(--warn-bg); stroke: color-mix(in srgb, var(--warn) 65%, var(--line-2)); }
+.gsvg .groute-label-on text { fill: var(--danger); }
+.gsvg .groute-label-on rect { stroke: var(--danger); }
+:root[data-theme='dark'] .gsvg :is(.gedge, .groute) {
+  stroke: color-mix(in srgb, var(--ink-3) 70%, var(--ink-2));
+}
+:root[data-theme='dark'] .gsvg :is(.gwhen, .ggate, .groute-label) rect {
+  fill: var(--surface-3); stroke: color-mix(in srgb, var(--line-2) 75%, var(--ink-3));
+}
+.glegend { margin: 4px 0 12px; font-size: 12px; color: var(--ink-2); }
+.lgspan { display: inline-flex; align-items: center; gap: 6px; }
+.lg { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+.lg-ok { background: var(--ok); }
+.lg-run { background: var(--info); }
+.lg-ready { border: 1.5px solid var(--info); }
+.lg-fail { background: var(--danger); border-radius: 1px; transform: rotate(45deg); }
+.lg-vgreen, .lg-vred { position: relative; width: 12px; height: 12px; }
+.lg-vgreen { background: var(--ok); }
+.lg-vred { background: var(--danger); }
+.lg-vgreen::after, .lg-vred::before, .lg-vred::after {
+  content: ""; position: absolute; top: 5px; left: 3px; width: 6px; height: 1.5px; background: var(--surface); transform: rotate(45deg);
+}
+.lg-vgreen::after {
+  box-sizing: border-box; top: 3px; width: 7px; height: 5px; background: none; border: solid var(--surface); border-width: 0 0 1.5px 1.5px; transform: rotate(-45deg);
+}
+.lg-vred::after { transform: rotate(-45deg); }
+.lg-route { width: 16px; height: 0; border-radius: 0; border-top: 1.5px dashed var(--ink-3); }
+.lg-gate { width: 14px; height: 9px; border-radius: 5px; border: 1px solid var(--ink-3); }
+
 .gvbadge { display: inline-flex; align-items: center; border-radius: 999px; padding: 1px 8px; font-size: 12px; }
 .gvbadge.bv-green { background: rgba(34, 197, 94, 0.16); color: var(--dsw-static-green-400); }
 .gvbadge.bv-red { background: rgba(242, 90, 90, 0.16); color: var(--dsw-static-red-400); }
-.gsvg-wrap { width: fit-content; min-width: 100%; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-base); padding: 8px; }
-.gsvg .gnode rect { fill: var(--dsw-alias-bg-layer-2); stroke: var(--dsw-alias-border-l3); stroke-width: 1.2; }
-.gsvg .gnode.gn-ok rect { stroke: var(--dsw-static-green-500); stroke-width: 1.8; }
-.gsvg .gnode.gn-ok .gname { fill: var(--dsw-static-green-400); }
-.gsvg .gnode.gn-run rect { stroke: var(--dsw-static-deepseek-450); stroke-width: 1.8; animation: gn-breathe 2.2s ease-in-out infinite; }
-/* 运行中节点边框呼吸（相位连续由 view-run 渲染后按固定纪元回拨 animation-delay——run 详情整树重绘不归零重放） */
-@keyframes gn-breathe { 0%, 100% { stroke-opacity: 1; } 50% { stroke-opacity: 0.4; } }
-.gsvg .gnode.gn-run .gname { fill: var(--dsw-static-deepseek-400); }
-.gsvg .gnode.gn-ready rect { stroke: var(--dsw-static-blue-400); stroke-width: 1.8; }
-.gsvg .gnode.gn-ready .gname { fill: var(--dsw-static-blue-400); }
-.gsvg .gnode.gn-fail rect { stroke: var(--dsw-static-red-400); stroke-width: 1.8; }
-.gsvg .gnode.gn-fail .gname { fill: var(--dsw-static-red-400); }
-/* orphan（呈现对账相位：进程组确死待收敛）= 中性灰虚线边框，无呼吸——与 run 级 stopped 同视觉语言 */
-.gsvg .gnode.gn-idle rect { stroke: var(--dsw-static-neutral-bluish-600); stroke-width: 1.4; stroke-dasharray: 4 3; }
-.gsvg .gnode.gn-idle .gname { fill: var(--dsw-alias-label-secondary); }
-.gsvg .gname { font: 600 12.5px ui-monospace, Consolas, monospace; fill: var(--dsw-alias-label-primary); }
-.gsvg .gpreset { font: 10px system-ui, sans-serif; fill: var(--dsw-alias-label-tertiary); }
-/* run 图节点实际工作模型标注（.gmodel）：与 token 叠加行（.goverlay mono）区分字形，同 preset 行的比例字形但高一级色阶 */
-.gsvg .gmodel { font: 500 10px system-ui, sans-serif; fill: var(--dsw-alias-label-secondary); }
-.gsvg .goverlay { font: 10px ui-monospace, Consolas, monospace; fill: var(--dsw-alias-label-secondary); }
-.gsvg .gedge { stroke: var(--dsw-static-neutral-bluish-600); stroke-width: 1.1; fill: none; marker-end: url(#arr); }
-.gsvg .gwhen { font: 10px ui-monospace, Consolas, monospace; fill: var(--dsw-static-blue-400); }
-.gsvg .ggate { font: 10px system-ui, sans-serif; fill: var(--dsw-alias-label-tertiary); }
-.gsvg .ggate-on { font: 600 10px system-ui, sans-serif; fill: var(--dsw-static-amber-400); }
-.gsvg .groute { stroke: var(--dsw-static-neutral-bluish-600); stroke-width: 1.1; stroke-dasharray: 5 4; fill: none; marker-end: url(#arr); }
-/* 箭头 marker（#arr）fill=context-stroke：色随边 stroke——触发回边红边红箭头零配置跟随 */
-.gsvg .groute-on { stroke: var(--dsw-static-red-400); stroke-width: 1.6; fill: none; marker-end: url(#arr); }
-.gsvg .groute-label { font: 10px ui-monospace, Consolas, monospace; fill: var(--dsw-alias-label-tertiary); }
-.gsvg .groute-label-on { font: 600 10px ui-monospace, Consolas, monospace; fill: var(--dsw-static-red-400); }
-
-/* 节点交互（刀 2b）：指针 + 选中态（蓝描边加粗 + 光晕，与 ready 的细蓝边可区分） */
-.gsvg .gnode { cursor: pointer; }
-.gsvg .gnode:hover rect { stroke: var(--dsw-alias-label-secondary); }
-.gsvg .gnode.gsel rect { stroke: var(--dsw-static-blue-400); stroke-width: 2.4; filter: drop-shadow(0 0 6px rgba(96, 165, 250, 0.55)); }
 
 /* ---- 节点详情抽屉（刀 2b） ---- */
 .nodeDrawer {
@@ -1038,26 +1054,6 @@ button.apModeBtn:disabled { opacity: 0.55; cursor: default; }
 :root[data-theme='light'] .badge.b-amber { color: rgb(180, 83, 9); }
 :root[data-theme='light'] .badge.b-blue { color: rgb(29, 78, 216); }
 :root[data-theme='light'] .dot.dot-run { background: rgb(37, 99, 235); }
-/* 图视图文字光晕改纸底色（防边线穿字，与暗色近黑光晕同构） */
-:root[data-theme='light'] .gsvg text { stroke: var(--dsw-static-neutral-bluish-00); }
-/* 边线在浅底加深一档；相位名/门禁/路由标注 400 档亮色过淡，取深档（描边保持粗色块指示） */
-:root[data-theme='light'] .gsvg .gedge,
-:root[data-theme='light'] .gsvg .groute { stroke: var(--dsw-static-neutral-550); }
-:root[data-theme='light'] .gsvg .gnode.gn-ok .gname { fill: rgb(22, 163, 74); }
-:root[data-theme='light'] .gsvg .gnode.gn-run .gname { fill: rgb(37, 99, 235); }
-:root[data-theme='light'] .gsvg .gnode.gn-ready .gname { fill: rgb(29, 78, 216); }
-:root[data-theme='light'] .gsvg .gnode.gn-fail .gname { fill: rgb(207, 34, 46); }
-:root[data-theme='light'] .gsvg .gnode.gn-idle .gname { fill: rgb(100, 116, 139); }
-:root[data-theme='light'] .gsvg .gnode.gsel rect { stroke: rgb(29, 78, 216); }
-:root[data-theme='light'] .gsvg .gwhen { fill: rgb(29, 78, 216); }
-:root[data-theme='light'] .gsvg .ggate-on { fill: rgb(180, 83, 9); }
-:root[data-theme='light'] .gsvg .groute-on { stroke: rgb(207, 34, 46); }
-:root[data-theme='light'] .gsvg .groute-label-on { fill: rgb(207, 34, 46); }
-/* 图例色块描边跟随节点描边深一档 */
-:root[data-theme='light'] .lg-ok { border-color: rgb(22, 163, 74); }
-:root[data-theme='light'] .lg-run { border-color: rgb(37, 99, 235); }
-:root[data-theme='light'] .lg-ready { border-color: rgb(29, 78, 216); }
-:root[data-theme='light'] .lg-fail { border-color: rgb(207, 34, 46); }
 /* 工具消息错误态（tool 行左缘 + 状态字） */
 :root[data-theme='light'] .msg.tool.terr { border-left-color: rgb(207, 34, 46); }
 :root[data-theme='light'] .msg.tool.terr .tstate { color: rgb(207, 34, 46); }
@@ -1342,15 +1338,8 @@ pre {
 .runConclusion .badge { flex: none; background: transparent; padding-left: 0; }
 .integrationChips { font-size: 13px; }
 .integrationChips a.badge:hover { filter: none; background: var(--surface-3); color: var(--ink); }
-.gsvg-wrap { padding: 20px 16px; background: var(--surface); }
-.glegend { gap: 10px 16px; font-size: 11.5px; color: var(--ink-3); }
-.glegend .lg { width: 9px; height: 9px; border-radius: 2px; }
-.gsvg .gname { font-family: var(--font-sans); font-size: 12px; font-weight: 600; }
-.gsvg .gpreset { font-family: var(--font-mono); font-size: 9.5px; }
-.gsvg .gmodel, .gsvg .goverlay { font-size: 9.5px; }
-.gsvg .gwhen, .gsvg .ggate, .gsvg .ggate-on, .gsvg .groute-label, .gsvg .groute-label-on { font-size: 9.5px; }
-.gsvg .gnode rect { rx: 8; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.04)); }
-.gsvg .gnode.gsel rect { filter: none; stroke-width: 2; }
+.gsvg-wrap { padding: 12px 16px 14px; background: var(--surface-2); }
+.glegend { gap: 8px 18px; }
 .instCard { padding: 14px 16px; }
 .instCard + .instCard { margin-top: 8px; }
 .nodeInfoCard { padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; }
@@ -1438,7 +1427,7 @@ pre {
 .gLibRowMain .badge { font-size: 11px; padding: 1px 7px; }
 .gLibRowMain .muted { font-size: 11.5px; }
 .gLibRowDesc { margin-top: 3px; font-size: 12px; line-height: 18px; color: var(--ink-3); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.gLibPreview { position: sticky; top: 80px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); padding: 20px; }
+.gLibPreview { position: sticky; top: 80px; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); padding: 20px; }
 .gLibDesc { font-size: 13.5px; line-height: 1.65; color: var(--ink-2); }
 .gLib h1 { font-size: 20px; }
 .gLibIntro { font-size: 13px; color: var(--ink-3); }

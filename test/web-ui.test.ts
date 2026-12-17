@@ -180,9 +180,9 @@ test('web-ui graph SVG：dev-flow 样张分层与标记（刀 3 验收断言）'
   const svg = graphSVG(doc, overlay, { gates: [], routes: [] });
   assert.ok(svg.includes('>requirement</text>') && svg.includes('>deploy</text>'), '节点名呈现');
   assert.ok(svg.includes('coder@2.x · fanout'), 'preset + fanout 声明标记');
-  // when/门禁 = 两行 tspan：单行宽于层间走廊（72px）会压两侧节点框
-  assert.ok(svg.includes('>when</tspan><tspan') && svg.includes('>verdict:green</tspan>'), '数据边 when 标记（两行）');
-  assert.ok(svg.includes('>门禁</tspan><tspan') && svg.includes('>manual-confirm</tspan>'), '门禁纯文字标记（§8.29-4 禁 icon 字符，两行）');
+  // 条件和门禁同列分开，原始谓词悬停可读。
+  assert.ok(svg.includes('class="gwhen"') && svg.includes('>验证通过</text>') && svg.includes('<title>when verdict:green</title>'), '条件标签与原始谓词');
+  assert.ok(svg.includes('class="ggate"') && svg.includes('>人工门禁</text>') && svg.includes('<title>人工门禁 manual-confirm'), '门禁文字与触发条件');
   assert.ok(svg.includes('on verdict:red → coding ×max2 · with: test-report'), '回边标签 on/goto/max/with');
   assert.ok(svg.includes('on conflict → resolve'), '第二条回边');
   assert.ok(svg.includes('×3 · att2 · 12k/8k'), '执行叠加行：轨数/attempt/token');
@@ -216,7 +216,7 @@ test('web-ui graph SVG：节点带 data-node 锚点 + 选中态 gsel 只落命�
   assert.ok(plain.includes('class="gnode" data-node="a"'), '无叠加无选中时裸 class');
 });
 
-test('web-ui graph SVG：节点实际模型标注（.gmodel）——有标注几何 64/无标注零变化（图库不传标注）', () => {
+test('web-ui graph SVG：节点实际模型标注（.gmodel）——有标注四行/无标注三行（图库不传标注）', () => {
   const doc = mkDoc(['a', 'b'], [{ from: 'a', to: 'b' }]);
   const overlay = new Map([['a', { tracks: 1, attempt: 1, phase: 'succeeded' as const, token: '1k' }]]);
   const tags: Parameters<typeof graphSVG>[4] = { a: 'deepseek-v4-flash', b: 'deepseek-v4-flash-vision-exp' };
@@ -225,17 +225,17 @@ test('web-ui graph SVG：节点实际模型标注（.gmodel）——有标注几
   assert.ok(tagged.includes('>deepseek-v4-flash</text>'), '未声明变体的节点 = 缺省档实际型号');
   assert.ok(tagged.includes('>deepseek-v4-flash-vision-exp</text>'), '声明变体的节点 = 变体档实际型号（真实型号非变体名 vision）');
   assert.ok(tagged.includes('<title>deepseek-v4-flash-vision-exp</title>'), '型号行悬停 title（触顶越框时悬停可读）');
-  assert.ok(tagged.includes('height="64"'), '有标注的图节点框增高到 64 容纳第四行');
-  assert.ok(tagged.includes('width="186"'), '最长型号 28 字符 → 节点框放宽到 186（型号行不截断不越框）');
+  assert.ok(tagged.includes('height="94"'), '有标注的图节点框增高到 94 容纳第四行');
+  assert.ok(tagged.includes('width="190"'), '最长型号 28 字符 → 节点框放宽到 190（型号行不截断不越框）');
   assert.ok(!tagged.includes('vision 模型档'), '标注是实际型号名，不是模型档/变体名');
-  // 型号 ≤22 字符（估宽 ≤ NODE_W）不触发放宽——保持 150 原宽；无标注调用同左（图库/图工坊零变化）
+  // 短型号适配默认宽度，未标注时同宽。
   const short = graphSVG(doc, overlay, { gates: [], routes: [] }, null, { a: 'deepseek-v4-flash', b: 'deepseek-v4-flash' });
-  assert.ok(short.includes('width="150"'), '短型号不触发放宽（原宽可容纳）');
-  // 无标注调用（图库/图工坊预览）输出与缺省完全一致：几何 50、无 gmodel 行、叠加仍在第三行
+  assert.ok(short.includes('width="168"'), '短型号不触发放宽（原宽可容纳）');
+  // 无标注调用（图库/图工坊预览）输出与缺省完全一致：几何 76、无 gmodel 行、叠加仍在第三行
   const plain = graphSVG(doc, overlay, { gates: [], routes: [] });
   assert.ok(!plain.includes('gmodel'), '无标注调用零变化（不含 gmodel 行）');
-  assert.ok(plain.includes('height="50"'), '无标注调用保持原节点框几何');
-  assert.ok(plain.includes('width="150"'), '无标注调用保持原节点框宽');
+  assert.ok(plain.includes('height="76"'), '无标注时容纳三行');
+  assert.ok(plain.includes('width="168"'), '无标注时保持默认框宽');
   assert.ok(plain.includes('class="goverlay"') && plain.includes('>1k</text>'), '无标注调用叠加行原样');
 });
 
@@ -249,11 +249,11 @@ test('web-ui graph SVG：文本与框宽兼容——常态无省略号，长名�
   assert.ok(calm.includes('>9.1M tok</text>'), '叠加行 = 紧凑总量');
   assert.ok(!calm.includes('…</text>'), '常态内容零省略号');
 
-  // 长节点名：框按名放宽、触顶 198 上限；超内宽的名字截断显示，title/data-node 保全名
+  // 长节点名：框按名放宽、触顶 212 上限；超内宽的名字截断显示，title/data-node 保全名
   const longName = 'deploy-canary-watcher-eu-west';
   const wide = graphSVG(mkDoc([longName, 'ok'], [{ from: longName, to: 'ok' }]), new Map(), { gates: [], routes: [] });
-  assert.ok(wide.includes('width="198"'), '29 字符名 → 29×7.5+18 超上限 → 框放宽到 198');
-  assert.ok(wide.includes('>deploy-canary-watcher-eu…</text>'), '名行截断到内宽容量（180/7.5 = 24 字符）');
+  assert.ok(wide.includes('width="212"'), '29 字符名触顶，框放宽到 212');
+  assert.ok(wide.includes('>deploy-canary-watcher-e…</text>'), '按字形宽度截断，留出省略号空间');
   assert.ok(wide.includes(`<title>${longName}</title>`), '名行悬停还原全名');
   assert.ok(wide.includes(`data-node="${longName}"`), '交互锚点 data-node 不受显示截断影响');
   assert.ok(wide.includes('<title>p@1.x</title>'), 'preset 行悬停 = 未截断声明原文');
@@ -1105,7 +1105,7 @@ test('web-ui graph SVG：跨层边按需深弧绕行——与全部节点框零�
     assert.ok(vbox !== null, `${label}：viewBox 存在`);
     const W = Number(vbox![1]);
     const H = Number(vbox![2]);
-    const rects = [...svg.matchAll(/<rect x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="7"/g)]
+    const rects = [...svg.matchAll(/<rect x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="12"/g)]
       .map((m) => ({ x1: Number(m[1]), y1: Number(m[2]), x2: Number(m[1]) + Number(m[3]), y2: Number(m[2]) + Number(m[4]) }));
     assert.equal(rects.length, Object.keys(doc.nodes).length, `${label}：节点框全数提取`);
     const paths = [...svg.matchAll(/<path class="gedge" d="([^"]+)" \/>/g)].map((m) => m[1]!);

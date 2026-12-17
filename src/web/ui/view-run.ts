@@ -45,16 +45,13 @@ function artifactBody(path: string, text: string): HTMLElement {
   return d;
 }
 
-/** 运行中节点边框呼吸的相位对齐：run 详情每次刷新都整树重建图（innerHTML 重挂），CSS 动画会随旧节点
- *  移除而归零重放——边框每逢 SSE/5s 轮询就从头闪一遍。这里按固定纪元把新节点 animation-delay 回拨到
- *  当前全局相位（任意时刻相位 = (now-epoch) % 周期），使重绘前后无缝接续；周期从计算样式读，与 CSS 单一来源。 */
+/** SSE / 轮询重建 SVG 时，按固定纪元续接运行中状态点的呼吸相位。 */
 const breatheEpoch = performance.now();
 function alignBreathe(root: HTMLElement): void {
-  const rects = root.querySelectorAll('g.gnode.gn-run rect');
-  for (const rect of rects) {
-    const durMs = parseFloat(getComputedStyle(rect).animationDuration) * 1000;
+  for (const dot of root.querySelectorAll('g.gnode.gn-run .gstatus')) {
+    const durMs = parseFloat(getComputedStyle(dot).animationDuration) * 1000;
     if (Number.isFinite(durMs) && durMs > 0) {
-      (rect as SVGElement).style.animationDelay = `${-((performance.now() - breatheEpoch) % durMs)}ms`;
+      (dot as SVGElement).style.animationDelay = `${-((performance.now() - breatheEpoch) % durMs)}ms`;
     }
   }
 }
@@ -345,7 +342,24 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     selectedNode = selectedNode === name ? null : name;
     renderGraph(lastD, lastG);
     renderDrawer(lastD, lastG);
+    if (selectedNode !== null) revealNode(selectedNode);
   });
+  /** 图点击选中后，节点抽屉（fixed，420px）盖住内容列右缘——图在 .gsvg-wrap 里横向滚到把刚点的节点
+   *  放进「未被抽屉盖住的可见区」中线（只跟点击走；轮询重绘不滚，不打断用户正在看的别处）。
+   *  等一帧让抽屉先落位；可见区按抽屉实际宽度算。 */
+  function revealNode(name: string): void {
+    requestAnimationFrame(() => {
+      const wrap = graphBox.querySelector<HTMLElement>('.gsvg-wrap');
+      const node = wrap?.querySelector<SVGElement>(`g.gnode[data-node="${CSS.escape(name)}"]`);
+      if (wrap === null || wrap === undefined || node === null || node === undefined) return;
+      const wr = wrap.getBoundingClientRect();
+      const nr = node.getBoundingClientRect();
+      const drawer = document.querySelector<HTMLElement>('.nodeDrawer:not(.off)');
+      const covered = drawer === null ? 0 : Math.max(0, wr.right - drawer.getBoundingClientRect().left);
+      const visibleMid = (Math.max(wr.left, 0) + (wr.right - covered)) / 2;
+      wrap.scrollLeft += nr.left + nr.width / 2 - visibleMid;
+    });
+  }
   const onKey = (ev: KeyboardEvent): void => {
     if (ev.key !== 'Escape' || selectedNode === null || lastD === null) return;
     selectedNode = null;
@@ -883,25 +897,19 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       return;
     }
     const legendItems: readonly (readonly [string, string])[] = [
-      ['ok', '成功'],
-      ['run', '进行'],
+      ['ok', '已完成'],
+      ['run', '运行中'],
       ['ready', '就绪'],
       ['fail', '失败'],
-      ['vgreen', '验证 green'],
-      ['vred', '验证 red'],
+      ['vgreen', '验证通过'],
+      ['vred', '验证未过'],
+      ['route', '失败回边'],
+      ['gate', '人工门禁'],
     ];
-    // 型号行说明只在实际有标注时出现（specs/模型档不可得 = 无标注，图例不悬空解释）；
-    // 标注 = run 覆盖（run_started.node_models）> 节点默认型号 > 全局缺省——发起时选的模型在这里如实呈现
     const modelTags = runNodeModelTags(g.graph, specs, models, d.run?.nodeModels);
-    const hasModelTags = Object.values(modelTags).some((s) => s.length > 0);
-    const legend = el('div', { class: 'kv glegend' }, [
-      el('span', { class: 'muted' }, ['执行叠加：']),
-      ...legendItems.map(([k, label]) =>
-        el('span', { class: 'lgspan' }, [el('i', { class: `lg lg-${k}` }), ` ${label}`]),
-      ),
-      el('span', { class: 'muted' }, ['· 虚线 = 失败回边 ·「门禁」= 需人工确认']),
-      ...(hasModelTags ? [el('span', { class: 'muted' }, ['· 框内型号行（如 deepseek-v4-flash）= 节点实际工作模型'])] : []),
-    ]);
+    const legend = el('div', { class: 'kv glegend' }, legendItems.map(([k, label]) =>
+      el('span', { class: 'lgspan' }, [el('i', { class: `lg lg-${k}` }), label]),
+    ));
     const holder = el('div', { class: 'gsvg-wrap' });
     holder.innerHTML = graphSVG(
       g.graph,
@@ -914,6 +922,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       modelTags,
     );
     graphBox.replaceChildren(h2, legend, holder);
+    // 抽屉打开期间给图留出等宽的右侧滚动余量：被抽屉盖住的那段图能滚出来（见 revealNode）
+    graphBox.classList.toggle('drawerOpen', selectedNode !== null);
     alignBreathe(holder);
   }
 
