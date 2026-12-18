@@ -119,6 +119,15 @@ test('plugins: dsh-delegate 产物钉子——纯产物零脚本、四宿主单�
   ok(patchName, 'cordis.patch.yml 缺 insert name 行');
   strictEqual(patchName![1], pkg.name);
 
+  // 发布测试加载源包，市场安装加载产物。两处必须分发同一份 skill 和参考文件。
+  const refNames = readdirSync(join(SKILL_DIR, 'references')).sort();
+  deepStrictEqual(readdirSync(join(SRC, 'assets', 'references')).sort(), refNames);
+  for (const f of ['skill.md', 'skill.json', ...refNames.map(name => join('references', name))]) {
+    const source = readFileSync(join(SRC, 'assets', f));
+    const product = readFileSync(join(DELEGATE, 'assets', f));
+    strictEqual(Buffer.compare(source, product), 0, `delegate 源包与市场资产不同：${f}`);
+  }
+
   // skill.md = 前言唯一源 + 四宿主 SKILL.md 原文（逐字节，frontmatter 保留供 resourceBase 解析）
   ok(
     Buffer.compare(
@@ -132,7 +141,6 @@ test('plugins: dsh-delegate 产物钉子——纯产物零脚本、四宿主单�
   );
 
   // references 与四宿主单源逐字节一致（文件集闭集对账，多一件少一件都算漂移）
-  const refNames = readdirSync(join(SKILL_DIR, 'references')).sort();
   deepStrictEqual(
     readdirSync(join(DELEGATE, 'assets', 'references')).sort(),
     refNames,
