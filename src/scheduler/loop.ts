@@ -18,7 +18,7 @@ import { artifactsRef, instBranch, mainlineBranch, revParse } from '../repo/refs
 import { mergeBranches } from '../repo/merge.ts';
 import { materialize } from '../repo/artifacts/materialize.ts';
 import { registerArtifacts } from '../repo/artifacts/registry.ts';
-import { launchNode, type Launched, type NodeExecutable } from './process.ts';
+import { graphNodePermissionMode, launchNode, type Launched, type NodeExecutable } from './process.ts';
 import type { SpawnResult } from './process.ts';
 import { agentCtrlPath } from '../ipc.ts';
 import { NodeEventTail, refineFailureKind } from './nodeevents.ts';
@@ -888,7 +888,9 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       env = { FAKE_NODE_PLAN: JSON.stringify(plan) };
     } else {
       // ORCH_NODE 恒注入（提案防递归闸 1）：真节点本身是 dsh 会话，节点侧 delegate 见此即不注册
-      env = { ...env, ORCH_NODE: '1' };
+      // 早期 headless 不识别 --permission-mode。权限只在真实节点的子进程环境中设置。
+      const permissionMode = graphNodePermissionMode();
+      env = { ORCH_NODE: '1', ...(permissionMode ? { DSH_PERMISSION_MODE: permissionMode } : {}) };
       // T3.4 真节点：dsh headless + 双 --patch；env 继承父环境（R5：编排变量不走 .env 走进程 env）
       // v1.5 增强探测：协议实现已在 orchestra-node profile 装配即切换（认协议不认包，缺席即黑盒）
       // 模型覆盖（ADR-016 修订 → ADR-025）：run 覆盖 > spec 声明的节点默认型号；spawn 期恒生成

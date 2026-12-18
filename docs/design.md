@@ -565,7 +565,7 @@ while run 未终态:
 | `evidence_requirements` | 产出制品必须伴随的证据类型——`evidence: {patch: {requires: test-report}}`，键 ∈ produces、目标 ∈ outputs | 已定（2026-08-31，D-6） |
 | 模型与工具配置 | `model` 是节点默认型号，`model_requires: [vision]` 声明图像输入要求。显式选图后可逐节点覆盖型号、思考深度、token 上限、墙钟秒数。覆盖写入 `run_started`，续跑回放。能力按 dsh 声明判定，发起时检查。 | [ADR-016](./adr/016.md) 含修订五、[ADR-025](./adr/025.md) |
 | `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性；v4 增 daemon 存活探测（如 `docker info` 退出码，[ADR-009](./adr/009.md) 决策 8） | 已定（v4 增补） |
-| 权限边界 | 节点允许触碰的边界（网络、目录、部署目标） | 已定（机制 ⏳） |
+| 权限边界 | Windows 上每个真实图节点均请求 dsh 全权限，worktree 只隔离工作文件，不限制进程对其他目录的访问。见 [ADR-031 修订一](./adr/031.md#win-permissions) | 通用权限声明机制仍待定 |
 | 成本档位 | `budget` 必填正数 `wall_clock_s`，可选 `max_attempts`、正整数 `max_tokens`。重试以图为准。增强模式用量按未命中输入、输出、缓存写全计，缓存读乘 0.1，默认 80% 时注入一次收尾指令，硬限取消，宽限后终止。黑盒以墙钟兜底。run 预算只汇总展示、供 composer 参考。显式图可覆盖节点墙钟与 token 上限，续跑回放。同类连续失败退避从 30 秒起，指数增长至 5 分钟，契约失败不退避。 | [ADR-009 及主链档位修订](./adr/009.md)、[ADR-016](./adr/016.md)、[ADR-017](./adr/017.md)。各节点数值见 [preset 清单](../presets/) |
 | 可靠性认证 | 验证类节点自身的可靠性背书 | 市场前不固化形式（§16 第 7 项） |
 

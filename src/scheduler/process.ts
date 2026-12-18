@@ -65,11 +65,9 @@ function isWin32(): boolean {
   return (platformDialectOverride ?? process.platform) === 'win32';
 }
 
-/** ADR-031：只认实际会由 node 直启的入口。默认后端不代表有效策略。 */
-export function defaultWindowsDshEntry(pathEnv?: string): string | undefined {
-  if (!isWin32()) return undefined;
-  const plan = spawnPlan('dsh', [], { pathEnv, platform: platformDialectOverride });
-  return plan.file === process.execPath ? plan.args[0] : undefined;
+/** ADR-031 修订一：只供真实图节点的启动策略及其权限提示使用。 */
+export function graphNodePermissionMode(): 'danger-full-access' | undefined {
+  return isWin32() ? 'danger-full-access' : undefined;
 }
 
 let taskkillCache: boolean | undefined;

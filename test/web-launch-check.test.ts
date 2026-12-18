@@ -3,12 +3,22 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpRoot } from './helpers.ts';
+import { EventLog } from '../src/events/log.ts';
+import type { RunDetail } from '../src/web/ui/api.ts';
 import { repoPresetsDir } from '../src/nodespec/install.ts';
 import { setPlatformDialectOverride } from '../src/scheduler/process.ts';
 import { checkLaunch, type LaunchCheck } from '../src/web/launch-check.ts';
 import { startWebServer } from '../src/web/server.ts';
 
+async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  assert.equal(res.status, 200);
+  return await res.json() as T;
+}
+
 function fixture(t: TestContext) {
+  setPlatformDialectOverride('linux');
+  t.after(() => setPlatformDialectOverride(undefined));
   const root = tmpRoot(t);
   const home = join(root, 'orchestra');
   const dshHome = join(root, 'dsh-home');
@@ -88,7 +98,7 @@ test('web 预检：GET 限命名图，POST 不信旧结果或客户端结论，�
   const { port, close } = await startWebServer({ home: opts.home, dshHome: opts.dshHome, port: 0 });
   t.after(() => close());
   const url = `http://127.0.0.1:${port}/api`;
-  const read = async () => (await (await fetch(url + '/launch-check')).json()) as LaunchCheck;
+  const read = () => getJson<LaunchCheck>(url + '/launch-check');
   assert.equal((await fetch(url + '/launch-check?graph=..%2Ffile')).status, 400);
   assert.equal((await read()).block?.kind, 'preset-missing');
   install();
@@ -108,41 +118,56 @@ test('web 预检：GET 限命名图，POST 不信旧结果或客户端结论，�
   assert.ok(!existsSync(join(opts.home, 'studio')));
 });
 
-test('web 预检：仅核实默认入口的 Git 和待规划图说明限制，纯文件与自定义执行器不套用', t => {
+test('web 预检：Windows 所有真实图都提示全权限，独立图工坊和其他平台沿用默认策略', t => {
   const { opts, version } = fixture(t);
   const oldMode = process.env.DSH_PERMISSION_MODE;
-  const oldExt = process.env.PATHEXT;
-  process.env.PATHEXT = '.cmd';
-  delete process.env.DSH_PERMISSION_MODE;
-  setPlatformDialectOverride('win32');
   t.after(() => {
-    setPlatformDialectOverride(undefined);
-    if (oldExt === undefined) delete process.env.PATHEXT;
-    else process.env.PATHEXT = oldExt;
-    if (oldMode !== undefined) process.env.DSH_PERMISSION_MODE = oldMode;
-    else delete process.env.DSH_PERMISSION_MODE;
+    if (oldMode === undefined) delete process.env.DSH_PERMISSION_MODE;
+    else process.env.DSH_PERMISSION_MODE = oldMode;
   });
-  const lib = join(opts.pathEnv, '..', 'lib');
-  mkdirSync(lib);
-  writeFileSync(join(lib, 'bin.js'), '');
-  writeFileSync(join(opts.pathEnv, 'dsh.cmd'), 'node "%~dp0/../lib/bin.js" %*');
   writeFileSync(join(opts.dshHome, '.credentials.yaml'), '');
   const check = (graph?: string) => checkLaunch({ ...opts, graph, presetsDir: repoPresetsDir() });
-  const git = check('code-single');
-  assert.equal(git.block, undefined);
-  assert.deepEqual(git.warnings, ['git-default-limit']);
-  assert.deepEqual(check().warnings, ['planned-git-limit']);
-  assert.deepEqual(check('verify-single').warnings, []);
-  assert.deepEqual(checkLaunch({ ...opts, studio: true, presetsDir: repoPresetsDir() }).warnings, []);
-  version('0.2.2');
-  assert.deepEqual(check('code-single').warnings, []);
-  version('0.2.2-rc.1');
+  setPlatformDialectOverride('win32');
+  for (const v of ['0.2.2-rc.1', '0.3.0-rc.4']) {
+    version(v);
+    for (const graph of [undefined, 'code-single', 'verify-single', 'code-loop']) {
+      const result = check(graph);
+      assert.equal(result.block, undefined);
+      assert.deepEqual(result.warnings, ['windows-full-access']);
+    }
+  }
   process.env.DSH_PERMISSION_MODE = 'read-only';
-  assert.deepEqual(check().warnings, []);
-  delete process.env.DSH_PERMISSION_MODE;
-  const profile = join(opts.dshHome, 'profiles', 'orchestra-node');
-  mkdirSync(profile, { recursive: true });
-  writeFileSync(join(profile, 'cordis.patch.yml'), '- id: sandbox\n  config: {runnerCommand: [private-runner]}\n');
-  assert.deepEqual(check('code-single').warnings, []);
-  assert.doesNotMatch(JSON.stringify(check()), /private-runner/);
+  assert.deepEqual(check().warnings, ['windows-full-access']);
+  assert.deepEqual(checkLaunch({ ...opts, studio: true, presetsDir: repoPresetsDir() }).warnings, []);
+  version('unknown');
+  assert.deepEqual(check().warnings, ['windows-full-access', 'version-unknown']);
+  version('0.3.0-rc.4');
+  for (const platform of ['linux', 'darwin'] as const) {
+    setPlatformDialectOverride(platform);
+    assert.deepEqual(check().warnings, []);
+    assert.deepEqual(check('code-single').warnings, []);
+  }
+});
+
+test('web 续跑：恢复和放行按当前宿主提示权限，旧日志按真实任务处理，模拟任务除外', async t => {
+  const { opts } = fixture(t);
+  const project = join(opts.home, 'projects', 'demo');
+  mkdirSync(join(project, 'repo.git'), { recursive: true });
+  mkdirSync(join(project, 'events'));
+  const { port, close } = await startWebServer({ home: opts.home, dshHome: opts.dshHome, port: 0 });
+  t.after(() => close());
+  for (const fake of [true, false, undefined]) {
+    const run = 'r' + String(fake);
+    const log = new EventLog(join(project, 'events', run + '.jsonl'));
+    log.append({ type: 'run_started', run, graph: 'g@1', base: 'base', fake });
+    for (const gate of [false, true]) {
+      if (gate) log.append({ type: 'interrupt_fired', edge: { from: 'test', to: 'deploy' }, on: 'manual-confirm' });
+      for (const platform of ['win32', 'linux', 'darwin'] as const) {
+        setPlatformDialectOverride(platform);
+        const detail = await getJson<RunDetail>(`http://127.0.0.1:${port}/api/projects/demo/runs/${run}`);
+        assert.equal(detail.summary.awaitingGate, gate);
+        assert.equal(detail.resumePermissionMode, !fake && platform === 'win32' ? 'danger-full-access' : undefined);
+      }
+    }
+  }
 });

@@ -7,8 +7,9 @@ import type { NodeSpec } from '../src/nodespec/schema.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
-import { launchNode } from '../src/scheduler/process.ts';
+import { graphNodePermissionMode, launchNode, setPlatformDialectOverride } from '../src/scheduler/process.ts';
 import { realNodeExecutable } from '../src/scheduler/exec.ts';
+import { StudioSession } from '../src/studio/session.ts';
 import { addWorktree, commitAll } from '../src/repo/worktree.ts';
 import { registerArtifacts } from '../src/repo/artifacts/registry.ts';
 import { materialize } from '../src/repo/artifacts/materialize.ts';
@@ -20,15 +21,16 @@ import { makeFakeBin, makeSrcRepo, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
 
 /**
- * git 信道节点文件沙箱收敛（§8.5-1 翻案后记）：dsh 0.2.2 --add-dir → additionalWritableRoots
- * 精确白名单（session cwd + repoDir），DSH_PERMISSION_MODE=danger-full-access 注入废止。
- * 全部 FAKE 桩级 / 单元级，零真模型。
+ * 图节点权限边界（ADR-031 修订一）：Windows 上所有真实图节点经子进程 env
+ * DSH_PERMISSION_MODE=danger-full-access 请求全权限，argv 省略 --add-dir；
+ * 其他平台维持 --add-dir 白名单。独立图工坊无 workspace，不请求任何权限。
+ * 全部桩级 / 单元级，零真模型；HOME / DSH_HOME 隔离。
  */
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'agent-presets');
 const registry = loadRegistry(FIXTURES);
 
-/** 双根图：requirement（file 信道）+ coder（git 信道）——同一 spawn 路径按输出信道分化 */
+/** 文件节点先完成，混合输出节点因未提交而触发契约失败。 */
 const GRAPH = `
 graph: sandbox@1.0.0
 nodes:
@@ -41,22 +43,39 @@ edges:
 interface SpawnRecord {
   cwd: string;
   args: string[];
-  permissionKeys: string[];
+  permissionMode?: string;
 }
 
-/** 只记录参数和权限相关环境变量名，文件交付成功，Git 交付因无提交而失败。 */
+/** 只记录参数和权限相关环境变量，文件交付成功，Git 交付因无提交而失败。 */
 function installFakeDsh(t: TestContext, dump: string): string {
   const bin = join(tmpRoot(t), 'bin');
   makeFakeBin(bin, 'dsh', `
     const fs = require('node:fs');
-    const permissionKeys = Object.keys(process.env).filter(k => /PERMISSION|FULL_ACCESS/.test(k));
     fs.appendFileSync(${JSON.stringify(dump)}, JSON.stringify({
-      cwd: process.cwd(), args: process.argv.slice(2), permissionKeys,
+      cwd: process.cwd(), args: process.argv.slice(2), permissionMode: process.env.DSH_PERMISSION_MODE,
     }) + '\\n');
     fs.mkdirSync('.dsh-outputs', { recursive: true });
     fs.writeFileSync('.dsh-outputs/spec.md', 'spec');
   `);
   return bin;
+}
+
+/** 隔离 HOME / DSH_HOME（及 Windows 的 USERPROFILE）：真实路径只落在临时目录。 */
+function isolateHomes(t: TestContext): { home: string; dshHome: string } {
+  const home = tmpRoot(t);
+  const dshHome = join(home, 'dsh');
+  const keys = ['HOME', 'DSH_HOME', 'USERPROFILE'] as const;
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  process.env.HOME = home;
+  process.env.DSH_HOME = dshHome;
+  process.env.USERPROFILE = home;
+  t.after(() => {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  return { home, dshHome };
 }
 
 test('sandbox: 假命令经真实启动路径保留多行参数与 worktree cwd', async t => {
@@ -73,8 +92,10 @@ test('sandbox: 假命令经真实启动路径保留多行参数与 worktree cwd'
   strictEqual(record.cwd, cwd);
 });
 
-test('sandbox: git 信道节点 argv 含 --add-dir <repoDir> 且 env 无 DSH_PERMISSION_MODE；file 信道 argv 无 --add-dir', async (t: TestContext) => {
-  const root = tmpRoot(t);
+test('sandbox: Windows 纯文件和混合输出节点都收到全权限，宿主不变，Git 缺提交仍失败', async t => {
+  setPlatformDialectOverride('win32');
+  t.after(() => setPlatformDialectOverride(undefined));
+  const { home: root } = isolateHomes(t);
   const src = join(root, 'src');
   await makeSrcRepo(src, { 'README.md': '# toy\n' });
   const proj = await initProject({ home: join(root, 'home'), source: { kind: 'local', path: src } });
@@ -84,62 +105,83 @@ test('sandbox: git 信道节点 argv 含 --add-dir <repoDir> 且 env 无 DSH_PER
   const oldMode = process.env.DSH_PERMISSION_MODE;
   delete process.env.DSH_PERMISSION_MODE;
   t.after(() => {
-    if (oldMode !== undefined) process.env.DSH_PERMISSION_MODE = oldMode;
+    process.env.PATH = oldPath;
+    if (oldMode === undefined) delete process.env.DSH_PERMISSION_MODE;
+    else process.env.DSH_PERMISSION_MODE = oldMode;
   });
   process.env.PATH = [bin, oldPath].join(delimiter);
-  try {
-    const result = await runGraph({
-      root: proj.root,
-      repoDir: proj.repoDir,
-      base: proj.base,
-      graph: loadGraph(GRAPH, registry),
-      task: '沙箱白名单',
-      jobs: 1,
-    });
-    strictEqual(result.status, 'failed', '未提交 Git 输出不得交付');
-  } finally {
-    process.env.PATH = oldPath;
-  }
-
-  const records: SpawnRecord[] = readFileSync(dump, 'utf8').trim().split('\n').map(line => JSON.parse(line));
-  for (const record of records) {
+  const result = await runGraph({
+    root: proj.root,
+    repoDir: proj.repoDir,
+    base: proj.base,
+    graph: loadGraph(GRAPH, registry),
+    task: '沙箱白名单',
+    jobs: 1,
+  });
+  strictEqual(result.status, 'failed', '未提交 Git 输出不得交付');
+  const records = readFileSync(dump, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as SpawnRecord);
+  strictEqual(process.env.DSH_PERMISSION_MODE, undefined);
+  strictEqual(records.length, 2);
+  for (const [i, name] of ['requirement', 'coder'].entries()) {
+    const record = records[i]!;
     strictEqual(dirname(record.cwd), join(proj.root, 'worktrees'));
-    ok(!record.permissionKeys.includes('DSH_PERMISSION_MODE'));
-    deepStrictEqual(record.permissionKeys.sort(), Object.keys(process.env).filter(k => /PERMISSION|FULL_ACCESS/.test(k)).sort());
+    ok(record.cwd.includes(name));
+    strictEqual(record.permissionMode, 'danger-full-access');
+    ok(!record.args.includes('--add-dir') && !record.args.includes('--permission-mode'));
+    ok(record.args.at(-1)?.includes('沙箱白名单'));
   }
-  strictEqual(records.length, 2, '两节点各 spawn 一次');
-  const gitRec = records.find((r) => r.cwd.includes('coder'))!;
-  const fileRec = records.find((r) => r.cwd.includes('requirement'))!;
-  ok(gitRec && fileRec);
-
-  // ① git 信道：--add-dir <repoDir> 白名单（profile/patch 之后、job 文本之前）
-  const i = gitRec.args.indexOf('--add-dir');
-  ok(i > 0, `git 信道 argv 应含 --add-dir：${gitRec.args.join(' ')}`);
-  strictEqual(gitRec.args[i + 1], proj.repoDir);
-  strictEqual(gitRec.args.indexOf('--add-dir', i + 1), -1, '单仓单 --add-dir');
-  const jobIdx = gitRec.args.length - 1;
-  ok(i < jobIdx && gitRec.args[jobIdx - 1] !== '--add-dir', '--add-dir 在 job 文本之前');
-  ok(i > gitRec.args.lastIndexOf('--patch'), '--add-dir 在 profile/patch 旗标之后');
-  strictEqual(gitRec.args[jobIdx - 1] === '--add-dir', false);
-  ok(gitRec.args[jobIdx].includes('沙箱白名单'), 'job 文本仍是单个 argv 元素');
-  // ② file 信道：argv/env 完全不变
-  strictEqual(fileRec.args.indexOf('--add-dir'), -1, 'file 信道 argv 不含 --add-dir');
 });
 
-test('sandbox unit: 黑盒与增强按输出信道请求单一额外根，保留完整 job', () => {
+test('sandbox unit: 黑盒与增强仅在非 Windows 平台为 Git 输出请求额外写根', t => {
+  t.after(() => setPlatformDialectOverride(undefined));
   const jobText = '任务含空格\n下一行';
   const repoDir = join('a b', 'repo.git');
   const file = { channel: 'file', path: 'notes' } as const;
   const git = { channel: 'git' } as const;
   const cases: NodeSpec['outputs'][] = [{ file }, { git }, { file, git }, { git, another: git }];
-  for (const profile of ['headless', 'orchestra-node'] as const) {
-    for (const outputs of cases) {
-      const exe = realNodeExecutable({ presetsDir: 'templates', presetId: 'producer', jobText, profile,
-        workspace: { spec: { outputs }, repoDir } });
-      deepStrictEqual(exe.args, ['--profile', profile, '--patch', join('templates', 'producer', 'node.patch.yml'),
-        ...('git' in outputs ? ['--add-dir', repoDir] : []), jobText]);
+  for (const platform of ['win32', 'linux', 'darwin'] as const) {
+    setPlatformDialectOverride(platform);
+    strictEqual(graphNodePermissionMode(), platform === 'win32' ? 'danger-full-access' : undefined);
+    for (const profile of ['headless', 'orchestra-node'] as const) {
+      for (const outputs of cases) {
+        const exe = realNodeExecutable({ presetsDir: 'templates', presetId: 'producer', jobText, profile,
+          overridePatch: 'model.yml', workspace: { spec: { outputs }, repoDir } });
+        deepStrictEqual(exe.args, ['--profile', profile, '--patch', 'model.yml', '--patch',
+          join('templates', 'producer', 'node.patch.yml'),
+          ...(platform !== 'win32' && 'git' in outputs ? ['--add-dir', repoDir] : []), jobText]);
+      }
     }
   }
+});
+
+test('sandbox: 独立图工坊真实 spawn——无 workspace 不提权（继承宿主权限，无 --add-dir）', async (t: TestContext) => {
+  const homes = isolateHomes(t);
+  setPlatformDialectOverride('win32');
+  t.after(() => setPlatformDialectOverride(undefined));
+  const presetsDir = join(tmpRoot(t), 'presets');
+  mkdirSync(join(presetsDir, 'composer'), { recursive: true });
+  writeFileSync(join(presetsDir, 'composer', 'node.patch.yml'), '');
+  const dump = join(tmpRoot(t), 'studio-args.json');
+  const bin = installFakeDsh(t, dump);
+  const oldPath = process.env.PATH;
+  t.after(() => { process.env.PATH = oldPath; });
+  process.env.PATH = [bin, oldPath].join(delimiter);
+  const session = new StudioSession({
+    id: 'st-sandbox',
+    home: homes.home,
+    presetsDir,
+    registry,
+    dshHome: homes.dshHome,
+    fake: false,
+  });
+  const inherited = process.env.DSH_PERMISSION_MODE;
+  await session.send('画一个图', { timeoutMs: 15_000 });
+  strictEqual(process.env.DSH_PERMISSION_MODE, inherited);
+  const record: SpawnRecord = JSON.parse(readFileSync(dump, 'utf8'));
+  strictEqual(record.permissionMode, inherited, '独立图工坊不注入权限 env');
+  strictEqual(record.args.indexOf('--permission-mode'), -1, '不使用 --permission-mode 旗标');
+  strictEqual(record.args.indexOf('--add-dir'), -1, '独立图工坊不请求额外可写根');
+  strictEqual(record.args[record.args.indexOf('--profile') + 1], 'headless');
 });
 
 test('sandbox: 登记时刻即信任边界——registered 落盘后外部改写生产者分支，物化与登记 SHA 不漂移', async (t: TestContext) => {

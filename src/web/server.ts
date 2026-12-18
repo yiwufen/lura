@@ -33,6 +33,7 @@ import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { spawnCli, spawnRecord } from './spawn.ts';
 import { checkLaunch } from './launch-check.ts';
+import { graphNodePermissionMode } from '../scheduler/process.ts';
 import { EventTail } from './tail.ts';
 import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSIONS } from './dshsessions.ts';
 import { ArchiveTail, dshSessionsDir, findSessionArchive, listSessionArchives, readSessionSnapshot } from './dshsessions-io.ts';
@@ -889,6 +890,7 @@ export function startWebServer(opts: {
           }
           return jsonResponse(res, 200, {
             summary: summarize(runId, view),
+            resumePermissionMode: state.run && !state.run.fake && !state.terminal ? graphNodePermissionMode() : undefined,
             run: state.run,
             adopted: state.adopted,
             decision,
