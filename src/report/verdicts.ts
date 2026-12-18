@@ -64,7 +64,8 @@ export async function collectVerdicts(opts: {
   if (graphText === null) return null;
   let g;
   try {
-    g = loadGraph(graphText, loadRegistry(presetsDir));
+    // 回读已登记的制品不执行节点，当前 PATH 上的工具不影响历史结论。
+    g = loadGraph(graphText, loadRegistry(presetsDir), { checkEnv: () => true });
   } catch {
     return null; // preset 卸载/版本漂移/图文本坏 → 冻结不可复现，诚实缺席
   }
