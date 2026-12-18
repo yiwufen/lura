@@ -9,7 +9,7 @@ import type { TestContext } from 'node:test';
 stubDshOnPath();
 
 /**
- * 防递归闸 3（docs/proposal-dsh-plugin.md §4.7）：doctor 对 orchestra-node profile
+ * 防递归闸 3（docs/implementation.md §10.6 闸 3）：doctor 对 orchestra-node profile
  * bundles 的对账——误装 @dsh-orchestra/delegate = 红灯 + 递归警告 + 卸载指引。
  * 断言钉输出文本不钉退出码（doctor 退出码受 dsh 在场与否影响，跨环境不稳）。
  * CLI 子进程模式（cli.test.ts 同款：node 直跑 src/cli.ts 源码形态）。

@@ -1,6 +1,6 @@
 # 节点代理协议（node-agent protocol）
 
-> 节点执行体与编排器之间的运行时信令契约（v1.5 起）。双方**经本协议组合，不做集成**：双向零 import、互不内嵌对方内部知识。N1–N3 的必要性推导见 [node-plugin.md](./node-plugin.md)；supervisor 侧消费落点见 [implementation.md](./implementation.md) §6。
+> 节点执行体与编排器之间的运行时信令契约（v1.5 起）。双方**经本协议组合，不做集成**：双向零 import、互不内嵌对方内部知识。N1–N3 的必要性与职责见[设计 §10.9](./design.md)；supervisor 侧消费落点见[实现指南 §6.10](./implementation.md)。
 
 ---
 

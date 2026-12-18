@@ -140,7 +140,10 @@ dsh 形态把 skill 注册进 dsh 会话目录（`ctx.skills.register`），触�
 ## 文档
 
 - [docs/usage.md](docs/usage.md) — 用户手册（命令参考、内置图与 preset、自建图指南）
-- [docs/design.md](docs/design.md) — 现行设计与[架构决策](docs/adr/README.md)
-- [docs/implementation.md](docs/implementation.md) — 模块与实现约束，附[实测索引](docs/archive/experiments/README.md)
+- [docs/design.md](docs/design.md) — 现行设计
+- [docs/decisions.md](docs/decisions.md) — 架构决策记录（ADR-001 起，按主题，含修订与状态）
+- [docs/implementation.md](docs/implementation.md) — 模块与实现约束
+- [docs/node-protocol.md](docs/node-protocol.md) — 节点代理协议契约
 - [docs/roadmap.md](docs/roadmap.md) — 当前任务、验收条件与待决项
-- [docs/usage.md § 评估流水线](docs/usage.md) — 仓库自带的独立评估器（`node eval/cli.ts`）：种子集、判据链探针、锚点与裁决、变异库回放；第一次评估读数见 [docs/reports/eval-e1-report.md](docs/reports/eval-e1-report.md)
+- [eval/README.md](eval/README.md) — 独立评估器（`node eval/cli.ts`）：命令、口径、首批结果与限制
+- [AGENTS.md](AGENTS.md) — agent 会话工作规则

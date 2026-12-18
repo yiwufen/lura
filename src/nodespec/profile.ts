@@ -1,5 +1,5 @@
 /**
- * orchestra-node 专有 profile（v1.5，node-plugin.md §3.4-1 推荐项）：黑盒/增强双模式的
+ * orchestra-node 专有 profile（v1.5，implementation.md §10.5 安装形态）：黑盒/增强双模式的
  * 安装与探测。组合不集成：spawn 侧只探测「协议实现可用即增强」，不绑实现身份——
  * 满足 node-protocol 的任何插件占这个位置都成立。装配失败 = 警告 + 黑盒，不阻断安装。
  */

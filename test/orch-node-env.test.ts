@@ -10,7 +10,7 @@ import { makeSrcRepo, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
 
 /**
- * 防递归闸 1（docs/proposal-dsh-plugin.md §2/§4.6）：真节点 spawn env 恒含 ORCH_NODE=1
+ * 防递归闸 1（docs/implementation.md §10.6 闸 1）：真节点 spawn env 恒含 ORCH_NODE=1
  * ——黑盒（--profile headless）与增强（--profile orchestra-node）两路共经同一 else 支；
  * FAKE 桩不是 dsh 会话，不注入。手法 = sandbox-scope.test 的假 dsh（记录 argv+env 后退出）。
  * env 断言用记录值：launchNode 子进程 env = 父环境 + 注入项，继承面不产生假阴性。

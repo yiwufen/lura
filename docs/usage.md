@@ -891,27 +891,4 @@ refs/run/<id>/artifacts          # 制品树（文件制品 + 溯源，report �
 
 这一节写给要给本仓库贡献图或 preset 的开发者：评估器拿一批固定任务去跑图，出质量报告，不参与日常交付。只是拿 dsh-orchestra 干活的话，可以跳过。
 
-评估器在 `eval/`，和产品是分开的：它只通过命令行启动产品，只读事件日志和镜像里的 ref，不 import 产品的代码，也不是产品的子命令。入口 `node eval/cli.ts`，不带参数会打印全部用法。设计见 `docs/design.md` 的 ADR-028。
-
-| 想做什么 | 命令 |
-|---|---|
-| 自检种子集（不花 token） | `node eval/cli.ts validate` |
-| 备料隔离环境（跑真模型之前做一次；不花 token） | `node eval/cli.ts isolate` |
-| 种子集 × 图，出报告 | `node eval/cli.ts run seeds`（默认用 FAKE 桩；`--real` 用真模型，过日限台账） |
-| 判据链探针：给定一棵历史交付树，看验证者判什么颜色 | `node eval/cli.ts assets verify` → `node eval/cli.ts run probe --real --graph chain --seed <id>...` |
-| 锚点（验收集）：建档、列待办、出工作单、裁决、回放 | `anchors build --home <dir>` · `anchors list --pending` · `anchors worksheet` · `verdict --run <id> --met yes\|partial\|no` · `run anchor --real --anchor <id>` |
-| 探针回放重算（不花 token）：装配规则改了之后不必重跑模型 | `node eval/cli.ts run probe twin --dir <结果目录>`。同一份验证代码放到验证者当时看到的那棵树上跑一遍，看判色与验证代码对不对得上；带干净孪生树的再对照孪生树；逐条读数落进行里。环境按树自己的锁文件装配，锁文件装不出来时用 `--deps-from <工作副本>` |
-| 变异库回放（不花 token） | `node eval/cli.ts mutants replay`（同上；断网，HOME / DSH_HOME 重定向） |
-| 三级回放的前两级补算（不花 token）：验证代码在交付原样上一致、在 base 上有测试级失败 | `node eval/cli.ts run levels --dir <结果目录>`（只补没有这一项的行；`--rerun` 连已有的也重算） |
-| 从已确认的裁决机械导出检查 | `node eval/cli.ts checks derive` |
-| 看真实使用的情况（只读） | `node eval/cli.ts harvest --home <dir>` |
-| 重算报告 | `node eval/cli.ts report --dir <结果目录>`（验收集的质量读数读锚点库里已确认的裁决，`--anchors <dir>` 指定库） |
-
-几条规矩：
-
-- 真模型消耗受日限台账约束，每天最多 1 亿 token，按原始口径计（全部原样相加；折算口径只记录）。撞服务端限流就停，恢复后带 `--try-resume` 接着跑。
-- 三个 home 全隔离，评估器对真实的 `~/.dsh` 和 `~/.dsh-orchestra` 只读。评估器在检出树里起的进程（装配、验证代码回放、隐藏检查）一律把 `HOME`、`DSH_HOME` 指进工作目录。
-- 锚点库、资产库和结果目录都在仓库外（`~/.dsh-orchestra-eval/`），因为它们里面有你自己仓库的内容。
-- 验收集的质量读数只来自你的裁决；自动推断的处置只是提案。
-
-加题见 `eval/seeds/README.md`；第一次评估的读数和怎么读它在 `docs/reports/eval-e1-report.md`。
+评估器在 `eval/`，和产品是分开的：它只通过命令行启动产品，只读事件日志和镜像里的 ref，不 import 产品的代码，也不是产品的子命令。入口 `node eval/cli.ts`，不带参数会打印全部用法。命令、回放口径、日限与隔离规矩、首批结果、限制和加题步骤统一见 [eval/README.md](../eval/README.md)；设计见 [ADR-028](./decisions.md#adr-028)。

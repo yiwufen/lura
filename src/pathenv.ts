@@ -1,5 +1,5 @@
 /**
- * 路径与 spawn 词汇收口点（docs/platform-adaptation.md P0/刀 C；ADR-020）：PATH 解析、
+ * 路径与 spawn 词汇收口点（docs/implementation.md §6.15–6.16；ADR-020）：PATH 解析、
  * file URL 转换、可执行解析与 spawn 方言的唯一居所。平台差异（path.delimiter、PATHEXT、
  * .cmd/.bat 的 cmd.exe 包装）只允许出现在本文件——调用方手写 split(':') 或直接 spawn
  * .cmd 即跑偏。解析函数纯参数化（platform/pathEnv/pathExt 可注入），双平台语义同测。
