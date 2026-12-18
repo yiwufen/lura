@@ -209,7 +209,7 @@ export function shortRef(ref: string): string {
 export function failureKindLabel(kind: string, compact = false): string {
   const map: Record<string, string> = {
     'budget-exhausted': '节点用量达到上限',
-    crash: '程序意外退出',
+    crash: '执行中断',
     timeout: '超过时限',
     contract: '产出不符合要求',
   };

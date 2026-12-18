@@ -19,7 +19,8 @@ import { slugOfDir, dupStateOf, dupStateOfSlug, crumbsOf, volumeRootOf } from '.
 import { slugOfUrl } from '../src/slug.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
 import { branchChoices, DEFAULT_BASE } from '../src/web/ui/launchForm.ts';
-import { failureSummary, failureEvidence, exitReasonLabel, orphanNote } from '../src/web/ui/failure.ts';
+import { automaticGraph, graphChoices } from '../src/web/ui/graphChoices.ts';
+import { failureSummary, failureHint, authFailure, exitReasonLabel } from '../src/web/ui/failure.ts';
 import { integrationChips, exitLabels, deliveryAction } from '../src/web/ui/integration.ts';
 import type { ChatRow } from '../src/web/dshsessions.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
@@ -1041,64 +1042,86 @@ test('web-ui 交付动作：URL 源直接开 PR，探测中不猜合并方向，
   assert.equal(deliveryAction(true, null, data, 'main'), 'done');
 });
 
-test('web-ui 失败摘要：按终态步骤和轮次对齐，忽略旧失败与并行残留，证据只取相关会话', () => {
-  const labels = new Set<string>();
+test('web-ui 失败提示只取终态可调整的限制，不展示轮次、原始诊断或残留实例', () => {
+  const categories = new Set<string>();
   for (const failedKind of ['crash', 'timeout', 'contract', 'budget-exhausted']) {
     const focus = { inst: 'step-3', node: 'step', attempt: 3, phase: 'failed', failedKind, exitReason: 'blocked' };
     const terminal = { status: 'failed', why: `节点 '${focus.node}' 第 ${focus.attempt} 次尝试失败（分类 ${failedKind}）：exit=1 signal=- refs/heads/x` };
     const insts = [focus, { ...focus, inst: 'old', attempt: 2 }, { ...focus, inst: 'other', node: 'other' },
       { ...focus, inst: 'sibling', phase: 'orphan' }];
-    const summary = failureSummary({ terminal, insts, verdicts: null });
+    const data = { terminal, insts, verdicts: null };
+    const summary = failureSummary(data);
     assert.equal(summary.instance, focus);
-    assert.match(summary.headline, /step.*第 3 次/);
-    assert.doesNotMatch(summary.headline, /exit=|signal=|refs\/heads\/|crash|timeout|contract|budget-exhausted/);
-    assert.match(failureKindLabel(failedKind, true), /[一-龥]/);
-    labels.add(summary.headline);
-    assert.equal(failureEvidence(summary, ['early', '连接被拒绝', 'exit=1 signal=-']), '连接被拒绝');
-    assert.equal(failureEvidence(summary, []), exitReasonLabel(focus.exitReason));
+    assert.equal(summary.kind, failedKind);
+    const hint = failureHint(summary, false);
+    if (failedKind === 'timeout') assert.match(hint, /step.*时限/);
+    else if (failedKind === 'budget-exhausted') assert.match(hint, /step.*token 上限/);
+    else assert.equal(hint, '');
+    assert.doesNotMatch(hint, /exit=|signal=|refs\/heads\/|crash|timeout|contract|budget-exhausted|尝试|实例|报告|未记录/);
+    const label = failureKindLabel(failedKind, true);
+    assert.match(label, /[一-龥]/);
+    categories.add(label);
     const duplicate = { ...focus, inst: 'another', slot: 2 };
-    assert.equal(failureSummary({ terminal, insts: [...insts, duplicate], verdicts: [] }).instance, undefined);
+    assert.equal(failureSummary({ ...data, insts: [...insts, duplicate] }).instance, undefined);
+    for (const t of [null, { ...terminal, status: 'delivered' }, { ...terminal, status: 'aborted' }]) {
+      assert.equal(failureHint(failureSummary({ ...data, terminal: t }), true), '');
+    }
   }
-  assert.equal(labels.size, 4);
-  assert.equal(orphanNote(0, true), '');
-  assert.match(orphanNote(2, true), /2.*不影响/);
-  assert.doesNotMatch(orphanNote(2, true), /resume|恢复|清理|重试/i);
-  assert.doesNotMatch(orphanNote(2, false), /最终/);
+  assert.equal(categories.size, 4);
 });
 
-test('web-ui 失败证据：缺失产物优先于历史报错，中断与非零退出分开解释', () => {
-  const base = { inst: 'job-1', node: 'job', attempt: 1, phase: 'failed' };
-  const summary = (kind: string, detail: string) => failureSummary({
-    terminal: { status: 'failed', why: `节点 'job' 第 1 次尝试失败（分类 ${kind}）：${detail}。重试已耗尽` },
-    insts: [{ ...base, failedKind: kind }], verdicts: null,
-  });
-  assert.equal(failureEvidence(summary('contract', '缺少必需文件'), ['旧错误']), '缺少必需文件');
-  assert.match(summary('crash', '未收集 attempt 收敛：exit=0').headline, /中断/);
-  assert.equal(failureEvidence(summary('crash', 'exit=1 signal=-'), []), '');
+test('web-ui 明确的认证失败才提醒，旧会话、并行歧义和退出文本不能冒充认证失败', () => {
+  const inst = { inst: 'job-1', node: 'job', attempt: 1, phase: 'failed', failedKind: 'crash', exitReason: 'error' };
+  const terminal = { status: 'failed', why: "节点 'job' 第 1 次尝试失败（进程崩溃 crash）：exit=1 signal=-。重试已耗尽" };
+  const data = { terminal, insts: [inst], verdicts: null };
+  const last = { kind: 'error' as const, time: 4, text: '401: 私有错误内容', code: 'AUTH' };
+  const summary = failureSummary(data);
+  const hint = failureHint(summary, authFailure(last));
+  assert.match(hint, /认证.*密钥/);
+  assert.doesNotMatch(hint, /401|私有|AUTH|exit/);
+  for (const row of [undefined, { ...last, code: 'unknown' }, { ...last, code: undefined }]) {
+    assert.equal(failureHint(summary, authFailure(row)), '');
+  }
+  for (const insts of [[], [inst, { ...inst, inst: 'sibling' }], [{ ...inst, exitReason: 'aborted' }],
+    [{ ...inst, attempt: 0 }], [{ ...inst, failedKind: 'timeout' }]]) {
+    assert.equal(failureHint(failureSummary({ ...data, insts }), true), '');
+  }
   assert.equal(exitReasonLabel('completed'), '');
   assert.equal(exitReasonLabel('future-code'), 'future-code');
   assert.equal(new Set(['aborted', 'blocked', 'interrupted', 'max-tokens', 'error'].map(exitReasonLabel)).size, 5);
 });
 
-test('web-ui 验证未通过、合并冲突和未知原因不挪用旧节点崩溃的证据', () => {
+test('web-ui 验证未过只关联当轮证据，流程内部失败不要求用户排查', () => {
   const verify = { node: 'check', inst: 'check-2', attempt: 2, phase: 'succeeded' };
   const insts = [verify, { ...verify, inst: 'check-1', attempt: 1, phase: 'failed', failedKind: 'crash' }];
   const verdicts = [{ ...verify, path: 'report', verdict: 'red' as const, summary: null, reservations: ['缺少验证'] }];
   for (const why of ["节点 'check' 交付自评未通过（verdict=red）", '反馈预算耗尽：check --verdict:red--> build']) {
-    const summary = failureSummary({ insts, verdicts, terminal: { status: 'failed', why } });
+    const terminal = { status: 'failed', why };
+    const summary = failureSummary({ insts, verdicts, terminal });
     assert.equal(summary.instance, verify);
-    assert.match(summary.headline, /未通过验证/);
-    assert.equal(failureEvidence(summary, []), verdicts[0]!.reservations[0]);
+    assert.equal(failureHint(summary, true), '');
     const later = { ...verify, inst: 'check-3', attempt: 3 };
-    const stale = failureSummary({ insts: [...insts, later], verdicts, terminal: { status: 'failed', why } });
-    assert.equal(stale.instance, undefined, '当前轮没有证据时不可指向上一次判红');
-    assert.equal(failureEvidence(stale, []), '');
+    assert.equal(failureSummary({ insts: [...insts, later], verdicts, terminal }).instance, undefined);
   }
-  for (const why of ['多个分支在合并时冲突', '未知原因 exit=1', 'fanout 数量解析失败']) {
+  for (const why of ['多个分支在合并时冲突', '未知原因 exit=1', 'fanout 数量解析失败', '孤儿 attempt 收敛', '未收集 attempt 收敛']) {
     const summary = failureSummary({ insts, verdicts, terminal: { status: 'failed', why } });
     assert.equal(summary.instance, undefined);
-    assert.doesNotMatch(summary.headline, /check|exit=|崩溃/);
+    assert.equal(failureHint(summary, true), '');
   }
+});
+
+test('web-ui 图库与发起选项共用顺序，保留原始描述、无描述图和注册图次序', () => {
+  const automatic = { id: 'compose@2.0.0', source: 'builtin', nodes: 1, description: '规划' };
+  const parallel = { id: 'dev-flow@2.0.0', source: 'builtin', nodes: 6 };
+  const custom = { id: 'compose-more@1.0.0', source: 'registered', nodes: 2, description: '<自定义>' };
+  const regular = { id: 'simple@1.0.0', source: 'builtin', nodes: 1 };
+  const graphs = [custom, parallel, automatic, regular];
+  const choices = graphChoices(graphs);
+  assert.deepEqual(choices, [custom, regular, automatic, parallel]);
+  assert.equal(graphs[1], parallel);
+  assert.deepEqual(choices.filter(automaticGraph), [automatic]);
+  assert.equal(automaticGraph({ ...automatic, source: 'registered' }), false);
+  assert.deepEqual(graphChoices([]), []);
 });
 
 test('web-ui 侧栏搜索：项目、任务、运行和图均可命中，截断后保留字面匹配的原始大小写', () => {

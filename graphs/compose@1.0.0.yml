@@ -3,7 +3,7 @@
 # contract 重试 = 打回重写，crash 重试 = 断电/中断的 resume 收敛通道（T4.5 教训同适用于 compose 阶段）；
 # 耗尽 = 诚实地板（无静默回退）
 graph: compose@1.0.0
-description: '[机制图] 默认路径第一跳——不选图时自动走它（现场决策结构粒度并产图与决策记录），无需也不应手动选择。'
+description: 不确定选哪种流程时，保留「自动」，系统会根据任务安排步骤。
 nodes:
   compose:
     preset: composer@1.x

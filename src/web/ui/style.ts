@@ -466,46 +466,19 @@ body.colResizing .frame { transition: none; }
 /* 集成状态行：PR 徽章即链接——链接下划线/默认色不进徽章观感 */
 .integrationChips a.badge { text-decoration: none; }
 .integrationChips a.badge:hover { filter: brightness(1.15); }
-/* run 页任务引言块（正文 meta 打头常显：run 的意图是用户关注的第一事实；全文展示，不折叠不截断。
-   标签在框外打头、正文只留左右边线不封口——不做整盒包裹的「文本框」观感） */
-.taskBlock { margin-bottom: 4px; }
-.taskBlockLabel { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); padding: 0 15px; margin-bottom: 2px; user-select: none; }
-.task-quote { white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; border-left: 1px solid var(--dsw-alias-border-l1); border-right: 1px solid var(--dsw-alias-border-l1); padding: 2px 14px 4px; }
 /* run 头部任务旁注（id 锚点后常显单行；定长截断在 renderHead 做（26 字同侧栏会话标题），ellipsis 只是窄口兜底） */
 .headTask { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--dsw-alias-label-secondary); }
 .error { border: 1px solid rgba(242, 90, 90, 0.4); background: rgba(242, 90, 90, 0.1); color: var(--dsw-alias-state-error-primary); border-radius: 8px; padding: 8px 12px; }
-/* 失败终态死因块（layout 置顶：失败时它是唯一对象） */
-.outcomeFailed {
-  border: 1px solid var(--line-2); border-radius: var(--radius-lg); padding: 16px 18px;
-  display: grid; gap: 6px; font-size: 13.5px; color: var(--ink-2); line-height: 1.55;
-  overflow-wrap: anywhere; grid-template-columns: minmax(0, 1fr);
-}
 /* run 详情页已归档提示条：状态徽标 + 说明 + 就地恢复（归档后列表不再出现，详情页是找回入口之一） */
 .runArchBar { display: flex; align-items: center; gap: 10px; border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 10px; padding: 8px 14px; margin-bottom: 14px; font-size: 13px; }
 .runArchBar.off { display: none; }
-.outcomeFailed .kv { align-items: flex-start; }
-.failureTitle { font-size: 15px; font-weight: 600; color: var(--danger); }
-.failureEvidence { color: var(--ink); white-space: pre-wrap; }
-.failureEvidence:empty { display: none; }
-.failureImpact, .failureDetails { font-size: 12.5px; color: var(--ink-2); }
-.failureDetails summary { cursor: pointer; width: fit-content; }
-.failureActions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 5px 0; }
-.failureActions a, .failureActions button {
-  display: inline-flex; align-items: center; height: 30px; padding: 0 11px; font-size: 13px;
-  border-radius: var(--radius-md); background: var(--surface); border: 1px solid var(--line-2); color: var(--ink);
-}
-.failureActions > :first-child { background: var(--surface-3); border-color: transparent; font-weight: 500; }
-.failureActions a:hover, .failureActions button:hover:not(:disabled) { background: var(--line-2); }
-.reportFold .reportText {
-  font-size: 13px; line-height: 1.8; background: var(--surface-2); padding: 16px 20px;
-  color: var(--ink-2); max-height: none; border: none; white-space: pre-wrap; overflow-wrap: anywhere;
-}
-.reportText strong { color: var(--ink); font-family: var(--font-sans); font-size: 14px; }
-.reportFold details.fold { border: 0; padding: 4px 0; box-shadow: none; }
-details.fold[hidden] { display: none; }
-.outcomeFailed .nodeErrHead { margin-top: 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
-.outcomeFailed .nodeErr .errText, .instCard .nodeErr .errText { color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
+.runHistory > div:not(:empty) { margin-top: 14px; }
+.runHistory .kv { align-items: flex-start; overflow-wrap: anywhere; }
+.runHistory pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.runHistory .nodeErrHead { margin-top: 8px; font-size: 12px; color: var(--ink-3); }
+.runHistory .nodeErr .errText, .instCard .nodeErr .errText { color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
+details.fold[hidden], .runConclusion[hidden] { display: none; }
 /* 参考细节折叠组（决策记录/人工门禁/路由） */
 details.fold { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 8px 14px 10px; }
 details.fold > summary { cursor: pointer; color: var(--dsw-alias-label-secondary); font-size: 13px; }
@@ -774,41 +747,6 @@ pre {
 .msg.err .ebadge { flex: none; font-size: 11px; font-weight: 600; color: var(--dsw-static-red-400); }
 .msg.err .ecode { flex: none; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
 .msg.err .etext { min-width: 0; color: var(--dsw-alias-state-error-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
-
-/* ---- 图库（M21 T21.2） ---- */
-.gLib { display: flex; gap: 16px; align-items: flex-start; }
-/* 列表是滚动区、不是页面的长度来源：图越攒越多时页高不再跟着涨（否则整页一条长列表 +
-   右侧粘顶预览留出大片空白），列表自己内滚并与预览列同高同起止；图少时高度自适应，观感不变 */
-.gLibList {
-  width: 340px; flex: none; display: flex; flex-direction: column; gap: 4px;
-  position: sticky; top: 0; align-self: flex-start;
-  max-height: calc(100vh - 132px); overflow-y: auto;
-  scrollbar-gutter: stable; /* 内滚条出现/消失不挤动行宽 */
-}
-/* 内滚时「已归档（N）」切换行留在列表顶（归档恢复路径不随滚动跑掉）；
-   flex:none——列表有了 max-height 后切换行也是会被压缩的 flex 项，缺它会从 30px 缩到 22px */
-.gLibList .wbArchToggle { position: sticky; top: 0; z-index: 1; flex: none; background: var(--dsw-alias-bg-base); }
-.gLibRow {
-  display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 10px;
-  border: 1px solid transparent; cursor: pointer; color: inherit;
-}
-.gLibRowMain { display: flex; align-items: center; gap: 10px; }
-/* 描述行（图根字段 description，可选）：单行截断、悬停 title 看全文；缺省整行不出现 */
-.gLibRowDesc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gLibRow:hover { background: var(--dsw-alias-bg-layer-2); }
-.gLibRow.selected { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l2); }
-.gLibRow .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gLibRow .badge { flex: none; font-size: 11px; }
-.gLibRow .muted { flex: none; font-size: 12px; }
-/* 工件列粘顶：聊天滚动时验证徽标/定稿按钮始终在视口内 */
-.gLibPreview {
-  flex: 1; min-width: 0; overflow: auto;
-  position: sticky; top: 0; align-self: flex-start;
-  max-height: calc(100vh - 132px);
-}
-.gLibPreview .gsvg-wrap { margin-top: 10px; }
-/* 预览头部描述全文（清单行是截断单行）：缺省不出现 */
-.gLibPreview .gLibDesc { margin-top: 6px; color: var(--dsw-alias-label-tertiary); }
 
 /* ---- 图工坊（M22） ---- */
 /* 首页内容居中阅读宽列（与工作台 .dashCol 同语义）：整体在 contentScroll 内水平居中 */
@@ -1290,9 +1228,11 @@ pre {
   font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6;
 }
 .taskBlock { margin: 0; }
+.taskBlock summary { width: fit-content; cursor: pointer; color: var(--ink-2); font-size: 13px; }
+.taskBlock summary + .task-quote { margin-top: 8px; }
 .taskBlockLabel { font-size: 11px; font-weight: 600; letter-spacing: 0.03em; color: var(--ink-3); padding: 0; margin-bottom: 4px; }
 .task-quote {
-  border: none; padding: 0; font-size: 15px; line-height: 1.65;
+  overflow-wrap: anywhere; font-size: 15px; line-height: 1.65;
   color: var(--ink); white-space: pre-wrap;
 }
 
@@ -1368,23 +1308,17 @@ pre {
 .welcome p { font-size: 14px; line-height: 1.65; }
 
 /* ---- run 详情 ---- */
-.runBody { max-width: 1180px; margin: 0 auto; }
-.runBody > * + * { margin-top: 20px; }
-.contentHead .headMain { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.runBody { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+.runBody > :empty { display: none; }
+.runBody > .runArchBar, .runBody .exitNote { margin-bottom: 0; }
+.runBody > .runHistory { background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 16px 0; }
+.runBody > .runHistory > summary { color: var(--ink-2); width: fit-content; }
+.headTask[hidden] + .sep { display: none; }
+.contentHead .headMain { min-width: 0; max-width: min(100%, 52ch); display: flex; flex-direction: column; gap: 1px; }
 .contentHead .headMain h1 { font-family: var(--font-mono); font-size: 15px; letter-spacing: 0; }
 .contentHead .headMain .headMeta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-3); }
-.contentHead .headMain .headMeta .mono { font-size: 11.5px; }
+.contentHead .headMain .headMeta .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
 .headStatus .badge { font-size: 11.5px; }
-.summaryGrid {
-  display: flex; flex-wrap: wrap; gap: 0;
-  border: 1px solid var(--line); border-radius: var(--radius-lg);
-  background: var(--surface); overflow: hidden;
-}
-.summaryCell { flex: 1 1 0; min-width: 120px; padding: 12px 16px; border-right: 1px solid var(--line); }
-.summaryCell:last-child { border-right: none; }
-.summaryCell .k { font-size: 11px; font-weight: 500; color: var(--ink-3); letter-spacing: 0.02em; }
-.summaryCell .v { margin-top: 2px; font-size: 14px; font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
-.summaryCell .v.mono { font-size: 13px; }
 .runConclusion {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 9px 14px; border-radius: var(--radius-md);
@@ -1470,24 +1404,48 @@ pre {
 }
 
 /* ---- 图库 ---- */
-.gLib { max-width: 1180px; margin: 0 auto; display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 24px; align-items: start; }
-.gLibList { width: auto; display: flex; flex-direction: column; gap: 4px; }
 .contentScroll > div:empty { display: none; }
+.contentScroll.libraryScroll { container-type: inline-size; padding-bottom: 24px; }
+.gLib {
+  max-width: 1180px; margin: 0 auto; display: grid; align-items: start; gap: 20px;
+  /* 常用三步图原宽 696px，先给画布留出容纳整张图的空间。 */
+  grid-template-columns: clamp(228px, 100% - 718px, 310px) minmax(0, 1fr);
+}
+.gLibList, .gLibPreview { min-width: 0; max-height: calc(100dvh - 112px); overflow-y: auto; }
+.gLibList { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 2px; }
+.gLibList .wbArchToggle { position: sticky; top: 0; z-index: 1; background: var(--surface); }
 .gLibRow {
-  padding: 11px 12px; border: 1px solid transparent; border-radius: var(--radius-md);
-  transition: background-color var(--ds-transition-duration-fast) ease, border-color var(--ds-transition-duration-fast) ease;
+  min-width: 0; display: flex; align-items: center; padding-right: 6px;
+  border-radius: var(--radius-lg); border: 1px solid transparent;
 }
 .gLibRow:hover { background: var(--surface-2); }
-.gLibRow.selected { background: var(--surface-2); border-color: var(--line-2); }
-.gLibRowMain { display: flex; align-items: center; gap: 8px; }
-.gLibRowMain .title { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--ink); }
-.gLibRowMain .badge { font-size: 11px; padding: 1px 7px; }
-.gLibRowMain .muted { font-size: 11.5px; }
-.gLibRowDesc { margin-top: 3px; font-size: 12px; line-height: 18px; color: var(--ink-3); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.gLibPreview { position: sticky; top: 80px; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); padding: 20px; }
-.gLibDesc { font-size: 13.5px; line-height: 1.65; color: var(--ink-2); }
-.gLib h1 { font-size: 20px; }
-.gLibIntro { font-size: 13px; color: var(--ink-3); }
+.gLibRow:has([aria-pressed="true"]) { background: var(--surface-2); border-color: var(--line-2); }
+.gLibPick {
+  flex: 1; min-width: 0; height: auto; padding: 10px 6px 10px 12px;
+  text-align: left; background: transparent; border: none; color: var(--ink);
+}
+.gLibPick:focus-visible { outline-offset: -2px; }
+.gLibPick:hover:not(:disabled) { background: transparent; }
+.gLibPurpose {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere; font-size: 13.5px; line-height: 20px; white-space: normal;
+}
+.gLibIdentity { white-space: nowrap; display: flex; gap: 8px; align-items: center; line-height: 17px; font-size: 12px; }
+.gLibIdentity .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gLibPurpose + .gLibIdentity { margin-top: 5px; color: var(--ink-2); }
+.gLibRow .wbProjAct { flex: none; }
+.gLibPreview { padding: 8px 0 12px; overflow-wrap: anywhere; }
+.gLibHead { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.gLibHead h2 { color: var(--ink-2); font-size: 13px; letter-spacing: 0; }
+.gLibHead button { border-radius: 999px; }
+.gLibDesc { color: var(--ink); font-size: 16px; font-weight: 500; line-height: 1.6; margin: 14px 0; white-space: pre-wrap; }
+.gLibPreview .gsvg-wrap { margin-top: 16px; padding: 24px 0; }
+.gLibPreview .gNodeHint { text-align: center; margin-top: 12px; color: var(--ink-2); }
+@container (max-width: 660px) {
+  .gLib { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .gLibList { max-height: 32dvh; }
+  .gLibPreview { max-height: none; }
+}
 
 /* ---- 图工坊 ---- */
 .studioHome { max-width: 720px; margin: 0 auto; padding-top: clamp(24px, 6vh, 64px); }

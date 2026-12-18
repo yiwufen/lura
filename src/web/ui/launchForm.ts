@@ -8,7 +8,8 @@
  * 输入草稿（launchDraft）：任务/项目/图/起点分支/预算随填随存 localStorage，
  * 关闭、刷新、重开都回填；显式预选（prefillSlug/prefillGraphId）优先于草稿；run 确认创建后清空。
  */
-import { api, type PostRunBody } from './api.ts';
+import { automaticGraph, graphChoices } from './graphChoices.ts';
+import { api, type GraphsResp, type PostRunBody } from './api.ts';
 import { el, errorBar } from './util.ts';
 import { hrefRun } from './router.ts';
 import { filterVisible, onArchivedChanged, readArchivedSlugs } from './projectArchive.ts';
@@ -168,6 +169,7 @@ export function buildLaunchForm(opts: {
   };
   task.addEventListener('input', clearValidation);
   slugSel.addEventListener('change', clearValidation);
+  graphSel.addEventListener('change', clearValidation);
 
   // 起点分支（ADR-014 --base）：随所选项目加载（端点先做源同步，选项即 run 实际可解析的基线）
   let branchRequest = 0;
@@ -252,18 +254,15 @@ export function buildLaunchForm(opts: {
 
   /** 图下拉填充（el() 不落空串属性，option 的空 value 必须显式设——否则 value 退化为占位文本
    * 本身、被当 --graph 参数发给 CLI 立即失败，浏览器验收实锤） */
-  const fillGraphs = (list: { id: string; nodes: number; description?: string }[], keep: string | undefined): void => {
+  const fillGraphs = (list: GraphsResp['graphs'], keep: string | undefined): void => {
     graphSel.replaceChildren();
-    const composerDefault = el('option', { title: '由 agent 按任务自动决定流程' }, ['自动']);
+    const composerDefault = el('option', { title: list.find(automaticGraph)?.description ?? '根据任务自动安排步骤' }, ['自动']);
     composerDefault.value = '';
     graphSel.append(composerDefault);
-    for (const g of list) {
-      // description 悬停可见（图根字段可选人读元数据）：不点开图库也能看图的用途/适用场景
-      const opt = el(
-        'option',
-        { value: g.id, ...(g.description !== undefined ? { title: g.description } : {}) },
-        [`${g.id}（${g.nodes} 节点）`],
-      );
+    for (const g of graphChoices(list)) {
+      // 自动规划的显式选项允许配置规划节点，默认项仍不传 graph。
+      const label = automaticGraph(g) ? `配置自动规划 · ${g.id}` : g.id;
+      const opt = el('option', { value: g.id, ...(g.description ? { title: g.description } : {}) }, [label]);
       if (g.id === keep) opt.selected = true;
       graphSel.append(opt);
     }
@@ -302,7 +301,10 @@ export function buildLaunchForm(opts: {
       syncGraphFold();
       if (slugSel.value !== '') void loadBranches(slugSel.value);
       // 预选图（prefillGraphId 调用方）：直接进配置面板；草稿图静默回填（不自动展开折叠）
-      if (prefillGraphId !== undefined && graphSel.value === prefillGraphId) {
+      if (prefillGraphId && graphSel.value !== prefillGraphId) {
+        graphSel.selectedIndex = -1;
+        status.replaceChildren(errorBar('所选的图已不可用，请重新选择流程。'));
+      } else if (prefillGraphId) {
         graphCfg.setGraph(prefillGraphId);
         openGraphFold();
       } else if (keepGraph !== undefined && graphSel.value === keepGraph) {
@@ -317,6 +319,11 @@ export function buildLaunchForm(opts: {
     const slug = slugSel.value;
     if (slug === '' || task.value.trim().length === 0) {
       status.replaceChildren(errorBar('项目与任务必填'));
+      return;
+    }
+    if (graphSel.selectedIndex < 0) {
+      status.replaceChildren(errorBar('请选择流程。'));
+      graphSel.focus();
       return;
     }
     if (baseSel.disabled || baseSel.selectedOptions[0]?.disabled) {

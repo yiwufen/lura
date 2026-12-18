@@ -4,7 +4,7 @@
 # （契约非空性对照 run 起点，design §8.4② 2026-09-06 修订）。
 # 无人工门禁：交付是惰性补丁分支，fetch/merge 即人工审阅点（页面 diff + 技能 diff 同审）。
 graph: ux-loop@1.0.0
-description: 视觉迭代环：页面开发 ⇄ 模拟用户体验验收的红回环，小步改进界面与视觉并沉淀经验；交付为惰性补丁分支，fetch/merge 即人工审阅点。
+description: 改进网页界面，查看实际截图，找出问题再调整。
 nodes:
   dev:
     preset: ux-dev@1.x

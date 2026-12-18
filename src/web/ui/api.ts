@@ -301,8 +301,6 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(source),
     }),
-  report: (slug: string, runId: string) =>
-    request<{ report: string }>(`${runBase(slug, runId)}/report`),
   /** 交付出口三件（ADR-015，均 spawn CLI）：fetch 物化同名分支 / merge 合入 --into 检出分支 / pr 推送并开 PR */
   fetchInto: (slug: string, runId: string, into: string) =>
     request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/fetch`, {

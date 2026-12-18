@@ -2,7 +2,7 @@ import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type Artif
 import { el, errorBar, phaseClass, splitUsage, fmtDuration, failureKindLabel, truncate, shortRef, statusLabel } from './util.ts';
 import { iconElement } from './icon.ts';
 import { buildLaunchForm, DEFAULT_BASE } from './launchForm.ts';
-import { exitReasonLabel, failureSummary, failureEvidence, orphanNote } from './failure.ts';
+import { exitReasonLabel, failureSummary, failureHint, authFailure } from './failure.ts';
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG, type NodeModelTags } from './graph.ts';
 import { fmtTokenCap, loadModels, loadSpecs, renderNodeInfo, specOf } from './nodeinfo.ts';
@@ -63,7 +63,7 @@ function alignBreathe(root: HTMLElement): void {
  * SSE 通知驱动的防抖 refetch（+5s 保险轮询兜底）；终态即停订阅。
  * 布局（D-14 图为中心）：图对全部运行状态打头（正文不按终态特化重排）；节点可点开——
  * 节点注意力卡四区（结论/制品/过程/会话），验证结论（verdict+summary）在卡内上浮；
- * 决策记录/人工门禁/路由为参考细节，收进默认折叠的「细节」组。
+ * 自动选图、门禁、路由与诊断只在执行记录中呈现。
  * 图节点可点选 → 右侧抽屉呈现实例明细；节点会话视图 = 刀 2c。
  */
 export function renderRun(main: HTMLElement, slug: string, runId: string): () => void {
@@ -94,18 +94,23 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     }
   });
 
-  // 正文区块（各自带 h2 标题——顺序随运行状态重排，见 layout()）
   const metaBox = el('div', { class: 'runMeta' });
-  const outcomeBox = el('div', {});
+  const fullTask = el('details', { class: 'taskBlock' });
+  const hint = el('div', { class: 'runConclusion', role: 'status', hidden: true });
   const graphBox = el('div', { id: 'graph-view' });
   const instsBox = el('div', { class: 'instsTable' });
-  const history = el('details', { class: 'fold' });
   const artsBox = el('div', {});
-  const reportBody = el('div', {});
-  const reportBox = el('details', { class: 'fold reportFold' });
+  const historyStats = el('div', { class: 'kv muted' });
   const detailBody = el('div', {});
-  const detailFold = el('details', { class: 'fold' }, [el('summary', {}, ['流程记录']), detailBody]);
-  const runBody = el('div', { class: 'runBody' }, [errBox, archBar, metaBox, graphBox, instsBox, artsBox]);
+  const diagnostics = el('div', { class: 'runDiagnostics' });
+  const history = el('details', { class: 'fold runHistory' }, [
+    el('summary', {}, ['执行记录']), historyStats, diagnostics, instsBox, detailBody,
+  ]);
+  const exitNoteBox = el('div', {});
+  // 运行中与终态共用同一棵正文树，切换状态不重挂制品查看器。
+  const runBody = el('div', { class: 'runBody' }, [
+    errBox, archBar, metaBox, hint, exitNoteBox, graphBox, artsBox, history,
+  ]);
   const scroll = el('div', { class: 'contentScroll' }, [runBody]);
 
   main.append(headBar, scroll, drawer);
@@ -122,10 +127,10 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let lastD: RunDetail | null = null;
   let lastG: GraphResp | null = null;
   let lastLib: GraphsResp | null = null; // 图库清单（「图不可回读」时给同名图跳转）
-  // 失败实例的节点自报错误（死因原文）：模型不可达/鉴权失败等只在节点会话档里，run 事件只有
+  // 失败实例的节点自报错误：模型不可达/鉴权失败等只在节点会话档里，run 事件只有
   // kind=crash + 插件 reason=error。按 inst 懒拉一次会话快照并缓存（5s 轮询不重拉）。
   // null = 拉取中；{reason} = 会话档不可用（降级原因）；{errors:[]} = 档可用但无错误原文
-  const nodeErrs = new Map<string, { errors: NodeError[] } | { reason: string } | null>();
+  const nodeErrs = new Map<string, { errors: NodeError[]; auth: boolean } | { reason: string } | null>();
   let saveGraphNote: string | null = null; // 沉淀动作反馈（refresh 重绘保持）
   // 交付出口三件（ADR-015）：物化 / 本地合并 / 托管 PR——同一目标推导与 spawn 轮询。
   // 本地路径源 = 源仓库即用户工作副本，纯按钮直达；远程源点击后才展开一次输入（localStorage 按项目记住，服务器零状态）
@@ -135,7 +140,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let sourceKind: 'url' | 'local' | 'empty' | null = null; // 项目源形态（ADR-022：URL 源 pr 免副本直达）
   // 交付出口反馈条（正文顶部，成功/停摆/失败同位）：状态点 + 一行摘要 + 折叠原文 + 可关闭。
   // 舒适纪律 = 成功轻声（绿点 muted 一行不打扰）、停摆/失败才提高存在感（琥珀/红左边线）、原文永不默认展开
-  const exitNoteBox = el('div', {});
   let exitNote: { kind: ExitKind; status: 'ok' | 'halt' | 'error'; summary: string; output: string } | null = null;
   const remoteBox = el('span', {}); // 远程源的展开输入（点交付出口按钮才出现）
   // 集成状态行（收口后迭代）：delivered 才有 mainline 可查——惰性拉一次（5s 轮询不重拉），
@@ -169,7 +173,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       // 按钮可用性取决于 target 是否可推导——source 到达后刷新一次头部动作区
       if (!syncBusy && lastD?.terminal?.status === 'delivered') {
         renderHead(lastD);
-        renderMeta(lastD, lastG);
+        renderMeta(lastD);
       }
     })
     .catch(() => {
@@ -202,7 +206,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         intoOrigin = r.intoOrigin;
         if (!syncBusy && lastD !== null && lastD.terminal?.status === 'delivered') {
           renderHead(lastD);
-          renderMeta(lastD, lastG);
+          renderMeta(lastD);
         }
       })
       .catch(() => {
@@ -211,7 +215,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         intoOrigin = null;
         if (!syncBusy && lastD !== null && lastD.terminal?.status === 'delivered') {
           renderHead(lastD);
-          renderMeta(lastD, lastG);
+          renderMeta(lastD);
         }
       });
   }
@@ -333,7 +337,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           loadIntegration();
           if (lastD !== null) {
             renderHead(lastD);
-            renderMeta(lastD, lastG);
+            renderMeta(lastD);
           }
           return;
         }
@@ -363,14 +367,14 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           }, { once: true });
           else renderHeadActions(lastD);
         }
-        if (lastD !== null) renderMeta(lastD, lastG);
+        if (lastD !== null) renderMeta(lastD);
       })
       .catch((e: Error) => {
         if (seq !== integrationSeq || !alive) return;
         integrationError = e.message;
         if (lastD !== null) {
           if (!syncBusy) renderHeadActions(lastD);
-          renderMeta(lastD, lastG);
+          renderMeta(lastD);
         }
       });
   }
@@ -384,6 +388,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     if (name === null || lastD === null) return;
     if (name !== selectedNode) dv = null; // 换节点即弃置抽屉内查看器
     selectedNode = selectedNode === name ? null : name;
+    if (selectedNode !== null) ensureNodeErrors(lastD);
     renderGraph(lastD, lastG);
     renderDrawer(lastD, lastG);
     if (selectedNode !== null) revealNode(selectedNode);
@@ -419,56 +424,22 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   };
   window.addEventListener('keydown', onKey);
 
-  /** 已上屏的正文区块序（layout 稳定性判据）：区块元素恒为同一组引用，序不变即不换位 */
-  let laidOut: HTMLElement[] | null = null;
-
-  /** 正文布局（D-14：图对全部运行状态打头，正文不按终态特化重排）：
-   *  failed 保留终态横幅（why/mainline 是 run 级事实）；报告仅终态呈现（运行中随事件增长，呈现无锚）。 */
-  function layout(d: RunDetail): void {
-    const failed = d.terminal !== null && d.terminal.status === 'failed';
-    const order: HTMLElement[] = [
-      metaBox,
-      ...(failed ? [outcomeBox] : [exitNoteBox]),
-      graphBox,
-      failed ? history : instsBox,
-      artsBox,
-      ...(d.terminal !== null ? [reportBox] : [detailFold]),
-    ];
-    // 整树换位（终态进出时顺序变化）会带走滚动容器的阅读位置——先记后还；
-    // 序未变（周期刷新的常态）不做换位：detach/重挂会清掉制品查看器等内滚元素的 scrollTop，
-    // 且发生在 drawArts 的「先记后还」之前，读面表现为阅读位置每隔一个刷新周期被拨回顶部。
-    const same = laidOut !== null && laidOut.length === order.length && laidOut.every((b, k) => b === order[k]);
-    if (same) return;
-    // 真要换位（终态进出）：内滚查看器的 scrollTop 会在 detach 时丢——先寄存，drawArts 重建后回还
-    const prevBody = viewerHost?.querySelector('pre, .artMd');
-    if (prevBody instanceof HTMLElement) stashedViewerTop = prevBody.scrollTop;
-    const top = scroll.scrollTop;
-    scroll.replaceChildren(errBox, archBar, ...order);
-    scroll.scrollTop = top;
-    // 换位重挂后立即回还查看器内滚位置（终态进出只有一次，但避免 drawArts 异步重建前的一帧跳顶）
-    if (stashedViewerTop !== null && stashedViewerTop > 0) {
-      const pb = viewerHost?.querySelector('pre, .artMd');
-      if (pb instanceof HTMLElement) pb.scrollTop = stashedViewerTop;
-    }
-    laidOut = order;
-  }
-
   /** M21：采纳图沉淀入注册处（spawn CLI graphs save，幂等；202 = 子进程已起） */
   function saveGraphBtn(): HTMLElement {
     const btn = el('button', {}, [saveGraphNote === 'busy' ? '沉淀中…' : '沉淀入图库']);
     if (saveGraphNote === 'busy') btn.disabled = true;
     btn.addEventListener('click', () => {
       saveGraphNote = 'busy';
-      renderMeta(lastD!, lastG);
+      renderMeta(lastD!);
       void api
         .saveGraph(slug, runId)
         .then(() => {
-          saveGraphNote = '已触发沉淀（graphs save 子进程，幂等）——稍后图库可见';
-          if (lastD !== null) renderMeta(lastD, lastG);
+          saveGraphNote = '已提交保存请求，请稍后在图库查看。';
+          if (lastD !== null) renderMeta(lastD);
         })
         .catch((e: Error) => {
           saveGraphNote = `沉淀失败：${e.message}`;
-          if (lastD !== null) renderMeta(lastD, lastG);
+          if (lastD !== null) renderMeta(lastD);
         });
     });
     return btn;
@@ -504,7 +475,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       loadIntegration();
       if (lastD !== null) {
         renderHeadActions(lastD);
-        renderMeta(lastD, lastG);
+        renderMeta(lastD);
         moreLabel.focus();
       }
     };
@@ -559,34 +530,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     }
   }
 
-  function renderReport(d: RunDetail): void {
-    if (d.terminal === null) return;
-    const hint = d.terminal.status === 'delivered' ? '交付内容、验证结果和用量'
-      : d.terminal.status === 'failed' ? '失败原因、执行过程和用量' : '执行过程和用量';
-    reportBox.replaceChildren(
-      el('summary', {}, ['完整报告', el('span', { class: 'muted' }, [hint])]),
-      reportBody,
-      detailFold,
-    );
-  }
-  reportBox.addEventListener('toggle', () => {
-    if (!reportBox.open || reportBox.dataset.loaded) return;
-    reportBox.dataset.loaded = 'pending';
-    reportBody.replaceChildren(el('div', { class: 'muted' }, ['正在读取报告…']));
-    void api.report(slug, runId).then(({ report }) => {
-      reportBox.dataset.loaded = '1';
-      const pre = el('pre', { class: 'reportText' });
-      for (const part of report.split(/(^──[^\n]+──$)/m)) {
-        pre.append(part.startsWith('──') ? el('strong', {}, [part]) : part);
-      }
-      reportBody.replaceChildren(pre);
-      if (reportBox.open && document.activeElement === reportBox.querySelector('summary')) reportBox.scrollIntoView({ block: 'start' });
-    }).catch((e: Error) => {
-      delete reportBox.dataset.loaded;
-      reportBody.replaceChildren(errorBar(e.message));
-    });
-  });
-
   /** 已归档提示条：归档集合命中 = 提示 + 就地恢复；恢复/归档事件到达即重绘 */
   function renderArchBar(): void {
     if (!readArchivedRunKeys().has(runArchiveKey(slug, runId))) {
@@ -606,9 +549,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
 
   function renderHead(d: RunDetail): void {
     // 标题锚点 = run id（任务文本变长且将多模态，不作标题）；任务以旁注常显在头行，全文在正文引言块
-    const task = d.run?.task ?? '';
+    const task = d.run?.task?.trim() ?? '';
     if (task.length > 0) {
-      headTask.textContent = truncate(task, 60);
+      headTask.textContent = truncate(task.replace(/\s+/g, ' '), 60);
       headTask.title = task;
       headTask.hidden = false;
     } else {
@@ -616,7 +559,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       headTask.title = '';
       headTask.hidden = true;
     }
-    headGraph.textContent = d.summary.graph;
+    headGraph.textContent = d.adopted?.graph ?? d.summary.graph;
     headGraph.title = d.summary.graph;
     // 一颗状态 pill 说清：等门禁时「等待确认」就是状态本身（interrupted 是内部枚举，不与它并列）
     headStatus.replaceChildren(
@@ -634,11 +577,18 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         renderDelivery();
         return;
       }
+      const task = d.run?.task;
+      if (d.terminal.status === 'failed' && task?.trim()) {
+        const retry = el('button', { title: '核对项目和任务后再发起' }, ['重新发起…']);
+        retry.onclick = () => openRetry(task);
+        headActions.replaceChildren(retry);
+        return;
+      }
       headActions.replaceChildren();
       return;
     }
     if (actioning) {
-      headActions.replaceChildren(el('span', { class: 'muted' }, ['已触发 CLI 子进程——事件到达后自动刷新']));
+      headActions.replaceChildren(el('span', { class: 'muted' }, ['正在处理…']));
       return;
     }
     const fire = (buttons: HTMLButtonElement[], run: () => Promise<unknown>): void => {
@@ -674,34 +624,13 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     }
   }
 
-  function renderMeta(d: RunDetail, g: GraphResp | null): void {
-    // done/total 是终态实例数；「完成」与失败态并存会自相矛盾——按失败数如实计数
-    const failed = d.insts.filter((i) => i.phase === 'failed').length;
-    const usage = splitUsage(d.tokens.total);
+  function renderMeta(d: RunDetail): void {
     const notes: string[] = [];
-    if (d.summary.awaitingGate) notes.push('停在人工门禁：右上角「放行」续跑下游，「放弃」则下游取消');
+    if (d.summary.awaitingGate) notes.push('请确认是否继续。选择「放行」执行后续步骤，或「放弃」结束任务。');
     else if (d.summary.status === 'stopped') notes.push('任务已停止。点「恢复」可继续执行。');
     else if (d.summary.status === 'stopped-unknown') notes.push('无法确认任务是否还在运行。若已停止，可尝试恢复。');
 
-    const stat = (k: string, v: string, opts: { mono?: boolean; title?: string } = {}): HTMLElement =>
-      el('div', { class: 'summaryCell', ...(opts.title !== undefined ? { title: opts.title } : {}) }, [
-        el('div', { class: 'k' }, [k]),
-        el('div', { class: `v${opts.mono === true ? ' mono' : ''}` }, [v]),
-      ]);
-    const summary = el('div', { class: 'summaryGrid' }, [
-      stat('实例', `${d.summary.done}/${d.summary.total}${failed > 0 ? ` · ${failed} 失败` : ''}`),
-      stat('时长', fmtDuration(d.durationS)),
-      stat(
-        'token',
-        usage.total,
-        { mono: true, title: `${d.tokens.covered}/${d.tokens.of} 实例上报用量 · ${usage.parts.map((p) => `${p.label} ${p.value}`).join(' · ') || '无细分'}` },
-      ),
-      stat('图', g?.graphId ?? d.summary.graph, { mono: true, title: '本次 run 的执行图' }),
-    ]);
-    if (d.orphans.length && d.terminal?.status !== 'failed') notes.push(orphanNote(d.orphans.length, !!d.terminal));
-    const noteBox = notes.length ? el('div', { class: d.terminal ? 'muted' : 'runConclusion' }, notes) : null;
-    // 结论 / 集成 / 采纳：同属「这次 run 落在哪」，合为一张状态卡（行 = 标签 + 内容），
-    // 不再散成三行 kv；失败终态走 outcomeBox 置顶（见 layout），此处只收非失败终态
+    const noteBox = notes.length ? el('div', { class: 'runConclusion' }, notes) : null;
     const statusRows: HTMLElement[] = [];
     if (d.terminal !== null && d.terminal.status !== 'failed') {
       statusRows.push(
@@ -746,9 +675,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     if (d.adopted !== null) {
       statusRows.push(
         el('div', { class: 'statusRow' }, [
-          el('span', { class: 'slabel' }, ['采纳']),
+          el('span', { class: 'slabel' }, ['流程']),
           el('div', { class: 'sbody' }, [
-            el('span', { class: 'muted' }, [`采纳切换：${d.adopted.graph}（来自 ${d.adopted.inst} 的图制品）`]),
+            el('span', { class: 'muted', title: d.adopted.inst }, [`自动规划 · ${d.adopted.graph}`]),
             saveGraphBtn(),
             ...(saveGraphNote !== null ? [el('span', { class: 'muted' }, [saveGraphNote])] : []),
           ]),
@@ -756,17 +685,21 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       );
     }
     const statusPanel = statusRows.length > 0 ? el('div', { class: 'statusPanel' }, statusRows) : null;
-    // 任务引言块（run 的意图常显打头——用户进 run 页第一问是「这个 run 在做什么」；默认展开展示全文）
-    const taskLead =
-      d.run?.task !== undefined && d.run.task.length > 0
-        ? el('div', { class: 'taskBlock' }, [
-            el('div', { class: 'taskBlockLabel' }, ['任务']),
-            el('div', { class: 'task-quote' }, [d.run.task]),
-          ])
-        : el('div', { class: 'muted' }, ['（旧日志无任务记录）']);
+    const task = d.run?.task?.trim();
+    let taskLead: HTMLElement | null = null;
+    if (task) {
+      const text = el('div', { class: 'task-quote' }, [task]);
+      if (task.length > 120 || task.split('\n').length > 3) {
+        if (fullTask.querySelector('.task-quote')?.textContent !== task) {
+          fullTask.replaceChildren(el('summary', {}, ['任务原文']), text);
+        }
+        taskLead = fullTask;
+      } else {
+        taskLead = el('div', { class: 'taskBlock' }, [el('div', { class: 'taskBlockLabel' }, ['任务']), text]);
+      }
+    }
     metaBox.replaceChildren(
-      taskLead,
-      summary,
+      ...(taskLead ? [taskLead] : []),
       ...(noteBox !== null ? [noteBox] : []),
       ...(statusPanel !== null ? [statusPanel] : []),
     );
@@ -775,24 +708,31 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   /** 失败实例的节点自报错误：按 inst 懒拉一次会话档快照（缓存；未拉过才发请求） */
   function ensureNodeErrors(d: RunDetail): void {
     if (d.run?.fake) return;
-    const focus = d.terminal?.status === 'failed' ? failureSummary(d).instance : undefined;
-    for (const i of focus ? [focus, ...d.insts] : d.insts) {
-      if ((i.phase !== 'failed' && i !== focus) || nodeErrs.has(i.inst)) continue;
+    const summary = failureSummary(d);
+    const focus = summary.instance;
+    const checkAuth = summary.kind === 'crash' && focus?.exitReason === 'error';
+    for (const i of d.insts) {
+      const inspecting = (history.open || i.node === selectedNode) && (i.phase === 'failed' || i === focus);
+      if (!inspecting && !(checkAuth && i === focus)) continue;
+      if (nodeErrs.has(i.inst)) continue;
       nodeErrs.set(i.inst, null);
       void api
         .session(slug, runId, i.inst)
         .then(
-          (s) => nodeErrs.set(i.inst, s.available ? { errors: nodeErrorsOf(s.rows) } : { reason: s.reason }),
+          (s) => nodeErrs.set(i.inst, s.available ? { errors: nodeErrorsOf(s.rows), auth: authFailure(s.rows.at(-1)) } : { reason: s.reason }),
           (e: Error) => nodeErrs.set(i.inst, { reason: e.message }),
         )
         .then(redrawErrSurfaces);
     }
   }
 
-  /** 节点错误到达后的定点补绘（失败块与节点抽屉；其余区块不受影响） */
+  history.addEventListener('toggle', () => {
+    if (history.open && lastD) ensureNodeErrors(lastD);
+  });
+
   function redrawErrSurfaces(): void {
     if (!alive || lastD === null) return;
-    renderOutcome(lastD);
+    renderDiagnostics(lastD);
     renderDrawer(lastD, lastG);
   }
 
@@ -855,70 +795,25 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     form.focus();
   }
 
-  const technicalBody = el('div', {});
-  const technical = el('details', { class: 'failureDetails' }, [el('summary', {}, ['技术细节']), technicalBody]);
-  const cause = el('div', { class: 'failureEvidence', 'aria-live': 'polite' });
-  const advice = el('div', {});
-  const failureActions = el('div', { class: 'failureActions' });
-  const failureCard = el('section', { class: 'outcomeFailed' });
-  function renderOutcome(d: RunDetail): void {
-    if (d.terminal?.status !== 'failed') {
-      outcomeBox.replaceChildren();
-      return;
-    }
+  function renderDiagnostics(d: RunDetail): void {
     const summary = failureSummary(d);
     const inst = summary.instance;
     const session = inst && nodeErrs.get(inst.inst);
-    const evidence = failureEvidence(summary,
-      inst?.phase === 'failed' && session && 'errors' in session ? session.errors.map((e) => e.text) : []);
-    const unexplained = !evidence && session !== null && inst?.failedKind === 'crash';
-    cause.textContent = evidence;
-    advice.textContent = unexplained
-      ? session && 'errors' in session
-        ? '没有记录具体原因。可先查看节点会话，确认退出前执行到了哪一步。'
-        : '没有记录具体原因。可展开技术细节查看退出信息。'
-      : summary.advice;
-    technicalBody.replaceChildren(
-      el('pre', {}, [[
-        d.terminal.why, d.terminal.mainline,
-        inst ? `实例 ${inst.inst}` : '',
-        inst?.exitReason ? `退出原因 ${inst.exitReason}` : '',
-        session && 'reason' in session ? `会话不可用 · ${session.reason}` : '',
-        d.orphans.length ? `未记录结果 · ${d.orphans.join('、')}` : '',
-      ].filter(Boolean).join('\n')]),
+    const message = failureHint(summary, !!session && 'auth' in session && session.auth);
+    if (hint.textContent !== message) hint.textContent = message;
+    hint.hidden = !message;
+    const raw = [
+      ...(d.terminal?.status === 'failed' ? [d.terminal.why, d.terminal.mainline] : []),
+      inst ? `实例 ${inst.inst}` : '',
+      inst?.exitReason ? `退出原因 ${inst.exitReason}` : '',
+      session && 'reason' in session ? `会话不可用 · ${session.reason}` : '',
+      d.orphans.length ? `未记录结果 · ${d.orphans.join('、')}` : '',
+    ].filter(Boolean).join('\n');
+    diagnostics.replaceChildren(
+      ...(raw ? [el('pre', {}, [raw])] : []),
+      ...(inst && session && 'errors' in session ? [el('a', { href: hrefSession(slug, runId, inst.inst) }, ['查看节点会话'])] : []),
       ...nodeErrBlock(d),
     );
-    // 会话陆续返回时只补证据，不移走焦点或重置已展开的详情。
-    if (session && 'errors' in session && inst && !failureActions.querySelector('a')) {
-      failureActions.prepend(el('a', { href: hrefSession(slug, runId, inst.inst) }, ['查看节点会话']));
-    }
-    if (failureCard.parentElement === outcomeBox) return;
-    const report = el('button', {}, ['查看完整报告']);
-    report.onclick = () => {
-      reportBox.open = true;
-      reportBox.querySelector('summary')?.focus({ preventScroll: true });
-      reportBox.scrollIntoView({ block: 'start' });
-    };
-    failureActions.append(report);
-    const task = d.run?.task;
-    if (task?.trim()) {
-      const retry = el('button', { title: '核对项目和任务后再发起' }, ['重新发起…']);
-      retry.onclick = () => openRetry(task);
-      failureActions.append(retry);
-    }
-    failureCard.replaceChildren(
-      el('div', { class: 'failureTitle' }, [summary.headline]),
-      cause,
-      advice,
-      el('div', { class: 'failureImpact' }, [
-        '本次运行已结束，未自动合并到你的仓库。',
-        ...(d.insts.some((i) => i.phase === 'succeeded') ? ['已完成的产出写入了本次运行的分支，旧分支可能已被清理。'] : []),
-      ]),
-      failureActions,
-      ...(d.orphans.length ? [el('div', { class: 'failureImpact' }, [orphanNote(d.orphans.length, true)])] : []),
-      technical,
-    );
-    outcomeBox.replaceChildren(failureCard);
   }
 
   function renderGraph(d: RunDetail, g: GraphResp | null): void {
@@ -1137,7 +1032,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           ]),
           ...(i.branch !== undefined ? [el('div', { class: 'kv mono muted' }, [i.branch])] : []),
           ...(i.usage !== undefined ? [el('div', { class: 'kv' }, [`token ${i.usage}`])] : []),
-          ...(i.failedKind !== undefined ? [el('div', { class: 'kv' }, [`失败原因：${failureKindLabel(i.failedKind)}`])] : []),
+          ...(i.failedKind !== undefined ? [el('div', { class: 'kv' }, [`执行情况：${failureKindLabel(i.failedKind)}`])] : []),
           ...(i.exitReason !== undefined ? [el('div', { class: 'kv muted' }, [`退出原因：${exitReasonLabel(i.exitReason) || '已完成'}`])] : []),
           ...instNodeErrLines(i.inst),
           ...(i.worktree !== undefined ? [el('div', { class: 'kv muted mono' }, [i.worktree])] : []),
@@ -1209,10 +1104,17 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         ]),
       );
     }
-    const failed = d.terminal?.status === 'failed';
-    if (failed) history.replaceChildren(el('summary', {}, [`执行记录（${d.insts.length} 次尝试）`]), instsBox);
+    const usage = splitUsage(d.tokens.total);
+    historyStats.replaceChildren(
+      el('span', {}, [`${d.insts.length} 次尝试`]),
+      el('span', {}, [fmtDuration(d.durationS)]),
+      el('span', { title: `${d.tokens.covered}/${d.tokens.of} 实例上报用量 · ${usage.parts.map((p) => `${p.label} ${p.value}`).join(' · ') || '无细分'}` }, [`${usage.total} token`]),
+    );
+    if (!d.insts.length) {
+      instsBox.replaceChildren();
+      return;
+    }
     instsBox.replaceChildren(
-      ...(failed ? [] : [secHead('实例时间线')]),
       el('table', {}, [
         el('thead', {}, [
           el('tr', {}, [
@@ -1222,7 +1124,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
             el('th', {}, ['状态']),
             el('th', {}, ['分支']),
             el('th', {}, ['token']),
-            el('th', {}, ['失败原因']),
+            el('th', {}, ['执行情况']),
           ]),
         ]),
         tbody,
@@ -1245,7 +1147,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         route.with.length ? el('span', { class: 'muted' }, [`附带 ${route.with.join('、')}`]) : null,
       ]));
     }
-    detailFold.hidden = !rows.length;
     detailBody.replaceChildren(...rows);
   }
 
@@ -1267,8 +1168,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
    * refresh 周期重建树会丢内容——已取文本缓存于 openedContent，重绘时同步回填（不重取、不滚动）。 */
   let viewerHost: HTMLElement | null = null;
   let openedContent: string | null = null;
-  /** layout 真换位（终态进出）时寄存的查看器内滚位置：换位 detach 在 drawArts 捕获之前发生 */
-  let stashedViewerTop: number | null = null;
 
   /** 打开制品查看器（制品树与节点注意力卡的证据/制品区共用入口）：
    *  同路径且文本在手 = 只滚动不重取；内容缺失（首开/上次失败）= 重取（防「读取…」挂死）。 */
@@ -1314,7 +1213,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const prevTop = prevBody instanceof HTMLElement ? prevBody.scrollTop : 0;
     viewerHost = null;
     if (arts === null) {
-      stashedViewerTop = null;
       artsBox.replaceChildren(secHead('制品'), el('div', { class: 'muted' }, ['…']));
       return;
     }
@@ -1330,7 +1228,10 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       g.push(it);
     }
     const tree = el('div', { class: 'art-tree' });
-    if (groups.size === 0) tree.append(el('div', { class: 'empty' }, ['无制品登记']));
+    if (groups.size === 0) {
+      artsBox.replaceChildren();
+      return;
+    }
     for (const [inst, items] of groups) {
       const meta = arts.metas[inst];
       const card = el('div', { class: 'artGroup' });
@@ -1396,11 +1297,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       tree,
     );
     // 回还阅读位置：必须先挂树再设 scrollTop——离屏（未 attach）元素没有滚动盒，赋值会被钳到 0
-    const restoreTop = prevTop > 0 ? prevTop : (stashedViewerTop ?? 0);
-    stashedViewerTop = null;
-    if (restoreTop > 0) {
+    if (prevTop > 0) {
       const nb = viewerHost?.querySelector('pre, .artMd');
-      if (nb instanceof HTMLElement) nb.scrollTop = restoreTop;
+      if (nb instanceof HTMLElement) nb.scrollTop = prevTop;
     }
   }
 
@@ -1435,14 +1334,12 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       ensureNodeErrors(d); // 失败实例的节点自报错误（懒拉一次，缓存）
       renderHead(d);
       renderArchBar();
-      renderMeta(d, g);
-      renderOutcome(d);
-      renderReport(d);
+      renderMeta(d);
+      renderDiagnostics(d);
       renderGraph(d, g);
       renderDrawer(d, g);
       renderInsts(d);
       renderDetails(d);
-      layout(d);
       if (d.terminal !== null) {
         events.close();
         clearInterval(guard);
