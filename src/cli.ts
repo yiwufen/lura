@@ -21,7 +21,6 @@ import {
   readModelCatalog,
   splitComposite,
   dshVersionInfo,
-  knownGitSandboxLimit,
   dshEnvIssues,
   describeDshEnvIssues,
   profilePatchPath,
@@ -29,7 +28,7 @@ import {
   findPiAiDataDir,
   syncProviderConfigFromProfiles,
 } from './nodespec/dshmodels.ts';
-import { dshHome, enhancedProfileReady, setupOrchestraProfile, credentialFile, orchestraProfileDir } from './nodespec/profile.ts';
+import { enhancedProfileReady, setupOrchestraProfile, credentialFile, orchestraProfileDir } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
 import { builtinGraphNames, loadNamedGraph, registeredGraphDir, graphCatalog } from './graph/resolve.ts';
@@ -40,7 +39,7 @@ import { artifactsRef } from './repo/refs.ts';
 import { runGraph, abortRun, genRunId, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
 import { acquireRunLock, readRunLock } from './scheduler/runlock.ts';
-import { awaitPidExit, defaultWindowsDshEntry, probePid, requestSupervisorStop } from './scheduler/process.ts';
+import { awaitPidExit, graphNodePermissionMode, probePid, requestSupervisorStop } from './scheduler/process.ts';
 import { resolveExecutable, spawnPlan } from './pathenv.ts';
 import { githubSlug } from './repo/integration.ts';
 import { groupPidsOf, localLiveness, reconcile, runView } from './report/reconcile.ts';
@@ -199,6 +198,11 @@ function parseFake(args: Args): { behaviors: Record<string, string> } | null {
   return args.flags.has('fake') ? { behaviors: inject ? parseInject(inject) : {} } : null;
 }
 
+function nodePermissionWarning(): string | undefined {
+  const mode = graphNodePermissionMode();
+  if (mode) return `Windows 所有真实任务节点将请求 ${mode}，可用当前账户权限修改工作区外的文件。仅运行可信任务。`;
+}
+
 /** 真跑前置检查（ADR-025）：dsh 版本窗口拒载 + 矛盾提示 + 各节点组装叠加必须已安装
  *  （fail-fast，优于派发中途失败）。版本 <0.2 = 拒（orchestra 仅支持 dsh ≥0.2）；
  *  配置在别处 = 警告不拒——覆盖值已有目录值域校验兜底（glm 不在目录即拒绝 --node-model），
@@ -220,6 +224,8 @@ function checkRealAssets(home: string, registry: Registry, graph: FrozenGraph): 
       throw new Error(`preset '${n.preset.id}' missing node.patch.yml at ${patch}; run 'presets install' first`);
     }
   }
+  const warning = nodePermissionWarning();
+  if (warning) process.stderr.write(`警告：${warning}\n`);
 }
 
 /** 优雅关闭装配（implementation §4）：信号 → abort → 停派发 + SIGTERM 全部在跑进程组；
@@ -1419,9 +1425,9 @@ function cmdDoctor(args: Args): number {
     }
   }
 
-  say(knownGitSandboxLimit(ver, defaultWindowsDshEntry(), dshHome())
-    ? '! Git 提交能力受限：此版本默认的 Windows ACL 沙箱不支持提交所需的额外可写目录，需要提交代码的节点将无法完成提交。纯文件输出不受此项限制。'
-    : '- Git 提交能力尚未验证。');
+  const warning = nodePermissionWarning();
+  if (warning) say(`! ${warning}`);
+  say('- Git 提交能力尚未验证。');
 
   const patch = profilePatchPath();
   const entries = readProfilePatch(patch);

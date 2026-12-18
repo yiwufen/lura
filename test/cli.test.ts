@@ -58,6 +58,7 @@ test('cli: run --fake 端到端 delivered，status 展示节点态', async (t: T
   ]);
   strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
   ok(runRes.stdout.includes('delivered'), runRes.stdout);
+  ok(!runRes.stderr.includes('danger-full-access'), runRes.stderr);
   const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
   ok(runId, runRes.stdout);
 
@@ -71,6 +72,40 @@ test('cli: run --fake 端到端 delivered，status 展示节点态', async (t: T
   ok(statusRes.stdout.includes('testing-1: succeeded'), statusRes.stdout);
   ok(statusRes.stdout.includes('terminal: delivered'), statusRes.stdout);
   ok(statusRes.stdout.includes('mainline:'), statusRes.stdout);
+});
+
+test('cli: 真实图启动前说明 Windows 权限，桩命令完成 Git 和文件交付', async t => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  const bin = join(root, 'bin');
+  const home = join(root, 'home');
+  await makeSrcRepo(src, { 'app.txt': 'base' });
+  const shim = makeFakeBin(bin, 'dsh', `
+    const expected = process.platform === 'win32' ? 'danger-full-access' : 'read-only';
+    require('node:assert/strict').equal(process.env.DSH_PERMISSION_MODE, expected);
+    const fs = require('node:fs');
+    const git = (...args) => require('node:child_process').execFileSync('git', args);
+    fs.writeFileSync('app.txt', 'changed');
+    git('add', 'app.txt');
+    git(...${JSON.stringify(IDENTITY)}, 'commit', '-m', 'test');
+    fs.mkdirSync('.dsh-outputs', { recursive: true });
+    fs.writeFileSync('.dsh-outputs/approach.md', 'tested');
+  `);
+  // 环境检查按原名探测，实际 Windows 启动走同目录下的 npm shim。
+  const windows = shim.endsWith('.cmd');
+  if (windows) writeFileSync(join(bin, 'dsh'), '');
+  const env = {
+    DSH_HOME: join(root, 'dsh-home'), DSH_PERMISSION_MODE: 'read-only',
+    PATH: [bin, process.env.PATH].join(windows ? ';' : ':'),
+  };
+  const result = await sh(process.execPath, [
+    CLI, 'run', '--project', 'permissions', '--task', 'isolated test', '--source', src,
+    '--graph', 'code-single', '--home', home, '--presets', join(import.meta.dirname, '..', 'presets'), '--no-plugin',
+  ], { env });
+  strictEqual(result.code, 0, result.stderr + result.stdout);
+  ok(result.stdout.includes('delivered'), result.stdout);
+  strictEqual(result.stderr.includes('danger-full-access'), windows, result.stderr);
+  strictEqual(readFileSync(join(src, 'app.txt'), 'utf8'), 'base');
 });
 
 test('cli: run --graph <路径> 单节点图 --fake 端到端；presets install 落盘', async (t: TestContext) => {

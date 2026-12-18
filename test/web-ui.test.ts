@@ -1679,11 +1679,12 @@ test('web-ui Git 产出失败只补充同一最终尝试未恢复的命令受阻
   assert.doesNotMatch(attemptExplanation(i, summary, true, ev), /命令|沙箱/);
 });
 
-test('web-ui 已知默认沙箱限制只作条件说明，不要求用户操作', () => {
-  for (const warning of ['git-default-limit', 'planned-git-limit'] as const) {
-    const guide = launchGuide({ warnings: [warning] })!;
-    assert.match(guide.title, warning === 'planned-git-limit' ? /如果.*可能/ : /需要提交/);
-    assert.match(guide.steps.join(''), /默认.*Windows ACL.*纯文件.*自定义/);
-    assert.doesNotMatch(JSON.stringify(guide), /请|command|无法启动|重试/);
-  }
+test('web-ui Windows 全权限风险在首行可见，保留其他配置指引', () => {
+  const guide = launchGuide({ warnings: ['windows-full-access'] })!;
+  assert.match(guide.title, /Windows.*所有.*全权限.*工作区外/);
+  assert.match(guide.steps.join(''), /danger-full-access.*当前账户.*可信/);
+  assert.doesNotMatch(JSON.stringify(guide), /command|无法启动|不允许提交/);
+  const combined = launchGuide({ warnings: ['credentials-unconfirmed', 'windows-full-access'] })!;
+  assert.equal(combined.title, guide.title);
+  assert.match(JSON.stringify(combined.steps), /凭据.*dsh web/);
 });

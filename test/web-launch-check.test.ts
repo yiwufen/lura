@@ -9,6 +9,8 @@ import { checkLaunch, type LaunchCheck } from '../src/web/launch-check.ts';
 import { startWebServer } from '../src/web/server.ts';
 
 function fixture(t: TestContext) {
+  setPlatformDialectOverride('linux');
+  t.after(() => setPlatformDialectOverride(undefined));
   const root = tmpRoot(t);
   const home = join(root, 'orchestra');
   const dshHome = join(root, 'dsh-home');
@@ -108,41 +110,33 @@ test('web 预检：GET 限命名图，POST 不信旧结果或客户端结论，�
   assert.ok(!existsSync(join(opts.home, 'studio')));
 });
 
-test('web 预检：仅核实默认入口的 Git 和待规划图说明限制，纯文件与自定义执行器不套用', t => {
+test('web 预检：Windows 所有真实图都提示全权限，独立图工坊和其他平台沿用默认策略', t => {
   const { opts, version } = fixture(t);
   const oldMode = process.env.DSH_PERMISSION_MODE;
-  const oldExt = process.env.PATHEXT;
-  process.env.PATHEXT = '.cmd';
-  delete process.env.DSH_PERMISSION_MODE;
-  setPlatformDialectOverride('win32');
   t.after(() => {
-    setPlatformDialectOverride(undefined);
-    if (oldExt === undefined) delete process.env.PATHEXT;
-    else process.env.PATHEXT = oldExt;
-    if (oldMode !== undefined) process.env.DSH_PERMISSION_MODE = oldMode;
-    else delete process.env.DSH_PERMISSION_MODE;
+    if (oldMode === undefined) delete process.env.DSH_PERMISSION_MODE;
+    else process.env.DSH_PERMISSION_MODE = oldMode;
   });
-  const lib = join(opts.pathEnv, '..', 'lib');
-  mkdirSync(lib);
-  writeFileSync(join(lib, 'bin.js'), '');
-  writeFileSync(join(opts.pathEnv, 'dsh.cmd'), 'node "%~dp0/../lib/bin.js" %*');
   writeFileSync(join(opts.dshHome, '.credentials.yaml'), '');
   const check = (graph?: string) => checkLaunch({ ...opts, graph, presetsDir: repoPresetsDir() });
-  const git = check('code-single');
-  assert.equal(git.block, undefined);
-  assert.deepEqual(git.warnings, ['git-default-limit']);
-  assert.deepEqual(check().warnings, ['planned-git-limit']);
-  assert.deepEqual(check('verify-single').warnings, []);
-  assert.deepEqual(checkLaunch({ ...opts, studio: true, presetsDir: repoPresetsDir() }).warnings, []);
-  version('0.2.2');
-  assert.deepEqual(check('code-single').warnings, []);
-  version('0.2.2-rc.1');
+  setPlatformDialectOverride('win32');
+  for (const v of ['0.2.2-rc.1', '0.3.0-rc.4']) {
+    version(v);
+    for (const graph of [undefined, 'code-single', 'verify-single', 'code-loop']) {
+      const result = check(graph);
+      assert.equal(result.block, undefined);
+      assert.deepEqual(result.warnings, ['windows-full-access']);
+    }
+  }
   process.env.DSH_PERMISSION_MODE = 'read-only';
-  assert.deepEqual(check().warnings, []);
-  delete process.env.DSH_PERMISSION_MODE;
-  const profile = join(opts.dshHome, 'profiles', 'orchestra-node');
-  mkdirSync(profile, { recursive: true });
-  writeFileSync(join(profile, 'cordis.patch.yml'), '- id: sandbox\n  config: {runnerCommand: [private-runner]}\n');
-  assert.deepEqual(check('code-single').warnings, []);
-  assert.doesNotMatch(JSON.stringify(check()), /private-runner/);
+  assert.deepEqual(check().warnings, ['windows-full-access']);
+  assert.deepEqual(checkLaunch({ ...opts, studio: true, presetsDir: repoPresetsDir() }).warnings, []);
+  version('unknown');
+  assert.deepEqual(check().warnings, ['windows-full-access', 'version-unknown']);
+  version('0.3.0-rc.4');
+  for (const platform of ['linux', 'darwin'] as const) {
+    setPlatformDialectOverride(platform);
+    assert.deepEqual(check().warnings, []);
+    assert.deepEqual(check('code-single').warnings, []);
+  }
 });

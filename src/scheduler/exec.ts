@@ -1,5 +1,5 @@
 import { nodePatchPath } from '../nodespec/install.ts';
-import type { NodeExecutable } from './process.ts';
+import { graphNodePermissionMode, type NodeExecutable } from './process.ts';
 import type { NodeSpec } from '../nodespec/schema.ts';
 
 export function needsGitOutput(spec: Pick<NodeSpec, 'outputs'>): boolean {
@@ -23,9 +23,10 @@ export function realNodeExecutable(opts: {
   profile?: 'headless' | 'orchestra-node';
   /** 运行期生成的模型覆盖 patch（agent-default-model 单 entry）：插在节点叠加之前 */
   overridePatch?: string;
-  /** Git 元数据在 cwd 外，混合输出与纯 Git 输出都只请求同一个根。 */
+  /** 独立图工坊不传 workspace，不申请 Git 元数据目录。 */
   workspace?: { spec: Pick<NodeSpec, 'outputs'>; repoDir: string };
 }): NodeExecutable {
+  const workspace = graphNodePermissionMode() ? undefined : opts.workspace;
   return {
     file: 'dsh',
     args: [
@@ -34,7 +35,7 @@ export function realNodeExecutable(opts: {
       ...(opts.overridePatch !== undefined ? ['--patch', opts.overridePatch] : []),
       '--patch',
       nodePatchPath(opts.presetsDir, opts.presetId),
-      ...(opts.workspace && needsGitOutput(opts.workspace.spec) ? ['--add-dir', opts.workspace.repoDir] : []),
+      ...(workspace && needsGitOutput(workspace.spec) ? ['--add-dir', workspace.repoDir] : []),
       opts.jobText,
     ],
   };
