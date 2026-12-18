@@ -14,13 +14,14 @@ import { defaultHome, initProject, syncMirror, classifySource } from './repo/pro
 import { git, gitOk, identityArgs, GitError } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
-import { installPresets, nodePatchPath, REASONING_EFFORTS, agentBaseModel, renderAgentDefaultModelPatch } from './nodespec/install.ts';
+import { installPresets, missingNodePatch, REASONING_EFFORTS, agentBaseModel, renderAgentDefaultModelPatch } from './nodespec/install.ts';
 import {
   catalogIds,
   checkVisionRequirement,
   readModelCatalog,
   splitComposite,
   dshVersionInfo,
+  knownGitSandboxLimit,
   dshEnvIssues,
   describeDshEnvIssues,
   profilePatchPath,
@@ -28,7 +29,7 @@ import {
   findPiAiDataDir,
   syncProviderConfigFromProfiles,
 } from './nodespec/dshmodels.ts';
-import { enhancedProfileReady, setupOrchestraProfile, dshHome, orchestraProfileDir } from './nodespec/profile.ts';
+import { dshHome, enhancedProfileReady, setupOrchestraProfile, credentialFile, orchestraProfileDir } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
 import { builtinGraphNames, loadNamedGraph, registeredGraphDir, graphCatalog } from './graph/resolve.ts';
@@ -39,8 +40,8 @@ import { artifactsRef } from './repo/refs.ts';
 import { runGraph, abortRun, genRunId, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
 import { acquireRunLock, readRunLock } from './scheduler/runlock.ts';
-import { awaitPidExit, probePid, requestSupervisorStop } from './scheduler/process.ts';
-import { spawnPlan } from './pathenv.ts';
+import { awaitPidExit, defaultWindowsDshEntry, probePid, requestSupervisorStop } from './scheduler/process.ts';
+import { resolveExecutable, spawnPlan } from './pathenv.ts';
 import { githubSlug } from './repo/integration.ts';
 import { groupPidsOf, localLiveness, reconcile, runView } from './report/reconcile.ts';
 import { fmtTokens } from './scheduler/nodeevents.ts';
@@ -214,8 +215,8 @@ function checkRealAssets(home: string, registry: Registry, graph: FrozenGraph): 
     }
   }
   for (const n of graph.nodes) {
-    const patch = nodePatchPath(registry.dir, n.preset.id);
-    if (!existsSync(patch)) {
+    const patch = missingNodePatch(registry.dir, n.preset.id);
+    if (patch !== undefined) {
       throw new Error(`preset '${n.preset.id}' missing node.patch.yml at ${patch}; run 'presets install' first`);
     }
   }
@@ -1406,7 +1407,7 @@ function cmdDoctor(args: Args): number {
 
   const ver = dshVersionInfo();
   if (ver === null) {
-    say('✗ 未定位到 dsh（沿 PATH 找 name 为 @deepseek-ai/dsh 的包）——真节点将无法 spawn');
+    say(resolveExecutable('dsh') ? '✗ 已找到 dsh 命令，但无法核实版本。' : '✗ 未定位到 dsh 命令，真节点无法启动。');
     bad += 1;
   } else {
     say(`dsh: ${ver.version}（${ver.root}）`);
@@ -1417,6 +1418,10 @@ function cmdDoctor(args: Args): number {
       say('✓ 版本窗口内（≥0.2）');
     }
   }
+
+  say(knownGitSandboxLimit(ver, defaultWindowsDshEntry(), dshHome())
+    ? '! Git 提交能力受限：此版本默认的 Windows ACL 沙箱不支持提交所需的额外可写目录，需要提交代码的节点将无法完成提交。纯文件输出不受此项限制。'
+    : '- Git 提交能力尚未验证。');
 
   const patch = profilePatchPath();
   const entries = readProfilePatch(patch);
@@ -1461,7 +1466,7 @@ function cmdDoctor(args: Args): number {
       (catalog.groups.length <= 1 ? '——只有 deepseek-official：若配了第三方模型，检查 patch 的 llm-pi-ai 段' : ''),
   );
 
-  for (const it of dshEnvIssues()) {
+  for (const it of dshEnvIssues({}, ver)) {
     if (it.kind === 'version-unsupported') continue; // 已在上方 ✗ 块报过
     say(`! ${describeDshEnvIssues([it])}`);
   }
@@ -1481,9 +1486,9 @@ function cmdDoctor(args: Args): number {
     }
   }
 
-  const creds = join(dshHome(), '.credentials.yaml');
+  const { path: creds, present } = credentialFile();
   say(
-    existsSync(creds)
+    present
       ? `✓ 凭据文件在场（${creds}，内容不校验）`
       : `- 凭据文件缺席（${creds}）——provider 用 apiKeyEnv 环境变量或 dsh web 登录写入`,
   );

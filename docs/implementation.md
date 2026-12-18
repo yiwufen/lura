@@ -28,7 +28,7 @@ Node ≥24 直接运行可擦除 TypeScript，相对导入带 `.ts`。系统 Git
 
 ## 4. 进程模型
 
-- 每次尝试由 supervisor 派发，工作目录是本次物化的 worktree。job 是单个 argv 元素，环境事实通过进程环境传递。dsh 0.2.2 起支持 `--add-dir`。Git 信道要为镜像仓元数据提供额外可写根，文件信道不加这一授权。黑盒与增强路径遵守同一边界。见[§8.18](./archive/experiments/01-27.md#exp-8-18)。
+- 每次尝试由 supervisor 派发，工作目录是本次物化的 worktree。job 是单个 argv 元素，环境事实通过进程环境传递。dsh 0.2.2 起支持 `--add-dir`。含 Git 输出的节点请求将整个镜像仓 Git 目录作为额外可写根，包括共享引用、对象、实例元数据、钩子及配置。参数可用不保证后端支持。纯文件节点不请求这一授权。黑盒与增强路径遵守同一边界。见[§8.18](./archive/experiments/01-27.md#exp-8-18)。
 - 进程控制集中在 `scheduler/process.ts`。POSIX 使用进程组和信号，Windows 的进程树终止、可执行文件解析和命名管道见 §6.14–15。墙钟与用量由 supervisor 判断，插件只上报事实、执行控制请求。
 - 同一个 run 的写者先取锁再读日志。正常停止保留可恢复状态，显式放弃才进入 aborted。恢复重放事件并核对孤儿进程，重试重新物化 worktree。界面只消费读侧推导结果。详见 §6.11–13。
 - 默认并发见 §9 R3，可用 `--jobs` 覆盖。历史内存测量只适用于当时的机器与模型。
@@ -243,6 +243,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - [§8.90–8.91 M37 判据与验证](./archive/experiments/90-91.md)
 - [§8.92–8.93 M38 评估](./archive/experiments/92-93.md)
 - [§8.94 官网](./archive/experiments/94-94.md)
+- [§8.95–8.103 Web 改版、失败说明与 Windows Git 信道](./archive/experiments/95-103.md)
 
 ## 9. 环境和运行风险
 
@@ -252,7 +253,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 | R2、R4 | 黑盒回退见 §2，增强模式见 §6.10。模板安装与 dsh profile 分离 |
 | R3 | [默认并发](../src/scheduler/loop.ts)为 `max(1, min(8, floor(总内存字节数 / 2 / (300 × 1024 × 1024)), CPU 数 - 1))`，显式 `--jobs` 优先。依据见 [ADR-008 决策 10](./adr/008.md)。容量估算参考 §8.4-6、§8.16-5，不能外推为固定占用 |
 | R5 | 工作树内的项目环境可能被节点读取，编排变量通过进程环境传入 |
-| R6 | Windows 原生进程差异见 [ADR-020](./adr/020.md) 和 §6.15，历史调查见[平台适配](./platform-adaptation.md) |
+| R6 | Windows 原生进程差异见 [ADR-020](./adr/020.md) 和 §6.15，历史调查见[平台适配](./platform-adaptation.md)。dsh 0.2.2-rc.1 默认 Windows ACL 在 workspace-write 下拒绝 Git 输出所需的额外写根。进程控制与命令沙箱分开判断。见 [ADR-031](./adr/031.md) 和[实测 §8.103](./archive/experiments/95-103.md#exp-8-103)。 |
 | R7、R8 | 不清除用户会话。并行 run 使用独立的 ref 命名空间、工作树和事件日志 |
 
 ## 10. 与设计文档的边界再确认（防重造清单）

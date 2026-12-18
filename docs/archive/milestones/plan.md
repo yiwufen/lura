@@ -92,7 +92,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | R3 内存足迹未知 | T3.1/T3.5 实测后定并发默认值 |
 | R4 preset 目录容忍 sidecar | T3.2 首个验证项 |
 | R5 worktree .env 语义 | 文档已明示；T3.4 env 注入走进程环境 |
-| R6 Windows | **2026-09-12 修订（刀 C，ADR-020）**：Windows 原生执法方言实施中（D-C 拍板立项 2026-09-11，上游阻塞解除 + 断裂面定位 implementation §8.58；刀 A 坦白化已并）——~~v1 不做；v4 评估~~（§8.21-3 论据失效已修订）；WSL2 supported 形态不变 |
+| R6 Windows | 2026-09-12 进程执法已收口（ADR-020，§8.62）。2026-12-18 现行限制（ADR-031，§8.103）为 dsh 0.2.2-rc.1 默认 Windows ACL 拒绝 Git 输出所需额外写根。仅补充解释及非阻断说明，拦截与原生交付方案待确认。WSL2 supported 形态不变 |
 | R8 多 run 并发 | M2 命名空间实现即测 |
 
 ---

@@ -13,6 +13,8 @@ import {
   type PresetSpecView,
 } from './api.ts';
 import { el, errorBar, keepDetailsOpen, relativeTimeLabel, taskExcerpt } from './util.ts';
+import { launchNotice } from './launchCheck.ts';
+import { planningNote, renderPlanning } from './planning.ts';
 import { chatRowNode } from './chat.ts';
 import { graphSVG } from './graph.ts';
 import { loadSpecs, renderNodeInfo } from './nodeinfo.ts';
@@ -26,17 +28,24 @@ export function renderStudio(main: HTMLElement, id?: string): (() => void) | und
   return id === undefined ? renderStudioHome(main) : renderStudioSession(main, id);
 }
 
-function renderStudioHome(main: HTMLElement): undefined {
+function renderStudioHome(main: HTMLElement): () => void {
   const errBox = el('div', {});
   const listBox = el('div', { class: 'studioList' });
   const message = el('textarea', { placeholder: '想要一张什么样的图？描述任务形态与节点分工（首条消息）' }) as HTMLTextAreaElement;
   // 首条消息草稿（浏览器缓存）：随填随存，切走/刷新/重开回填；确认创建会话后清空
   message.value = readStudioDraft(STUDIO_DRAFT_KEY);
   message.addEventListener('input', () => saveStudioDraft(STUDIO_DRAFT_KEY, message.value));
-  const create = el('button', { class: 'primary' }, ['开始构图会话']);
+  const create = el('button', { class: 'primary' }, ['开始构图']);
+  let creating = false;
+  const env = launchNotice({ studio: true, update: syncCreate });
+  function syncCreate(): void {
+    create.disabled = creating || env.disabled();
+  }
+  void env.inspect('');
   // 新建会话面板：与发起 run 面板同一设计语法（layer-2 面板 + 底部动作行），输入框是首要创作面
   const card = el('div', { class: 'studioCreate' }, [
     message,
+    env.node,
     el('div', { class: 'studioCreateFoot' }, [create]),
   ]);
   create.addEventListener('click', () => {
@@ -45,7 +54,8 @@ function renderStudioHome(main: HTMLElement): undefined {
       errBox.replaceChildren(errorBar('先写下首条消息'));
       return;
     }
-    create.disabled = true;
+    creating = true;
+    syncCreate();
     errBox.replaceChildren(el('div', { class: 'muted' }, ['会话创建中…']));
     void api
       .studioCreate({ message: text })
@@ -54,8 +64,10 @@ function renderStudioHome(main: HTMLElement): undefined {
         location.hash = hrefStudioSession(r.id);
       })
       .catch((e: Error) => {
-        create.disabled = false;
-        errBox.replaceChildren(errorBar(e.message));
+        creating = false;
+        if (env.handle(e)) errBox.replaceChildren();
+        else errBox.replaceChildren(errorBar(e.message));
+        syncCreate();
       });
   });
 
@@ -68,9 +80,9 @@ function renderStudioHome(main: HTMLElement): undefined {
         // 居中阅读宽列（与工作台 .dashCol 同语义）：内容不再靠左横贯整屏
         el('div', { class: 'studioHome' }, [
           errBox,
-          el('div', { class: 'muted studioIntro' }, [
-            '和 agent 聊天做图：每轮消息后它更新图，并当场过与运行时相同的静态验证——绿徽标可定稿入图库，',
-            '红徽标附错误原文（也会随下一轮带给 agent 参考）；改不改由你的消息说了算。',
+          el('div', { class: 'studioIntro' }, [
+            el('h1', {}, ['想设计怎样的流程？']),
+            el('p', {}, ['描述任务形态与节点分工。agent 会画出图，并当场用与运行时相同的规则验证。']),
           ]),
           card,
           el('h2', { style: 'margin-top:20px' }, ['会话']),
@@ -121,7 +133,7 @@ function renderStudioHome(main: HTMLElement): undefined {
     .catch((e: Error) => {
       listBox.replaceChildren(errorBar(e.message));
     });
-  return undefined;
+  return env.dispose;
 }
 
 /**
@@ -237,70 +249,6 @@ function buildStudioChat(
     folded += v.folded;
   });
   return { nodes, shown, folded };
-}
-
-// routing-decision 制品（composer node-spec 定义的 schema）的读面：人话渲染，
-// 形状不符（非对象/缺关键字段）回落 JSON 原文——审计锚点不丢。
-const DECISION_FORM_LABEL: Record<string, string> = {
-  'single-node': '单节点图',
-  single: '单节点图',
-  'builtin-graph': '内置图',
-  'composed-graph': '现场构图',
-};
-// 三维权衡的键名既有中文（node-spec 定稿）也有旧档英文别名，按优先序取
-const DECISION_AXIS_KEYS = [
-  'token成本', 'tokenCost',
-  '失败面', 'failureSurface',
-  '归因难度', '归因', 'attribution',
-];
-
-function renderDecision(d: unknown): HTMLElement {
-  const obj = d as Record<string, unknown>;
-  const fallback = (): HTMLElement =>
-    el('pre', { class: 'studioErrors' }, [JSON.stringify(d, null, 2)]);
-  if (typeof obj !== 'object' || obj === null || typeof obj.form !== 'string') return fallback();
-  const nodes: HTMLElement[] = [];
-  nodes.push(
-    el('div', { class: 'foldLabel' }, [
-      '决策形态：',
-      el('span', { class: 'mono' }, [DECISION_FORM_LABEL[obj.form] ?? obj.form]),
-      ...(typeof obj.graph === 'string' && obj.graph !== ''
-        ? ['（图 ', el('span', { class: 'mono' }, [obj.graph]), '）']
-        : []),
-    ]),
-  );
-  const rationale = obj.rationale;
-  let rationaleRendered = 0;
-  if (typeof rationale === 'object' && rationale !== null) {
-    nodes.push(el('div', { class: 'foldLabel' }, ['三维权衡（token 成本 × 失败面 × 归因难度）']));
-    const r = rationale as Record<string, unknown>;
-    const keys = [
-      ...DECISION_AXIS_KEYS.filter((k) => typeof r[k] === 'string' && r[k] !== ''),
-      ...Object.keys(r).filter((k) => !DECISION_AXIS_KEYS.includes(k)),
-    ];
-    for (const axis of keys) {
-      const text = r[axis];
-      if (typeof text !== 'string' || text === '') continue;
-      rationaleRendered += 1;
-      nodes.push(el('div', { style: 'margin:6px 0 0' }, [el('b', {}, [axis]), '：', text]));
-    }
-  }
-  if (Array.isArray(obj.rejected) && obj.rejected.length > 0) {
-    nodes.push(el('div', { class: 'foldLabel' }, ['否决项']));
-    for (const rej of obj.rejected) {
-      const r = rej as Record<string, unknown>;
-      if (typeof r !== 'object' || r === null || typeof r.why !== 'string') continue;
-      nodes.push(
-        el('div', { style: 'margin:6px 0 0' }, [
-          el('b', {}, [typeof r.form === 'string' ? r.form : '（未知形态）']),
-          '：',
-          r.why,
-        ]),
-      );
-    }
-  }
-  if (nodes.length === 1 || rationaleRendered === 0) return fallback(); // 实质内容不在 schema 内，回落原文
-  return el('div', { style: 'margin-top:6px' }, nodes);
 }
 
 function renderStudioSession(main: HTMLElement, id: string): () => void {
@@ -492,13 +440,9 @@ function renderStudioSession(main: HTMLElement, id: string): () => void {
             : renderNodeInfo(doc, selNode, specs),
         );
       }
-      if (a.decision !== undefined) {
-        const fold = el('details', { class: 'fold', style: 'margin-top:10px' }, [
-          el('summary', { class: 'muted' }, ['构图决策记录']),
-          renderDecision(a.decision),
-        ]);
-        applyFold(fold, 'decision');
-        bodyParts.push(fold);
+      if (a.graphId) {
+        const note = renderPlanning(planningNote(a.decision, a.graphId, s.graph), applyFold, '流程安排');
+        if (note) bodyParts.push(note);
       }
     }
     canvasHead.replaceChildren(...headParts);

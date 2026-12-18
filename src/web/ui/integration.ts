@@ -29,23 +29,31 @@ function scopeChips(d: Integration, chips: IntegrationChip[], localChip: Integra
   return [...chips, localChip];
 }
 
-/** 交付出口按钮文案（ADR-018 分流呈现面）：--into 副本有无 origin 决定形态——有 origin =
- *  PR 工作流形态（merge 钮「检出测试分支」——检出 run 分支并把 main 合进来，动作恒定无可选；
- *  详情走悬停与反馈条）；无 origin/未探测 = 纯本地形态现状不变。纯函数零 DOM（node:test 可直接单测）。 */
+/** 未探测到 origin 时只提供选副本、取分支等方向明确的操作。 */
+export function deliveryAction(urlSource: boolean, origin: boolean | null, data: Integration | null, target: string) {
+  if (urlSource || origin === true) {
+    const pr = data?.origin.pr;
+    if (pr && pr.state !== 'CLOSED') return 'view';
+    return data?.origin.mergedIntoBase === 'yes' ? 'done' : 'pr';
+  }
+  if (origin === null) return 'choose';
+  return data?.local?.target === target && data.local.mergedIntoBranch === 'yes' ? 'done' : 'merge';
+}
+
 export type ExitKind = 'fetch' | 'merge' | 'pr';
-export function exitLabels(intoOrigin: boolean | null): {
+export function exitLabels(intoOrigin: boolean | null, target = 'main'): {
   label: Record<ExitKind, string>;
   pending: Record<ExitKind, string>;
 } {
   if (intoOrigin === true) {
     return {
-      label: { fetch: '同步到本地', merge: '检出测试分支', pr: '推送并开 PR' },
-      pending: { fetch: '同步中…', merge: '检出中…', pr: '推送开 PR 中…' },
+      label: { fetch: '只取分支到本地', merge: '检出测试分支', pr: '推送并开 PR' },
+      pending: { fetch: '取回中…', merge: '检出中…', pr: '推送开 PR 中…' },
     };
   }
   return {
-    label: { fetch: '同步到本地', merge: '合并进本地', pr: '推送并开 PR' },
-    pending: { fetch: '同步中…', merge: '合并中…', pr: '推送开 PR 中…' },
+    label: { fetch: '只取分支到本地', merge: `合并进 ${target}`, pr: '推送并开 PR' },
+    pending: { fetch: '取回中…', merge: '合并中…', pr: '推送开 PR 中…' },
   };
 }
 
@@ -111,7 +119,7 @@ export function integrationChips(d: Integration, intoOrigin?: boolean | null): I
     localChip = {
       label: '本地未知',
       cls: '',
-      title: '未提供本地工作副本路径——用交付出口动作一次（路径按项目记住）后，这里会显示物化/合入状态',
+      title: '选择本地工作副本后，可查看分支和合并状态',
     };
   } else if (loc.mergedIntoBranch === 'yes') {
     localChip = {
@@ -121,15 +129,15 @@ export function integrationChips(d: Integration, intoOrigin?: boolean | null): I
     };
   } else if (loc.materialized === 'yes') {
     localChip = {
-      label: '已物化本地分支',
+      label: '已取回分支',
       cls: 'b-blue',
-      title: `run/<id>/mainline 已同步到 ${loc.into}，尚未合入 ${loc.target}（可用「合并进 ${loc.target}」出口）`,
+      title: `run/<id>/mainline 已同步到 ${loc.into}，尚未合入 ${loc.target}。确认改动后可点「合并进 ${loc.target}」`,
     };
   } else if (loc.materialized === 'no' && loc.mergedIntoBranch === 'no') {
     localChip = {
-      label: '未同步本地',
+      label: '未取回分支',
       cls: '',
-      title: `工作副本 ${loc.into} 尚无该交付（物化与合入均未发生）${lnotes !== '' ? `\n${lnotes}` : ''}`,
+      title: `工作副本 ${loc.into} 尚未取回或合并该分支${lnotes !== '' ? `\n${lnotes}` : ''}`,
     };
   } else {
     localChip = { label: '本地未知', cls: '', title: lnotes !== '' ? lnotes : '本地视角暂不可判定' };

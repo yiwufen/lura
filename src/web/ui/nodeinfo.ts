@@ -73,6 +73,11 @@ export function loadSpecs(): Promise<PresetSpecView[] | null> {
 
 let modelsPromise: Promise<ModelEnv | null> | null = null;
 
+export function resetModelAndPresetCache(): void {
+  specsPromise = null;
+  modelsPromise = null;
+}
+
 /** 本 home 实际工作模型档（模块级缓存；失败 = null 诚实降级）——run 图节点标注型号用 */
 export function loadModels(): Promise<ModelEnv | null> {
   if (modelsPromise === null) {
@@ -108,15 +113,15 @@ export function renderNodeInfo(doc: GraphDoc, nodeName: string, presets: PresetS
   const produceRow =
     outputs.length > 0
       ? el('div', { class: 'kv' }, [
-          el('span', { class: 'muted' }, ['产出：']),
+          el('span', { class: 'muted' }, ['输出']),
           el('div', { class: 'nodeInfoLines' }, outputs.map(([name, conv]) => el('div', {}, [outputLine(name, conv)]))),
         ])
-      : el('div', { class: 'kv' }, [el('span', { class: 'muted' }, ['产出：']), el('span', {}, [decl.produces.join('、') || '（图声明为空）'])]);
+      : el('div', { class: 'kv' }, [el('span', { class: 'muted' }, ['输出']), el('span', {}, [decl.produces.join('、') || '（图声明为空）'])]);
 
   // 吃进：类型名（谁供给是边的事实，图上可见，不进卡）
   const consumes = spec?.consumes ?? decl.consumes;
   const consumeRow = el('div', { class: 'kv' }, [
-    el('span', { class: 'muted' }, ['吃进：']),
+    el('span', { class: 'muted' }, ['输入']),
     el('span', {}, [consumes.length > 0 ? consumes.join('、') : '无（源头节点）']),
   ]);
 
@@ -126,7 +131,7 @@ export function renderNodeInfo(doc: GraphDoc, nodeName: string, presets: PresetS
     evidence.length > 0
       ? [
           el('div', { class: 'kv' }, [
-            el('span', { class: 'muted' }, ['证据伴随：']),
+            el('span', { class: 'muted' }, ['证据']),
             el('span', {}, [evidence.map(([k, v]) => `${k} ← ${v.requires}`).join('，')]),
           ]),
         ]
@@ -169,11 +174,11 @@ export function renderNodeInfo(doc: GraphDoc, nodeName: string, presets: PresetS
     consumeRow,
     produceRow,
     ...evidenceRow,
-    ...(budgetText !== null ? [el('div', { class: 'kv muted' }, [`预算：${budgetText}`])] : []),
+    ...(budgetText !== null ? [el('div', { class: 'kv' }, [el('span', { class: 'muted' }, ['预算']), el('span', {}, [budgetText])])] : []),
     ...(spec?.modelRequires?.includes('vision')
-      ? [el('div', { class: 'kv' }, [el('span', { class: 'muted' }, ['模型：']), el('span', {}, ['需要 vision（发起期对有效型号做 image 声明硬拦截，ADR-016 修订四）'])])]
+      ? [el('div', { class: 'kv' }, [el('span', { class: 'muted' }, ['模型']), el('span', {}, ['需要 vision（发起期对有效型号做 image 声明硬拦截）'])])]
       : []),
-    ...(declNotes.length > 0 ? [el('div', { class: 'kv muted' }, declNotes.map((n, i) => (i > 0 ? ` · ${n}` : n)))] : []),
+    ...(declNotes.length > 0 ? [el('div', { class: 'kv' }, [el('span', { class: 'muted' }, ['声明']), el('span', { class: 'muted' }, [declNotes.join(' · ')])])] : []),
     ...completionBlock,
   );
   return card;

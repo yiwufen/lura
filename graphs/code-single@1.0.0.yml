@@ -2,7 +2,7 @@
 # 跳过 composer 尽调（显式 --graph = 调用方已决策，ADR-010 语义的调用方扩展）；
 # 会话层动态派发（--base 叠加链接力，ADR-026 决策 3）的 coding 原子。
 graph: code-single@1.0.0
-description: '[原子] 单节点直通：generalist 一杆到底产 patch——影响面小的明确小改动跳过尽调最省；会话层编排的 coding 原子。'
+description: 直接完成范围明确的小改动，不另做独立验证。
 nodes:
   code:
     preset: generalist@1.x

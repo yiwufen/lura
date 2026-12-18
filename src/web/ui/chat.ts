@@ -3,6 +3,7 @@
  * DOM 构造共用件——节点会话视图与图工坊聊天列同源呈现。样式 = 全局 .msg.* 类。
  */
 import { el } from './util.ts';
+import { toolDiagnostic } from './failure.ts';
 import { renderMarkdown } from './markdown.ts';
 import type { ChatRow } from '../dshsessions.ts';
 
@@ -38,9 +39,11 @@ export function chatRowNode(r: ChatRow): HTMLElement {
       el('span', { class: 'etext' }, [r.text]),
     ]);
   }
+  const diagnostic = r.isError && toolDiagnostic(r);
   return el('div', { class: `msg tool${r.isError === true ? ' terr' : ''}` }, [
     el('span', { class: 'tname mono' }, [r.name]),
-    el('span', { class: 'targs mono' }, [r.argsPreview]),
-    el('span', { class: 'tstate' }, [r.hasResult ? (r.isError === true ? '失败' : '完成') : '无结果']),
+    ...(!r.isError ? [el('span', { class: 'targs mono' }, [r.argsPreview])] : []),
+    el('span', { class: 'tstate' }, [r.isError ? '失败' : r.hasResult ? '完成' : '无结果']),
+    ...(diagnostic ? [el('details', {}, [el('summary', {}, ['诊断']), diagnostic])] : []),
   ]);
 }

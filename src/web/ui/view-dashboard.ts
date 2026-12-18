@@ -55,16 +55,14 @@ export function renderDashboard(main: HTMLElement): () => void {
   const listBox = el('div', {});
   const form = buildLaunchForm({ compact: true });
   const launchCard = el('div', { class: 'dashLaunch' }, [form.node]);
-  const hint = el('div', { class: 'dashHint muted' }, [
-    '想先画一张图？去',
-    el('a', { href: hrefStudio }, ['图工坊']),
-    '和 agent 聊着改，或到',
-    el('a', { href: hrefGraphs }, ['图库']),
-    '挑一张现成的。',
+  // 无页头：工作台的重心是输入卡（ChatGPT 新会话式），问候语 + composer + 最近任务
+  const greeting = el('div', { class: 'dashGreeting' }, [
+    el('h1', {}, ['今天想交付什么？']),
+    el('p', {}, ['写下任务，选好项目与图；过程、产物与失败原因都在这里。']),
   ]);
   // 内容收窄成居中的 dashCol：宽屏右缘不再留大片空白，左右留白对称（row/section 共享同一阅读宽）
-  const scroll = el('div', { class: 'contentScroll' }, [el('div', { class: 'dashCol' }, [launchCard, hint, listBox])]);
-  main.append(el('div', { class: 'contentHead' }, [el('h1', {}, ['工作台'])]), scroll);
+  const scroll = el('div', { class: 'contentScroll dashScroll' }, [el('div', { class: 'dashCol' }, [greeting, launchCard, listBox])]);
+  main.append(scroll);
 
   let alive = true;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -102,7 +100,6 @@ export function renderDashboard(main: HTMLElement): () => void {
         el('span', { class: 'title' }, [runTitle(run)]),
         el('span', { class: 'meta muted' }, [slug]),
       ]),
-      el('span', { class: 'badge b-blue' }, ['等待门禁确认']),
       el('span', { class: 'dashRowActions' }, [pass, abort]),
     );
     return row;
@@ -137,12 +134,8 @@ export function renderDashboard(main: HTMLElement): () => void {
           el('h1', {}, ['dsh-orchestra']),
           el('p', {}, ['把一个交付任务交给一张 AI 图执行：过程、产物、失败原因，全程在这里可见。']),
           el('p', {}, ['在上方写下任务即可发起第一个 run。']),
-          el('p', {}, ['想先做一张图？去「图工坊」聊着改，满意后定稿入图库。']),
           el('p', { class: 'muted' }, [
-            '还没有项目？点侧栏「项目」旁的「＋ 添加项目」，选一个本地 git 仓库目录，web 会自动执行初始化并注册。',
-            '（presets install / gc 等管理命令仍在终端，',
-            el('code', {}, ['dsh-orchestra --help']),
-            ' 查看。）',
+            '还没有项目？点左侧「项目」旁的 ＋，选一个本地 git 仓库目录即可。',
           ]),
         ]),
       );
@@ -163,7 +156,7 @@ export function renderDashboard(main: HTMLElement): () => void {
     const archivedCount = visible.reduce((n, p) => n + p.runs.length, 0) - projects.reduce((n, p) => n + p.runs.length, 0);
     const { gate, running, recent } = partitionRuns(projects);
     const sections: HTMLElement[] = [];
-    const s1 = section('等待确认——run 停在人工门禁', gate.map(gateRow));
+    const s1 = section('等待确认', gate.map(gateRow));
     if (s1 !== null) sections.push(s1);
     const s2 = section('进行中', running.map(simpleRow));
     if (s2 !== null) sections.push(s2);

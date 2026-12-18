@@ -248,10 +248,24 @@ export function parseSessionLog(text: string): ParsedSessionLog {
 // （finish 错误）折叠出节点自报错误行；其余类型忽略——词表可增长，展示层向后兼容）
 
 /** 聊天行（节点会话视图的消费形态）。 */
+export interface ToolRow {
+  kind: 'tool';
+  time: number;
+  name: string;
+  callId: string;
+  argsPreview: string;
+  hasResult: boolean;
+  isError?: boolean;
+  /** 结果到达顺序独立于调用顺序，仅唯一配对才有。 */
+  resultOrder?: number;
+  errorCode?: 'SANDBOX_UNSUPPORTED_POLICY';
+  diagnosis?: 'acl-extra-root' | 'approval-unavailable';
+}
+
 export type ChatRow =
   | { kind: 'user'; time: number; text: string }
   | { kind: 'assistant'; time: number; text: string; reasoning?: string; usage?: Record<string, number> }
-  | { kind: 'tool'; time: number; name: string; callId: string; argsPreview: string; hasResult: boolean; isError?: boolean }
+  | ToolRow
   /**
    * 节点自报错误（`turn/end` reason=error 的原文；回合未收尾即死亡时取最后一次 finish 错误兜底）。
    * 模型不可达 / 鉴权失败 / 额度等节点侧死因的**唯一原文出处**：runtime 事件只留 `kind=crash` +
@@ -312,11 +326,12 @@ function errorOf(raw: unknown): { text?: string; code?: string } | null {
  */
 export function foldChatRows(events: readonly unknown[]): ChatRow[] {
   const rows: ChatRow[] = [];
-  const openByCallId = new Map<string, ChatRow & { kind: 'tool' }>();
+  const calls = new Map<string, ToolRow | null>();
+  const approvals = new Map<string, ToolRow | null>();
+  let resultOrder = 0;
   const append = (row: ChatRow, replace?: { start: number; end: number }): void => {
     if (replace) rows.splice(replace.start, replace.end - replace.start + 1, row);
     else rows.push(row);
-    if (row.kind === 'tool') openByCallId.set(row.callId, row);
   };
   const surfaceOpOf = (e: Record<string, unknown>): { start: number; end: number } | undefined => {
     const op = e.surfaceOp;
@@ -350,28 +365,60 @@ export function foldChatRows(events: readonly unknown[]): ChatRow[] {
         ...(usage !== undefined ? { usage } : {}),
       }, surfaceOpOf(raw));
     } else if (type === 'tool/call') {
-      append({
+      const call: ToolRow = {
         kind: 'tool',
         time,
         name: typeof data.name === 'string' ? data.name : '?',
         callId: typeof data.callId === 'string' ? data.callId : '',
         argsPreview: typeof data.arguments === 'string' ? data.arguments.slice(0, 200) : '',
         hasResult: false,
-      });
+      };
+      append(call);
+      if (call.callId) {
+        const prev = calls.get(call.callId);
+        if (prev) delete prev.resultOrder;
+        calls.set(call.callId, prev === undefined ? call : null);
+      }
+    } else if (type === 'approval/asked' && typeof data.id === 'string' && data.id) {
+      const call = typeof data.callId === 'string' && calls.get(data.callId);
+      approvals.set(data.id, call && !call.hasResult && !approvals.has(data.id) &&
+        (!data.toolName || data.toolName === call.name) ? call : null);
+    } else if (type === 'approval/decided' && typeof data.id === 'string') {
+      const call = approvals.get(data.id);
+      if (call && !call.hasResult && data.outcome === 'unavailable') {
+        call.diagnosis = 'approval-unavailable';
+        call.isError = true;
+        call.argsPreview = '';
+      }
+      approvals.set(data.id, null);
     } else if (type === 'tool/result') {
       const message = isRecord(data.message) ? data.message : {};
-      const block = Array.isArray(message.content) && isRecord((message.content as unknown[])[0])
-        ? (message.content as unknown[])[0] as Record<string, unknown>
-        : {};
-      const callId = typeof block.toolCallId === 'string' ? block.toolCallId
-        : (isRecord(message.source) && typeof message.source.callId === 'string' ? message.source.callId : '');
-      const open = openByCallId.get(callId);
-      const isError = block.isError === true || data.error !== undefined;
-      if (open !== undefined) {
-        open.hasResult = true;
-        open.isError = isError;
+      const blocks = Array.isArray(message.content) ? message.content.filter(isRecord) : [];
+      const ids = new Set([message.toolCallId, isRecord(message.source) ? message.source.callId : undefined,
+        ...blocks.map(b => b.toolCallId)].filter((id): id is string => typeof id === 'string' && !!id));
+      const callId = ids.size === 1 ? [...ids][0]! : '';
+      const call = calls.get(callId);
+      const error = isRecord(data.error) ? data.error : {};
+      const isError = message.isError === true || blocks.some(b => b.isError === true) || data.error != null;
+      const row: ToolRow = call && !call.hasResult ? call :
+        { kind: 'tool', time, name: '?', callId, argsPreview: '', hasResult: true };
+      if (row !== call) {
+        if (call) delete call.resultOrder;
+        append(row);
       } else {
-        append({ kind: 'tool', time, name: '?', callId, argsPreview: '', hasResult: true, isError });
+        row.resultOrder = ++resultOrder;
+      }
+      row.hasResult = true;
+      row.isError = isError || (row.diagnosis === 'approval-unavailable' && message.isError !== false);
+      if (!row.isError) delete row.diagnosis;
+      if (row.isError) row.argsPreview = '';
+      // 只投影已知码和诊断类别，工具正文与任意错误字符串不进入诊断。
+      if (error.code === 'SANDBOX_UNSUPPORTED_POLICY') {
+        row.errorCode = error.code;
+        const acl = /^(?:Error: )?Windows ACL confinement does not support additional writable directories(?:;|$)/;
+        if ((error.name === undefined || error.name === 'SandboxUnsupportedPolicyError') &&
+            [error.message, ...blocks.filter(b => b.type === 'text').map(b => b.text)]
+              .some(text => typeof text === 'string' && acl.test(text))) row.diagnosis = 'acl-extra-root';
       }
     } else if (type === 'assistant/chunk') {
       const chunk = isRecord(data.chunk) ? data.chunk : {};

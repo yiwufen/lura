@@ -1,7 +1,7 @@
 import { firstOnPath } from '../pathenv.ts';
 import type { NodeSpec } from '../nodespec/schema.ts';
 import type { Registry } from '../nodespec/registry.ts';
-import { rangeMatches, type GraphDoc, type GraphEdge } from './schema.ts';
+import { rangeMatches, type GraphDoc, type GraphEdge, type PresetRef } from './schema.ts';
 
 /**
  * 加载时静态验证（roadmap T1.4，design §6.2「第零道验证」）：
@@ -100,6 +100,18 @@ function checkTopology(doc: GraphDoc, errors: string[]): void {
   }
 }
 
+export function resolvePreset(registry: Registry, ref: PresetRef):
+  | { problem: 'preset-missing'; spec?: undefined }
+  | { problem: 'preset-version'; spec: NodeSpec }
+  | { problem?: undefined; spec: NodeSpec } {
+  const spec = registry.specs.get(ref.id);
+  if (!spec) return { problem: 'preset-missing' };
+  if (ref.range !== null && !rangeMatches(ref.range, spec.version)) {
+    return { problem: 'preset-version', spec };
+  }
+  return { spec };
+}
+
 export function validateGraph(
   doc: GraphDoc,
   registry: Registry,
@@ -113,12 +125,12 @@ export function validateGraph(
   const resolved = new Map<string, NodeSpec>();
   for (const [name, decl] of Object.entries(doc.nodes)) {
     const ref = decl.preset;
-    const spec = registry.specs.get(ref.id);
-    if (!spec) {
+    const { spec, problem } = resolvePreset(registry, ref);
+    if (problem === 'preset-missing') {
       errors.push(`node '${name}': preset '${ref.id}' not installed (looked in ${registry.dir})`);
       continue;
     }
-    if (ref.range !== null && !rangeMatches(ref.range, spec.version)) {
+    if (problem === 'preset-version') {
       errors.push(`node '${name}': preset '${ref.raw}' does not match installed ${spec.id}@${spec.version}`);
       continue;
     }

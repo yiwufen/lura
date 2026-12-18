@@ -4,7 +4,7 @@
 
 ### 失败之后怎么办
 
-1. 先看报告：`dsh-orchestra report --project <slug> --run <id>`。「失败归因」一节写的是哪个节点、第几次尝试、哪类失败（crash、timeout、contract、budget-exhausted），还有重跑建议。网页 run 页的「交付报告」是同一份内容。
+1. 网页上先看执行图。点开节点看验证结论和会话，展开页尾「执行记录」查具体原因。命令行用 `dsh-orchestra report --project <slug> --run <id>` 查看失败归因和重跑建议。
 2. 它自己会不会重试，看图里 `retry` 字段给这个节点声明了几次，没声明的节点不重试。内置图的额度写在[内置图](#内置图)每张图的细读里，比如 code-loop 的 dev 崩溃重试 1 次、verify 2 次。
 3. 额度用完，图里给这个节点声明了后续路由（`failure_routes`）就转过去；没声明，run 就失败了。
 4. 验证判红（verdict red）不是节点崩溃，是另一条路：带着验证报告回去重修，最多图里声明的轮数（code-loop 是 3 轮）。轮数用完还是红，又没有别的路由，run 同样失败。

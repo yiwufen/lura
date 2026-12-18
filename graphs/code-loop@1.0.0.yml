@@ -3,7 +3,7 @@
 # 无门禁：无外部不可逆动作则无门禁位（ADR-009 语义），人审点 = 集成出口（fetch/merge/pr）。
 # M31 实测：run rmw4ddp9yncyx（tester 人工复核零偏差）+ 环注入补验 rmw4dyevnn60r（红 2 轮收敛）。
 graph: code-loop@1.0.0
-description: 通用代码交付环（旗舰）：需求 → 实现 ⇄ 独立验证红回环；交付为惰性补丁分支，fetch/merge 即人审点。适合需要独立验证的常规代码交付任务。
+description: 开发新功能或修复问题，改完后独立验证，没通过就继续修。
 nodes:
   requirement:
     preset: req-analyst@1.x

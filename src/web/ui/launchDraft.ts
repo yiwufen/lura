@@ -14,10 +14,9 @@ export interface LaunchDraft {
   graph: string;
   base: string;
   budget: string;
-  jobs: string;
 }
 
-const FIELDS: readonly (keyof LaunchDraft)[] = ['task', 'slug', 'graph', 'base', 'budget', 'jobs'];
+const FIELDS: readonly (keyof LaunchDraft)[] = ['task', 'slug', 'graph', 'base', 'budget'];
 
 /** localStorage 原文 → 草稿（容错：坏 JSON/非对象/任一字段非字符串一律整份弃用；未知字段丢弃） */
 export function parseLaunchDraft(raw: string | null): LaunchDraft | null {

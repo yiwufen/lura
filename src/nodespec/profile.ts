@@ -17,6 +17,12 @@ export function dshHome(): string {
   return process.env.DSH_HOME ?? join(homedir(), '.dsh');
 }
 
+/** 只能证明文件在场。环境变量也能提供密钥，不读取文件内容。 */
+export function credentialFile(home = dshHome()) {
+  const path = join(home, '.credentials.yaml');
+  return { path, present: existsSync(path) };
+}
+
 export function orchestraProfileDir(): string {
   return join(dshHome(), 'profiles', ORCHESTRA_PROFILE);
 }

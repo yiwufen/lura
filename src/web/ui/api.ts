@@ -6,6 +6,7 @@
 import type { GraphDoc } from '../../graph/schema.ts';
 import type { Integration } from '../../repo/integration.ts';
 import type { ChatRow, SessionHeaderLine } from '../dshsessions.ts';
+import type { LaunchCheck } from '../launch-check.ts';
 
 export interface RunSummary {
   run: string;
@@ -107,6 +108,11 @@ export interface RunDetail {
     branch?: string;
     usage?: string;
     failedKind?: string;
+    /** 本次尝试的产出检查原文，旧服务端不提供。 */
+    contractProblems?: string[];
+    retry?: boolean;
+    /** 失败尝试的退出记录。-1 也用于恢复记账，不能当作实测退出码。 */
+    exit?: { code: number; wallS: number; stopRequested?: boolean };
     exitReason?: string;
     /** worktree 绝对路径（worktree_added 事件留存；FAKE/未物化实例缺省）——节点会话定位用 */
     worktree?: string;
@@ -130,7 +136,7 @@ export interface ArtifactsResp {
 export interface PostRunBody {
   task: string;
   graph?: string;
-  /** 起点分支（ADR-014 --base；缺省 = 源仓库 HEAD） */
+  /** 起点分支（ADR-015 --base；省略时 CLI 使用 main） */
   base?: string;
   fake?: boolean;
   budget?: number;
@@ -148,7 +154,7 @@ export interface PostRunBody {
 
 /** 节点会话（server 折叠好的聊天行；降级形态只带原因，T20.2 契约） */
 export type SessionResp =
-  | { available: true; mode: 'live' | 'archived'; header: SessionHeaderLine; rows: ChatRow[] }
+  | { available: true; mode: 'live' | 'archived'; complete?: boolean; header: SessionHeaderLine; rows: ChatRow[] }
   | { available: false; reason: string; version?: number };
 
 /** 图工坊（M22，ADR-013） */
@@ -242,6 +248,14 @@ export interface AddProjectResp {
   pid: number;
 }
 
+export class LaunchBlocked extends Error {
+  check: LaunchCheck;
+  constructor(message: string, check: LaunchCheck) {
+    super(message);
+    this.check = check;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   const text = await res.text();
@@ -256,6 +270,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       body !== null && typeof body === 'object' && 'error' in body
         ? String((body as { error: unknown }).error)
         : `${res.status} ${res.statusText}`;
+    if (body && typeof body === 'object' && 'check' in body && body.check) {
+      throw new LaunchBlocked(msg, body.check as LaunchCheck);
+    }
     throw new Error(msg);
   }
   return body as T;
@@ -269,6 +286,10 @@ export const artifactUrl = (slug: string, runId: string, path: string): string =
   `${runBase(slug, runId)}/artifacts/${path.split('/').map(encodeURIComponent).join('/')}`;
 
 export const api = {
+  launchCheck: (graph: string, studio = false) =>
+    request<LaunchCheck>(`/api/launch-check?${studio ? 'studio=1' : 'graph=' + encodeURIComponent(graph)}`, {
+      cache: 'no-store', signal: AbortSignal.timeout(5000),
+    }),
   projects: () => request<ProjectsResp>('/api/projects'),
   graphs: () => request<GraphsResp>('/api/graphs'),
   presets: () => request<{ dir: string; presets: PresetSpecView[] }>('/api/presets'),
@@ -301,8 +322,6 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(source),
     }),
-  report: (slug: string, runId: string) =>
-    request<{ report: string }>(`${runBase(slug, runId)}/report`),
   /** 交付出口三件（ADR-015，均 spawn CLI）：fetch 物化同名分支 / merge 合入 --into 检出分支 / pr 推送并开 PR */
   fetchInto: (slug: string, runId: string, into: string) =>
     request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/fetch`, {
