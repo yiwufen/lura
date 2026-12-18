@@ -893,4 +893,4 @@ refs/run/<id>/artifacts          # 制品树（文件制品 + 溯源，report �
 - 锚点库、资产库和结果目录都在仓库外（`~/.dsh-orchestra-eval/`），因为它们里面有你自己仓库的内容。
 - 验收集的质量读数只来自你的裁决；自动推断的处置只是提案。
 
-加题见 `eval/seeds/README.md`；第一次评估的读数和怎么读它在 `docs/eval-e1-report.md`。
+加题见 `eval/seeds/README.md`；第一次评估的读数和怎么读它在 `docs/reports/eval-e1-report.md`。
