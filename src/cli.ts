@@ -21,6 +21,7 @@ import {
   readModelCatalog,
   splitComposite,
   dshVersionInfo,
+  knownGitSandboxLimit,
   dshEnvIssues,
   describeDshEnvIssues,
   profilePatchPath,
@@ -28,7 +29,7 @@ import {
   findPiAiDataDir,
   syncProviderConfigFromProfiles,
 } from './nodespec/dshmodels.ts';
-import { enhancedProfileReady, setupOrchestraProfile, credentialFile, orchestraProfileDir } from './nodespec/profile.ts';
+import { dshHome, enhancedProfileReady, setupOrchestraProfile, credentialFile, orchestraProfileDir } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
 import { builtinGraphNames, loadNamedGraph, registeredGraphDir, graphCatalog } from './graph/resolve.ts';
@@ -39,8 +40,8 @@ import { artifactsRef } from './repo/refs.ts';
 import { runGraph, abortRun, genRunId, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
 import { acquireRunLock, readRunLock } from './scheduler/runlock.ts';
-import { awaitPidExit, probePid, requestSupervisorStop } from './scheduler/process.ts';
-import { spawnPlan } from './pathenv.ts';
+import { awaitPidExit, defaultWindowsDshEntry, probePid, requestSupervisorStop } from './scheduler/process.ts';
+import { resolveExecutable, spawnPlan } from './pathenv.ts';
 import { githubSlug } from './repo/integration.ts';
 import { groupPidsOf, localLiveness, reconcile, runView } from './report/reconcile.ts';
 import { fmtTokens } from './scheduler/nodeevents.ts';
@@ -1406,7 +1407,7 @@ function cmdDoctor(args: Args): number {
 
   const ver = dshVersionInfo();
   if (ver === null) {
-    say('✗ 未定位到 dsh（沿 PATH 找 name 为 @deepseek-ai/dsh 的包）——真节点将无法 spawn');
+    say(resolveExecutable('dsh') ? '✗ 已找到 dsh 命令，但无法核实版本。' : '✗ 未定位到 dsh 命令，真节点无法启动。');
     bad += 1;
   } else {
     say(`dsh: ${ver.version}（${ver.root}）`);
@@ -1417,6 +1418,10 @@ function cmdDoctor(args: Args): number {
       say('✓ 版本窗口内（≥0.2）');
     }
   }
+
+  say(knownGitSandboxLimit(ver, defaultWindowsDshEntry(), dshHome())
+    ? '! Git 提交能力受限：此版本默认的 Windows ACL 沙箱不支持提交所需的额外可写目录，需要提交代码的节点将无法完成提交。纯文件输出不受此项限制。'
+    : '- Git 提交能力尚未验证。');
 
   const patch = profilePatchPath();
   const entries = readProfilePatch(patch);

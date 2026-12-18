@@ -80,9 +80,10 @@ function archiveCandidates(projectDir: string, name: string): string[] {
 }
 
 /** 取最新一档（M20 节点会话语义：一 inst 一档）；多档场景（构图会话）用 listSessionArchives。 */
-export function findSessionArchive(sessionsDir: string, worktreePath: string): SessionArchive | null {
+export function findSessionArchive(sessionsDir: string, worktreePath: string): (SessionArchive & { unique: boolean }) | null {
   const hits = listSessionArchives(sessionsDir, worktreePath);
-  return hits.length > 0 ? hits[hits.length - 1]! : null;
+  const latest = hits.at(-1);
+  return latest ? { ...latest, unique: hits.length === 1 } : null;
 }
 
 /** 首行 header：zstd 只解首帧（scanZstdFrames maxFrames=1 后逐帧边界已知），明文直接读首行。 */
@@ -106,6 +107,8 @@ function firstFrameText(buf: Buffer): string {
 export interface SessionSnapshot {
   header: SessionHeaderLine;
   rows: ChatRow[];
+  /** 展示容忍残档，推断命令未恢复则必须看到完整的结束记录。 */
+  complete: boolean;
 }
 
 /**
@@ -113,7 +116,10 @@ export interface SessionSnapshot {
  * 折叠为聊天行。折叠只在 server 侧做一份（前端不复制 fold，ADR-011 纪律的自然延伸）。
  */
 export function readSessionSnapshot(file: string): SessionSnapshot {
-  const text = file.endsWith('.zstd') ? completeFramesText(readFileSync(file)) : readFileSync(file, 'utf8');
+  const buf = readFileSync(file);
+  const scan = file.endsWith('.zstd') ? scanZstdFrames(buf) : undefined;
+  const text = (scan ? Buffer.concat(scan.frames.map(f => zstdDecompressSync(buf.subarray(f.start, f.end)))) : buf).toString('utf8');
+  let intact = scan?.tornStart === undefined && text.endsWith('\n') && !text.includes('\ufffd');
   const lines = text.split('\n');
   const header = parseSessionHeader(JSON.parse(lines[0] ?? 'null'));
   if (header === null) throw new Error(`session log: first line is not a session header (${file})`);
@@ -123,16 +129,17 @@ export function readSessionSnapshot(file: string): SessionSnapshot {
     try {
       events.push(...decodeSessionLine(lines[i]!));
     } catch {
+      intact = false;
       break; // 撕裂尾行/坏行：呈现宽容，止于此前
     }
   }
-  return { header, rows: foldChatRows(events) };
-}
-
-function completeFramesText(buf: Buffer): string {
-  const { frames, tornStart } = scanZstdFrames(buf);
-  if (frames.length === 0 && tornStart === undefined) return '';
-  return Buffer.concat(frames.map((f) => zstdDecompressSync(buf.subarray(f.start, f.end)))).toString('utf8');
+  const end = events.at(-1) as { type?: string; data?: { reason?: { kind?: string } } } | undefined;
+  const complete = intact && end?.type === 'turn/end' && end.data?.reason?.kind === 'completed' &&
+    events.every((event, index) => {
+      const e = event as { seq?: unknown; type?: unknown; surfaceOp?: { op?: string } } | null;
+      return e?.seq === index && typeof e.type === 'string' && e.surfaceOp?.op !== 'replace';
+    });
+  return { header, rows: foldChatRows(events), complete };
 }
 
 /**

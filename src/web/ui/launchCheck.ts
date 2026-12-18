@@ -27,6 +27,12 @@ export function launchGuide(check: LaunchCheck): Guide | null {
   if (!b) {
     const w = check.warnings;
     const steps: Step[] = [];
+    if (w.includes('git-default-limit') || w.includes('planned-git-limit')) {
+      steps.push(w.includes('git-default-limit')
+        ? '这项任务需要提交代码，但当前版本的 dsh 在 Windows 上默认不允许节点提交。'
+        : '自动规划后，如果选中的流程需要提交代码，当前版本的 dsh 在 Windows 上可能不允许提交。');
+      steps.push('默认的 Windows ACL 沙箱不支持 Git 提交所需的额外可写目录；纯文件输出不受此项限制。若你自定义过 dsh 的执行器，这条说明可能不适用。');
+    }
     const keys = w.includes('credentials-unconfirmed');
     const legacy = w.includes('legacy-settings');
     const elsewhere = w.includes('config-elsewhere');
@@ -129,7 +135,9 @@ export function launchNotice(opts: { update: () => void; refresh?: () => void; s
       el('span', {}, [guide?.title ?? '暂时无法检查运行环境。可以重试，也可以直接提交。']), retry,
     ]));
     if (guide && check) {
-      const details = setupDetails(blocked ? '如何解决' : '查看配置方法', guide.steps, check);
+      const limit = check.warnings.some(w => w === 'git-default-limit' || w === 'planned-git-limit');
+      const details = setupDetails(blocked ? '如何解决' : limit ? '查看运行条件' : '查看配置方法', guide.steps,
+        limit && check.warnings.length === 1 ? undefined : check);
       details.open = manual && blocked;
       node.append(details);
     }

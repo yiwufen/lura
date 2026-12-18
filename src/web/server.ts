@@ -47,10 +47,12 @@ function attemptEvidence(events: Event[]) {
   const starts = new Map<string, number>();
   const exits = new Map<string, { code: number; wallS: number; stopRequested?: boolean }>();
   const checks = new Map<string, string[]>();
+  const retries = new Map<string, boolean>();
   let stop = -1;
   for (const [index, event] of events.entries()) {
     if (event.type === 'spawned') starts.set(event.inst, index);
     if (event.type === 'stop_requested') stop = index;
+    if (event.type === 'attempt_failed') retries.set(event.inst, event.retry);
     if (event.type === 'contract_checked') checks.set(event.inst, event.ok ? [] : event.missing);
     if (event.type !== 'exited') continue;
     const start = starts.get(event.inst);
@@ -59,7 +61,7 @@ function attemptEvidence(events: Event[]) {
       ...(start !== undefined && stop > start ? { stopRequested: true } : {}),
     });
   }
-  return { exits, checks };
+  return { exits, checks, retries };
 }
 
 /** URL 路径分量防注入：slug/runId/制品路径不接受遍历与绝对路径 */
@@ -864,7 +866,7 @@ export function startWebServer(opts: {
         // GET /runs/:id —— 详情 JSON（fold 全量 + token 合计 + 决策记录 + 验证结论，D-14）
         if (req.method === 'GET' && parts.length === 5) {
           const ref = artifactsRef(runId);
-          const { exits, checks } = attemptEvidence(loaded.events);
+          const { exits, checks, retries } = attemptEvidence(loaded.events);
           const decision = state.adopted
             ? await readArtifactJson(repoDir, ref, `${state.adopted.inst}/routing-decision.json`)
             : null;
@@ -910,6 +912,7 @@ export function startWebServer(opts: {
               ...(i.worktree ? { worktree: i.worktree.path, branch: i.worktree.branch } : {}),
               ...(i.usage ? { usage: fmtTokens(i.usage.tokens) } : {}),
               ...(i.failedKind ? { failedKind: i.failedKind } : {}),
+              ...(i.failedKind && retries.has(i.inst) ? { retry: retries.get(i.inst) } : {}),
               ...(i.failedKind && exits.has(i.inst) ? { exit: exits.get(i.inst) } : {}),
               ...(i.failedKind === 'contract' && checks.has(i.inst) ? { contractProblems: checks.get(i.inst) } : {}),
               ...(i.exitReason ? { exitReason: i.exitReason } : {}),
@@ -1036,12 +1039,12 @@ export function startWebServer(opts: {
           const wt = s.worktree?.path;
           if (wt === undefined) return degrade('no-worktree：实例未物化或事件日志无 worktree 记录');
           const found = findSessionArchive(sessionsDir, wt);
-          if (found === null) {
+          if (!found) {
             // 读面不假设只查档：fake run 从不产生会话档，此处的缺失原因按 run 身份给足
             return degrade(
               state.run?.fake === true
                 ? 'session-not-found：演示模式节点（FAKE 桩）不产生 dsh 会话，没有可回放的内容'
-                : `session-not-found：${sessionsDir} 下无该 worktree 的会话档（未产生或已被清理）`,
+                : 'session-not-found：未找到该工作区的会话档（未产生或已被清理）',
             );
           }
           if (!KNOWN_SESSION_FORMAT_VERSIONS.includes(found.header.version)) {
@@ -1100,14 +1103,18 @@ export function startWebServer(opts: {
           if (parts.length === 8) {
             try {
               const snap = readSessionSnapshot(found.file);
+              if (snap.header.cwd !== wt || snap.header.id !== found.header.id || snap.header.version !== found.header.version) {
+                return degrade('unreadable：会话档已变化');
+              }
               return jsonResponse(res, 200, {
                 available: true,
                 mode: state.terminal === null ? 'live' : 'archived',
                 header: snap.header,
+                complete: snap.complete && found.unique && !snap.header.parentSession && !snap.header.delegationDepth,
                 rows: snap.rows,
               });
-            } catch (e) {
-              return degrade(`unreadable：会话档解码失败（${(e as Error).message}）`);
+            } catch {
+              return degrade('unreadable：会话档解码失败');
             }
           }
         }

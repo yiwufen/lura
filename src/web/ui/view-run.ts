@@ -5,7 +5,7 @@ import { iconElement } from './icon.ts';
 import { buildLaunchForm, DEFAULT_BASE } from './launchForm.ts';
 import { credentialSteps, setupDetails, syncSteps } from './launchCheck.ts';
 import {
-  attemptExplanation, canCheckAuth, exitReasonLabel, failureHint, failureResult, failureSummary,
+  attemptExplanation, canCheckAuth, canCheckGit, exitReasonLabel, failureHint, failureResult, failureSummary,
   sessionEvidence, type NodeError, type SessionEvidence,
 } from './failure.ts';
 import { RunEvents } from './sse.ts';
@@ -629,7 +629,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
 
     const noteBox = notes.length ? el('div', { class: 'runConclusion' }, notes) : null;
     const statusRows: HTMLElement[] = [];
-    const result = failureResult(failureSummary(d));
+    const summary = failureSummary(d);
+    const result = failureResult(summary, summary.instance && nodeErrs.get(summary.instance.inst));
     if (result) {
       statusRows.push(el('div', { class: 'statusRow' }, [
         el('span', { class: 'slabel' }, ['原因']),
@@ -714,16 +715,18 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     if (d.run?.fake) return;
     const summary = failureSummary(d);
     const focus = summary.instance;
-    const checkAuth = canCheckAuth(summary);
+    const checkFocus = canCheckAuth(summary) || canCheckGit(summary);
     for (const i of d.insts) {
       const inspecting = (history.open || i.node === selectedNode) && (i.phase === 'failed' || i === focus);
-      if (!inspecting && !(checkAuth && i === focus)) continue;
+      if (!inspecting && !(checkFocus && i === focus)) continue;
       if (nodeErrs.has(i.inst)) continue;
       nodeErrs.set(i.inst, null);
       void api
         .session(slug, runId, i.inst)
         .then(
-          (s) => nodeErrs.set(i.inst, s.available ? sessionEvidence(s.rows) : { reason: s.reason }),
+          (s) => nodeErrs.set(i.inst, s.available ? sessionEvidence(s.rows, {
+            inst: i.inst, complete: s.complete === true && s.header.cwd === i.worktree && !!i.worktree,
+          }) : { reason: s.reason }),
           (e: Error) => nodeErrs.set(i.inst, { reason: e.message }),
         )
         .then(redrawErrSurfaces);
@@ -739,6 +742,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
 
   function redrawErrSurfaces(): void {
     if (!alive || lastD === null) return;
+    renderMeta(lastD);
     renderDiagnostics(lastD);
     renderInsts(lastD);
     renderDrawer(lastD, lastG);
@@ -790,6 +794,14 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     form.focus();
   }
 
+  function toolFailureLines(failures: { detail: string }[]): string[] {
+    const counts = new Map<string, number>();
+    for (const { detail } of failures) {
+      if (detail) counts.set(detail, (counts.get(detail) ?? 0) + 1);
+    }
+    return Array.from(counts, ([message, count]) => message + ' × ' + count);
+  }
+
   function renderDiagnostics(d: RunDetail): void {
     const summary = failureSummary(d);
     const inst = summary.instance;
@@ -811,9 +823,13 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const facts = d.insts.flatMap(i => {
       const evidence = nodeErrs.get(i.inst);
       const fields = [
-        i.failedKind, i.failedKind ? i.exitReason : '',
+        i.failedKind === 'contract' ? '产出检查未通过 (contract)' : i.failedKind,
+        i.failedKind && i.exitReason === 'completed' ? '会话正常结束 (completed)' : i.failedKind ? i.exitReason : '',
         i.exit ? `code=${i.exit.code} · ${i.exit.wallS}s` : '',
-        evidence && 'reason' in evidence ? `会话不可用 · ${evidence.reason}` : '',
+        i.retry === false ? '未安排重试' : i.retry ? '已安排重试' : '',
+        evidence && 'reason' in evidence ? '会话不可用 · ' +
+          (/^(no-worktree|session-not-found|unsupported-version|unreadable)\b/.exec(evidence.reason)?.[1] ?? '读取失败') : '',
+        ...(evidence && 'toolFailures' in evidence ? toolFailureLines(evidence.toolFailures) : []),
       ].filter(Boolean);
       if (!fields.length) return [];
       const checks = i.contractProblems?.filter(p => i !== inst || !summary.detail?.includes(p)) ?? [];

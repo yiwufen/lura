@@ -1,11 +1,13 @@
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
+import type { NodeSpec } from '../src/nodespec/schema.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
+import { launchNode } from '../src/scheduler/process.ts';
 import { realNodeExecutable } from '../src/scheduler/exec.ts';
 import { addWorktree, commitAll } from '../src/repo/worktree.ts';
 import { registerArtifacts } from '../src/repo/artifacts/registry.ts';
@@ -14,7 +16,7 @@ import { artifactsRef, revParse } from '../src/repo/refs.ts';
 import { git } from '../src/repo/git.ts';
 import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
-import { makeSrcRepo, tmpRoot } from './helpers.ts';
+import { makeFakeBin, makeSrcRepo, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
 
 /**
@@ -39,62 +41,37 @@ edges:
 interface SpawnRecord {
   cwd: string;
   args: string[];
-  env: Record<string, string>;
+  permissionKeys: string[];
 }
 
-/** 假 dsh：记录 argv + env 后 exit 1（crash，无 retry 额度 → run failed），零模型调用 */
+/** 只记录参数和权限相关环境变量名，文件交付成功，Git 交付因无提交而失败。 */
 function installFakeDsh(t: TestContext, dump: string): string {
   const bin = join(tmpRoot(t), 'bin');
-  mkdirSync(bin, { recursive: true });
-  const script = join(bin, 'dsh');
-  writeFileSync(
-    script,
-    [
-      '#!/bin/sh',
-      `echo "===SPAWN===" >> "${dump}"`,
-      `echo "cwd=$PWD" >> "${dump}"`,
-      // argv 逐元素 base64 一行一个——job 文本含换行，明文会破坏记录边界
-      `for a in "$@"; do printf '%s\\n' "$(printf '%s' "$a" | base64 -w 0)" >> "${dump}"; done`,
-      `echo "===ENV===" >> "${dump}"`,
-      `env >> "${dump}"`,
-      'mkdir -p .dsh-outputs && echo spec > .dsh-outputs/spec.md',
-      'exit 0',
-    ].join('\n'),
-    { mode: 0o755 },
-  );
+  makeFakeBin(bin, 'dsh', `
+    const fs = require('node:fs');
+    const permissionKeys = Object.keys(process.env).filter(k => /PERMISSION|FULL_ACCESS/.test(k));
+    fs.appendFileSync(${JSON.stringify(dump)}, JSON.stringify({
+      cwd: process.cwd(), args: process.argv.slice(2), permissionKeys,
+    }) + '\\n');
+    fs.mkdirSync('.dsh-outputs', { recursive: true });
+    fs.writeFileSync('.dsh-outputs/spec.md', 'spec');
+  `);
   return bin;
 }
 
-function parseRecords(dumpFile: string): SpawnRecord[] {
-  const lines = readFileSync(dumpFile, 'utf8').split('\n');
-  const records: SpawnRecord[] = [];
-  let cur: Partial<SpawnRecord> & { args: string[]; envLines: string[] } = { args: [], envLines: [] };
-  let section = 'args';
-  for (const line of lines) {
-    if (line === '===SPAWN===') {
-      if (cur.cwd !== undefined) push();
-      section = 'args';
-      cur = { args: [], envLines: [] };
-    } else if (line === '===ENV===') {
-      section = 'env';
-    } else if (section === 'args' && line !== '') {
-      if (line.startsWith('cwd=')) cur.cwd = line.slice(4);
-      else cur.args.push(Buffer.from(line, 'base64').toString('utf8'));
-    } else if (section === 'env' && line.includes('=')) {
-      cur.envLines.push(line);
-    }
-  }
-  if (cur.cwd !== undefined) push();
-  function push() {
-    const env: Record<string, string> = {};
-    for (const l of cur.envLines) {
-      const i = l.indexOf('=');
-      env[l.slice(0, i)] = l.slice(i + 1);
-    }
-    records.push({ cwd: cur.cwd!, args: cur.args, env });
-  }
-  return records;
-}
+test('sandbox: 假命令经真实启动路径保留多行参数与 worktree cwd', async t => {
+  const cwd = tmpRoot(t);
+  const dump = join(cwd, 'args.json');
+  const bin = installFakeDsh(t, dump);
+  const args = ['--add-dir', join(cwd, 'metadata dir'), '第一行\n第二行 含空格'];
+  const result = await launchNode({ file: 'dsh', args }, {
+    cwd, wallClockS: 10, env: { PATH: [bin, process.env.PATH].join(delimiter) },
+  }).done;
+  strictEqual(result.code, 0);
+  const record: SpawnRecord = JSON.parse(readFileSync(dump, 'utf8'));
+  deepStrictEqual(record.args, args);
+  strictEqual(record.cwd, cwd);
+});
 
 test('sandbox: git 信道节点 argv 含 --add-dir <repoDir> 且 env 无 DSH_PERMISSION_MODE；file 信道 argv 无 --add-dir', async (t: TestContext) => {
   const root = tmpRoot(t);
@@ -102,9 +79,14 @@ test('sandbox: git 信道节点 argv 含 --add-dir <repoDir> 且 env 无 DSH_PER
   await makeSrcRepo(src, { 'README.md': '# toy\n' });
   const proj = await initProject({ home: join(root, 'home'), source: { kind: 'local', path: src } });
   const dump = join(root, 'dsh-spawns.log');
-  const bin = installFakeDsh(t, join(root, 'dsh-spawns.log'));
+  const bin = installFakeDsh(t, dump);
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  const oldMode = process.env.DSH_PERMISSION_MODE;
+  delete process.env.DSH_PERMISSION_MODE;
+  t.after(() => {
+    if (oldMode !== undefined) process.env.DSH_PERMISSION_MODE = oldMode;
+  });
+  process.env.PATH = [bin, oldPath].join(delimiter);
   try {
     const result = await runGraph({
       root: proj.root,
@@ -114,12 +96,17 @@ test('sandbox: git 信道节点 argv 含 --add-dir <repoDir> 且 env 无 DSH_PER
       task: '沙箱白名单',
       jobs: 1,
     });
-    strictEqual(result.status, 'failed', '假 dsh 恒 crash——run 诚实地板为 failed');
+    strictEqual(result.status, 'failed', '未提交 Git 输出不得交付');
   } finally {
     process.env.PATH = oldPath;
   }
 
-  const records = parseRecords(dump);
+  const records: SpawnRecord[] = readFileSync(dump, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  for (const record of records) {
+    strictEqual(dirname(record.cwd), join(proj.root, 'worktrees'));
+    ok(!record.permissionKeys.includes('DSH_PERMISSION_MODE'));
+    deepStrictEqual(record.permissionKeys.sort(), Object.keys(process.env).filter(k => /PERMISSION|FULL_ACCESS/.test(k)).sort());
+  }
   strictEqual(records.length, 2, '两节点各 spawn 一次');
   const gitRec = records.find((r) => r.cwd.includes('coder'))!;
   const fileRec = records.find((r) => r.cwd.includes('requirement'))!;
@@ -135,29 +122,24 @@ test('sandbox: git 信道节点 argv 含 --add-dir <repoDir> 且 env 无 DSH_PER
   ok(i > gitRec.args.lastIndexOf('--patch'), '--add-dir 在 profile/patch 旗标之后');
   strictEqual(gitRec.args[jobIdx - 1] === '--add-dir', false);
   ok(gitRec.args[jobIdx].includes('沙箱白名单'), 'job 文本仍是单个 argv 元素');
-  // ① env：无 DSH_PERMISSION_MODE，无任何沙箱放开等价物
-  ok(!('DSH_PERMISSION_MODE' in gitRec.env), 'git 信道 env 不再注入 DSH_PERMISSION_MODE');
-  ok(!Object.keys(gitRec.env).some((k) => k.includes('PERMISSION') || k.includes('FULL_ACCESS')), '无沙箱放开 env 等价物');
-
   // ② file 信道：argv/env 完全不变
   strictEqual(fileRec.args.indexOf('--add-dir'), -1, 'file 信道 argv 不含 --add-dir');
-  ok(!('DSH_PERMISSION_MODE' in fileRec.env), 'file 信道 env 无 DSH_PERMISSION_MODE');
 });
 
-test('sandbox unit: realNodeExecutable 透传 addDirs（缺省调用面 argv 无 --add-dir）', () => {
-  const base = {
-    presetsDir: '/tmp/orch-home/presets',
-    presetId: 'req-analyst',
-    jobText: '任务：X。',
-  };
-  const file = realNodeExecutable(base);
-  strictEqual(file.args.indexOf('--add-dir'), -1, '缺省 = file 信道行为不变');
-
-  const git = realNodeExecutable({ ...base, presetId: 'coder', addDirs: ['/repo/mirror.git'] });
-  const i = git.args.indexOf('--add-dir');
-  strictEqual(git.args[i + 1], '/repo/mirror.git');
-  ok(i > git.args.lastIndexOf('--patch'), '--add-dir 在 patch 旗标之后');
-  strictEqual(i, git.args.length - 3, '紧邻 job 文本之前');
+test('sandbox unit: 黑盒与增强按输出信道请求单一额外根，保留完整 job', () => {
+  const jobText = '任务含空格\n下一行';
+  const repoDir = join('a b', 'repo.git');
+  const file = { channel: 'file', path: 'notes' } as const;
+  const git = { channel: 'git' } as const;
+  const cases: NodeSpec['outputs'][] = [{ file }, { git }, { file, git }, { git, another: git }];
+  for (const profile of ['headless', 'orchestra-node'] as const) {
+    for (const outputs of cases) {
+      const exe = realNodeExecutable({ presetsDir: 'templates', presetId: 'producer', jobText, profile,
+        workspace: { spec: { outputs }, repoDir } });
+      deepStrictEqual(exe.args, ['--profile', profile, '--patch', join('templates', 'producer', 'node.patch.yml'),
+        ...('git' in outputs ? ['--add-dir', repoDir] : []), jobText]);
+    }
+  }
 });
 
 test('sandbox: 登记时刻即信任边界——registered 落盘后外部改写生产者分支，物化与登记 SHA 不漂移', async (t: TestContext) => {

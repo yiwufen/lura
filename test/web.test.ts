@@ -160,6 +160,7 @@ test('web 读侧按实例保留产出检查项，重试不覆盖、不借给其�
   const res = await j(`http://127.0.0.1:${port}/api/projects/demo/runs/${run}`);
   assert.equal(res.status, 200);
   const detail = await res.json() as import('../src/web/ui/api.ts').RunDetail;
+  assert.deepEqual(detail.insts.map(i => i.retry), [true, true, true]);
   assert.deepEqual(detail.insts.map(i => i.contractProblems), [problems.slice(0, 1), problems, undefined]);
 });
 
@@ -1830,4 +1831,52 @@ test('web 添加项目 URL 形态（ADR-021）：file:// 全链 spawn init + 服
     assert.equal(r.status, 400, JSON.stringify(body));
     assert.ok((((await r.json()) as { error: string }).error ?? '').length > 0, '400 必带可读 error');
   }
+});
+
+test('web 会话证据限精确工作区及单一完整归档，坏行、撕裂帧、多档只展示过程', async t => {
+  const home = tmpRoot(t);
+  const root = join(home, 'projects', 'demo');
+  const dshHome = join(home, 'isolated');
+  mkdirSync(join(root, 'repo.git'), { recursive: true });
+  mkdirSync(join(root, 'events'));
+  const log = new EventLog(join(root, 'events', 'run.jsonl'));
+  log.append({ type: 'run_started', run: 'run', graph: 'missing@1', base: 'base' });
+  const wt = join(root, 'worktrees', 'run-task-1');
+  const inst = 'task-1';
+  log.append({ type: 'node_ready', inst, node: 'task', attempt: 1 });
+  log.append({ type: 'worktree_added', inst, path: wt, branch: 'run/run/task-1' });
+  const { port, close } = await startWebServer({ home, dshHome, port: 0 });
+  t.after(() => close());
+  const endpoint = 'http://127.0.0.1:' + port + '/api/projects/demo/runs/run/insts/' + inst + '/session';
+  const read = async () => (await (await j(endpoint)).json()) as { available: boolean; complete?: boolean;
+    rows: { isError?: boolean; errorCode?: string }[] };
+  const header = { type: 'session', version: 0, id: 's', createdAt: 0, cwd: wt, delegationDepth: 0 };
+  const events = [
+    { type: 'tool/call', data: { name: 'pwsh', callId: 'p' } },
+    { type: 'tool/result', data: { message: { toolCallId: 'p', isError: true }, error: { code: 'SANDBOX_UNSUPPORTED_POLICY' } } },
+    { type: 'turn/end', data: { reason: { kind: 'completed' } } },
+  ].map((e, seq) => JSON.stringify({ ...e, seq }));
+  const lines = [JSON.stringify(header), ...events];
+  const options = { version: 4, versionedName: true };
+  await plantSession(dshHome, wt, [JSON.stringify({ ...header, cwd: wt + '-other' }), ...events], options);
+  const missing = await read();
+  assert.equal(missing.available, false);
+  assert.ok(!JSON.stringify(missing).includes('isolated'));
+  const file = await plantSession(dshHome, wt, lines, options);
+  const snap = await read();
+  assert.equal(snap.complete, true);
+  assert.equal(snap.rows[0]!.isError, true);
+  assert.equal(snap.rows[0]!.errorCode, 'SANDBOX_UNSUPPORTED_POLICY');
+  const full = readFileSync(file);
+  const { zstdCompressSync } = await import('node:zlib');
+  const bad = zstdCompressSync(Buffer.from('bad json\n'));
+  for (const tail of [bad, bad.subarray(0, 3)]) {
+    writeFileSync(file, Buffer.concat([full, tail]));
+    const partial = await read();
+    assert.equal(partial.complete, false);
+    assert.equal(partial.rows[0]!.isError, true);
+  }
+  writeFileSync(file, full);
+  await plantSession(dshHome, wt, lines, options);
+  assert.equal((await read()).complete, false);
 });

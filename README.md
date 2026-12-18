@@ -65,6 +65,8 @@ dsh-orchestra web
 
 ## 命令行模式
 
+Windows 用户请注意，dsh 0.2.2-rc.1 默认的 Windows ACL 沙箱不支持 Git 提交所需的额外可写目录。`doctor` 与 Web 发起前会说明这一已知限制，仍允许发起。纯文件输出不受这项限制。
+
 CLI 与 web 同一运行时、同一命令面。直跑旗舰交付环（需求 → 实现 ⇄ 独立验证红回环；节点是真实 dsh preset。要求 dsh ≥0.2（ADR-025），模型配置读 `~/.dsh/profiles/orchestra-node/cordis.patch.yml`，凭据沿用 `~/.dsh` 原位；环境异常时 `dsh-orchestra doctor` 体检指路）：
 
 ```bash

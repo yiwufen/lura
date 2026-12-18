@@ -110,6 +110,7 @@ export interface RunDetail {
     failedKind?: string;
     /** 本次尝试的产出检查原文，旧服务端不提供。 */
     contractProblems?: string[];
+    retry?: boolean;
     /** 失败尝试的退出记录。-1 也用于恢复记账，不能当作实测退出码。 */
     exit?: { code: number; wallS: number; stopRequested?: boolean };
     exitReason?: string;
@@ -153,7 +154,7 @@ export interface PostRunBody {
 
 /** 节点会话（server 折叠好的聊天行；降级形态只带原因，T20.2 契约） */
 export type SessionResp =
-  | { available: true; mode: 'live' | 'archived'; header: SessionHeaderLine; rows: ChatRow[] }
+  | { available: true; mode: 'live' | 'archived'; complete?: boolean; header: SessionHeaderLine; rows: ChatRow[] }
   | { available: false; reason: string; version?: number };
 
 /** 图工坊（M22，ADR-013） */

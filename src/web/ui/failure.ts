@@ -1,16 +1,43 @@
 import type { RunDetail } from './api.ts';
-import type { ChatRow } from '../dshsessions.ts';
+import type { ChatRow, ToolRow } from '../dshsessions.ts';
 import { failureKindLabel } from './util.ts';
 
 type FailureData = Pick<RunDetail, 'terminal' | 'insts' | 'verdicts'>;
 type Attempt = RunDetail['insts'][number];
 export type NodeError = Extract<ChatRow, { kind: 'error' }>;
-export type SessionEvidence = { errors: NodeError[]; last?: NodeError } | { reason: string } | null;
+export type SessionEvidence = ReturnType<typeof sessionEvidence> | { reason: string } | null;
 
-/** 诊断保留所有错误，解释本次失败只看末行，避免把已恢复的错误当作死因。 */
-export function sessionEvidence(rows: ChatRow[]) {
+export function toolDiagnostic(row: ToolRow): string {
+  if (row.diagnosis === 'approval-unavailable') return '审批通道不可用';
+  if (row.errorCode === 'SANDBOX_UNSUPPORTED_POLICY') {
+    const detail = row.diagnosis === 'acl-extra-root'
+      ? 'Windows ACL 沙箱不支持额外可写目录' : '运行环境不支持这次命令所需的沙箱策略';
+    return detail + ' · ' + row.errorCode;
+  }
+  return '';
+}
+
+/** 工具失败独立计数，不挤占认证等末行诊断。只保留受控文字，不传递参数。 */
+export function sessionEvidence(rows: ChatRow[], source?: { inst: string; complete: boolean }) {
   const last = rows.at(-1);
+  const tools = rows.filter((r): r is ToolRow => r.kind === 'tool');
+  const toolFailures = tools.filter(t => t.isError).map(t => ({
+    code: t.errorCode, diagnosis: t.diagnosis, detail: toolDiagnostic(t),
+  }));
+  const commands = tools.filter(t => t.name === 'pwsh' || t.name === 'bash');
+  let blocked: 'acl-extra-root' | 'policy' | undefined;
+  if (source?.complete && !tools.some(t => t.name === '?') &&
+      commands.every(t => !!t.callId && t.hasResult && t.resultOrder !== undefined)) {
+    for (const t of commands.sort((a, b) => a.resultOrder! - b.resultOrder!)) {
+      if (!t.isError) blocked = undefined;
+      else if (t.errorCode === 'SANDBOX_UNSUPPORTED_POLICY') {
+        blocked = t.name === 'pwsh' && t.diagnosis === 'acl-extra-root' ? 'acl-extra-root' : 'policy';
+      }
+    }
+  }
   return {
+    inst: source?.inst, toolFailures, blocked,
+    edited: tools.some(t => (t.name === 'edit' || t.name === 'write') && t.resultOrder !== undefined && t.isError === false),
     errors: rows.filter((r): r is NodeError => r.kind === 'error'),
     last: last?.kind === 'error' ? last : undefined,
   };
@@ -30,7 +57,7 @@ export function exitReasonLabel(reason?: string): string {
 }
 
 /** 终态没有实例指针。并行同轮有歧义时，不从某个会话推断整次任务的原因。 */
-export function failureSummary(d: FailureData) {
+export function failureSummary(d: FailureData): Summary {
   if (d.terminal?.status !== 'failed') return {};
   const why = d.terminal.why;
   const attempt = /^节点 '([^']+)' 第 (\d+) 次尝试失败（[^）]* (crash|timeout|contract|budget-exhausted)）/.exec(why);
@@ -46,15 +73,20 @@ export function failureSummary(d: FailureData) {
   const kind = attempt?.[3];
   if (instance?.failedKind && kind && instance.failedKind !== kind) return {};
   const detail = attempt && instance?.failedKind === kind ? why.slice(attempt[0].length) : '';
-  return { node, instance, kind, detail };
+  const superseded = instance && d.insts.some(i => i.node === node && i.slot === instance.slot && i.attempt > round);
+  return { node, instance, kind, detail, superseded };
 }
 
-type Summary = ReturnType<typeof failureSummary>;
+type Summary = { node?: string; instance?: Attempt; kind?: string; detail?: string; superseded?: boolean };
 
 /** 只匹配 validateContract 的检查项，不搜索路径、会话或诊断正文。 */
-function contractProblem(problem: string, branch?: string): string {
+function gitCheck(problem: string, branch?: string): boolean {
   const diff = /^outputs\.[^:\s]+: branch (\S+) has empty diff vs base (?:[a-f0-9]{40}|[a-f0-9]{64})$/.exec(problem);
-  if (diff && diff[1] === branch) return '这一步未检测到可交付的文件改动。';
+  return !!diff && diff[1] === branch;
+}
+
+function contractProblem(problem: string, branch?: string): string {
+  if (gitCheck(problem, branch)) return '这一步未检测到可交付的文件改动。';
   if (/^outputs\.[^:\s]+: expected (?:file|directory) missing at .+/.test(problem) ||
       /^outputs\.[^:\s]+: directory .+ is empty \(multiple output requires at least one file\)$/.test(problem)) {
     return '未找到这一步需要交付的文件。';
@@ -79,9 +111,27 @@ function contractNote(i: Attempt, summary: Summary): string {
   return '';
 }
 
-export function failureResult(summary: Summary): string {
+export function canCheckGit(summary: Summary): boolean {
   const i = summary.instance;
-  return summary.kind === 'contract' && i?.failedKind === 'contract' ? contractNote(i, summary) : '';
+  return summary.kind === 'contract' && i?.failedKind === 'contract' && !summary.superseded &&
+    !i.retry && !i.exit?.stopRequested && (!i.exit || i.exit.code === 0) &&
+    (!i.exitReason || i.exitReason === 'completed') &&
+    !!i.contractProblems?.some(p => gitCheck(p, i.branch));
+}
+
+function commandNote(i: Attempt, summary: Summary, session: SessionEvidence | undefined, detail: boolean): string {
+  if (summary.instance?.inst !== i.inst || !canCheckGit(summary) || !session || !('blocked' in session) ||
+      session.inst !== i.inst || !session.blocked || session.last) return '';
+  const edit = detail && session.edited ? '文件编辑已完成。' : '';
+  const issue = session.blocked === 'policy' ? '运行环境不支持这次命令所需的沙箱策略'
+    : detail ? 'Windows 沙箱拒绝了命令所需的额外目录授权' : '当前运行环境限制了命令执行';
+  return edit + issue + (detail ? '，未检测到可交付的 Git 改动。' : '，未检测到可交付的代码改动。');
+}
+
+export function failureResult(summary: Summary, session?: SessionEvidence): string {
+  const i = summary.instance;
+  return summary.kind === 'contract' && i?.failedKind === 'contract'
+    ? commandNote(i, summary, session, false) || contractNote(i, summary) : '';
 }
 
 /** 仅识别调度器在归因开头写入的固定格式，不在插件或错误原文中搜索。 */
@@ -130,7 +180,9 @@ function unavailableSession(reason: string): string {
 /** 抽屉与执行记录共用。诊断原文、路径及生产方的未知词汇只进执行记录。 */
 export function attemptExplanation(i: Attempt, summary: Summary, fake: boolean, session: SessionEvidence | undefined): string {
   if (!i.failedKind) return '';
-  if (i.failedKind === 'contract') return contractNote(i, summary) || failureKindLabel(i.failedKind, true);
+  if (i.failedKind === 'contract') {
+    return (!fake && commandNote(i, summary, session, true)) || contractNote(i, summary) || failureKindLabel(i.failedKind, true);
+  }
   if (i.failedKind !== 'crash') return failureKindLabel(i.failedKind, true);
   const note = executionNote(i, summary);
   if (note) return note;

@@ -1638,3 +1638,52 @@ test('web-ui 验证证据行（ADR-027 报而不红）：计数 → 失败明细
   // checks 为空数组视为没有明细
   assert.deepEqual(evidenceRows(parseVerdictEvidence({ checks: [] })), []);
 });
+
+test('web-ui Git 产出失败只补充同一最终尝试未恢复的命令受阻事实', () => {
+  const i = { inst: 'work-2', node: 'work', attempt: 2, phase: 'failed', failedKind: 'contract', branch: 'run/id/work-2',
+    contractProblems: ['outputs.code: branch run/id/work-2 has empty diff vs base ' + 'b'.repeat(40)],
+    exitReason: 'completed', exit: { code: 0, wallS: 2 }, retry: false };
+  const data = { terminal: { status: 'failed', why: "节点 'work' 第 2 次尝试失败（产物契约不符 contract）" },
+    insts: [i], verdicts: null };
+  const summary = failureSummary(data);
+  const failed = { kind: 'tool', name: 'pwsh', callId: 'a', hasResult: true, time: 1, argsPreview: 'private',
+    isError: true, errorCode: 'SANDBOX_UNSUPPORTED_POLICY', diagnosis: 'acl-extra-root', resultOrder: 1 } as const;
+  const edited = { kind: 'tool', name: 'edit', callId: 'e', hasResult: true, time: 2, argsPreview: 'private',
+    isError: false, resultOrder: 2 } as const;
+  const denied = { ...failed, callId: 'b', diagnosis: 'approval-unavailable', errorCode: undefined, resultOrder: 3 } as const;
+  const rows = [failed, edited, denied];
+  const source = { inst: i.inst, complete: true };
+  const ev = sessionEvidence(rows, source);
+  assert.equal(ev.errors.length, 0);
+  assert.equal(ev.toolFailures.length, 2);
+  assert.match(ev.toolFailures[1]!.detail, /审批.*不可用/);
+  assert.doesNotMatch(JSON.stringify(ev), /private/);
+  assert.deepEqual(convergeRows(rows), [failed, denied]);
+  assert.match(failureResult(summary, ev), /限制.*命令.*未检测到.*改动/);
+  assert.match(attemptExplanation(i, summary, false, ev), /文件编辑.*Windows.*额外目录.*Git/);
+  assert.equal(failureHint(summary, ev.last), '');
+  const generic = sessionEvidence([{ ...failed, diagnosis: undefined }], source);
+  assert.match(failureResult(summary, generic), /沙箱策略/);
+  assert.doesNotMatch(attemptExplanation(i, summary, false, generic), /Windows|额外目录/);
+  const success = { ...edited, name: 'pwsh', resultOrder: 4 };
+  for (const evidence of [null, undefined, { reason: 'unreadable' }, sessionEvidence(rows),
+    sessionEvidence(rows, { ...source, complete: false }), sessionEvidence(rows, { ...source, inst: 'work-1' }),
+    sessionEvidence([success, ...rows], source), sessionEvidence([{ ...failed, name: 'read' }], source),
+    sessionEvidence([{ kind: 'user', time: 0, text: 'SANDBOX_UNSUPPORTED_POLICY' }], source)]) {
+    assert.equal(failureResult(summary, evidence), '这一步未检测到可交付的文件改动。');
+  }
+  for (const insts of [[i, { ...i, slot: 1, inst: 'parallel' }], [i, { ...i, attempt: 3, phase: 'succeeded' }],
+    [{ ...i, retry: true }], [{ ...i, branch: 'other' }], [{ ...i, exitReason: 'error' }]]) {
+    assert.doesNotMatch(failureResult(failureSummary({ ...data, insts }), ev), /命令|沙箱/);
+  }
+  assert.doesNotMatch(attemptExplanation(i, summary, true, ev), /命令|沙箱/);
+});
+
+test('web-ui 已知默认沙箱限制只作条件说明，不要求用户操作', () => {
+  for (const warning of ['git-default-limit', 'planned-git-limit'] as const) {
+    const guide = launchGuide({ warnings: [warning] })!;
+    assert.match(guide.title, warning === 'planned-git-limit' ? /如果.*可能/ : /需要提交/);
+    assert.match(guide.steps.join(''), /默认.*Windows ACL.*纯文件.*自定义/);
+    assert.doesNotMatch(JSON.stringify(guide), /请|command|无法启动|重试/);
+  }
+});

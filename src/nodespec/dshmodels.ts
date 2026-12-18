@@ -7,7 +7,7 @@
  * 值表示 = `<provider>/<型号>` 复合 id（agent-default-model 需要 provider+model 两元）。
  * dsh 包定位失败（未装/桩环境）= 诚实降级为 deepseek 缺省目录，不造假数据。
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { commandEntryCandidates } from '../pathenv.ts';
@@ -356,6 +356,20 @@ export function dshVersionInfo(pathEnv?: string): DshVersionInfo | null {
   } catch {
     return null;
   }
+}
+
+/** PATH 上的包可能位于实际启动入口之后。默认发行说明仅适用于已核实的入口和版本。 */
+export function knownGitSandboxLimit(ver: DshVersionInfo | null, entry: string | undefined,
+  home: string, patches: string[] = []): boolean {
+  if (!entry || ver?.version !== '0.2.2-rc.1' || process.env.DSH_PERMISSION_MODE !== undefined) return false;
+  try {
+    if (realpathSync(entry) !== realpathSync(join(ver.root, 'lib', 'bin.js'))) return false;
+  } catch {
+    return false; // 预检期间入口变化，无法确认
+  }
+  const files = [profilePatchPathIn(home), profilePatchPathIn(home, 'headless'), ...patches];
+  return !files.some(file => readProfilePatch(file).some(e =>
+    e.id === 'sandbox' || e.id === 'sandbox-policy' || e.config?.runnerCommand !== undefined));
 }
 
 /** dsh 环境矛盾清单（ADR-025 决策 4：红灯项）——run 前轻检与 doctor 共用。
