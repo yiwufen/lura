@@ -9,7 +9,7 @@
 | 图、组合与验证 | §6、§10–11、§13 | [ADR-007](./adr/007.md)、[ADR-008](./adr/008.md)、[ADR-010](./adr/010.md)、[ADR-024](./adr/024.md)、[ADR-026](./adr/026.md)、[ADR-027](./adr/027.md) |
 | 存储与交付出口 | §7–9 | [ADR-014](./adr/014.md)、[ADR-015](./adr/015.md)、[ADR-018](./adr/018.md)、[ADR-021](./adr/021.md)、[ADR-022](./adr/022.md) |
 | 节点、模型、预算与平台 | §10、§13、[协议](./node-protocol.md) | [ADR-009](./adr/009.md)、[ADR-016](./adr/016.md)、[ADR-017](./adr/017.md)、[ADR-020](./adr/020.md)、[ADR-023](./adr/023.md)、[ADR-025](./adr/025.md) |
-| Web 与状态呈现 | §12、§18 | [ADR-011](./adr/011.md)、[ADR-012](./adr/012.md)、[ADR-013](./adr/013.md)、[ADR-019](./adr/019.md) |
+| Web 与状态呈现 | §12、§18 | [ADR-011](./adr/011.md)、[ADR-012](./adr/012.md)、[ADR-013](./adr/013.md)、[ADR-019](./adr/019.md)、[ADR-020 决策 4（探活修订）](./adr/020.md) |
 | 独立评估 | [路线图 M38](./roadmap.md#active) | [ADR-028](./adr/028.md) |
 
 ---

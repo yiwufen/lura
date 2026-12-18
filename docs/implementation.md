@@ -47,7 +47,7 @@ Node ≥24 直接运行可擦除 TypeScript，相对导入带 `.ts`。系统 Git
 | 仓库、工作树、集成、回收 | [src/repo](../src/repo/)、[gc.ts](../src/gc.ts) | 设计 §7–9，交付出口见 §7 |
 | 调度、控制和恢复 | [src/scheduler](../src/scheduler/)、[src/events](../src/events/) | §6.5–12、§6.14–15，只有事件可持久化运行事实 |
 | 节点增强 | [packages/node-plugin](../packages/node-plugin/) | §6.10、[节点协议](./node-protocol.md)、[插件边界](./node-plugin.md)。双方零 import |
-| 状态、报告与 Web | [report](../src/report/)、[web](../src/web/)、[studio](../src/studio/) | §6.13、[读面设计](./read-reconcile.md)及设计 §18，写动作复用 CLI |
+| 状态、报告与 Web | [report](../src/report/)、[web](../src/web/)、[studio](../src/studio/) | §6.13、[ADR-019](./adr/019.md)、[ADR-020 决策 4（探活修订）](./adr/020.md)及设计 §18，写动作复用 CLI |
 | 第三方委托 | [plugins](../plugins/)、[packages/delegate](../packages/delegate/) | [M36 定稿 §4](./proposal-dsh-plugin.md)，保留防递归约束 |
 | 测试与独立评估 | [桩](../src/fake/)、[test](../test/)、[eval](../eval/) | §6.7、[ADR-028](./adr/028.md)。评估器经 CLI 调用产品，套件禁止调用模型 |
 
@@ -169,7 +169,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **接线**：三个 CLI 写者函数——cmdRun（生成 runId 后、runGraph 前）、resumeCore（resume 与 confirm 续跑共用，读日志前）、cmdConfirm --abort 分支（abortRun 前）。全新 run 的锁路径必不冲突（随机 run id），逃生口只被 resume/confirm 触达。
 - **锁不是状态**：不进事件词表、不参与 fold、web 零改动（拒绝 = CLI 非零退出 + stderr，spawn 面如实呈现）。
 
-**已知边界（接受）**：同毫秒双 resume 抢同一死锁的接管竞态（unlink 前复核 + 有界重试，单用户本机无人手触发路径）；升级窗口（老版本代码起的 run 无锁文件）；pid 复用造成的假拒绝（保守方向，拒绝信息给足判断依据）。**平台契约**：signal 0 与进程组语义承诺 POSIX（Windows 原生非目标，跨平台是 Node 实现的意外事实）——进程操作词汇表统一收口在 `scheduler/process.ts`。
+**已知边界（接受）**：同毫秒双 resume 抢同一死锁的接管竞态（unlink 前复核 + 有界重试，单用户本机无人手触发路径）；升级窗口（老版本代码起的 run 无锁文件）；pid 复用造成的假拒绝（保守方向，拒绝信息给足判断依据）。进程操作统一收口在 `scheduler/process.ts`，Windows 差异见 §6.15。
 
 ### 6.12 stop 命令：Ctrl+C 语义的命令化（2026-09-10）
 
@@ -182,7 +182,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **`stop_requested` control 事件**：优雅关闭路径（`opts.signal.aborted` 分支，SIGINT/SIGTERM 同路径，stop 与 Ctrl+C 同受益）由 supervisor 自己落一条 `{type:'stop_requested', signal?}`——"为什么停"从时间戳猜测变为日志事实；纯记录，fold 不推导状态（向前兼容 default 忽略既有日志不受影响）。
 - web：`POST /runs/:id/stop`（与 confirm/resume 同型 spawnCli，终态预检 400）；run 视图非门禁非终态动作区 = [停止] + [resume]。
 
-**中间态对账（干净性论证）**：stop 不发明新状态种类——被杀 attempt 留孤儿（resume 收敛：杀组 + crash + 重试）；收集/登记中途被停无半登记（CAS 构造：要么登记完成要么没发生，悬空对象归 git gc）；worktree 驻留非终态（resume 重物化前先清残留；不 resume 的由 gc 保守保留——"run 未终态……待 resume 收敛"，磁盘驻留非逻辑脏态）；死锁探活接管；web 读面 `trueOrphans` 进程组探测正确收窄（被杀组确死 → 真孤儿 + resume 指引）。
+**中间态对账（干净性论证）**：stop 不发明新状态种类——被杀 attempt 留孤儿（resume 收敛：杀组 + crash + 重试）；收集/登记中途被停无半登记（CAS 构造：要么登记完成要么没发生，悬空对象归 git gc）；worktree 驻留非终态（resume 重物化前先清残留；不 resume 的由 gc 保守保留——"run 未终态……待 resume 收敛"，磁盘驻留非逻辑脏态）；死锁探活接管；Web 读侧由 §6.13 的 reconcile 统一判断孤儿（被杀组确死 → 真孤儿 + resume 指引）。
 
 **已知窗口（接受，记录）**：① 双信号强杀——stop 连点/跨进程重复触发 supervisor 第二信号 `process.exit(130)`，跳过优雅关闭；后果可收敛（孤儿进程 resume 补杀、死锁探活接管），与终端连按两次 Ctrl+C 的 Unix 惯例一致；防护 = stop 等待期内不重发 + web 按钮 fire() 防抖。② stop 后不 resume 的 worktree/分支驻留——gc 现规则保守保留非终态 run 的有引用目录，属归因材料，与门禁 interrupted 同哲学。
 
@@ -191,7 +191,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 **模块三件**：
 
 - **`src/report/vocabulary.ts`**（零依赖叶模块，浏览器 bundle 可引）：run 级闭集词 `RUN_WORDS`（delivered/failed/aborted/interrupted/running/stopped/stopped-unknown）+ 实例级闭集词 `INST_WORDS`（ready/running/orphan/succeeded/failed/cancelled 占位）+ 节点聚合优先级数组与 `aggregatePhase()`（failed > running > orphan > ready > succeeded，沿用二轮序）。前端图聚合/状态点/徽标与 api/cli 载荷闭集断言共用——词表是唯一状态词汇来源。
-- **`src/report/reconcile.ts`**：`reconcile(fold 态, LivenessSnapshot) → RunView` 纯函数（无时钟/无 IO，实例相位对账内化：fold running ∧ 组确死 → orphan，吸收原 `trueOrphans`；`web/orphans.ts` 撤销）；`runView({eventsFile, root, live})` 一次性编排，**采样顺序契约内化**——supervisor 探活 → 日志读取 → 组探活（pid 集来自日志故第三；其对账目标是非吸收态，误向只产生自纠瞬态），合并时持久事实优先（终态/吸收态覆盖探活）。`judgeSupervisor(锁事实, 探测结果)` 判定阶梯纯核（可测）：无锁/pid 亡 → dead；进程起始（`/proc/<pid>/stat` 字段 22 经 `/proc/stat` btime 换算，CLK_TCK=100，容差 2s）≤ `acquiredAt` → alive（合法 supervisor 必先启动后拿锁）；起始 > acquiredAt → dead（pid 复用可判死——复用前提是原占用者已退出）；证据不可读 → unknown。生产探针 `localLiveness` 依赖仅 scheduler/process + scheduler/runlock（零 web 依赖，无 report→web 倒置）。
+- **`src/report/reconcile.ts`**：`reconcile(fold 态, LivenessSnapshot) → RunView` 纯函数（无时钟/无 IO，实例相位对账内化：fold running ∧ 组确死 → orphan，吸收原 `trueOrphans`；`web/orphans.ts` 撤销）；`runView({eventsFile, root, live})` 一次性编排，**采样顺序契约内化**——supervisor 探活 → 日志读取 → 组探活（pid 集来自日志故第三；其对账目标是非吸收态，误向只产生自纠瞬态），合并时持久事实优先（终态/吸收态覆盖探活）。[ADR-020 决策 4](./adr/020.md) 已替代 [ADR-019](./adr/019.md) 的外部起始时刻对账。`judgeSupervisor` 在无锁或 PID 不存在时返回 dead，其他情况返回 alive。锁中的 `startMs` 仅供审计，接受 PID 复用导致暂时误报 running 的风险。生产探针 `localLiveness` 依赖仅 scheduler/process + scheduler/runlock（零 web 依赖，无 report→web 倒置）。
 - **消费面接线**：web `summarize`/detail insts、CLI status 列表与单 run——全部从 RunView 取状态与相位；`stopped-unknown` 与 stopped 同视觉（词自述）；view-run 动作区/notes 对 stopped-unknown 同 stopped 给 resume 指引。**机制侧不接入**：scheduler/resume/gc/verdicts 与 server 内部判定继续直接 fold。**cmdStop 豁免**：动作命令即时反馈非呈现面，内联探活+终态优先复读本就是顺序契约正确实践，保留。
 
 **边界纪律（ADR-019 决策 4/5）**：①机制侧禁消费 reconcile（CQRS 读模型不回流写侧）——import 断言钉；②前端不复制推导，只渲染 RunView；③api/cli JSON 载荷 status/phase ∈ 词表闭集——载荷边界断言（不扫源码：词表词在 reconcile 自身与测试合法出现）；④reconcile 纯读零写。**误判方向闭环**：读侧假 stopped（实活）→ 用户 resume → 写侧 runlock O_EXCL + 探活保守拒绝——读侧假态无写路径放大。
@@ -250,7 +250,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 |---|---|
 | R1 | 保留旧 Git 试合并和冲突中止路径 |
 | R2、R4 | 黑盒回退见 §2，增强模式见 §6.10。模板安装与 dsh profile 分离 |
-| R3 | 并发默认 `min(2, cpus-1)`。容量估算参考 §8.4-6、§8.16-5，不能外推为固定占用 |
+| R3 | [默认并发](../src/scheduler/loop.ts)为 `max(1, min(8, floor(总内存字节数 / 2 / (300 × 1024 × 1024)), CPU 数 - 1))`，显式 `--jobs` 优先。依据见 [ADR-008 决策 10](./adr/008.md)。容量估算参考 §8.4-6、§8.16-5，不能外推为固定占用 |
 | R5 | 工作树内的项目环境可能被节点读取，编排变量通过进程环境传入 |
 | R6 | Windows 原生进程差异见 [ADR-020](./adr/020.md) 和 §6.15，历史调查见[平台适配](./platform-adaptation.md) |
 | R7、R8 | 不清除用户会话。并行 run 使用独立的 ref 命名空间、工作树和事件日志 |
@@ -285,4 +285,4 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 
 主包发布编译后的 CLI 和 Web、图与 preset 资产，并携带同版本节点插件。发布内容由 [package.json](../package.json) 的 files 清单限定。插件经协议与主包解耦，同一 tag 构建分发，避免版本错配。版本门槛联动的历史原因见[§8.81](./archive/experiments/64-81.md#exp-8-81)。
 
-流程载体 [npm-release.yml](../.github/workflows/npm-release.yml)：push `v*` tag → 校验 tag 与 package.json 版本一致（tag 是发布意图唯一锚点）→ `npm ci` → `pnpm install --frozen-lockfile`（插件构建依赖，2026-09-11 起）→ `npm run build` → `npm test`（FAKE 桩离线套件 + dist 形态回归，CI 零模型调用）→ `pnpm -C packages/node-plugin test`（插件套件，2026-09-11 起）→ `npm publish`（`NPM_TOKEN` secret；**2026-11-16 起版本号含 prerelease 段（`x.y.z-<channel>.n`）发 `--tag <channel>` dist-tag，latest 只归正式版**——内测/候选版不占 latest，用户 `npm install` 零影响，仅显式 `@<channel>`/精确版本号可装；GitHub Release 对 prerelease 版本标 `--prerelease`）→ `npm pack` tgz + sha256 清单建 GitHub Release（对齐 deployer preset 的发布物清单纪律，§8.21）。触发语义：Actions 取 tag 所指提交上的 workflow 文件——流程变更须先合入基线分支再打 tag。
+流程载体 [npm-release.yml](../.github/workflows/npm-release.yml)：push `v*` tag → 校验 tag 与 package.json 版本一致（tag 是发布意图唯一锚点）→ `npm ci` → `pnpm install --frozen-lockfile`（插件构建依赖，2026-09-11 起）→ `npm run build` → `npm test`（FAKE 桩离线套件 + dist 形态回归，CI 零模型调用）→ `pnpm -C packages/node-plugin test` → `pnpm -C packages/delegate test` → `npm publish`（`NPM_TOKEN` secret；**2026-11-16 起版本号含 prerelease 段（`x.y.z-<channel>.n`）发 `--tag <channel>` dist-tag，latest 只归正式版**——内测/候选版不占 latest，用户 `npm install` 零影响，仅显式 `@<channel>`/精确版本号可装；GitHub Release 对 prerelease 版本标 `--prerelease`）→ `npm pack` tgz + sha256 清单建 GitHub Release（对齐 deployer preset 的发布物清单纪律，§8.21）。触发语义：Actions 取 tag 所指提交上的 workflow 文件——流程变更须先合入基线分支再打 tag。
