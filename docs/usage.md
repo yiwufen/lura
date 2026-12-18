@@ -515,7 +515,7 @@ zai-coding-cn
 
 ### doctor
 
-版本在支持范围内也不能保证 Git 提交可用。体检只说明已核实的默认组合限制，无法确认实际执行器及策略时标为尚未验证。自定义执行器的能力需另行确认。
+体检不执行 Git 提交，提交能力标为尚未验证。Windows 上还会显示真实图节点请求的全权限及写入工作区外文件的风险。
 
 ```
 usage: doctor [--verify] [--fix] [--home <dir>]
@@ -821,7 +821,7 @@ run 交付以后，结果是一条分支 `run/<id>/mainline`。网页按仓库�
 
 ## 产物与目录布局
 
-`init` 把你的仓库克隆成 `<home>/projects/<slug>/repo.git`（bare），节点在旁边的 `worktrees/` 里干活，交付物先落在基座仓的 run 分支上，等你取回。所以 run 期间你的工作副本不会被改。
+`init` 把你的仓库克隆成 `<home>/projects/<slug>/repo.git`（bare），节点在旁边的 `worktrees/` 里干活，交付物先落在基座仓的 run 分支上，等你取回。编排器不会自动把交付物写回你的工作副本。Windows 上的真实节点拥有[工作区外写权限](#windows-permissions)，仍可能修改源仓。
 
 npm 包里带四样东西：`dist/`（编译产物）、`graphs/`（内置图）、`presets/`（preset 模板）、`packages/node-plugin/`（节点代理插件）。运行期生成的东西都在 `~/.dsh-orchestra/` 下：
 
