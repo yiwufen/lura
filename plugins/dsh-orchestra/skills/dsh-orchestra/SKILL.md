@@ -61,11 +61,11 @@ description: >-
 
 ## 前置与首次装配（每台机一次）
 
-1. 版本探测 `dsh-orchestra --version`，三态处置（本 skill 依赖 ≥ 0.8.0 的读口
+1. 版本探测 `dsh-orchestra --version`，三态处置（本 skill 依赖 ≥ 0.7.1 的读口
    projects / graphs list / models / --version）：
-   - 输出 `dsh-orchestra <版本>` 且 ≥ 0.8.0 → 就绪；
+   - 输出 `dsh-orchestra <版本>` 且 ≥ 0.7.1 → 就绪；
    - 命令不在 PATH（`command -v` 无果）→ 未安装；
-   - 裸跑打印命令清单、退出 2（旧版无 `--version` 旗标）或版本 < 0.8.0 → 版本过旧。
+   - 裸跑打印命令清单、退出 2（旧版无 `--version` 旗标）或版本 < 0.7.1 → 版本过旧。
    未安装 / 版本过旧**都先向用户呈现检测结果**（现版本、需要的版本、缺的读口），
    **征得同意后**才执行 `npm install -g @lihangcz/dsh-orchestra@latest`（装机与升级
    同属外发动作，逐次征得同意；网络或权限失败如实转达，不自行换源、不 sudo）。
