@@ -482,8 +482,6 @@ details.fold[hidden], .runConclusion[hidden] { display: none; }
 /* 参考细节折叠组（决策记录/人工门禁/路由） */
 details.fold { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 8px 14px 10px; }
 details.fold > summary { cursor: pointer; color: var(--dsw-alias-label-secondary); font-size: 13px; }
-.foldLabel { font-size: 12px; margin-top: 10px; }
-.foldLabel:first-child { margin-top: 8px; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th, td { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); white-space: nowrap; }
 th { color: var(--dsw-alias-label-tertiary); font-weight: 500; }
@@ -1215,7 +1213,18 @@ button.primary { font-weight: 500; }
 .meta-block, details.fold { padding: 14px 18px; }
 details.fold > summary { font-size: 13px; font-weight: 500; color: var(--ink-2); }
 details.fold > summary .muted { margin-left: 8px; font-weight: 400; }
-.foldLabel { font-size: 12px; color: var(--ink-3); }
+.planningNote {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;
+  margin-top: 12px; font-size: 13px; line-height: 1.65; color: var(--ink-2); overflow-wrap: anywhere;
+}
+.planningNote details { flex: 1 1 14em; min-width: 0; }
+.runDiagnostics { margin-top: 12px; font-size: 13px; line-height: 1.65; }
+.planningNote summary, .runDiagnostics summary { cursor: pointer; width: fit-content; color: var(--ink-2); }
+.planningNote summary:hover, .runDiagnostics summary:hover { color: var(--ink); }
+.planningNote .muted { margin-top: 6px; font-size: 12px; }
+.planningNote dl { max-width: 68ch; margin: 0; }
+.planningNote dt { margin-top: 12px; font-weight: 500; color: var(--ink); }
+.planningNote dd { margin: 2px 0 0; white-space: pre-wrap; }
 table { font-size: 13px; }
 th {
   padding: 8px 12px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.01em;

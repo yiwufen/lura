@@ -45,11 +45,44 @@ export function failureSummary(d: FailureData) {
   const instance = matches.length === 1 ? matches[0] : undefined;
   const kind = attempt?.[3];
   if (instance?.failedKind && kind && instance.failedKind !== kind) return {};
-  const detail = attempt && instance?.failedKind === 'crash' && kind === 'crash' ? why.slice(attempt[0].length) : '';
+  const detail = attempt && instance?.failedKind === kind ? why.slice(attempt[0].length) : '';
   return { node, instance, kind, detail };
 }
 
 type Summary = ReturnType<typeof failureSummary>;
+
+/** 只匹配 validateContract 的检查项，不搜索路径、会话或诊断正文。 */
+function contractProblem(problem: string, branch?: string): string {
+  const diff = /^outputs\.[^:\s]+: branch (\S+) has empty diff vs base (?:[a-f0-9]{40}|[a-f0-9]{64})$/.exec(problem);
+  if (diff && diff[1] === branch) return '这一步未检测到可交付的文件改动。';
+  if (/^outputs\.[^:\s]+: expected (?:file|directory) missing at .+/.test(problem) ||
+      /^outputs\.[^:\s]+: directory .+ is empty \(multiple output requires at least one file\)$/.test(problem)) {
+    return '未找到这一步需要交付的文件。';
+  }
+  if (/^evidence\.[^:\s]+: companion '[^']+' expected (?:file|directory) missing at .+/.test(problem)) {
+    return '未找到这一步需要附上的证明文件。';
+  }
+  if (/^verdict: .+ (?:must carry verdict ∈ \{green, red\}|is not parseable JSON with a verdict field)$/.test(problem)) {
+    return '无法从验证报告中读出是否通过。';
+  }
+  return '';
+}
+
+function contractNote(i: Attempt, summary: Summary): string {
+  const terminal = summary.kind === 'contract' && summary.instance?.inst === i.inst;
+  // 旧端点只有最终失败有检查明细。只取开头的第一项，不从后文猜测。
+  const first = terminal && summary.detail?.startsWith('：') ? summary.detail.slice(1).split(/; |。/, 1) : [];
+  for (const problem of i.contractProblems ?? first) {
+    const note = contractProblem(problem, i.branch);
+    if (note) return note;
+  }
+  return '';
+}
+
+export function failureResult(summary: Summary): string {
+  const i = summary.instance;
+  return summary.kind === 'contract' && i?.failedKind === 'contract' ? contractNote(i, summary) : '';
+}
 
 /** 仅识别调度器在归因开头写入的固定格式，不在插件或错误原文中搜索。 */
 function executionNote(i: Attempt, summary: Summary): string {
@@ -81,8 +114,8 @@ function sessionIssue(last: NodeError): { message: string; action?: string } | u
     case 'INVALID_API_KEY':
     case 'AUTHENTICATION_ERROR':
       return { message: '这次运行的模型服务认证失败。', action: '请检查 dsh 的登录状态或密钥，再重新发起。' };
-    case 'TRANSPORT': return { message: '与模型服务的连接失败，连接详情见「执行记录」。' };
-    case 'INVALID_REQUEST': return { message: '模型服务未接受这次请求，返回的说明见「执行记录」。' };
+    case 'TRANSPORT': return { message: '与模型服务的连接失败，详情见「执行记录」中的「诊断原文」。' };
+    case 'INVALID_REQUEST': return { message: '模型服务未接受这次请求，详情见「执行记录」中的「诊断原文」。' };
   }
 }
 
@@ -97,6 +130,7 @@ function unavailableSession(reason: string): string {
 /** 抽屉与执行记录共用。诊断原文、路径及生产方的未知词汇只进执行记录。 */
 export function attemptExplanation(i: Attempt, summary: Summary, fake: boolean, session: SessionEvidence | undefined): string {
   if (!i.failedKind) return '';
+  if (i.failedKind === 'contract') return contractNote(i, summary) || failureKindLabel(i.failedKind, true);
   if (i.failedKind !== 'crash') return failureKindLabel(i.failedKind, true);
   const note = executionNote(i, summary);
   if (note) return note;
@@ -110,7 +144,7 @@ export function attemptExplanation(i: Attempt, summary: Summary, fake: boolean, 
   const last = session?.last;
   if (last && (i.exitReason === undefined || i.exitReason === 'error')) {
     const issue = sessionIssue(last);
-    if (!issue) return '会话中的错误详情见「执行记录」。';
+    if (!issue) return '会话报错，错误详情见「执行记录」中的「诊断原文」。';
     return i.exitReason === 'error' && i.exit?.code !== -1 ? issue.message : '会话记录显示：' + issue.message;
   }
   if (i.exitReason === 'error') return '这一步报告了错误，记录中没有具体原因。';

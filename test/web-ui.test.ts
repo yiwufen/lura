@@ -21,8 +21,9 @@ import { convergeRows } from '../src/web/ui/view-session.ts';
 import { branchChoices, DEFAULT_BASE, startupFeedback } from '../src/web/ui/launchForm.ts';
 import { credentialSteps, launchGuide } from '../src/web/ui/launchCheck.ts';
 import { automaticGraph, graphChoices } from '../src/web/ui/graphChoices.ts';
+import { planningNote } from '../src/web/ui/planning.ts';
 import {
-  attemptExplanation, canCheckAuth, exitReasonLabel, failureHint, failureSummary, sessionEvidence,
+  attemptExplanation, canCheckAuth, exitReasonLabel, failureHint, failureResult, failureSummary, sessionEvidence,
 } from '../src/web/ui/failure.ts';
 import { integrationChips, exitLabels, deliveryAction } from '../src/web/ui/integration.ts';
 import type { ChatRow } from '../src/web/dshsessions.ts';
@@ -1093,6 +1094,91 @@ test('web-ui 密钥指引给出登录、环境变量与重启路径，不把凭�
   assert.deepEqual(combined.steps.filter(s => typeof s !== 'string').map(s => s.command), ['dsh web', 'dsh-orchestra doctor --fix']);
 });
 
+test('web-ui 自动规划只概述选择，依据和未选方案原文不混进摘要', () => {
+  const id = 't@1.0.0';
+  const value = {
+    graph: id, form: 'single-node',
+    rationale: { token成本: '用量原文', tokenCost: '重复内容', 失败面: 'fan-in <b>问题</b>', 归因难度: '定位原文' },
+    rejected: [{ form: 'builtin-graph', why: '第一段' }, { form: 'composed-graph', why: '第二段' }],
+  };
+  const note = planningNote(value, id, mkDoc(['one'], []))!;
+  assert.match(note.summary!, /一个步骤/);
+  assert.doesNotMatch(note.summary!, /[@{}]|single|原文|fan-in|简单|成功|失败|节省/);
+  assert.deepEqual(note.reasons.map(r => r.text), ['用量原文', 'fan-in <b>问题</b>', '定位原文', '第一段', '第二段']);
+  assert.match(note.reasons[3]!.label, /未采用.*内置/);
+  assert.match(note.reasons[4]!.label, /未采用.*单独/);
+  assert.match(planningNote({ form: 'builtin-graph' }, id)!.summary!, /内置流程/);
+  assert.match(planningNote({ form: 'composed-graph' }, id)!.summary!, /单独设计/);
+  assert.equal(planningNote(value, id, mkDoc(['one', 'two'], [])), null);
+  assert.equal(planningNote(value, id, { ...mkDoc(['one'], []), version: '2.0.0' }), null);
+  assert.equal(planningNote(value, 't@2.0.0'), null);
+});
+
+test('web-ui 规划旧字段按维度兼容；缺项不编造，不展示未知结构或序列化原文', () => {
+  const id = 't@1.0.0';
+  const old = planningNote({ graph: 't', form: 'single',
+    rationale: { token成本: ' ', tokenCost: 'a', failureSurface: 'b', attribution: 'c' },
+    rejected: [null, {}, { why: ' ' }, { why: {} }],
+  }, id)!;
+  assert.equal(old.summary, planningNote({ form: 'single-node' }, id)!.summary);
+  assert.deepEqual(old.reasons.map(r => r.text), ['a', 'b', 'c']);
+  assert.deepEqual(planningNote({ form: 'single' }, id)!.reasons, []);
+  const partial = planningNote({ form: 'unknown', rationale: { 归因: '旧记录' } }, id)!;
+  assert.equal(partial.summary, undefined);
+  assert.equal(partial.reasons[0]!.text, '旧记录');
+  for (const d of [null, 1, [], '{"form":"single"}', { graph: id }, { form: 'unknown', rationale: { extra: 'x', 失败面: [] } }]) {
+    assert.equal(planningNote(d, id), null);
+  }
+});
+
+test('web-ui 产出检查：只为唯一匹配的最终失败解释结果，不提示用户操作；旧端点同义', () => {
+  const i = { inst: 'edit-2', node: 'edit', attempt: 2, phase: 'failed', failedKind: 'contract',
+    branch: 'run/some/edit-2', exit: { code: 0, wallS: 1 }, exitReason: 'completed' };
+  const problem = 'outputs.changes: branch ' + i.branch + ' has empty diff vs base ' + 'a'.repeat(40);
+  const terminal = { status: 'failed', why: "节点 'edit' 第 2 次尝试失败（产物契约不符 contract）：" + problem + '。重试已耗尽' };
+  const prior = { ...i, inst: 'edit-1', attempt: 1 };
+  const data = { terminal, verdicts: null, insts: [prior, i] };
+  for (const focus of [i, { ...i, contractProblems: [problem] }]) {
+    const summary = failureSummary({ ...data, insts: [prior, focus] });
+    const text = failureResult(summary);
+    assert.match(text, /未检测到.*文件改动/);
+    assert.doesNotMatch(text, /请|重试|修改任务|从未|没有修改|diff|branch|outputs|run\/|aaaa|contract/);
+    assert.equal(failureHint(summary, authError), '');
+    assert.equal(attemptExplanation(focus, summary, false, sessionEvidence([authError])), text);
+    assert.equal(attemptExplanation(prior, summary, false, undefined), failureKindLabel('contract', true));
+    assert.equal(failureResult(failureSummary({ ...data, insts: [focus, { ...focus, inst: 'parallel' }] })), '');
+    assert.equal(failureResult(failureSummary({ ...data, insts: [focus], terminal: { ...terminal, status: 'delivered' } })), '');
+  }
+  for (const focus of [{ ...i, branch: 'other' }, { ...i, contractProblems: [] }, { ...i, failedKind: 'crash' }]) {
+    assert.equal(failureResult(failureSummary({ ...data, insts: [focus] })), '');
+  }
+  const own = { ...prior, contractProblems: ['outputs.docs: expected file missing at report.md'] };
+  assert.match(attemptExplanation(own, failureSummary(data), false, undefined), /未找到.*文件/);
+  const checked = { ...i, contractProblems: [problem] };
+  assert.match(failureResult(failureSummary({ ...data, insts: [checked], terminal: {
+    ...terminal, why: terminal.why.split('：')[0]!,
+  } })), /文件改动/);
+  for (const why of [terminal.why.replace('：', '：其他错误；'), terminal.why.replace('第 2', '第 3'), terminal.why.replace('aaaa', '???')]) {
+    assert.equal(failureResult(failureSummary({ ...data, terminal: { ...terminal, why } })), '');
+  }
+});
+
+test('web-ui 各次检查就地说明文件、证据或报告问题，不把格式问题说成验证未通过', () => {
+  const i = { inst: 'x', node: 'edit', attempt: 1, phase: 'failed', failedKind: 'contract' };
+  for (const [problem, expected] of [
+    ['outputs.report: expected file missing at private', /未找到.*文件/],
+    ['outputs.docs: directory private is empty (multiple output requires at least one file)', /未找到.*文件/],
+    ["evidence.check: companion 'proof' expected directory missing at private", /证明文件/],
+    ['verdict: private must carry verdict ∈ {green, red}', /无法.*验证报告/],
+    ['verdict: private is not parseable JSON with a verdict field', /无法.*验证报告/],
+    ['private: unknown', /产出不符合要求/],
+  ] as const) {
+    const text = attemptExplanation({ ...i, contractProblems: [problem] }, {}, false, undefined);
+    assert.match(text, expected);
+    assert.doesNotMatch(text, /private|验证未通过|请|重试/);
+  }
+});
+
 test('web-ui 失败提示只取终态可调整的限制，不展示轮次、原始诊断或残留实例', () => {
   const categories = new Set<string>();
   for (const failedKind of ['crash', 'timeout', 'contract', 'budget-exhausted']) {
@@ -1233,7 +1319,7 @@ test('web-ui 只解释末行结构化错误，诊断保留原文，普通错误�
     assert.doesNotMatch(text, /私有|401|AUTH|crash|请检查/);
     const fromSession = attemptExplanation({ ...i, exitReason: undefined }, {}, false, evidence);
     assert.match(fromSession, expected);
-    if (code === 'TRANSPORT' || code === 'INVALID_REQUEST') assert.match(fromSession, /执行记录/);
+    if (code === 'TRANSPORT' || code === 'INVALID_REQUEST' || code === 'unknown') assert.match(fromSession, /执行记录.*诊断原文/);
     assert.match(fromSession, code === 'unknown' ? /会话.*错误详情.*执行记录/ : /^会话记录显示：/);
     if (code !== '401') {
       assert.doesNotMatch(text, /认证/);

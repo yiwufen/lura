@@ -138,6 +138,31 @@ test('web 读侧按实例投影退出记录，停止请求不串到此前退出�
   ]);
 });
 
+test('web 读侧按实例保留产出检查项，重试不覆盖、不借给其他失败', async (t) => {
+  const home = tmpRoot(t);
+  const root = join(home, 'projects', 'demo');
+  mkdirSync(join(root, 'repo.git'), { recursive: true });
+  mkdirSync(join(root, 'events'));
+  const run = 'rcheck';
+  const log = new EventLog(join(root, 'events', run + '.jsonl'));
+  log.append({ type: 'run_started', run, graph: 'missing@1', base: 'base' });
+  const problems = ['outputs.report: expected file missing at report.md', 'outputs.notes: expected directory missing at notes'];
+  for (const attempt of [1, 2, 3]) {
+    const inst = 'dev-' + attempt;
+    log.append({ type: 'node_ready', inst, node: 'dev', attempt });
+    log.append({ type: 'spawned', inst, pid: 1, job_sha: 'job' });
+    log.append({ type: 'exited', inst, code: attempt === 3 ? 1 : 0, wall_s: 1 });
+    if (attempt < 3) log.append({ type: 'contract_checked', inst, ok: false, missing: problems.slice(0, attempt) });
+    log.append({ type: 'attempt_failed', inst, kind: attempt === 3 ? 'crash' : 'contract', retry: true });
+  }
+  const { port, close } = await startWebServer({ home, dshHome: join(home, 'dsh'), port: 0 });
+  t.after(() => close());
+  const res = await j(`http://127.0.0.1:${port}/api/projects/demo/runs/${run}`);
+  assert.equal(res.status, 200);
+  const detail = await res.json() as import('../src/web/ui/api.ts').RunDetail;
+  assert.deepEqual(detail.insts.map(i => i.contractProblems), [problems.slice(0, 1), problems, undefined]);
+});
+
 test('web 读侧：projects/runs 列表与单 run 详情（fold 同源）', async (t) => {
   const ctx = await setup(t);
   const runId = await gatedRun(ctx);

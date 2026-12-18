@@ -1,10 +1,11 @@
 import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp, type PresetSpecView, type ModelEnv } from './api.ts';
-import { el, errorBar, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel } from './util.ts';
+import { el, errorBar, keepDetailsOpen, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel } from './util.ts';
+import { planningNote, renderPlanning } from './planning.ts';
 import { iconElement } from './icon.ts';
 import { buildLaunchForm, DEFAULT_BASE } from './launchForm.ts';
 import { credentialSteps, setupDetails, syncSteps } from './launchCheck.ts';
 import {
-  attemptExplanation, canCheckAuth, exitReasonLabel, failureHint, failureSummary,
+  attemptExplanation, canCheckAuth, exitReasonLabel, failureHint, failureResult, failureSummary,
   sessionEvidence, type NodeError, type SessionEvidence,
 } from './failure.ts';
 import { RunEvents } from './sse.ts';
@@ -95,9 +96,13 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   const artsBox = el('div', {});
   const historyStats = el('div', { class: 'kv muted' });
   const detailBody = el('div', {});
-  const diagnostics = el('div', { class: 'runDiagnostics' });
+  const applyFold = keepDetailsOpen(detailBody);
+  const diagnostics = el('div', {});
+  const diagnosticFold = el('details', { class: 'runDiagnostics', hidden: true }, [
+    el('summary', {}, ['诊断原文']), diagnostics,
+  ]);
   const history = el('details', { class: 'fold runHistory' }, [
-    el('summary', {}, ['执行记录']), historyStats, diagnostics, instsBox, detailBody,
+    el('summary', {}, ['执行记录']), historyStats, instsBox, detailBody, diagnosticFold,
   ]);
   const exitNoteBox = el('div', {});
   // 运行中与终态共用同一棵正文树，切换状态不重挂制品查看器。
@@ -624,6 +629,13 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
 
     const noteBox = notes.length ? el('div', { class: 'runConclusion' }, notes) : null;
     const statusRows: HTMLElement[] = [];
+    const result = failureResult(failureSummary(d));
+    if (result) {
+      statusRows.push(el('div', { class: 'statusRow' }, [
+        el('span', { class: 'slabel' }, ['原因']),
+        el('div', { class: 'sbody' }, [result]),
+      ]));
+    }
     if (d.terminal !== null && d.terminal.status !== 'failed') {
       statusRows.push(
         el('div', { class: 'statusRow' }, [
@@ -796,16 +808,29 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       }
     }
     hint.hidden = !message;
+    const facts = d.insts.flatMap(i => {
+      const evidence = nodeErrs.get(i.inst);
+      const fields = [
+        i.failedKind, i.failedKind ? i.exitReason : '',
+        i.exit ? `code=${i.exit.code} · ${i.exit.wallS}s` : '',
+        evidence && 'reason' in evidence ? `会话不可用 · ${evidence.reason}` : '',
+      ].filter(Boolean);
+      if (!fields.length) return [];
+      const checks = i.contractProblems?.filter(p => i !== inst || !summary.detail?.includes(p)) ?? [];
+      return [[i.inst, ...fields].join(' · '), ...checks];
+    });
     const raw = [
       ...(d.terminal?.status === 'failed' ? [d.terminal.why, d.terminal.mainline] : []),
-      inst ? `实例 ${inst.inst}` : '',
+      inst && !inst.failedKind ? `实例 ${inst.inst}` : '',
       d.orphans.length ? `未记录结果 · ${d.orphans.join('、')}` : '',
+      ...facts,
     ].filter(Boolean).join('\n');
     diagnostics.replaceChildren(
       ...(raw ? [el('pre', {}, [raw])] : []),
       ...(inst && session && 'errors' in session ? [el('a', { href: hrefSession(slug, runId, inst.inst) }, ['查看节点会话'])] : []),
       ...nodeErrBlock(d),
     );
+    diagnosticFold.hidden = !diagnostics.hasChildNodes();
   }
 
   function renderGraph(d: RunDetail, g: GraphResp | null): void {
@@ -1080,11 +1105,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     for (const i of d.insts) {
       const session = nodeErrs.get(i.inst);
       const outcome = attemptExplanation(i, summary, !!d.run?.fake, session) || exitReasonLabel(i.exitReason);
-      const facts = [
-        i.failedKind, i.failedKind ? i.exitReason : '',
-        i.exit ? `code=${i.exit.code} · ${i.exit.wallS}s` : '',
-        session && 'reason' in session ? `会话不可用 · ${session.reason}` : '',
-      ].filter(Boolean).join(' · ');
       // token 细分收进悬停（表格横宽的主因），格内只留总量
       const usage = i.usage !== undefined ? splitUsage(i.usage) : null;
       tbody.append(
@@ -1095,7 +1115,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           el('td', {}, [el('span', { class: `badge ${phaseClass(i.phase)}`, title: i.phase }, [statusLabel(i.phase)])]),
           el('td', { class: 'mono' }, [i.branch ?? '']),
           el('td', { ...(usage !== null ? { title: i.usage! } : {}) }, [usage !== null ? usage.total : '']),
-          el('td', {}, [outcome, ...(facts ? [el('div', { class: 'muted' }, [facts])] : [])]),
+          el('td', {}, [outcome]),
         ]),
       );
     }
@@ -1127,11 +1147,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     );
   }
 
-  function renderDetails(d: RunDetail): void {
+  function renderDetails(d: RunDetail, g: GraphResp | null): void {
     const rows: HTMLElement[] = [];
-    if (d.decision != null) {
-      rows.push(el('div', { class: 'foldLabel' }, ['自动选择流程的依据']), el('pre', {}, [JSON.stringify(d.decision, null, 2)]));
-    }
     for (const gate of d.gates) {
       rows.push(el('div', { class: 'kv', title: gate.on }, [`从 ${gate.from} 到 ${gate.to} 前需要人工确认`]));
     }
@@ -1141,6 +1158,11 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         `${route.from} → ${route.to}（${reason}）`,
         route.with.length ? el('span', { class: 'muted' }, [`附带 ${route.with.join('、')}`]) : null,
       ]));
+    }
+    if (d.adopted) {
+      const graph = g?.source === 'adopted' ? g.graph : undefined;
+      const note = renderPlanning(planningNote(d.decision, d.adopted.graph, graph), applyFold, '自动规划');
+      if (note) rows.push(note);
     }
     detailBody.replaceChildren(...rows);
   }
@@ -1334,7 +1356,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       renderGraph(d, g);
       renderDrawer(d, g);
       renderInsts(d);
-      renderDetails(d);
+      renderDetails(d, g);
       if (d.terminal !== null) {
         events.close();
         clearInterval(guard);

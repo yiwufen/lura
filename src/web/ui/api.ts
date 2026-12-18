@@ -108,6 +108,8 @@ export interface RunDetail {
     branch?: string;
     usage?: string;
     failedKind?: string;
+    /** 本次尝试的产出检查原文，旧服务端不提供。 */
+    contractProblems?: string[];
     /** 失败尝试的退出记录。-1 也用于恢复记账，不能当作实测退出码。 */
     exit?: { code: number; wallS: number; stopRequested?: boolean };
     exitReason?: string;
