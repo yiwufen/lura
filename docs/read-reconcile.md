@@ -1,6 +1,6 @@
 # 读侧 reconcile 层方案（提案）
 
-> **状态：已立项转正（2026-09-11 用户拍板）**——ADR-019 落 design.md、D-19 落 roadmap.md、实现细节落 implementation.md §6.13。本文档转为方案存档（含两轮评审记录），后续迭代以 ADR/implementation 为准。
+> **状态：已立项转正（2026-09-11 用户拍板）**——见 [ADR-019](./adr/019.md)、[D-19](./archive/milestones/decisions.md)、[实现 §6.13](./implementation.md)。其中 supervisor 探活以 [ADR-020 决策 4](./adr/020.md) 的修订为准。本文档转为方案存档（含两轮评审记录），后续迭代以 ADR/implementation 为准。
 >
 > 起因：2026-09-11 读面状态两连击（d23db83 徽标仍 running / 9b02827 图节点仍呼吸 running）+ implementation §8 教训沉淀「读侧组装器（reconcile 层）+ 相位词表数据化的统一架构作为独立开放决策待用户立项（§6.12 之外另立）」。
 >
