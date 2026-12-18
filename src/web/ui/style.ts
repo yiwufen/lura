@@ -1500,6 +1500,27 @@ button.apCrumb { border-radius: var(--radius-sm); }
 .retryDialog { border: none; border-radius: var(--radius-2xl); padding: 0; background: var(--surface); color: var(--ink); }
 .retryDialog::backdrop { background: rgba(0, 0, 0, 0.34); }
 .baseHint:not(:empty) { margin-top: 8px; font-size: 13px; color: var(--warn); }
+.launchNotice:not(:empty) {
+  margin: 10px 4px 0; padding-top: 10px; border-top: 1px solid var(--line);
+  color: var(--ink-2); font-size: 13px; line-height: 1.6;
+}
+.setupLine { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.isBlock .setupLine span { color: var(--warn); font-weight: 500; }
+.setupLine button.setupRetry {
+  margin-left: auto; background: none; color: var(--ink-2); border: 0; box-shadow: none;
+  padding: 0 2px; height: auto; font-size: 12px; text-decoration: underline; text-underline-offset: 3px;
+}
+.launchNotice .setupDetails { margin: 4px 0 0; }
+.launchNotice, .setupDetails, .launchStatus { overflow-wrap: anywhere; }
+.launchStatus .setupError { white-space: pre-wrap; }
+.setupDetails[open] { width: 100%; }
+.setupDetails > summary, .launchCard .setupDetails > summary {
+  cursor: pointer; color: var(--ink-2); font-size: 13px; font-weight: 500; width: fit-content;
+}
+.setupDetails p { margin: 8px 0; max-width: 64ch; }
+.setupCommand { display: flex; align-items: center; gap: 10px; max-width: 560px; background: var(--surface-2); padding: 6px 10px; border-radius: var(--radius-md); }
+.setupCommand code { user-select: all; color: var(--ink); }
+.setupCommand button { flex: none; margin-left: auto; height: 26px; font-size: 12px; padding: 0 8px; }
 .launchMask { background: rgba(13, 13, 13, 0.32); }
 :root[data-theme='dark'] .launchMask { background: rgba(0, 0, 0, 0.5); }
 .launchCard {

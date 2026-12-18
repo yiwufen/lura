@@ -47,15 +47,19 @@ npm install -g @lihangcz/dsh-orchestra
 
 ## 快速上手（Web 模式）
 
-终端三步引导（安装、装 preset、注册项目），其余在浏览器里完成——发起、图监督、门禁放行、制品审阅（以下输出为实测）：
+第一次使用先装 dsh（要求 ≥0.2）。在终端运行 `dsh web`，打开它显示的网址，在模型设置里为要用的服务登录或保存 API 密钥。也可以让启动 Web 的终端提供模型要求的环境变量。密钥只交给 dsh，不要填进任务。
 
 ```bash
+npm install -g @deepseek-ai/dsh@latest
 npm install -g @lihangcz/dsh-orchestra
-dsh-orchestra presets install          # 内置 preset（10 个）；模型配置在 dsh profile patch（要求 dsh ≥0.2，凭据沿用 ~/.dsh 原位）
+dsh web                               # 完成模型设置后，另开终端继续
+dsh-orchestra presets install
 dsh-orchestra init /path/to/your-repo --name demo
 dsh-orchestra web
 # web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
 ```
+
+发起表单会检查本机环境。有问题就展开提示，按步骤处理后点「重新检查」，不用重填任务。检查不调用模型，找不到凭据文件也不代表密钥不可用。实际认证失败时，任务页有配置方法。第三方模型在 dsh 中改过后，用 `dsh-orchestra doctor --fix` 同步配置。详见[模型与凭据](docs/usage.md#模型与凭据)。
 
 浏览器里的第一次任务（真跑，耗真实 token）：工作台发起表单 → 图选 `code-loop`（旗舰交付环：需求 → 实现 ⇄ 独立验证；内嵌图示随之展开，点击节点可按需改模型、思考深度与 token 上限，不动 = 跟随缺省）、起点分支缺省 main → 提交后实时图监督、节点会话回放 → 终态 delivered 后制品审阅（验证结论角标答方向、节点注意力卡答内容——逐条验收明细、保留项与未验证项也在卡上，带保留的 green 不等于全绿）。最后取回交付：`dsh-orchestra fetch --project demo --into /path/to/your-repo`（物化为同名分支 `run/<id>/mainline`，不碰你的当前分支）→ `merge`（本地 `--no-ff` 合入 main，可整体 revert）或 `pr`（push + 开 PR 合入远程 main）。
 

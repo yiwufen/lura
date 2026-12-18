@@ -9,7 +9,8 @@
  * 关闭、刷新、重开都回填；显式预选（prefillSlug/prefillGraphId）优先于草稿；run 确认创建后清空。
  */
 import { automaticGraph, graphChoices } from './graphChoices.ts';
-import { api, type GraphsResp, type PostRunBody } from './api.ts';
+import { api, type GraphsResp, type PostRunBody, type SpawnStatus } from './api.ts';
+import { launchNotice } from './launchCheck.ts';
 import { el, errorBar } from './util.ts';
 import { hrefRun } from './router.ts';
 import { filterVisible, onArchivedChanged, readArchivedSlugs } from './projectArchive.ts';
@@ -118,6 +119,12 @@ export function buildLaunchForm(opts: {
   // 图配置面板（M26）：选图后可视化 + 节点覆盖；紧凑形态折叠为 details（首屏高度），选图自动展开。
   // 未选图（缺省 = 自动）时整块隐藏——「节点配置」入口只在显式选图后有意义
   const graphCfg = buildGraphConfig();
+  let submitting = false;
+  const env = launchNotice({ update: syncSubmit, refresh: graphCfg.refreshAssets });
+  function syncSubmit(): void {
+    submit.disabled = submitting || env.disabled() || baseSel.disabled || !!baseSel.selectedOptions[0]?.disabled;
+  }
+  submit.disabled = true;
   const graphArea = compact
     ? el('details', { class: 'launchGraphFold' }, [el('summary', {}, ['节点配置']), graphCfg.node])
     : graphCfg.node;
@@ -130,6 +137,7 @@ export function buildLaunchForm(opts: {
   };
   syncGraphFold();
   graphSel.addEventListener('change', () => {
+    void env.inspect(graphSel.value);
     graphCfg.setGraph(graphSel.value);
     syncGraphFold();
     if (graphSel.value !== '') openGraphFold();
@@ -145,6 +153,7 @@ export function buildLaunchForm(opts: {
         el('div', { class: 'row' }, [task]),
         chipsRow,
         baseHint,
+        env.node,
         graphArea,
         el('div', { class: 'foot dashFoot' }, [budgetDetails, el('span', { class: 'grow' }), submit]),
         status,
@@ -156,6 +165,7 @@ export function buildLaunchForm(opts: {
         el('div', { class: 'row' }, [task]),
         chipsRow,
         baseHint,
+        env.node,
         graphArea,
         budgetDetails,
         status,
@@ -165,11 +175,12 @@ export function buildLaunchForm(opts: {
 
   // 必填错误随输入清除（错误常驻会让修正后的表单显得仍无效）
   const clearValidation = (): void => {
-    status.querySelector('.error')?.remove();
+    if (!submitting) status.replaceChildren();
   };
   task.addEventListener('input', clearValidation);
   slugSel.addEventListener('change', clearValidation);
   graphSel.addEventListener('change', clearValidation);
+  baseSel.addEventListener('change', clearValidation);
 
   // 起点分支（ADR-014 --base）：随所选项目加载（端点先做源同步，选项即 run 实际可解析的基线）
   let branchRequest = 0;
@@ -187,7 +198,7 @@ export function buildLaunchForm(opts: {
     const request = ++branchRequest;
     baseHint.textContent = '';
     baseSel.disabled = true;
-    submit.disabled = true;
+    syncSubmit();
     baseSel.replaceChildren(branchDefault('读取中…'));
     try {
       const { branches } = await api.branches(projSlug);
@@ -213,13 +224,13 @@ export function buildLaunchForm(opts: {
       if (request === branchRequest) {
         pendingBase = null;
         baseSel.disabled = false;
-        submit.disabled = baseSel.selectedOptions[0]?.disabled ?? false;
+        syncSubmit();
       }
     }
   };
   baseSel.addEventListener('change', () => {
     syncBaseHint();
-    submit.disabled = false;
+    syncSubmit();
   });
   slugSel.addEventListener('change', () => {
     pendingBase = null;
@@ -276,7 +287,10 @@ export function buildLaunchForm(opts: {
       const { graphs } = await api.graphs();
       fillGraphs(filterVisibleGraphs(graphs, readArchivedGraphIds()), prev);
       syncGraphFold();
-      if (prev !== '' && graphSel.value === '') graphCfg.setGraph(null);
+      if (prev !== '' && graphSel.value === '') {
+        graphCfg.setGraph(null);
+        void env.inspect('');
+      }
     } catch {
       // 拉取失败保留现选项（既有表单不打断）
     }
@@ -299,6 +313,7 @@ export function buildLaunchForm(opts: {
       const keepGraph = prefillGraphId ?? (draft !== null && visibleGraphs.some((g) => g.id === draft.graph) ? draft.graph : undefined);
       fillGraphs(visibleGraphs, keepGraph);
       syncGraphFold();
+      void env.inspect(graphSel.value);
       if (slugSel.value !== '') void loadBranches(slugSel.value);
       // 预选图（prefillGraphId 调用方）：直接进配置面板；草稿图静默回填（不自动展开折叠）
       if (prefillGraphId && graphSel.value !== prefillGraphId) {
@@ -312,6 +327,7 @@ export function buildLaunchForm(opts: {
       }
     } catch (e) {
       status.replaceChildren(errorBar((e as Error).message));
+      syncSubmit();
     }
   })();
 
@@ -330,9 +346,11 @@ export function buildLaunchForm(opts: {
       baseSel.focus();
       return;
     }
-    submit.disabled = true;
+    submitting = true;
     slugSel.disabled = true;
+    graphSel.disabled = true;
     baseSel.disabled = true;
+    syncSubmit();
     status.replaceChildren(el('span', {}, ['正在发起…']));
     const body: PostRunBody = { task: task.value };
     if (graphSel.value !== '') body.graph = graphSel.value;
@@ -348,42 +366,36 @@ export function buildLaunchForm(opts: {
         const deadline = Date.now() + 15_000;
         for (;;) {
           await new Promise((r) => setTimeout(r, 500));
+          // 先观察退出，再查列表，避免在两次请求的间隙创建并结束的任务被误报为未启动。
+          const rec = await api.spawnStatus(pid).catch(() => null);
           const now = await api.projects().catch(() => null);
-          const found = now?.projects.find((p) => p.slug === slug)?.runs.find((r) => !before.has(r.run));
+          const runs = now?.projects.find((p) => p.slug === slug)?.runs;
+          const found = runs?.find((r) => !before.has(r.run));
           if (found !== undefined) {
             if (opts.retryTask === undefined) clearLaunchDraft(); // run 已确认创建：草稿完成使命，清空防旧任务残留诱发重复发起
             onNavigate?.();
             location.hash = hrefRun(slug, found.run);
             return;
           }
-          if (Date.now() > deadline) {
-            // 查子进程退出态：秒死给根因（stderr 首行），还活着则如实说在跑
-            status.replaceChildren(await deathReport(pid));
+          const timeout = Date.now() > deadline;
+          if (timeout || (runs && rec?.exited && rec.code !== 0)) {
+            status.replaceChildren(startupReport(runs ? rec : null));
             return;
           }
         }
       })
       .catch((e: Error) => {
-        status.replaceChildren(errorBar(e.message));
+        if (env.handle(e)) status.replaceChildren();
+        else status.replaceChildren(errorBar(e.message));
       })
       .finally(() => {
+        submitting = false;
         slugSel.disabled = false;
+        graphSel.disabled = false;
         baseSel.disabled = false;
-        submit.disabled = false;
+        syncSubmit();
       });
   });
-
-  /** 15s 未发现新 run → 子进程事实（退出码 + 首个 error 行 = 根因；未退出 = 仍在跑） */
-  async function deathReport(pid: number): Promise<HTMLElement> {
-    const rec = await api.spawnStatus(pid).catch(() => null);
-    if (rec === null) return errorBar('15s 内未发现新 run——CLI 子进程可能立即失败；可稍后在列表中确认');
-    if (!rec.exited) return errorBar('15s 内未发现新 run——CLI 子进程仍在运行，可稍后在列表中确认');
-    const lines = rec.output.split('\n').map((l) => l.trim());
-    const reason = lines.find((l) => l.startsWith('error:')) ?? lines.find((l) => l.length > 0);
-    return errorBar(
-      `CLI 子进程已退出（退出码 ${rec.code ?? '?'}）且 run 未出现${reason !== undefined ? `——${reason}` : '（无输出）'}`,
-    );
-  }
 
   return {
     node: card,
@@ -391,7 +403,25 @@ export function buildLaunchForm(opts: {
     dispose: (): void => {
       unsubArch();
       unsubGraphArch();
+      env.dispose();
       graphCfg.dispose();
     },
   };
+}
+
+export function startupFeedback(rec: SpawnStatus | null): { message: string; detail?: string } {
+  if (!rec?.exited || rec.code === 0) {
+    return { message: '暂未确认任务是否已创建。请先查看任务列表，避免重复发起。' };
+  }
+  const start = rec.output.search(/^error:/m);
+  const detail = start >= 0 ? rec.output.slice(start).trim() : rec.output.trim().split('\n')[0]?.trim();
+  return { message: '任务未能启动。请检查项目和所选流程。', detail };
+}
+
+function startupReport(rec: SpawnStatus | null): HTMLElement {
+  const { message, detail } = startupFeedback(rec);
+  return el('div', {}, [
+    message,
+    ...(detail ? [el('details', {}, [el('summary', {}, ['查看错误详情']), el('div', { class: 'setupError' }, [detail])])] : []),
+  ]);
 }

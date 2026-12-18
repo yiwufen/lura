@@ -15,7 +15,7 @@ import { graphCatalogLines, rosterLines, type GraphCatalogEntry } from '../job/c
 import { realNodeExecutable } from '../scheduler/exec.ts';
 import { escalateKill } from '../scheduler/process.ts';
 import { spawnPlan } from '../pathenv.ts';
-import { nodePatchPath } from '../nodespec/install.ts';
+import { missingNodePatch } from '../nodespec/install.ts';
 import { packageRoot } from '../pkgroot.ts';
 import type { Registry } from '../nodespec/registry.ts';
 import { listSessionArchives, dshSessionsDir } from '../web/dshsessions-io.ts';
@@ -132,7 +132,7 @@ export class StudioSession {
     this.sessionsDir = dshSessionsDir(opts.dshHome);
     this.fake = opts.fake;
     this.fakePlan = opts.fakePlan ?? [];
-    if (!this.fake && !existsSync(nodePatchPath(opts.presetsDir, 'composer'))) {
+    if (!this.fake && missingNodePatch(opts.presetsDir, 'composer')) {
       throw new Error('真会话前置缺失（composer node.patch.yml）——先 presets install');
     }
   }

@@ -6,6 +6,7 @@
 import type { GraphDoc } from '../../graph/schema.ts';
 import type { Integration } from '../../repo/integration.ts';
 import type { ChatRow, SessionHeaderLine } from '../dshsessions.ts';
+import type { LaunchCheck } from '../launch-check.ts';
 
 export interface RunSummary {
   run: string;
@@ -244,6 +245,14 @@ export interface AddProjectResp {
   pid: number;
 }
 
+export class LaunchBlocked extends Error {
+  check: LaunchCheck;
+  constructor(message: string, check: LaunchCheck) {
+    super(message);
+    this.check = check;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   const text = await res.text();
@@ -258,6 +267,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       body !== null && typeof body === 'object' && 'error' in body
         ? String((body as { error: unknown }).error)
         : `${res.status} ${res.statusText}`;
+    if (body && typeof body === 'object' && 'check' in body && body.check) {
+      throw new LaunchBlocked(msg, body.check as LaunchCheck);
+    }
     throw new Error(msg);
   }
   return body as T;
@@ -271,6 +283,10 @@ export const artifactUrl = (slug: string, runId: string, path: string): string =
   `${runBase(slug, runId)}/artifacts/${path.split('/').map(encodeURIComponent).join('/')}`;
 
 export const api = {
+  launchCheck: (graph: string, studio = false) =>
+    request<LaunchCheck>(`/api/launch-check?${studio ? 'studio=1' : 'graph=' + encodeURIComponent(graph)}`, {
+      cache: 'no-store', signal: AbortSignal.timeout(5000),
+    }),
   projects: () => request<ProjectsResp>('/api/projects'),
   graphs: () => request<GraphsResp>('/api/graphs'),
   presets: () => request<{ dir: string; presets: PresetSpecView[] }>('/api/presets'),

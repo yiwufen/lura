@@ -73,6 +73,11 @@ export function loadSpecs(): Promise<PresetSpecView[] | null> {
 
 let modelsPromise: Promise<ModelEnv | null> | null = null;
 
+export function resetModelAndPresetCache(): void {
+  specsPromise = null;
+  modelsPromise = null;
+}
+
 /** 本 home 实际工作模型档（模块级缓存；失败 = null 诚实降级）——run 图节点标注型号用 */
 export function loadModels(): Promise<ModelEnv | null> {
   if (modelsPromise === null) {

@@ -13,7 +13,7 @@ import type { ModelEnv, PostRunBody, PresetSpecView } from './api.ts';
 import { api, type GraphResp } from './api.ts';
 import { graphSVG, type NodeModelTags } from './graph.ts';
 import { el, fmtDuration } from './util.ts';
-import { fmtTokenCap, loadModels, loadSpecs, specOf } from './nodeinfo.ts';
+import { fmtTokenCap, loadModels, loadSpecs, resetModelAndPresetCache, specOf } from './nodeinfo.ts';
 
 /** 节点覆盖状态：只存显式设置项（model/effort/budget/time 缺席 = 跟随节点默认或全局基线） */
 export interface NodeOverride {
@@ -140,6 +140,7 @@ export interface GraphConfigHandle {
   node: HTMLElement;
   /** 图选择变化：null/'' = 现场构图（面板隐藏、覆盖清空）；换图 = 覆盖清空重选 */
   setGraph(graphId: string | null): void;
+  refreshAssets(): void;
   /** 提交时读取覆盖快照 */
   overrides(): NodeOverrides;
   dispose(): void;
@@ -163,16 +164,16 @@ export function buildGraphConfig(): GraphConfigHandle {
   let selected: string | null = null;
   let overrides: NodeOverrides = {};
 
-  void loadSpecs().then((s) => {
-    specs = s;
+  let assetsRequest = 0;
+  async function loadAssets(): Promise<void> {
+    const request = ++assetsRequest;
+    const values = await Promise.all([loadSpecs(), loadModels()]);
+    if (request !== assetsRequest) return;
+    [specs, models] = values;
     renderGraph();
     renderCfg();
-  });
-  void loadModels().then((m) => {
-    models = m;
-    renderGraph();
-    renderCfg();
-  });
+  }
+  void loadAssets();
 
   // SVG 点击（事件委托，与 run 视图同一 data-node 锚点）：选中节点 → 配置卡
   svgHolder.addEventListener('click', (ev) => {
@@ -359,6 +360,10 @@ export function buildGraphConfig(): GraphConfigHandle {
 
   return {
     node: root,
+    refreshAssets() {
+      resetModelAndPresetCache();
+      void loadAssets();
+    },
     setGraph(id: string | null): void {
       const next = id !== null && id.length > 0 ? id : null;
       if (next === graphId) return;
@@ -390,7 +395,7 @@ export function buildGraphConfig(): GraphConfigHandle {
     },
     overrides: (): NodeOverrides => overrides,
     dispose(): void {
-      // 模块级契约缓存（loadSpecs/loadModels）随会话存续，无 per-instance 订阅需退订
+      ++assetsRequest;
     },
   };
 }

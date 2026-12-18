@@ -18,7 +18,8 @@ import { ARCHIVE_STORAGE_KEY } from '../src/web/ui/projectArchive.ts';
 import { slugOfDir, dupStateOf, dupStateOfSlug, crumbsOf, volumeRootOf } from '../src/web/ui/addProject.ts';
 import { slugOfUrl } from '../src/slug.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
-import { branchChoices, DEFAULT_BASE } from '../src/web/ui/launchForm.ts';
+import { branchChoices, DEFAULT_BASE, startupFeedback } from '../src/web/ui/launchForm.ts';
+import { credentialSteps, launchGuide } from '../src/web/ui/launchCheck.ts';
 import { automaticGraph, graphChoices } from '../src/web/ui/graphChoices.ts';
 import {
   attemptExplanation, canCheckAuth, exitReasonLabel, failureHint, failureSummary, sessionEvidence,
@@ -1046,6 +1047,52 @@ test('web-ui 交付动作：URL 源直接开 PR，探测中不猜合并方向，
 
 const authError = { kind: 'error' as const, time: 4, text: '401: 私有错误内容', code: 'AUTH' };
 
+test('web-ui 未确认创建不催促重复提交；启动失败保留多行诊断，进度不混入提示', () => {
+  const rec = { exited: true, code: 1, output: 'progress\nerror: rejected\n- reason' };
+  for (const state of [null, { ...rec, exited: false }, { ...rec, code: 0 }]) {
+    const result = startupFeedback(state);
+    assert.match(result.message, /确认.*避免重复/);
+    assert.equal(result.detail, undefined);
+  }
+  const result = startupFeedback(rec);
+  assert.doesNotMatch(result.message, /error|progress|reason/);
+  assert.equal(result.detail, 'error: rejected\n- reason');
+});
+
+test('web-ui 正常启动不占位；缺命令、版本过旧和缺模板给对应操作，命令不插入外部输入', () => {
+  assert.equal(launchGuide({ warnings: [] }), null);
+  for (const block of [{ kind: 'dsh-missing' }, { kind: 'version-unsupported', version: '0.1.0' }] as const) {
+    const guide = launchGuide({ block, warnings: ['credentials-unconfirmed'] })!;
+    assert.match(guide.title, block.kind === 'dsh-missing' ? /找不到 dsh/ : /0\.1\.0.*0\.2/);
+    assert.ok(guide.steps.some(s => typeof s !== 'string' && s.command === 'npm install -g @deepseek-ai/dsh@latest'));
+    assert.doesNotMatch(guide.title, /凭据|密钥/);
+  }
+  const block = { kind: 'patch-missing', preset: 'node@1.x', bundled: true } as const;
+  const guide = launchGuide({ block, warnings: [] })!;
+  assert.match(guide.title, /node@1.x/);
+  assert.ok(guide.steps.some(s => typeof s !== 'string' && s.command === 'dsh-orchestra presets install'));
+  const custom = launchGuide({ block, warnings: [], customHome: 'private-home' })!;
+  assert.match(JSON.stringify(custom.steps), /--home/);
+  assert.doesNotMatch(JSON.stringify(custom.steps), /private-home/);
+  for (const check of [{ block, customPresets: 'custom' }, { block: { ...block, bundled: false } }]) {
+    assert.doesNotMatch(JSON.stringify(launchGuide({ ...check, warnings: [] })), /presets install/);
+  }
+});
+
+test('web-ui 密钥指引给出登录、环境变量与重启路径，不把凭据文件缺席当成密钥无效', () => {
+  const guide = launchGuide({ warnings: ['credentials-unconfirmed'] })!;
+  assert.match(guide.title, /环境变量.*可以直接发起/);
+  assert.doesNotMatch(guide.title, /认证失败|密钥无效|缺少模型密钥/);
+  assert.deepEqual(guide.steps, credentialSteps);
+  assert.match(JSON.stringify(credentialSteps), /模型设置.*dsh web.*登录.*密钥.*环境变量.*重启/);
+  assert.match(JSON.stringify(launchGuide({ warnings: ['config-elsewhere'] })), /第三方.*doctor --fix/);
+  assert.match(JSON.stringify(launchGuide({ warnings: ['legacy-settings'] })), /旧配置.*dsh web/);
+  const combined = launchGuide({ warnings: ['legacy-settings', 'config-elsewhere', 'credentials-unconfirmed'] })!;
+  assert.match(combined.title, /凭据/);
+  assert.match(JSON.stringify(combined.steps), /旧配置.*第三方/);
+  assert.deepEqual(combined.steps.filter(s => typeof s !== 'string').map(s => s.command), ['dsh web', 'dsh-orchestra doctor --fix']);
+});
+
 test('web-ui 失败提示只取终态可调整的限制，不展示轮次、原始诊断或残留实例', () => {
   const categories = new Set<string>();
   for (const failedKind of ['crash', 'timeout', 'contract', 'budget-exhausted']) {
@@ -1106,7 +1153,7 @@ test('web-ui 缺少协议原因也检查唯一终态会话，缺密钥与认证�
     assert.equal(summary.instance, focus);
     assert.ok(canCheckAuth(summary));
     const hint = failureHint(summary, evidence.last);
-    assert.match(hint, /缺少模型密钥.*配置.*重新发起/);
+    assert.match(hint, /这次运行缺少模型密钥.*dsh.*配置.*重新发起/);
     assert.doesNotMatch(hint, /登录|认证失败|私有|401|MISSING|crash|exit=|尝试|实例/);
     assert.match(failureHint(summary, authError), /认证失败.*检查/);
     const text = attemptExplanation(focus, summary, false, evidence);
@@ -1186,6 +1233,7 @@ test('web-ui 只解释末行结构化错误，诊断保留原文，普通错误�
     assert.doesNotMatch(text, /私有|401|AUTH|crash|请检查/);
     const fromSession = attemptExplanation({ ...i, exitReason: undefined }, {}, false, evidence);
     assert.match(fromSession, expected);
+    if (code === 'TRANSPORT' || code === 'INVALID_REQUEST') assert.match(fromSession, /执行记录/);
     assert.match(fromSession, code === 'unknown' ? /会话.*错误详情.*执行记录/ : /^会话记录显示：/);
     if (code !== '401') {
       assert.doesNotMatch(text, /认证/);

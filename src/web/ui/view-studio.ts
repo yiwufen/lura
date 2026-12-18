@@ -13,6 +13,7 @@ import {
   type PresetSpecView,
 } from './api.ts';
 import { el, errorBar, keepDetailsOpen, relativeTimeLabel, taskExcerpt } from './util.ts';
+import { launchNotice } from './launchCheck.ts';
 import { chatRowNode } from './chat.ts';
 import { graphSVG } from './graph.ts';
 import { loadSpecs, renderNodeInfo } from './nodeinfo.ts';
@@ -26,7 +27,7 @@ export function renderStudio(main: HTMLElement, id?: string): (() => void) | und
   return id === undefined ? renderStudioHome(main) : renderStudioSession(main, id);
 }
 
-function renderStudioHome(main: HTMLElement): undefined {
+function renderStudioHome(main: HTMLElement): () => void {
   const errBox = el('div', {});
   const listBox = el('div', { class: 'studioList' });
   const message = el('textarea', { placeholder: '想要一张什么样的图？描述任务形态与节点分工（首条消息）' }) as HTMLTextAreaElement;
@@ -34,9 +35,16 @@ function renderStudioHome(main: HTMLElement): undefined {
   message.value = readStudioDraft(STUDIO_DRAFT_KEY);
   message.addEventListener('input', () => saveStudioDraft(STUDIO_DRAFT_KEY, message.value));
   const create = el('button', { class: 'primary' }, ['开始构图']);
+  let creating = false;
+  const env = launchNotice({ studio: true, update: syncCreate });
+  function syncCreate(): void {
+    create.disabled = creating || env.disabled();
+  }
+  void env.inspect('');
   // 新建会话面板：与发起 run 面板同一设计语法（layer-2 面板 + 底部动作行），输入框是首要创作面
   const card = el('div', { class: 'studioCreate' }, [
     message,
+    env.node,
     el('div', { class: 'studioCreateFoot' }, [create]),
   ]);
   create.addEventListener('click', () => {
@@ -45,7 +53,8 @@ function renderStudioHome(main: HTMLElement): undefined {
       errBox.replaceChildren(errorBar('先写下首条消息'));
       return;
     }
-    create.disabled = true;
+    creating = true;
+    syncCreate();
     errBox.replaceChildren(el('div', { class: 'muted' }, ['会话创建中…']));
     void api
       .studioCreate({ message: text })
@@ -54,8 +63,10 @@ function renderStudioHome(main: HTMLElement): undefined {
         location.hash = hrefStudioSession(r.id);
       })
       .catch((e: Error) => {
-        create.disabled = false;
-        errBox.replaceChildren(errorBar(e.message));
+        creating = false;
+        if (env.handle(e)) errBox.replaceChildren();
+        else errBox.replaceChildren(errorBar(e.message));
+        syncCreate();
       });
   });
 
@@ -121,7 +132,7 @@ function renderStudioHome(main: HTMLElement): undefined {
     .catch((e: Error) => {
       listBox.replaceChildren(errorBar(e.message));
     });
-  return undefined;
+  return env.dispose;
 }
 
 /**

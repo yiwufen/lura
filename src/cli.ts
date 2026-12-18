@@ -14,7 +14,7 @@ import { defaultHome, initProject, syncMirror, classifySource } from './repo/pro
 import { git, gitOk, identityArgs, GitError } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
-import { installPresets, nodePatchPath, REASONING_EFFORTS, agentBaseModel, renderAgentDefaultModelPatch } from './nodespec/install.ts';
+import { installPresets, missingNodePatch, REASONING_EFFORTS, agentBaseModel, renderAgentDefaultModelPatch } from './nodespec/install.ts';
 import {
   catalogIds,
   checkVisionRequirement,
@@ -28,7 +28,7 @@ import {
   findPiAiDataDir,
   syncProviderConfigFromProfiles,
 } from './nodespec/dshmodels.ts';
-import { enhancedProfileReady, setupOrchestraProfile, dshHome, orchestraProfileDir } from './nodespec/profile.ts';
+import { enhancedProfileReady, setupOrchestraProfile, credentialFile, orchestraProfileDir } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
 import { builtinGraphNames, loadNamedGraph, registeredGraphDir, graphCatalog } from './graph/resolve.ts';
@@ -214,8 +214,8 @@ function checkRealAssets(home: string, registry: Registry, graph: FrozenGraph): 
     }
   }
   for (const n of graph.nodes) {
-    const patch = nodePatchPath(registry.dir, n.preset.id);
-    if (!existsSync(patch)) {
+    const patch = missingNodePatch(registry.dir, n.preset.id);
+    if (patch !== undefined) {
       throw new Error(`preset '${n.preset.id}' missing node.patch.yml at ${patch}; run 'presets install' first`);
     }
   }
@@ -1461,7 +1461,7 @@ function cmdDoctor(args: Args): number {
       (catalog.groups.length <= 1 ? '——只有 deepseek-official：若配了第三方模型，检查 patch 的 llm-pi-ai 段' : ''),
   );
 
-  for (const it of dshEnvIssues()) {
+  for (const it of dshEnvIssues({}, ver)) {
     if (it.kind === 'version-unsupported') continue; // 已在上方 ✗ 块报过
     say(`! ${describeDshEnvIssues([it])}`);
   }
@@ -1481,9 +1481,9 @@ function cmdDoctor(args: Args): number {
     }
   }
 
-  const creds = join(dshHome(), '.credentials.yaml');
+  const { path: creds, present } = credentialFile();
   say(
-    existsSync(creds)
+    present
       ? `✓ 凭据文件在场（${creds}，内容不校验）`
       : `- 凭据文件缺席（${creds}）——provider 用 apiKeyEnv 环境变量或 dsh web 登录写入`,
   );

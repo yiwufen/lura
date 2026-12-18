@@ -32,6 +32,7 @@ import { loadGraph } from '../graph/loader.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { spawnCli, spawnRecord } from './spawn.ts';
+import { checkLaunch } from './launch-check.ts';
 import { EventTail } from './tail.ts';
 import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSIONS } from './dshsessions.ts';
 import { ArchiveTail, dshSessionsDir, findSessionArchive, listSessionArchives, readSessionSnapshot } from './dshsessions-io.ts';
@@ -263,6 +264,7 @@ export function startWebServer(opts: {
 }): Promise<WebServerHandle> {
   const home = opts.home ?? defaultHome();
   const presetsDir = opts.presetsDir;
+  const checkOptions = { home, presetsDir, dshHome: opts.dshHome };
   const sessionsDir = dshSessionsDir(opts.dshHome);
   const sseTimers = new Set<ReturnType<typeof setInterval>>();
   // 构图会话表（M22 ADR-013）：id → 受管会话（内存态 = 真/假身份与可继续对话的唯一载体，
@@ -412,6 +414,15 @@ export function startWebServer(opts: {
 
     if (parts[0] !== 'api') return serveStatic(url.pathname, res);
 
+    if (req.method === 'GET' && parts.length === 2 && parts[1] === 'launch-check') {
+      const graph = url.searchParams.get('graph') ?? '';
+      if (graph && !/^[a-z0-9][a-z0-9-]*(?:@\d+\.(?:x|\d+\.(?:x|\d+)))?$/.test(graph)) {
+        return jsonResponse(res, 400, { error: '请选择图库中的流程。' });
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      return jsonResponse(res, 200, checkLaunch({ ...checkOptions, graph, studio: url.searchParams.get('studio') === '1' }));
+    }
+
     // /api/projects —— GET = 项目清单；POST = 添加项目（目录选择或 Git URL → spawn CLI init，动作面纪律）
     if (req.method === 'POST' && parts.length === 2 && parts[1] === 'projects') {
       const body = await readBody(req);
@@ -555,6 +566,10 @@ export function startWebServer(opts: {
         const message = typeof b.message === 'string' ? b.message.trim() : '';
         if (message.length === 0) return jsonResponse(res, 400, { error: 'message required' });
         const fake = b.fake === true; // web 不再提供演示模式：缺省真会话（显式 fake=true 仅供测试/自动化，产品面不展示）
+        if (!fake) {
+          const check = checkLaunch({ ...checkOptions, studio: true });
+          if (check.block) return jsonResponse(res, 400, { error: '构图条件未满足，请检查运行环境。', check });
+        }
         const plan = Array.isArray(b.plan)
           ? (b.plan as unknown[]).filter((x): x is string => typeof x === 'string')
           : undefined;
@@ -777,6 +792,11 @@ export function startWebServer(opts: {
           return jsonResponse(res, 400, {
             error: 'nodeModels/nodeEfforts/nodeBudgets/nodeTimes 需要显式 graph（缺省路径由 composer 现场构图）',
           });
+        }
+        if (b.fake !== true) {
+          const graph = typeof b.graph === 'string' ? b.graph : undefined;
+          const check = checkLaunch({ ...checkOptions, graph, allowFile: true });
+          if (check.block) return jsonResponse(res, 400, { error: '任务尚未发起，请检查运行环境。', check });
         }
         // 能力拦截预检（ADR-016 修订四）：与 CLI 同一纯函数（权威拦截在 CLI，此处即时 400）；
         // 图解析失败静默跳过——图校验语义归 CLI 诚实报错，预检不重复

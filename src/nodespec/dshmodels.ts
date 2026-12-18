@@ -368,9 +368,11 @@ export type DshEnvIssue =
 
 /** 矛盾检测（纯读）。legacy-settings = `~/.dsh/settings.yaml` 在场（0.1.x 世界残留，dsh ≥0.2
  *  不再消费）；version-unsupported = 装了 dsh 但 <0.2（orchestra 不支持，ADR-025 决策 1） */
-export function dshEnvIssues(paths: { profilePatch?: string; dshHomeDir?: string; pathEnv?: string } = {}): DshEnvIssue[] {
+export function dshEnvIssues(
+  paths: { profilePatch?: string; dshHomeDir?: string; pathEnv?: string } = {},
+  ver = dshVersionInfo(paths.pathEnv),
+): DshEnvIssue[] {
   const issues: DshEnvIssue[] = [];
-  const ver = dshVersionInfo(paths.pathEnv);
   if (ver !== null && !ver.supported) issues.push({ kind: 'version-unsupported', version: ver.version });
   const home = paths.dshHomeDir ?? dshHome();
   const legacy = join(home, 'settings.yaml');

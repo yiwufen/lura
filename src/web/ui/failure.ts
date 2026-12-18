@@ -75,14 +75,14 @@ export function canCheckAuth(summary: Summary): boolean {
 function sessionIssue(last: NodeError): { message: string; action?: string } | undefined {
   switch (last.code?.toUpperCase()) {
     case 'MISSING_CREDENTIAL':
-      return { message: '当前运行环境缺少模型密钥。', action: '请配置密钥后重新发起。' };
+      return { message: '这次运行缺少模型密钥。', action: '请在 dsh 中配置后重新发起。' };
     case 'AUTH':
     case '401':
     case 'INVALID_API_KEY':
     case 'AUTHENTICATION_ERROR':
-      return { message: '模型服务认证失败。', action: '请检查模型的登录状态或密钥，再重新发起。' };
-    case 'TRANSPORT': return { message: '与模型服务的连接失败。' };
-    case 'INVALID_REQUEST': return { message: '模型服务未接受这次请求。' };
+      return { message: '这次运行的模型服务认证失败。', action: '请检查 dsh 的登录状态或密钥，再重新发起。' };
+    case 'TRANSPORT': return { message: '与模型服务的连接失败，连接详情见「执行记录」。' };
+    case 'INVALID_REQUEST': return { message: '模型服务未接受这次请求，返回的说明见「执行记录」。' };
   }
 }
 

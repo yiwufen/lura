@@ -2,6 +2,7 @@ import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type Artif
 import { el, errorBar, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel } from './util.ts';
 import { iconElement } from './icon.ts';
 import { buildLaunchForm, DEFAULT_BASE } from './launchForm.ts';
+import { credentialSteps, setupDetails, syncSteps } from './launchCheck.ts';
 import {
   attemptExplanation, canCheckAuth, exitReasonLabel, failureHint, failureSummary,
   sessionEvidence, type NodeError, type SessionEvidence,
@@ -88,6 +89,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   const metaBox = el('div', { class: 'runMeta' });
   const fullTask = el('details', { class: 'taskBlock' });
   const hint = el('div', { class: 'runConclusion', role: 'status', hidden: true });
+  let shownHint = '';
   const graphBox = el('div', { id: 'graph-view' });
   const instsBox = el('div', { class: 'instsTable' });
   const artsBox = el('div', {});
@@ -781,7 +783,18 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const inst = summary.instance;
     const session = inst && nodeErrs.get(inst.inst);
     const message = failureHint(summary, session && 'errors' in session ? session.last : undefined);
-    if (hint.textContent !== message) hint.textContent = message;
+    if (shownHint !== message) {
+      shownHint = message;
+      hint.replaceChildren(message);
+      if (message && canCheckAuth(summary)) {
+        hint.append(setupDetails('如何配置', [
+          '如果启动网页服务时指定了 DSH_HOME，请在同一环境下操作。',
+          ...credentialSteps, ...syncSteps,
+          d.run?.task?.trim() ? '配置完成后回到这里，点「重新发起」核对任务。原任务不会自动重跑。'
+            : '配置完成后，请回到工作台发起新任务。',
+        ]));
+      }
+    }
     hint.hidden = !message;
     const raw = [
       ...(d.terminal?.status === 'failed' ? [d.terminal.why, d.terminal.mainline] : []),
