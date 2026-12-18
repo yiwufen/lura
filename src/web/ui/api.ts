@@ -65,6 +65,8 @@ export interface ModelEnv {
 }
 
 export interface RunDetail {
+  /** 续跑时将请求的权限，不描述历史节点的实际权限。 */
+  resumePermissionMode?: 'danger-full-access';
   summary: RunSummary;
   run: {
     id: string;

@@ -1688,3 +1688,8 @@ test('web-ui Windows 全权限风险在首行可见，保留其他配置指引',
   assert.equal(combined.title, guide.title);
   assert.match(JSON.stringify(combined.steps), /凭据.*dsh web/);
 });
+
+test('web-ui 预检不可用时仍告知 Windows 全权限风险，独立图工坊不受影响', () => {
+  assert.match(launchGuide(null)!.title, /如果.*Windows.*全权限.*工作区外.*可以直接提交/);
+  assert.doesNotMatch(launchGuide(null, true)!.title, /Windows|全权限/);
+});

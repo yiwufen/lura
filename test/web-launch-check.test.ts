@@ -3,10 +3,18 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpRoot } from './helpers.ts';
+import { EventLog } from '../src/events/log.ts';
+import type { RunDetail } from '../src/web/ui/api.ts';
 import { repoPresetsDir } from '../src/nodespec/install.ts';
 import { setPlatformDialectOverride } from '../src/scheduler/process.ts';
 import { checkLaunch, type LaunchCheck } from '../src/web/launch-check.ts';
 import { startWebServer } from '../src/web/server.ts';
+
+async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  assert.equal(res.status, 200);
+  return await res.json() as T;
+}
 
 function fixture(t: TestContext) {
   setPlatformDialectOverride('linux');
@@ -90,7 +98,7 @@ test('web 预检：GET 限命名图，POST 不信旧结果或客户端结论，�
   const { port, close } = await startWebServer({ home: opts.home, dshHome: opts.dshHome, port: 0 });
   t.after(() => close());
   const url = `http://127.0.0.1:${port}/api`;
-  const read = async () => (await (await fetch(url + '/launch-check')).json()) as LaunchCheck;
+  const read = () => getJson<LaunchCheck>(url + '/launch-check');
   assert.equal((await fetch(url + '/launch-check?graph=..%2Ffile')).status, 400);
   assert.equal((await read()).block?.kind, 'preset-missing');
   install();
@@ -138,5 +146,28 @@ test('web 预检：Windows 所有真实图都提示全权限，独立图工坊�
     setPlatformDialectOverride(platform);
     assert.deepEqual(check().warnings, []);
     assert.deepEqual(check('code-single').warnings, []);
+  }
+});
+
+test('web 续跑：恢复和放行按当前宿主提示权限，旧日志按真实任务处理，模拟任务除外', async t => {
+  const { opts } = fixture(t);
+  const project = join(opts.home, 'projects', 'demo');
+  mkdirSync(join(project, 'repo.git'), { recursive: true });
+  mkdirSync(join(project, 'events'));
+  const { port, close } = await startWebServer({ home: opts.home, dshHome: opts.dshHome, port: 0 });
+  t.after(() => close());
+  for (const fake of [true, false, undefined]) {
+    const run = 'r' + String(fake);
+    const log = new EventLog(join(project, 'events', run + '.jsonl'));
+    log.append({ type: 'run_started', run, graph: 'g@1', base: 'base', fake });
+    for (const gate of [false, true]) {
+      if (gate) log.append({ type: 'interrupt_fired', edge: { from: 'test', to: 'deploy' }, on: 'manual-confirm' });
+      for (const platform of ['win32', 'linux', 'darwin'] as const) {
+        setPlatformDialectOverride(platform);
+        const detail = await getJson<RunDetail>(`http://127.0.0.1:${port}/api/projects/demo/runs/${run}`);
+        assert.equal(detail.summary.awaitingGate, gate);
+        assert.equal(detail.resumePermissionMode, !fake && platform === 'win32' ? 'danger-full-access' : undefined);
+      }
+    }
   }
 });
