@@ -130,7 +130,7 @@ export interface ArtifactsResp {
 export interface PostRunBody {
   task: string;
   graph?: string;
-  /** 起点分支（ADR-014 --base；缺省 = 源仓库 HEAD） */
+  /** 起点分支（ADR-015 --base；省略时 CLI 使用 main） */
   base?: string;
   fake?: boolean;
   budget?: number;

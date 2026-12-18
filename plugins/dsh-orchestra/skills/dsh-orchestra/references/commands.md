@@ -138,7 +138,7 @@ usage: fetch --project <slug> --into <本地仓库路径> [--run <id>] [--home <
 
 把 run 的 `mainline` 写成你仓库里的同名分支 `run/<id>/mainline`。只加这一条分支，你当前检出的分支和工作区都不动。同名分支已经存在、又指向别的 commit 时，会拒绝覆盖；确实不要旧的，用 `git branch -f run/<id>/mainline <sha>` 重置后再来。`--run` 默认取最近一次 delivered 的 run；没交付的 run 没有 mainline，所以只认 delivered。拿到分支之后怎么合，由你决定。
 
-网页上「同步到本地」按钮就是这个命令。用本地路径注册的项目不用填路径；用 Git URL 注册的要填一次，界面会记住。
+网页上点「更多」里的「只取分支到本地」即可执行这个命令。用本地路径注册的项目不用填路径；用 Git URL 注册的要填一次，界面会记住。
 
 ### merge
 
@@ -154,7 +154,7 @@ usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch
 
 三种情况相同的地方：工作区有未提交的改动挡住了 checkout，就停下并给提示，退出码 1；要合的内容已经在目标分支的历史里，什么都不做，退出码 0；冲突时 `git merge --abort` 回滚，停下来给出手工处理的提示，不会替你决定怎么解。
 
-网页上的按钮也跟着分：没有 `origin` 时叫「合并进本地」，旁边的 `▾` 可以换目标分支；有 `origin` 时叫「检出测试分支」。
+网页上的按钮也跟着分：没有 `origin` 时点「合并进 main」，可在「更多」中换目标分支；有 `origin` 时在「更多」中点「检出测试分支」。URL 项目如需本地测试，先在「更多」中选择本地副本，再按该副本的情况操作。
 
 ### pr
 
@@ -167,7 +167,7 @@ usage: pr --project <slug> [--into <本地仓库路径>] [--run <id>] [--base ma
 - 用 Git URL 注册的项目：镜像仓库的 origin 就是托管仓库，直接从镜像推（`git push origin run/<id>/mainline`），不需要本地副本，也不要传 `--into`，传了会被拒绝。推完用 `gh pr create --repo <owner/name> --base <main> --head run/<id>/mainline` 开 PR。
 - 用本地路径注册的项目：先 fetch 到 `--into` 那个副本，再从副本 `git push origin`，在副本里 `gh pr create`。
 
-只有这个命令会推远程。推之前先检查 `gh` 在不在，没有 `gh` 就不推也不开 PR，免得远程留一条没开 PR 的分支。没有 origin、推送失败、开 PR 失败（比如同一个 head 的 PR 已经存在）、镜像的 origin 不是 GitHub（自建 GitLab、`file://` 等），都会报错并给出等价的手工命令，退出码 1。推送前会先刷新对基线的视角；run 的基线落后于 `<base>` 时给警告但不拦，冲突留到 PR 里解决。`--base` 默认 main；`--gh` 指定 gh 的路径，也可以用环境变量 `DSH_ORCHESTRA_GH`。网页上「推送并开 PR」按钮就是这个命令。
+只有这个命令会推远程。推之前先检查 `gh` 在不在，没有 `gh` 就不推也不开 PR，免得远程留一条没开 PR 的分支。没有 origin、推送失败、开 PR 失败（比如同一个 head 的 PR 已经存在）、镜像的 origin 不是 GitHub（自建 GitLab、`file://` 等），都会报错并给出等价的手工命令，退出码 1。推送前会先刷新对基线的视角；run 的基线落后于 `<base>` 时给警告但不拦，冲突留到 PR 里解决。`--base` 默认 main；`--gh` 指定 gh 的路径，也可以用环境变量 `DSH_ORCHESTRA_GH`。有远程时，网页上的主按钮「推送并开 PR」执行这个命令，无需先取分支。
 
 有 `origin` 的仓库，推荐的顺序是 `merge`（在 run 分支上测）、`pr`（推送开 PR）、在 GitHub 上合并、`git pull --ff-only` 更新本地 main，这样全程不会分叉。
 
@@ -240,4 +240,4 @@ usage: doctor [--verify] [--fix] [--home <dir>]
 usage: web [--port <n>] [--home <dir>] [--presets <dir>]
 ```
 
-启动网页界面，默认端口 8787，只绑定 127.0.0.1。页面上的数据都是从事件日志算出来的，和 `status`、`report` 一致；发起、放行、resume、同步到本地这些操作，底层是去调用同名的命令行命令。Ctrl-C 停掉 web 不影响正在跑的 run，重启以后接着看。界面说明见[Web 界面](#web-界面)。
+启动网页界面，默认端口 8787，只绑定 127.0.0.1。页面上的数据都是从事件日志算出来的，和 `status`、`report` 一致；发起、放行、恢复和取回交付等操作都调用相应的命令行命令。Ctrl-C 停掉 web 不影响正在跑的 run，重启以后接着看。界面说明见[Web 界面](#web-界面)。

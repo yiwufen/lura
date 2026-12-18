@@ -8,7 +8,7 @@
  * 任务行操作：每行贴「归档」（该 run 从任务列表隐藏，事件日志与深链保留）+ 项目内
  * 「已归档任务（N）」切换视图（行上「恢复」回列，全部恢复自动收起）；过长任务列表渐进披露
  * ——每个项目先列最新 8 条，「显示更多」每点一次多放 8 条（runArchive.ts，偏好同为浏览器本地）。
- * 数据 = api.projects()（5s 轮询 + 路由切换即刷）；搜索为客户端过滤（搜索态进行中组隐去）。
+ * 数据 = api.projects()（5s 轮询 + 路由切换即刷）；搜索在可见项目内进行，归档任务仍经归档入口查看。
  */
 import { api, type ProjectsResp, type RunSummary } from './api.ts';
 import { iconElement } from './icon.ts';
@@ -45,6 +45,34 @@ export function sortProjectsByActivity<T extends { runs: { updatedAt?: number }[
   return [...projects].sort((a, b) => latest(b) - latest(a));
 }
 
+/** 使用同一匹配结果筛选并定位摘要，长任务命中处不会落在截断范围之外。 */
+export function searchExcerpt(text: string, query: string): [string, string, string] | null {
+  const q = query.trim();
+  if (!q || q.length > text.length) return null;
+  const match = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu').exec(text);
+  if (!match) return null;
+  const index = match.index;
+  const start = Math.max(0, index - 4);
+  const end = index + match[0].length;
+  return [
+    (start ? '…' : '') + text.slice(start, index),
+    text.slice(index, end),
+    truncate(text.slice(end), 22),
+  ];
+}
+
+export function searchRun(slug: string, r: Pick<RunSummary, 'task' | 'graph' | 'run'>, q: string) {
+  const task = searchExcerpt(r.task ?? '', q);
+  if (task) return task;
+  const meta = searchExcerpt(r.run, q) ?? searchExcerpt(r.graph, q) ?? searchExcerpt(slug, q);
+  if (meta && r.task) meta[2] += ` · ${truncate(r.task, 26)}`;
+  return meta;
+}
+
+function highlight(hit: [string, string, string] | null, fallback: string): (string | HTMLElement)[] {
+  return hit ? [hit[0], el('mark', {}, [hit[1]]), hit[2]] : [fallback];
+}
+
 interface SessionRowParts {
   wrap: HTMLElement;
   a: HTMLAnchorElement;
@@ -72,6 +100,7 @@ function sessionRow(
     status: string;
     awaitingGate: boolean;
     titleText: string;
+    match: ReturnType<typeof searchExcerpt>;
     timeText: string;
     actLabel: string | HTMLElement;
     actTip: string;
@@ -90,12 +119,12 @@ function sessionRow(
     parts = { wrap, a, dot, title, time, act };
     rowCache.set(key, parts);
   }
-  parts.a.className = `wbSessionRow${opts.selected ? ' selected' : ''}`;
+  parts.a.className = `wbSessionRow${opts.selected ? ' selected' : ''}${opts.match ? ' searchHit' : ''}`;
   if (existed) parts.a.classList.add('seen'); // 重新挂载会重放 row-in；上屏过的行抑制，新行保留入场
   parts.a.href = opts.href;
   parts.a.title = opts.titleAttr;
   parts.dot.className = `dot ${dotClass(opts.status, opts.awaitingGate)}`;
-  parts.title.textContent = opts.titleText;
+  parts.title.replaceChildren(...highlight(opts.match, opts.titleText));
   parts.time.textContent = opts.timeText;
   if (typeof opts.actLabel === 'string') parts.act.textContent = opts.actLabel;
   else parts.act.replaceChildren(opts.actLabel);
@@ -119,7 +148,12 @@ function actBtn(label: string | HTMLElement, tip: string, onClick: () => void): 
 }
 
 export function renderSidebar(): SidebarHandle {
-  const input = el('input', { type: 'search', placeholder: '搜索任务或项目', 'aria-label': '搜索任务或项目' }) as HTMLInputElement;
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
+  const input = el('input', {
+    type: 'search', maxlength: '256', placeholder: '搜索任务或项目', 'aria-label': '搜索任务或项目',
+    'aria-keyshortcuts': 'Control+K Meta+K', autocomplete: 'off',
+  }) as HTMLInputElement;
+  const assets = el('div', { class: 'wbSection' });
   const list = el('div', { class: 'wbList' });
   const studioRow = el('a', { class: 'wbStudioRow', href: hrefStudio, role: 'link' }, [
     el('span', { class: 'glyph' }, [iconElement('sparkles')]),
@@ -133,21 +167,22 @@ export function renderSidebar(): SidebarHandle {
   // wbRoot：补齐 sbRegion→wbList 的 flex 高度链（本层若无 flex 约束，wbList 随内容长高、
   // 溢出被 sbRegion 裁剪——run 多时底部项与栏脚不可达，且滚动条隐藏后形似内容消失）
   const node = el('div', { class: 'wbRoot' }, [
-    el('div', { class: 'wbSearch' }, [iconElement('search'), input]),
-    el('div', { class: 'wbSection' }, [
-      el('div', { class: 'wbGroupLabel' }, ['资产']),
-      studioRow,
-      libraryRow,
+    el('div', { class: 'wbSearch' }, [
+      iconElement('search'), input, el('kbd', { 'aria-hidden': 'true' }, [shortcut]),
     ]),
+    assets,
     // wbSectionGrow：wbList 的 flex:1 要落在直接 flex 父层上才生效（wbSection 缺省是 block，
     // 列表会随内容长高、溢出被 sbRegion 裁剪——run 多时底部项不可达）
     el('div', { class: 'wbSection wbSectionGrow' }, [list]),
   ]);
 
+  assets.append(el('div', { class: 'wbGroupLabel' }, ['资产']), studioRow, libraryRow);
+
   let route: Route = { view: 'dashboard' };
   let data: ProjectsResp | null = null;
   /** 折叠态与排序是纯视图本地状态：重绘保留 */
-  let collapsed = new Set<string>();
+  const collapsed = new Set<string>();
+  const searchCollapsed = new Set<string>();
   /** 「已归档」视图展开态（纯视图状态）：展开 = 项目组换列归档项目（行上「恢复」回列） */
   let archivedOpen = false;
   /** 每个项目已点「显示更多」的次数（纯视图状态）：展示上限 = RUN_PAGE_SIZE ×（次数 + 1） */
@@ -164,11 +199,13 @@ export function renderSidebar(): SidebarHandle {
       rowCache.clear();
       return;
     }
-    const q = input.value.trim().toLowerCase();
+    const q = input.value.trim();
+    assets.hidden = !!q;
     const used = new Set<string>();
     const archived = readArchivedSlugs();
     const archivedRuns = readArchivedRunKeys();
     const visible = filterVisible(data.projects, archived);
+    const activeProjects = new Set<string>();
     const archivedList = data.projects.filter((p) => archived.has(p.slug));
     // 归档项目全部恢复后归档视图自动回到项目列表（不再停在空归档视图）
     if (archivedOpen && archivedList.length === 0) archivedOpen = false;
@@ -176,22 +213,27 @@ export function renderSidebar(): SidebarHandle {
     /** 项目组列出的集合：搜索态/常态列可见项目；「已归档」展开态换列归档项目（行上恢复） */
     const base = searching || !archivedOpen ? visible : archivedList;
 
-    /** 搜索命中：run id / 任务文本 / 图 id（归档 run 与可见 run 同规则，命中可能全在归档列） */
-    const matches = (r: RunSummary): boolean =>
-      q === '' || r.run.toLowerCase().includes(q) || (r.task ?? '').toLowerCase().includes(q) || r.graph.toLowerCase().includes(q);
+    const hits = new Map<RunSummary, ReturnType<typeof searchRun>>();
+    const matches = (slug: string, r: RunSummary): boolean => {
+      if (!searching) return true;
+      if (!hits.has(r)) hits.set(r, searchRun(slug, r, q));
+      return !!hits.get(r);
+    };
+    const folds = searching ? searchCollapsed : collapsed;
 
     /** 组内一条项目（头 = 折叠切换 + 行操作；展开列任务行：可见批 + 「显示更多」 + 「已归档任务」） */
     const projectSection = (p: { slug: string; runs: RunSummary[]; archivedRuns: RunSummary[] }): HTMLElement => {
       const archivedRow = archived.has(p.slug);
-      const open = !collapsed.has(p.slug) || searching;
+      const open = !folds.has(p.slug);
       // 项目归档任务全部恢复后，项目内归档视图自动收起（不再停在空归档视图）
-      if (p.archivedRuns.length === 0) archivedRunOpen.delete(p.slug);
+      if (!searching && p.archivedRuns.length === 0) archivedRunOpen.delete(p.slug);
       const archOpen = archivedRunOpen.has(p.slug);
       const revealed = revealedBatches.get(p.slug) ?? 0;
       const { shown, hidden } = paginateRuns(p.runs, revealed);
+      const projectHit = searchExcerpt(p.slug, q);
       const head = el('div', { class: 'wbProjectRow', ...(open ? { 'data-open': true } : {}) }, [
         el('span', { class: 'arrow' }, [iconElement('chevron-right', 'icon icon-sm')]),
-        el('span', { class: 'pname', title: p.slug }, [p.slug]),
+        el('span', { class: 'pname', title: p.slug }, highlight(projectHit, p.slug)),
         el('span', { class: 'count' }, [String(p.runs.length)]),
         el('span', { class: 'wbProjActs' }, [
           ...(archivedRow
@@ -203,8 +245,8 @@ export function renderSidebar(): SidebarHandle {
         ]),
       ]);
       head.addEventListener('click', () => {
-        if (collapsed.has(p.slug)) collapsed.delete(p.slug);
-        else collapsed.add(p.slug);
+        if (folds.has(p.slug)) folds.delete(p.slug);
+        else folds.add(p.slug);
         draw();
       });
       const section = el('div', { class: 'wbSection' }, [head]);
@@ -215,10 +257,11 @@ export function renderSidebar(): SidebarHandle {
         return sessionRow(rowKey, {
           selected,
           href: hrefRun(p.slug, r.run),
-          titleAttr: `${r.run} · ${r.graph}`,
+          titleAttr: `${r.task ?? ''} · ${r.run} · ${r.graph}`,
           status: r.status,
           awaitingGate: r.awaitingGate,
           titleText: title(r),
+          match: projectHit ? searchExcerpt(r.task ?? '', q) : hits.get(r) ?? null,
           timeText: r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '',
           actLabel: archivedView ? '恢复' : iconElement('archive', 'icon icon-sm'),
           actTip: archivedView
@@ -246,7 +289,7 @@ export function renderSidebar(): SidebarHandle {
           });
           section.append(more);
         }
-        if (p.runs.length === 0 && p.archivedRuns.length === 0) section.append(el('div', { class: 'wbEmpty' }, ['（无 run）']));
+        if (p.runs.length === 0 && p.archivedRuns.length === 0 && !activeProjects.has(p.slug)) section.append(el('div', { class: 'wbEmpty' }, ['暂无任务']));
       }
       // 「已归档任务」切换不受项目折叠影响（折叠态也渲染）：已归档 run 的恢复入口不随折叠消失，
       // 否则「全部 run 都在归档里」的项目折叠后形似空项目，恢复入口无从找起
@@ -284,17 +327,18 @@ export function renderSidebar(): SidebarHandle {
       return el('div', { class: 'wbGroupHead' }, [el('span', { class: 'wbGroupLabel' }, ['项目']), addBtn]);
     };
 
-    if (!searching) {
+    {
       // 进行中组（跨项目）：活跃 run 置顶，门禁优先于运行——打开侧栏即看到「谁在跑/谁等我」
       // 归档 run 与项目面一致隐身（数据仍在跑，可在该项目行「已归档任务」恢复）
       const active: { slug: string; r: RunSummary }[] = [];
       for (const p of visible) {
-        for (const r of p.runs) if (isActive(r) && !archivedRuns.has(runArchiveKey(p.slug, r.run))) active.push({ slug: p.slug, r });
+        for (const r of p.runs) if (isActive(r) && matches(p.slug, r) && !archivedRuns.has(runArchiveKey(p.slug, r.run))) active.push({ slug: p.slug, r });
       }
       active.sort((a, b) => (b.r.awaitingGate ? 1 : 0) - (a.r.awaitingGate ? 1 : 0) || (b.r.updatedAt ?? 0) - (a.r.updatedAt ?? 0));
       if (active.length > 0) {
         const sec = el('div', { class: 'wbSection' }, [el('div', { class: 'wbGroupLabel' }, ['进行中'])]);
         for (const { slug, r } of active) {
+          activeProjects.add(slug);
           const key = `active|${slug}|${r.run}`;
           used.add(key);
           const selected = (route.view === 'run' || route.view === 'session') && route.slug === slug && route.runId === r.run;
@@ -302,10 +346,11 @@ export function renderSidebar(): SidebarHandle {
             sessionRow(key, {
               selected,
               href: hrefRun(slug, r.run),
-              titleAttr: `${slug} · ${r.run} · ${r.graph}`,
+              titleAttr: `${slug} · ${r.task ?? ''} · ${r.run} · ${r.graph}`,
               status: r.status,
               awaitingGate: r.awaitingGate,
               titleText: title(r),
+              match: hits.get(r) ?? null,
               timeText: r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '',
               actLabel: iconElement('archive', 'icon icon-sm'),
               actTip: `归档 ${slug} · ${r.run}（从任务列表隐藏，可在该项目「已归档任务」恢复）`,
@@ -316,15 +361,9 @@ export function renderSidebar(): SidebarHandle {
         list.append(sec);
       }
     }
-    if (data.projects.length === 0) {
+    if (data.projects.length === 0 && !searching) {
       const group = el('div', { class: 'wbSection' }, [projectGroupHead()]);
-      if (searching) {
-        group.append(el('div', { class: 'wbEmpty' }, ['无匹配 run']));
-      } else {
-        group.append(el('div', { class: 'wbEmpty' }, [
-          '暂无项目——点上方「＋ 添加项目」：选一个本地 git 仓库目录，web 自动执行初始化并注册。',
-        ]));
-      }
+      group.append(el('div', { class: 'wbEmpty' }, ['暂无项目。点上方「＋」添加项目。']));
       list.append(group);
       for (const key of rowCache.keys()) if (!used.has(key)) rowCache.delete(key);
       return;
@@ -333,18 +372,21 @@ export function renderSidebar(): SidebarHandle {
     const projects = sortProjectsByActivity(
       base
         .map((p) => {
-          const matched = p.runs.filter(matches);
+          const matched = p.runs.filter((r) => matches(p.slug, r));
           return {
             slug: p.slug,
-            runs: filterArchivedRuns(p.slug, matched, archivedRuns),
+            runs: filterArchivedRuns(p.slug, matched, archivedRuns).filter((r) => !searching || !isActive(r)),
             archivedRuns: matched.filter((r) => archivedRuns.has(runArchiveKey(p.slug, r.run))),
           };
         })
         // 搜索态只留命中项目（命中可能全在归档列——项目仍呈现，「已归档任务」内可见）；常态零 run 项目也呈现
-        .filter((p) => q === '' || p.runs.length > 0 || p.archivedRuns.length > 0),
+        .filter((p) => !searching || (!activeProjects.has(p.slug) && searchExcerpt(p.slug, q)) || p.runs.length > 0 || p.archivedRuns.length > 0),
     );
     if (projects.length === 0 && searching) {
-      list.append(el('div', { class: 'wbEmpty' }, ['无匹配 run']));
+      if (!activeProjects.size) list.append(el('div', { class: 'wbEmpty', role: 'status' }, [
+        `没有找到与「${q}」相关的任务或项目`,
+        el('div', { class: 'searchScope' }, ['仅搜索可见项目及每个项目最近 50 条任务']),
+      ]));
       for (const key of rowCache.keys()) if (!used.has(key)) rowCache.delete(key);
       return;
     }
@@ -386,7 +428,41 @@ export function renderSidebar(): SidebarHandle {
     }
   }
 
-  input.addEventListener('input', () => draw());
+  const search = (): void => {
+    searchCollapsed.clear();
+    list.scrollTop = 0;
+    draw();
+  };
+  input.addEventListener('input', search);
+  input.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;
+    if (event.key === 'Enter' && input.value.trim()) {
+      event.preventDefault();
+      const first = list.querySelector<HTMLAnchorElement>('a.wbSessionRow');
+      if (first) {
+        first.focus();
+        first.click();
+      }
+      return;
+    }
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!input.value) return input.blur();
+    input.value = '';
+    search();
+  });
+  const focusSearch = (event: KeyboardEvent): void => {
+    if (event.defaultPrevented || event.isComposing || !(event.ctrlKey || event.metaKey) ||
+        event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k' ||
+        document.querySelector('[role="dialog"], dialog[open]')) return;
+    event.preventDefault();
+    node.closest('.frame[data-collapsed]')?.querySelector<HTMLButtonElement>('[aria-label="切换侧栏"]')?.click();
+    input.focus();
+    input.select();
+  };
+  window.addEventListener('keydown', focusSearch);
+  unsubs.push(() => window.removeEventListener('keydown', focusSearch));
   timer = setInterval(() => void refresh(), 5_000);
   void refresh();
   // 归档变化即时重绘（归档/恢复后项目与 run 行马上消失/回来，不必等下一轮询）

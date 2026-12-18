@@ -476,15 +476,34 @@ body.colResizing .frame { transition: none; }
 .error { border: 1px solid rgba(242, 90, 90, 0.4); background: rgba(242, 90, 90, 0.1); color: var(--dsw-alias-state-error-primary); border-radius: 8px; padding: 8px 12px; }
 /* 失败终态死因块（layout 置顶：失败时它是唯一对象） */
 .outcomeFailed {
-  border: 1px solid rgba(242, 90, 90, 0.4); background: rgba(242, 90, 90, 0.08);
-  border-radius: 10px; padding: 10px 14px;
+  border: 1px solid var(--line-2); border-radius: var(--radius-lg); padding: 16px 18px;
+  display: grid; gap: 6px; font-size: 13.5px; color: var(--ink-2); line-height: 1.55;
+  overflow-wrap: anywhere; grid-template-columns: minmax(0, 1fr);
 }
 /* run 详情页已归档提示条：状态徽标 + 说明 + 就地恢复（归档后列表不再出现，详情页是找回入口之一） */
 .runArchBar { display: flex; align-items: center; gap: 10px; border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 10px; padding: 8px 14px; margin-bottom: 14px; font-size: 13px; }
 .runArchBar.off { display: none; }
 .outcomeFailed .kv { align-items: flex-start; }
-/* 节点自报错误（失败实例的会话档原文）：与 runtime 归因同块但分行——死因原文不埋在折叠里 */
+.failureTitle { font-size: 15px; font-weight: 600; color: var(--danger); }
+.failureEvidence { color: var(--ink); white-space: pre-wrap; }
+.failureEvidence:empty { display: none; }
+.failureImpact, .failureDetails { font-size: 12.5px; color: var(--ink-2); }
+.failureDetails summary { cursor: pointer; width: fit-content; }
+.failureActions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 5px 0; }
+.failureActions a, .failureActions button {
+  display: inline-flex; align-items: center; height: 30px; padding: 0 11px; font-size: 13px;
+  border-radius: var(--radius-md); background: var(--surface); border: 1px solid var(--line-2); color: var(--ink);
+}
+.failureActions > :first-child { background: var(--surface-3); border-color: transparent; font-weight: 500; }
+.failureActions a:hover, .failureActions button:hover:not(:disabled) { background: var(--line-2); }
+.reportFold .reportText {
+  font-size: 13px; line-height: 1.8; background: var(--surface-2); padding: 16px 20px;
+  color: var(--ink-2); max-height: none; border: none; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.reportText strong { color: var(--ink); font-family: var(--font-sans); font-size: 14px; }
+.reportFold details.fold { border: 0; padding: 4px 0; box-shadow: none; }
+details.fold[hidden] { display: none; }
 .outcomeFailed .nodeErrHead { margin-top: 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 .outcomeFailed .nodeErr .errText, .instCard .nodeErr .errText { color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
 /* 参考细节折叠组（决策记录/人工门禁/路由） */
@@ -540,7 +559,7 @@ pre {
 .artMd strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
 /* 抽屉内联查看器里的 markdown：受卡宽约束，高度收在 45vh（与 dvView pre 同口径） */
 .dvView .artMd { max-height: 45vh; }
-/* 交付出口（ADR-015）：动作常驻内容头三钮；结果以轻量反馈条落正文顶部——
+/* 交付出口（ADR-015）：主动作与更多菜单常驻内容头；结果以轻量反馈条落正文顶部——
    成功轻声（绿点 muted 一行）、停摆/失败才提高存在感（琥珀/红左边线）、CLI 原文默认折叠、可关闭 */
 .syncInto { width: 300px; max-width: 30vw; }
 .exitNote { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; padding: 6px 10px; border-left: 2px solid var(--dsw-static-green-500); }
@@ -557,13 +576,30 @@ pre {
 .exitNote pre { margin: 0; white-space: pre-wrap; word-break: break-all; max-height: 200px; overflow: auto; font-size: 12px; }
 .exitNoteClose { flex: none; align-self: center; background: none; border: none; color: var(--dsw-alias-label-tertiary); cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; }
 .exitNoteClose:hover { color: var(--dsw-alias-label-primary); }
-/* 合并拆分钮：主体 + ▾ 展开目标分支清单（渐进披露；清单浮层用 layer-2 实底防透字） */
-.exitSplit { display: inline-flex; align-items: center; position: relative; }
-.exitCaret { padding-left: 6px; padding-right: 6px; }
-.exitList { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; display: flex; flex-direction: column; gap: 2px; min-width: 180px; max-height: 240px; overflow: auto; padding: 6px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
-.exitBranch { text-align: left; font-size: 12px; padding: 4px 8px; }
-.exitBranch.cur { color: var(--dsw-static-green-400); }
-.exitBranchEmpty { font-size: 12px; padding: 4px 8px; }
+/* 交付动作 */
+.exitMore { position: relative; flex: none; }
+.exitMore:not([open]) > .exitList { display: none; }
+.exitMore > summary, .viewPr {
+  display: inline-flex; align-items: center; height: 32px; padding: 0 10px;
+  font-size: 13px; font-weight: 500; border-radius: var(--radius-md); cursor: pointer;
+}
+.exitMore > summary { color: var(--ink-2); list-style: none; }
+.exitMore > summary::-webkit-details-marker { display: none; }
+.exitMore[open] > summary, .exitMore > summary:hover { background: var(--surface-3); }
+.viewPr { background: var(--accent); color: var(--accent-contrast); padding: 0 14px; }
+.viewPr:hover { color: var(--accent-contrast); background: var(--accent-hover); }
+.exitList {
+  position: absolute; right: 0; top: calc(100% + 6px); width: 220px;
+  display: grid; gap: 2px; padding: 6px; border-radius: var(--radius-md);
+  background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-md);
+}
+.headActions .exitList button { height: auto; padding: 8px 10px; border: none; text-align: left; overflow-wrap: anywhere; }
+.exitList button:not(:hover) { background: transparent; }
+.mergeTarget { display: flex; align-items: center; gap: 10px; padding: 6px 10px; font-size: 13px; white-space: nowrap; }
+.mergeTarget select { flex: 1; min-width: 0; font-size: 12px; }
+.headActions > span:not(:empty) { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.instsTable { overflow-x: auto; }
+.fold .instsTable { margin-top: 12px; }
 
 /* 图视图：状态只落在角标，边框留给悬停和选择。 */
 #graph-view { overflow-x: auto; }
@@ -919,7 +955,7 @@ pre {
 .launchGraphFold { margin-top: 10px; }
 .launchGraphFold summary { cursor: pointer; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 .launchGraphFold[open] summary { margin-bottom: 4px; }
-/* 紧凑形态（工作台内嵌）：chip 行 + 任务 + 图配置折叠 + 单行底部（高级 + 发起） */
+/* 紧凑形态（工作台内嵌）：chip 行 + 任务 + 图配置折叠 + 单行底部（任务预算 + 发起） */
 .launchCard.dashCompact .row { margin-top: 10px; }
 .launchCard.dashCompact textarea { min-height: 56px; resize: vertical; }
 .launchCard.dashCompact .launchChips { margin-top: 0; }
@@ -1120,7 +1156,24 @@ h1, h2, h3, h4 { letter-spacing: -0.01em; }
   font-size: 13px; color: var(--ink);
 }
 .wbSearch input::placeholder { color: var(--ink-3); }
-.wbSearch input:focus { background: var(--surface); border-color: var(--line-2); box-shadow: 0 0 0 3px var(--focus-ring); }
+.wbSearch input:focus { border-color: var(--ink-3); box-shadow: none; outline: none; }
+.wbSearch kbd {
+  position: absolute; top: 50%; right: 10px; transform: translateY(-50%);
+  font: 11px var(--font-sans); color: var(--ink-3); pointer-events: none;
+}
+.wbSearch input:focus + kbd, .wbSearch input:not(:placeholder-shown) + kbd { display: none; }
+.wbSearch { container-type: inline-size; flex: none; }
+@container (max-width: 185px) { .wbSearch kbd { display: none; } }
+.wbList .wbSessionRow.searchHit { height: auto; min-height: 34px; padding-block: 5px; }
+.wbList .searchHit .title {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  white-space: normal; overflow-wrap: anywhere;
+}
+.wbList .searchHit .time { display: none; }
+.wbList mark { color: var(--ink); background: var(--warn-bg); font-weight: 600; border-radius: 3px; }
+.wbList .wbEmpty { overflow-wrap: anywhere; }
+.searchScope { margin-top: 6px; font-size: 11.5px; }
+.wbRoot > [hidden] { display: none; }
 .wbList { padding: 0 2px 16px 0; }
 .wbGroupLabel {
   padding: 16px 10px 6px; font-size: 11px; line-height: 16px; font-weight: 600;
@@ -1183,7 +1236,8 @@ h1, h2, h3, h4 { letter-spacing: -0.01em; }
 .contentHead h1 { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
 .headTask { font-size: 13px; color: var(--ink-2); }
 .headStatus { gap: 6px; }
-.headActions { gap: 8px; }
+.headActions { gap: 4px; min-width: 0; max-width: 100%; }
+.headActions > button { max-width: min(380px, 50vw); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .headActions button { height: 32px; padding: 0 14px; font-size: 13px; font-weight: 500; }
 .contentScroll { padding: 24px 32px 72px; }
 .contentScroll > * + * { margin-top: 18px; }
@@ -1279,6 +1333,9 @@ pre {
   background-repeat: no-repeat; background-position: right 2px center;
 }
 .lchip select:focus { box-shadow: none; }
+.lchip:focus-within { border-color: var(--ink-3); }
+.lchip select { field-sizing: content; }
+.launchChips .lchip:nth-child(2) select { flex: 0 1 auto; }
 .lchip select option { background: var(--surface); color: var(--ink); }
 .dashFoot { margin-top: 8px; padding: 0 4px; }
 .dashFoot .grow { flex: 1; }
@@ -1481,6 +1538,9 @@ button.apCrumb { border-radius: var(--radius-sm); }
 .apOpt { border-radius: var(--radius-sm); font-size: 12.5px; }
 
 /* ---- 发起弹层 ---- */
+.retryDialog { border: none; border-radius: var(--radius-2xl); padding: 0; background: var(--surface); color: var(--ink); }
+.retryDialog::backdrop { background: rgba(0, 0, 0, 0.34); }
+.baseHint:not(:empty) { margin-top: 8px; font-size: 13px; color: var(--warn); }
 .launchMask { background: rgba(13, 13, 13, 0.32); }
 :root[data-theme='dark'] .launchMask { background: rgba(0, 0, 0, 0.5); }
 .launchCard {

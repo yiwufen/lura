@@ -4,17 +4,30 @@
  * POST 202 只回 pid——新 run 经列表差集轮询发现后跳转（15s 诚实超时提示）。
  * M26（ADR-016）hero 重做：前置条件 chip 化（项目/图/起点分支）+ 任务输入卡主角 + 底部控件行
  * （蓝本 = dsh 新建会话：单卡、选择器做小 chip、次要项收折叠）；选图后内嵌图配置面板
- * （graphConfig：可视化 + 节点点击覆盖模型档/token 上限），现场构图时隐藏。
- * 输入草稿（launchDraft）：任务/项目/图/起点分支/预算/并发随填随存 localStorage，
+ * （graphConfig：可视化 + 节点点击覆盖模型档/token 上限），自动模式时隐藏。
+ * 输入草稿（launchDraft）：任务/项目/图/起点分支/预算随填随存 localStorage，
  * 关闭、刷新、重开都回填；显式预选（prefillSlug/prefillGraphId）优先于草稿；run 确认创建后清空。
  */
-import { api } from './api.ts';
+import { api, type PostRunBody } from './api.ts';
 import { el, errorBar } from './util.ts';
 import { hrefRun } from './router.ts';
 import { filterVisible, onArchivedChanged, readArchivedSlugs } from './projectArchive.ts';
 import { filterVisibleGraphs, onGraphArchiveChanged, readArchivedGraphIds } from './graphArchive.ts';
 import { buildGraphConfig, overrideBodyFields } from './graphConfig.ts';
 import { clearLaunchDraft, readLaunchDraft, saveLaunchDraft } from './launchDraft.ts';
+
+/** ADR-015 规定的 CLI 缺省值。空选项不传 --base，保持 CLI 负责解析。 */
+export const DEFAULT_BASE = 'main';
+
+export function branchChoices(branches: string[], saved: string | null) {
+  const missing = !branches.includes(DEFAULT_BASE);
+  const options = branches.filter((name) => name !== DEFAULT_BASE);
+  return {
+    missing,
+    options,
+    selected: saved !== null && options.includes(saved) ? saved : '',
+  };
+}
 
 export interface LaunchFormHandle {
   node: HTMLElement;
@@ -24,6 +37,9 @@ export interface LaunchFormHandle {
 }
 
 export function buildLaunchForm(opts: {
+  /** 从失败页重开时只预填项目和任务，不读写全局草稿。 */
+  retryTask?: string;
+  retryWasFake?: boolean;
   prefillSlug?: string;
   prefillGraphId?: string;
   /** 弹层形态传标题与取消回调；工作台内嵌形态两者皆省 */
@@ -36,16 +52,15 @@ export function buildLaunchForm(opts: {
 } = {}): LaunchFormHandle {
   const { prefillSlug, prefillGraphId, heading, onCancel, onNavigate, compact } = opts;
   // 上次输入草稿（launchDraft）：打开即回填；显式预选仍优先（如侧栏「新建任务」的项目意图）
-  const draft = readLaunchDraft();
+  const draft = opts.retryTask === undefined ? readLaunchDraft() : null;
   // 草稿的起点分支不能开窗即设——分支选项随项目异步到达，选项就位前设 select.value 会被浏览器丢弃
   let pendingBase: string | null = draft !== null && draft.base !== '' ? draft.base : null;
   const slugSel = el('select') as HTMLSelectElement;
   const task = el('textarea', { placeholder: '描述你要交付的任务…' }) as HTMLTextAreaElement;
   const graphSel = el('select') as HTMLSelectElement;
   const baseSel = el('select') as HTMLSelectElement;
-  const budget = el('input', { type: 'number', min: '1', placeholder: '清空 = CLI 默认（不设预算）' }) as HTMLInputElement;
+  const budget = el('input', { type: 'number', min: '1', 'aria-label': '任务预算（token）', placeholder: '留空使用默认值' }) as HTMLInputElement;
   budget.value = '800000'; // run 级 token 预算默认 0.8M（800000 token）
-  const jobs = el('input', { type: 'number', min: '1', placeholder: '留空 = 默认档位' }) as HTMLInputElement;
   const status = el('div', { class: 'launchStatus' }, []);
   const submit = el('button', { class: 'primary' }, ['发起']);
   const cancel = el('button', {}, ['取消']);
@@ -55,43 +70,44 @@ export function buildLaunchForm(opts: {
   if (draft !== null) {
     task.value = draft.task;
     budget.value = draft.budget;
-    jobs.value = draft.jobs;
+  } else if (opts.retryTask !== undefined) {
+    task.value = opts.retryTask;
   }
   // 随填随存：任一字段输入/变更即落草稿（弹层取消/ESC、关页、刷新都不丢）
   const persistDraft = (): void => {
+    if (opts.retryTask !== undefined) return;
     saveLaunchDraft({
       task: task.value,
       slug: slugSel.value,
       graph: graphSel.value,
-      base: baseSel.value,
+      base: pendingBase ?? baseSel.value,
       budget: budget.value,
-      jobs: jobs.value,
     });
   };
   for (const [node, ev] of [
     [task, 'input'],
-    [slugSel, 'change'],
     [graphSel, 'change'],
     [baseSel, 'change'],
     [budget, 'input'],
-    [jobs, 'input'],
   ] as const) {
     node.addEventListener(ev, persistDraft);
   }
 
-  const advDetails = el(
+  const budgetDetails = el(
     'details',
     {},
     [
-      el('summary', {}, ['高级']),
-      el('div', { class: 'row' }, [el('label', {}, ['run 级 token 预算（默认 0.8M，composer 决策输入）']), budget]),
-      el('div', { class: 'row' }, [el('label', {}, ['并发槽']), jobs]),
+      el('summary', {}, ['任务预算']),
+      el('div', { class: 'row' }, [el('label', {}, ['参考用量（token），仅用于自动规划，不限制实际消耗']), budget]),
     ],
   );
 
   // 前置条件 chip（dsh hero 蓝本：选择器做标题下的小 pill，不做大表单字段）
   const chip = (tag: string, sel: HTMLSelectElement): HTMLElement =>
     el('span', { class: 'lchip' }, [el('span', { class: 'lchipTag' }, [tag]), sel]);
+  slugSel.setAttribute('aria-label', '项目');
+  graphSel.setAttribute('aria-label', '图');
+  baseSel.setAttribute('aria-label', '起点分支');
   const chipsRow = el('div', { class: 'launchChips' }, [
     chip('项目', slugSel),
     chip('图', graphSel),
@@ -99,15 +115,16 @@ export function buildLaunchForm(opts: {
   ]);
 
   // 图配置面板（M26）：选图后可视化 + 节点覆盖；紧凑形态折叠为 details（首屏高度），选图自动展开。
-  // 未选图（缺省 = agent 现场构图）时整块隐藏——「节点配置」入口只在显式选图后有意义
+  // 未选图（缺省 = 自动）时整块隐藏——「节点配置」入口只在显式选图后有意义
   const graphCfg = buildGraphConfig();
   const graphArea = compact
-    ? el('details', { class: 'launchGraphFold' }, [el('summary', {}, ['节点配置（选图后可配模型档 / token 上限）']), graphCfg.node])
+    ? el('details', { class: 'launchGraphFold' }, [el('summary', {}, ['节点配置']), graphCfg.node])
     : graphCfg.node;
   const openGraphFold = (): void => {
     if (compact) (graphArea as HTMLDetailsElement).open = true;
   };
   const syncGraphFold = (): void => {
+    graphSel.title = graphSel.selectedOptions[0]?.title ?? '';
     if (compact) (graphArea as HTMLDetailsElement).hidden = graphSel.value === '';
   };
   syncGraphFold();
@@ -117,24 +134,29 @@ export function buildLaunchForm(opts: {
     if (graphSel.value !== '') openGraphFold();
   });
 
+  const baseHint = el('div', { class: 'baseHint', role: 'status' });
   const card = el(
     'div',
-    { class: `launchCard${compact ? ' dashCompact' : ''}`, ...(heading !== undefined ? { role: 'dialog', 'aria-label': heading } : {}) },
+    { class: `launchCard${compact ? ' dashCompact' : ''}`, ...(heading !== undefined && opts.retryTask === undefined ? { role: 'dialog', 'aria-label': heading } : {}) },
     compact
       ? [
         ...(heading !== undefined ? [el('h2', {}, [heading])] : []),
         el('div', { class: 'row' }, [task]),
         chipsRow,
+        baseHint,
         graphArea,
-        el('div', { class: 'foot dashFoot' }, [advDetails, el('span', { class: 'grow' }), submit]),
+        el('div', { class: 'foot dashFoot' }, [budgetDetails, el('span', { class: 'grow' }), submit]),
         status,
       ]
       : [
         ...(heading !== undefined ? [el('h2', {}, [heading])] : []),
+        ...(opts.retryTask === undefined ? [] : [el('div', { class: 'muted' }, ['只带入原任务和项目。请确认流程、起点分支和预算。'])]),
+        ...(opts.retryWasFake ? [el('div', { class: 'baseHint' }, ['上次是模拟运行。此次发起将实际调用模型并消耗额度。'])] : []),
         el('div', { class: 'row' }, [task]),
         chipsRow,
+        baseHint,
         graphArea,
-        advDetails,
+        budgetDetails,
         status,
         el('div', { class: 'foot' }, [...(onCancel !== undefined ? [cancel] : []), submit]),
       ],
@@ -148,32 +170,59 @@ export function buildLaunchForm(opts: {
   slugSel.addEventListener('change', clearValidation);
 
   // 起点分支（ADR-014 --base）：随所选项目加载（端点先做源同步，选项即 run 实际可解析的基线）
-  const branchDefault = (): HTMLElement => {
-    const o = el('option', {}, ['（源仓库默认分支）']);
-    o.value = '';
-    return o;
+  let branchRequest = 0;
+  const branchDefault = (label: string): HTMLOptionElement => {
+    const option = el('option', {}, [label]) as HTMLOptionElement;
+    option.value = '';
+    return option;
   };
-  const loadBranches = (projSlug: string): void => {
-    if (projSlug === '') return;
-    void api
-      .branches(projSlug)
-      .then(({ branches }) => {
-        const prev = baseSel.value;
-        baseSel.replaceChildren(branchDefault());
-        for (const b of branches) baseSel.append(el('option', { value: b }, [b]));
-        // 草稿分支只在新清单里真有该分支时回填一次，否则保持既有语义（保留现选 / 缺省项）
-        const want = pendingBase ?? prev;
-        pendingBase = null;
-        if ([...baseSel.options].some((o) => o.value === want)) baseSel.value = want;
-      })
-      .catch(() => {
-        pendingBase = null;
-        baseSel.replaceChildren(branchDefault());
-      }); // 清单失败保留缺省项——run 时 CLI 诚实校验
+  const syncBaseHint = (): void => {
+    baseHint.textContent = baseSel.selectedOptions[0]?.disabled
+      ? baseSel.options.length > 1 ? `没有找到 ${DEFAULT_BASE} 分支，请选择已有分支。` : '仓库还没有可用分支，请先提交代码。'
+      : '';
   };
+  const loadBranches = async (projSlug: string): Promise<void> => {
+    const request = ++branchRequest;
+    baseHint.textContent = '';
+    baseSel.disabled = true;
+    submit.disabled = true;
+    baseSel.replaceChildren(branchDefault('读取中…'));
+    try {
+      const { branches } = await api.branches(projSlug);
+      if (request !== branchRequest) return;
+      const { options, missing, selected } = branchChoices(branches, pendingBase);
+      const first = branchDefault(missing ? '请选择分支' : `${DEFAULT_BASE}（默认）`);
+      first.disabled = missing;
+      baseSel.replaceChildren(first, ...options.map((name) => el('option', { value: name }, [name])));
+      baseSel.value = selected;
+      syncBaseHint();
+      if (!missing && pendingBase && !branches.includes(pendingBase)) {
+        baseHint.textContent = `草稿分支 ${pendingBase} 已不在列表中，当前起点为 ${DEFAULT_BASE}。`;
+      }
+    } catch {
+      if (request !== branchRequest) return;
+      baseSel.replaceChildren(branchDefault(`${DEFAULT_BASE}（默认）`));
+      if (pendingBase && pendingBase !== DEFAULT_BASE) {
+        baseSel.append(el('option', { value: pendingBase }, [pendingBase]));
+        baseSel.value = pendingBase;
+      }
+      baseHint.textContent = '暂时无法读取分支列表，发起时将检查所选分支。';
+    } finally {
+      if (request === branchRequest) {
+        pendingBase = null;
+        baseSel.disabled = false;
+        submit.disabled = baseSel.selectedOptions[0]?.disabled ?? false;
+      }
+    }
+  };
+  baseSel.addEventListener('change', () => {
+    syncBaseHint();
+    submit.disabled = false;
+  });
   slugSel.addEventListener('change', () => {
-    pendingBase = null; // 用户换项目即弃用草稿分支回填（旧项目的分支对新项目无意义）
-    loadBranches(slugSel.value);
+    pendingBase = null;
+    void loadBranches(slugSel.value);
+    persistDraft();
   });
 
   /** 项目下拉填充（归档项目不出现在发起表单——与侧栏/工作台一致的项目隐身语义） */
@@ -191,7 +240,10 @@ export function buildLaunchForm(opts: {
       const prev = slugSel.value;
       const { projects } = await api.projects();
       fillSlugs(filterVisible(projects, readArchivedSlugs()), prev);
-      if (slugSel.value !== '' && slugSel.value !== prev) loadBranches(slugSel.value);
+      if (slugSel.value !== prev) {
+        pendingBase = null;
+        if (slugSel.value !== '') void loadBranches(slugSel.value);
+      }
     } catch {
       // 拉取失败保留现选项（既有表单不打断）
     }
@@ -202,7 +254,7 @@ export function buildLaunchForm(opts: {
    * 本身、被当 --graph 参数发给 CLI 立即失败，浏览器验收实锤） */
   const fillGraphs = (list: { id: string; nodes: number; description?: string }[], keep: string | undefined): void => {
     graphSel.replaceChildren();
-    const composerDefault = el('option', {}, ['（agent 现场构图——缺省）']);
+    const composerDefault = el('option', { title: '由 agent 按任务自动决定流程' }, ['自动']);
     composerDefault.value = '';
     graphSel.append(composerDefault);
     for (const g of list) {
@@ -216,7 +268,7 @@ export function buildLaunchForm(opts: {
       graphSel.append(opt);
     }
   };
-  /** 归档变化后重拉图选项（保持原选中；原选中图被归档则回落「agent 现场构图」缺省并收起图配置） */
+  /** 归档变化后重拉图选项（保持原选中；原选中图被归档则回落「自动」缺省并收起图配置） */
   const reloadGraphs = async (): Promise<void> => {
     try {
       const prev = graphSel.value;
@@ -239,11 +291,16 @@ export function buildLaunchForm(opts: {
       // 草稿项目/图只在清单里仍存在（未被归档/删除）时回填，否则回落既有缺省行为
       const keepSlug = prefillSlug ?? (draft !== null && visible.some((p) => p.slug === draft.slug) ? draft.slug : undefined);
       fillSlugs(visible, keepSlug);
+      if (opts.retryTask !== undefined && slugSel.value !== prefillSlug) {
+        slugSel.selectedIndex = -1;
+        status.replaceChildren(errorBar('原项目已归档或不可用，请先恢复项目或选择其他项目。'));
+      }
+      if (draft?.slug !== slugSel.value) pendingBase = null;
       const visibleGraphs = filterVisibleGraphs(graphs.graphs, readArchivedGraphIds());
       const keepGraph = prefillGraphId ?? (draft !== null && visibleGraphs.some((g) => g.id === draft.graph) ? draft.graph : undefined);
       fillGraphs(visibleGraphs, keepGraph);
       syncGraphFold();
-      if (slugSel.value !== '') loadBranches(slugSel.value);
+      if (slugSel.value !== '') void loadBranches(slugSel.value);
       // 预选图（prefillGraphId 调用方）：直接进配置面板；草稿图静默回填（不自动展开折叠）
       if (prefillGraphId !== undefined && graphSel.value === prefillGraphId) {
         graphCfg.setGraph(prefillGraphId);
@@ -262,26 +319,32 @@ export function buildLaunchForm(opts: {
       status.replaceChildren(errorBar('项目与任务必填'));
       return;
     }
+    if (baseSel.disabled || baseSel.selectedOptions[0]?.disabled) {
+      baseSel.focus();
+      return;
+    }
     submit.disabled = true;
-    status.replaceChildren(el('span', {}, ['已 spawn CLI 子进程，等待 run 出现…']));
-    const body: Record<string, unknown> = { task: task.value };
+    slugSel.disabled = true;
+    baseSel.disabled = true;
+    status.replaceChildren(el('span', {}, ['正在发起…']));
+    const body: PostRunBody = { task: task.value };
     if (graphSel.value !== '') body.graph = graphSel.value;
     if (baseSel.value !== '') body.base = baseSel.value;
     if (budget.value !== '') body.budget = Number(budget.value);
-    if (jobs.value !== '') body.jobs = Number(jobs.value);
     // 节点级覆盖（ADR-016）：只带显式项；覆盖仅显式图可用（面板隐藏时 overrides 恒空）
     Object.assign(body, overrideBodyFields(graphCfg.overrides()));
-    void api
-      .postRun(slug, body)
-      .then(async ({ pid }) => {
-        const before = new Set((await api.projects()).projects.find((p) => p.slug === slug)?.runs.map((r) => r.run) ?? []);
+    // 在创建前取差集基线，否则很快启动的 run 会被误认为旧任务。
+    void api.projects()
+      .then(async ({ projects }) => {
+        const before = new Set(projects.find((p) => p.slug === slug)?.runs.map((r) => r.run) ?? []);
+        const { pid } = await api.postRun(slug, body);
         const deadline = Date.now() + 15_000;
         for (;;) {
           await new Promise((r) => setTimeout(r, 500));
           const now = await api.projects().catch(() => null);
           const found = now?.projects.find((p) => p.slug === slug)?.runs.find((r) => !before.has(r.run));
           if (found !== undefined) {
-            clearLaunchDraft(); // run 已确认创建：草稿完成使命，清空防旧任务残留诱发重复发起
+            if (opts.retryTask === undefined) clearLaunchDraft(); // run 已确认创建：草稿完成使命，清空防旧任务残留诱发重复发起
             onNavigate?.();
             location.hash = hrefRun(slug, found.run);
             return;
@@ -289,13 +352,16 @@ export function buildLaunchForm(opts: {
           if (Date.now() > deadline) {
             // 查子进程退出态：秒死给根因（stderr 首行），还活着则如实说在跑
             status.replaceChildren(await deathReport(pid));
-            submit.disabled = false;
             return;
           }
         }
       })
       .catch((e: Error) => {
         status.replaceChildren(errorBar(e.message));
+      })
+      .finally(() => {
+        slugSel.disabled = false;
+        baseSel.disabled = false;
         submit.disabled = false;
       });
   });
