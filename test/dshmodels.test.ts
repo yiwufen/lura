@@ -11,6 +11,7 @@ import {
   dshEnvIssues,
   dshVersionInfo,
   findDshPackageRoot,
+  knownGitSandboxLimit,
   findPiAiDataDir,
   profilePatchPathIn,
   readModelCatalog,
@@ -448,4 +449,18 @@ test('dshmodels: 配置同步矩阵（ADR-025 修订决策 7）——无源不�
   deepStrictEqual(afterDel.updatedProviders, [], '源清空 = 无更新动作');
   const kept = readProfilePatch(orchestraPatch).find((e) => e.id === 'llm-pi-ai')?.config?.['providers'] as Record<string, unknown>;
   ok(kept['kimi'] !== undefined && kept['zai-coding-cn'] !== undefined, '镜像不被源删除回收');
+});
+
+test('dshmodels: PATH 后项的版本不能证明实际启动入口支持或拒绝 Git 沙箱策略', t => {
+  const root = tmpRoot(t);
+  const bin = join(root, 'lib');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'bin.js'), '');
+  writeFileSync(join(bin, 'dsh'), '');
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.2-rc.1' }));
+  const ver = dshVersionInfo(bin);
+  ok(ver?.supported);
+  strictEqual(knownGitSandboxLimit(ver, join(bin, 'dsh'), root), false);
+  strictEqual(knownGitSandboxLimit(ver, undefined, root), false);
+  strictEqual(knownGitSandboxLimit(null, join(bin, 'bin.js'), root), false);
 });

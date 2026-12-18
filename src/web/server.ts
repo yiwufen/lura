@@ -14,6 +14,7 @@ import { artifactsRef } from '../repo/refs.ts';
 import { git, gitBuffer } from '../repo/git.ts';
 import { lsArtifacts } from '../repo/artifacts/materialize.ts';
 import { EventLog } from '../events/log.ts';
+import type { Event } from '../events/types.ts';
 import { fold } from '../events/fold.ts';
 import { groupPidsOf, localLiveness, reconcile, runView, type RunView } from '../report/reconcile.ts';
 import { buildRunReport } from '../report/run.ts';
@@ -31,6 +32,7 @@ import { loadGraph } from '../graph/loader.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { spawnCli, spawnRecord } from './spawn.ts';
+import { checkLaunch } from './launch-check.ts';
 import { EventTail } from './tail.ts';
 import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSIONS } from './dshsessions.ts';
 import { ArchiveTail, dshSessionsDir, findSessionArchive, listSessionArchives, readSessionSnapshot } from './dshsessions-io.ts';
@@ -39,6 +41,28 @@ import type { ChatRow } from './dshsessions.ts';
 import { taskExcerpt } from './ui/util.ts';
 
 const HOST = '127.0.0.1';
+
+/** stop_requested 属于整次运行，只有启动与退出之间的请求才与这次尝试有关。 */
+function attemptEvidence(events: Event[]) {
+  const starts = new Map<string, number>();
+  const exits = new Map<string, { code: number; wallS: number; stopRequested?: boolean }>();
+  const checks = new Map<string, string[]>();
+  const retries = new Map<string, boolean>();
+  let stop = -1;
+  for (const [index, event] of events.entries()) {
+    if (event.type === 'spawned') starts.set(event.inst, index);
+    if (event.type === 'stop_requested') stop = index;
+    if (event.type === 'attempt_failed') retries.set(event.inst, event.retry);
+    if (event.type === 'contract_checked') checks.set(event.inst, event.ok ? [] : event.missing);
+    if (event.type !== 'exited') continue;
+    const start = starts.get(event.inst);
+    exits.set(event.inst, {
+      code: event.code, wallS: event.wall_s,
+      ...(start !== undefined && stop > start ? { stopRequested: true } : {}),
+    });
+  }
+  return { exits, checks, retries };
+}
 
 /** URL 路径分量防注入：slug/runId/制品路径不接受遍历与绝对路径 */
 function safeSegment(seg: string): boolean {
@@ -244,6 +268,7 @@ export function startWebServer(opts: {
 }): Promise<WebServerHandle> {
   const home = opts.home ?? defaultHome();
   const presetsDir = opts.presetsDir;
+  const checkOptions = { home, presetsDir, dshHome: opts.dshHome };
   const sessionsDir = dshSessionsDir(opts.dshHome);
   const sseTimers = new Set<ReturnType<typeof setInterval>>();
   // 构图会话表（M22 ADR-013）：id → 受管会话（内存态 = 真/假身份与可继续对话的唯一载体，
@@ -393,6 +418,15 @@ export function startWebServer(opts: {
 
     if (parts[0] !== 'api') return serveStatic(url.pathname, res);
 
+    if (req.method === 'GET' && parts.length === 2 && parts[1] === 'launch-check') {
+      const graph = url.searchParams.get('graph') ?? '';
+      if (graph && !/^[a-z0-9][a-z0-9-]*(?:@\d+\.(?:x|\d+\.(?:x|\d+)))?$/.test(graph)) {
+        return jsonResponse(res, 400, { error: '请选择图库中的流程。' });
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      return jsonResponse(res, 200, checkLaunch({ ...checkOptions, graph, studio: url.searchParams.get('studio') === '1' }));
+    }
+
     // /api/projects —— GET = 项目清单；POST = 添加项目（目录选择或 Git URL → spawn CLI init，动作面纪律）
     if (req.method === 'POST' && parts.length === 2 && parts[1] === 'projects') {
       const body = await readBody(req);
@@ -536,6 +570,10 @@ export function startWebServer(opts: {
         const message = typeof b.message === 'string' ? b.message.trim() : '';
         if (message.length === 0) return jsonResponse(res, 400, { error: 'message required' });
         const fake = b.fake === true; // web 不再提供演示模式：缺省真会话（显式 fake=true 仅供测试/自动化，产品面不展示）
+        if (!fake) {
+          const check = checkLaunch({ ...checkOptions, studio: true });
+          if (check.block) return jsonResponse(res, 400, { error: '构图条件未满足，请检查运行环境。', check });
+        }
         const plan = Array.isArray(b.plan)
           ? (b.plan as unknown[]).filter((x): x is string => typeof x === 'string')
           : undefined;
@@ -759,6 +797,11 @@ export function startWebServer(opts: {
             error: 'nodeModels/nodeEfforts/nodeBudgets/nodeTimes 需要显式 graph（缺省路径由 composer 现场构图）',
           });
         }
+        if (b.fake !== true) {
+          const graph = typeof b.graph === 'string' ? b.graph : undefined;
+          const check = checkLaunch({ ...checkOptions, graph, allowFile: true });
+          if (check.block) return jsonResponse(res, 400, { error: '任务尚未发起，请检查运行环境。', check });
+        }
         // 能力拦截预检（ADR-016 修订四）：与 CLI 同一纯函数（权威拦截在 CLI，此处即时 400）；
         // 图解析失败静默跳过——图校验语义归 CLI 诚实报错，预检不重复
         if (typeof b.graph === 'string' && b.graph.length > 0) {
@@ -823,6 +866,7 @@ export function startWebServer(opts: {
         // GET /runs/:id —— 详情 JSON（fold 全量 + token 合计 + 决策记录 + 验证结论，D-14）
         if (req.method === 'GET' && parts.length === 5) {
           const ref = artifactsRef(runId);
+          const { exits, checks, retries } = attemptEvidence(loaded.events);
           const decision = state.adopted
             ? await readArtifactJson(repoDir, ref, `${state.adopted.inst}/routing-decision.json`)
             : null;
@@ -868,6 +912,9 @@ export function startWebServer(opts: {
               ...(i.worktree ? { worktree: i.worktree.path, branch: i.worktree.branch } : {}),
               ...(i.usage ? { usage: fmtTokens(i.usage.tokens) } : {}),
               ...(i.failedKind ? { failedKind: i.failedKind } : {}),
+              ...(i.failedKind && retries.has(i.inst) ? { retry: retries.get(i.inst) } : {}),
+              ...(i.failedKind && exits.has(i.inst) ? { exit: exits.get(i.inst) } : {}),
+              ...(i.failedKind === 'contract' && checks.has(i.inst) ? { contractProblems: checks.get(i.inst) } : {}),
               ...(i.exitReason ? { exitReason: i.exitReason } : {}),
             })),
           });
@@ -992,12 +1039,12 @@ export function startWebServer(opts: {
           const wt = s.worktree?.path;
           if (wt === undefined) return degrade('no-worktree：实例未物化或事件日志无 worktree 记录');
           const found = findSessionArchive(sessionsDir, wt);
-          if (found === null) {
+          if (!found) {
             // 读面不假设只查档：fake run 从不产生会话档，此处的缺失原因按 run 身份给足
             return degrade(
               state.run?.fake === true
                 ? 'session-not-found：演示模式节点（FAKE 桩）不产生 dsh 会话，没有可回放的内容'
-                : `session-not-found：${sessionsDir} 下无该 worktree 的会话档（未产生或已被清理）`,
+                : 'session-not-found：未找到该工作区的会话档（未产生或已被清理）',
             );
           }
           if (!KNOWN_SESSION_FORMAT_VERSIONS.includes(found.header.version)) {
@@ -1056,14 +1103,18 @@ export function startWebServer(opts: {
           if (parts.length === 8) {
             try {
               const snap = readSessionSnapshot(found.file);
+              if (snap.header.cwd !== wt || snap.header.id !== found.header.id || snap.header.version !== found.header.version) {
+                return degrade('unreadable：会话档已变化');
+              }
               return jsonResponse(res, 200, {
                 available: true,
                 mode: state.terminal === null ? 'live' : 'archived',
                 header: snap.header,
+                complete: snap.complete && found.unique && !snap.header.parentSession && !snap.header.delegationDepth,
                 rows: snap.rows,
               });
-            } catch (e) {
-              return degrade(`unreadable：会话档解码失败（${(e as Error).message}）`);
+            } catch {
+              return degrade('unreadable：会话档解码失败');
             }
           }
         }

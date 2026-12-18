@@ -103,7 +103,7 @@ dsh-orchestra run "任务" --graph dev-flow
       └─ events.jsonl append / fold
 ```
 
-- **spawn 细节（T3.4 实测形态，M4 修订 env → §8.18 翻案后记修订 argv）**：`dsh --profile headless --patch <home>/presets/<id>/node.patch.yml <job>`，spawn `{ cwd: worktree, detached: true }`；env 继承父进程、零沙箱注入——git 信道节点（按输出信道判定）argv 追加 `--add-dir <repoDir>`（dsh 0.2.2 起 headless profile 支持该旗标，可重复 → sandbox-policy `additionalWritableRoots`），把运行时镜像仓 git 目录（objects/refs/worktrees 元数据）授权为额外可写根：sandbox-policy 的 workspace-write 每会话只有一个可写根（session cwd），git 多 worktree 元数据在 repo.git（cwd 外），不加根则 commit 必败（§8.5-1 及其翻案后记；R5：编排变量不走 `.env` 走进程 env）；file 信道节点 argv 不含 `--add-dir`，行为不变；增强（orchestra-node）与黑盒回退（headless）两路径由同一 spawn argv 覆盖，`--add-dir` 透传一致；job 仍是单个 argv 元素（无 shell，免注入；Linux ARG_MAX ≈2MB，指针纪律远小于此）。
+- **spawn 细节（T3.4 实测形态，M4 修订 env → §8.18 翻案后记修订 argv）**：`dsh --profile headless --patch <home>/presets/<id>/node.patch.yml <job>`，spawn `{ cwd: worktree, detached: true }`；env 继承父进程、零沙箱注入——git 信道节点（按输出信道判定）argv 追加 `--add-dir <repoDir>`（dsh 0.2.2 起 headless profile 支持该旗标，可重复 → sandbox-policy `additionalWritableRoots`），请求把整个运行时镜像仓 git 目录（含共享引用、对象、实例元数据、钩子及配置）作为额外可写根，实际支持取决于后端（§8.103）：sandbox-policy 的 workspace-write 每会话只有一个可写根（session cwd），git 多 worktree 元数据在 repo.git（cwd 外），不加根则 commit 必败（§8.5-1 及其翻案后记；R5：编排变量不走 `.env` 走进程 env）；file 信道节点 argv 不含 `--add-dir`，行为不变；增强（orchestra-node）与黑盒回退（headless）两路径由同一 spawn argv 覆盖，`--add-dir` 透传一致；job 仍是单个 argv 元素（无 shell，免注入；Linux ARG_MAX ≈2MB，指针纪律远小于此）。
 - **预算与终止**：每节点 attempt 墙钟上限（图里声明，默认按 preset 成本档位）；超时 `process.kill(-pid, SIGTERM)`，宽限期后 SIGKILL——进程组 kill 才能带走 dsh 的 bash 子进程。
 - **supervisor 崩溃恢复**：事件日志是唯一权威；`resume <run>` 重放 fold 重建调度态；在事件日志里是 `spawned` 但无 `exited` 的 attempt，检查进程组是否存活（dsh 会话自身持久，进程死了会话日志完整）——孤儿 attempt 按崩溃处理，可重试。web 读侧同一探测收窄呈现口径（`web/orphans.ts`）：fold 的 orphans 含健康在跑实例（spawned 无 exited 恒真），呈现层只把进程组确死的标为真孤儿——在跑 run 不误亮「孤儿」徽标，resume 指引只在真中断现场出现（§8.53）。
 - **run 级单写者锁（2026-09-10，§6.11）**：写者入口（run / resume / confirm / confirm --abort）触碰事件日志前先取 `locks/<run>.lock`（O_EXCL + pid 探活，死锁自动接管、活锁诚实拒绝）——每 run 至多一个 supervisor 由构造强制，不再依赖约定；先锁后读，孤儿收敛的"重放过期快照"窗口随之关闭。
@@ -461,7 +461,7 @@ M3 已收口：84 个离线测试全绿（M2 79 + M3 5），单节点真跑 deli
 
 M4 已收口：96 个离线测试全绿（M3 84 + M4 12），真模型 dev-flow 全绿一轮 delivered。交付 `src/scheduler/resume.ts`、`src/report/run.ts`、`src/gc.ts`、CLI 七命令面（init/run/resume/status[+列表]/report/gc/presets install）、`package.json` bin、`run --inject <node>=<mode>`（fake 注入面）。实测固化的结论：
 
-1. **dsh 沙箱锁死 git 信道（本阶段最大发现）**：headless 组装的 sandbox-policy 为 `workspace-write`，且**每会话只有一个可写根 = session cwd（worktree）**（插件 README "Known Limitations" 明示无额外可写根）。git 多 worktree 的元数据（index.lock、objects、refs）必然在 `repo.git/worktrees/<inst>/`（cwd 外）→ git 信道节点 commit 必败。会话日志实证：模型正确执行了 `git add … && git commit`，推理原文自述 "index.lock creation was denied — read-only file system"。M3 单节点真跑（req 纯 file 信道）未暴露此面。修复 = dispatch 时按节点注入 `DSH_PERMISSION_MODE=danger-full-access`（进程 env，与 FAKE_NODE_PLAN 同先例；§4 spawn 细节已同步）。危险面：文件沙箱全放开（模型可写任意路径）——玩具场景接受，**v4 生产化必须收敛**（期待 dsh 支持多可写根后改为精确白名单）。（处置定稿 2026-09-03：实测 dsh 0.1.1-rc.2 不支持多可写根，用户拍板维持 danger-full-access + 风险面记录，见 §8.18。**翻案后记（2026-09-12）**：dsh 升级 0.2.2-rc.1 后前置条件满足——headless profile 支持 `--add-dir`（可重复）→ sandbox-policy `additionalWritableRoots`，README 明示支持「授权共享 Git 目录以允许暂存/提交/执行仓库钩子，而不授予父检出目录源文件写权限」。原临时处置废止：git 信道节点不再注入 `DSH_PERMISSION_MODE`，改为 argv 追加 `--add-dir <repoDir>` 精确白名单（session cwd + repoDir）；风险面从「文件系统任意路径可写」收窄为「worktree + 仓库元数据可写」。见 §8.18 翻案后记。）
+1. **dsh 沙箱锁死 git 信道（本阶段最大发现）**：headless 组装的 sandbox-policy 为 `workspace-write`，且**每会话只有一个可写根 = session cwd（worktree）**（插件 README "Known Limitations" 明示无额外可写根）。git 多 worktree 的元数据（index.lock、objects、refs）必然在 `repo.git/worktrees/<inst>/`（cwd 外）→ git 信道节点 commit 必败。会话日志实证：模型正确执行了 `git add … && git commit`，推理原文自述 "index.lock creation was denied — read-only file system"。M3 单节点真跑（req 纯 file 信道）未暴露此面。修复 = dispatch 时按节点注入 `DSH_PERMISSION_MODE=danger-full-access`（进程 env，与 FAKE_NODE_PLAN 同先例；§4 spawn 细节已同步）。危险面：文件沙箱全放开（模型可写任意路径）——玩具场景接受，**v4 生产化必须收敛**（期待 dsh 支持多可写根后改为精确白名单）。（处置定稿 2026-09-03：实测 dsh 0.1.1-rc.2 不支持多可写根，用户拍板维持 danger-full-access + 风险面记录，见 §8.18。**翻案后记（2026-09-12）**：dsh 升级 0.2.2-rc.1 后参数前提满足（后端另见 §8.103）——headless profile 支持 `--add-dir`（可重复）→ sandbox-policy `additionalWritableRoots`，README 明示支持「授权共享 Git 目录以允许暂存/提交/执行仓库钩子，而不授予父检出目录源文件写权限」。原临时处置废止：git 信道节点不再注入 `DSH_PERMISSION_MODE`，改为 argv 追加 `--add-dir <repoDir>` 精确白名单（session cwd + repoDir）；风险面从「文件系统任意路径可写」收窄为「worktree + 仓库元数据可写」。见 §8.18 翻案后记。）
 2. **修复即验证**：同任务沙箱修复后重跑一轮全绿（对照：修复前 3 次 contract 失败全部空 diff、修复后 1 次通过且 diff 真实）。
 3. **真跑数据（flash，dev-flow 全绿轮 `rmti6gzq4162a`）**：总墙钟 173s——requirement 37.3s / coding 42.5s / testing 92.6s，各 1 次尝试。tester verdict=green 是真实独立验证（require 导入检查、自测脚本跑通、破坏性验证断言改错、四则回归）；mainline 单 commit、repo 级 git 身份兜底生效。
 4. **交付纯度（coder completion 修正）**：真跑实测 coder 把 `inputs/`（运行时物化副本）与 `.dsh-outputs/test-report.json`（file 信道输出副本）一并 commit 进 mainline——交付污染。completion 措辞修正（"提交保持纯净——inputs/ 与 .dsh-outputs/ 永不进分支"）后两节点验证轮实证：mainline 树根仅 README/scripts/src。
@@ -640,7 +640,7 @@ M12 已收口：主包 138 离线测试全绿（M11 136 + CLI 级 gate demo 2）
 
 **翻案后记（2026-09-12，翻案条件满足，§8.5-1 同步废止原处置）**：
 
-- **能力事实**：本机 dsh 已升级至 0.2.2-rc.1——headless profile 支持 `--add-dir`（可重复）→ sandbox-policy `additionalWritableRoots`；README 明确支持「授权共享 Git 目录以允许暂存/提交/执行仓库钩子，而不授予父检出目录源文件写权限」。上文第 4 条开放跟踪项的解冻条件达成。
+- **能力事实**：本机 dsh 已升级至 0.2.2-rc.1——headless profile 支持 `--add-dir`（可重复）→ sandbox-policy `additionalWritableRoots`；README 明确支持「授权共享 Git 目录以允许暂存/提交/执行仓库钩子，而不授予父检出目录源文件写权限」。**2026-12-18 勘误**：仅参数前提达成。授权范围含共享引用、钩子及配置。默认 Windows ACL 不支持这一额外写根，见 §8.103。
 - **决策变更**：git 信道节点文件沙箱从 `DSH_PERMISSION_MODE=danger-full-access`（全放开）收敛为精确白名单 `--add-dir <repoDir>`（session cwd + 仓库元数据目录，覆盖 objects/refs/worktrees）——env 注入移除，判定点不变（仍按输出信道），增强（orchestra-node）与黑盒回退（headless）两 spawn 路径同一 argv 覆盖、透传一致。
 - **风险面收窄**：从「文件系统任意路径可写（含 home 外、run 存储区 events/refs/worktrees）」收窄为「worktree（session cwd）+ repoDir 仓库元数据可写」。
 
@@ -1185,6 +1185,8 @@ platform-adaptation §5 P2 刀 A 落地（§6.14 设计事实先行）。零行�
 
 ### 8.62 Windows 执法方言落地：刀 C 全量收口（2026-09-12，feat/win32-enforcement，ADR-020）
 
+**2026-12-18 勘误**：保留下述历史 delivered 记录。当时版本、参数、实际后端和有效策略未能证明与 §8.103 相同，不能据此认定当前 Windows ACL 支持额外写根。
+
 C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → C2 消 /proc → C3 named pipe → C4 测试面跨平台化，七提交顺序落地；平台分支居三词汇表（process.ts/pathenv.ts/ipc.ts 新立），调用方零平台感知。全仓第一批 `process.platform` 分支随本刀合法化（ADR-020 决策 1）。
 
 1. **验收实测（双平台全绿）**：**Windows 原生串行全量 368/368**（干净 git-bash 环境；§8.58 时代基线 = 13 分钟不收敛 + 3 红 + run-stop 挂死，全部转正）；**WSL 全量 368/368**（CI 同构零回归）；插件套件双平台 7/7；build 六产物齐（WSL，§8.60 定案路径）。**真模型冒烟 = 用户本机真实使用 run（`rmtybtfpcm3j1`，task 为真实产品任务）**：Windows 原生 compose 两段式全链 **delivered** + 199 条增强 usage 读数（协议插件在线）+ `enforcement_gap=0`——§8.59-4 的验收读数预言（delivered:true + gap 归零）全部兑现。
@@ -1697,3 +1699,86 @@ C0 立项（docs 先行提交）→ C1 spawn 词汇 → C-kill 树杀方言 → 
 4. **验证**：落地页与原型逐元素比对（计算样式与位置）——主页 568 个元素、文档页 2028 个元素，1440 / 1024 / 768 / 390 × 浅 / 深——全部一致；design audit 两主题各宽度 must-fix 0；控件以真实指针操作（主题切换两页互通并持久、窄屏目录、复制、交付环回放 / 暂停、问答、大纲与弹层跳转、代码复制、键盘切主题与「跳到内容」），控制台零报错、请求零失败；无脚本时两页完整可读；主线旧版与 PR #145 新版两版手册各渲染一遍，页内链接无断链（字体子集的标题用字同时覆盖两版，两个 PR 不论谁先合入，镜像构建都能过）；按 Dockerfile 的 COPY 清单模拟 builder 阶段渲染通过；`test/brand.test.ts` 6/6、`test/website.test.ts` 4/4，新守卫各做过负向自检。
 5. **遗留呈报**：本机 Docker 守护进程未启动，镜像构建没有本地实跑，以合入后的 website-image 工作流为准；`原型/` 目录落地后被 `website/` 取代，用户同日决定不保留——它只存在于 PR #145 分支重写前的历史里，没有进过 main。
 6. **落地后的一处删减（同日，用户决定）**：示例区的「真实交付记录」表没有展示意义，删除；只给它用的两条 `.num` 样式一并删掉，三处指着它说话的句子改掉（「开始前」表里的 token 量级不再带链接，「浏览器里的五步」第二步改指上面的「开始前」，案例回放的说明去掉「与上表同源」）。删后与删前逐元素比对（4 屏宽 × 2 主题）：除这三句外位置全部一致，计算样式只在 1440 宽下有一处 auto 外边距读数不同（位置相同；未改动的原页在真实浏览器里读数与删后一样，是比对工具的读数差异）；design audit must-fix 0，390 宽的建议项少 2 条（`tableNumbers`）；`test/brand.test.ts` 6/6、`test/website.test.ts` 4/4。
+
+### 8.95 Web 面重设计：ChatGPT 桌面版式的信息层级与视觉语言（2026-12-17，feat/web-redesign）
+
+1. **触发**：用户 2026-12-17 看过 web 面后判定「像是小学生做的」，要求以 ChatGPT 桌面版为标杆重做，并定下两条规矩——评委只有用户本人（不再派 astra_reviewer 终审），产品视角做减法：「不是越多越好，而是用户注意力越顺畅越好」。拉取 main（`30562b5`）后开工。范围只限 `src/web/ui/`：零 API / 路由 / 事件 / 机制改动；run 页标题锚点仍是 run id（design.md §7.3），任务摘要降为副标题。
+2. **令牌层**：主题基座翻转——`:root` 即亮色（缺省主题本身就是基座，首帧预置脚本照旧落 `data-theme`），暗色只在 `:root[data-theme='dark']` 覆盖块；静态色板、语义别名、新令牌按「颜色只表达语义，层级靠留白与字重」重定值，亮暗同构。`test/brand.test.ts` 的 `themeToken` 原按 `:root[data-theme='light']` 切分两层，基座翻转后该选择器不复存在，改为在 `:root {` / `:root[data-theme='dark'] {` 各自花括号体内取值；断言不变（两层品牌 token 与徽标 SVG 取色一致）。
+3. **信息架构做减法**：① 工作台改 composer-first——页头与介绍文案删除，落地即「今天想交付什么？」输入卡居中，前置条件（项目 / 图 / 起点分支）收成输入框下的一排 chip；② 侧栏「构图」组改名「资产」（图工坊 + 图库），「进行中」只在有活跃 run 时作为置顶组出现；行图标化，行内动作（归档 / 恢复）只在悬停出现（触屏常显），归档入口由「···」改为归档图标（「···」在用户心里等于菜单）；③ 文案去工程味——发起框占位「描述你要交付的任务…」，添加项目弹层撤掉 CLI / ADR 字样；④ run 页重排为「run id（h1）→ 任务副标题 → 四格摘要（实例 / 时长 / token / 图）→ 状态卡（结论 / 集成 / 采纳三行）→ 执行图 → 实例表 → 制品 → 交付报告」，状态用词落成人话（`statusLabel`：delivered→已交付、awaitingGate→等待确认、orphan→孤儿…原始值留在 title；`shortRef` 去 `refs/heads/`、sha 截 8 位），孤儿实例不论 run 状态都给出一句说明；⑤ 制品树改按实例分组的卡片（`.artGroup`：组头实例 + preset 徽标 + N 个文件，吃进的制品以 `kind ← from` chip 列出，文件行点开就地看）；⑥ 节点契约卡标签列定宽，「ADR-016 修订四」字样撤出界面；⑦ 图库列表列 340px，修与预览卡的重叠。
+4. **组件层**：`style.ts` 末尾新增约 450 行重设计层（通用 / 侧栏 / 内容头 / 徽标按钮 / 卡片表格 / 工作台 / run 详情 / 制品卡 / 图库 / 图工坊 / 添加项目与发起弹层 / 空态 / 动效）；`input/textarea/select:focus-visible` 的 outline 去掉（焦点已由边框 + 光晕表达，按钮链接保留）；新增 `icon.ts` 内联 SVG 图标集（零依赖）。
+5. **文档同步**：`docs/usage.md` 的侧栏分组、发起表单顺序、run 页结构、状态卡与制品分组段落改到与实现一致；`npm run skill:refs:check` 零漂移（改动的节不在三份 references 的抽取范围内）。
+6. **验证**：浏览器实测（内置浏览器，亮 / 暗 × 1280×720 / 1440×900）——工作台、run 详情三种终态（已交付 / 失败 / 等门禁）、图库、图工坊、发起弹层、添加项目弹层、侧栏折叠 rail、节点抽屉、悬停归档图标，控制台无报错。`test/web-ui.test.ts` + `test/brand.test.ts` + `test/website.test.ts` + `test/invariants.test.ts` 70/70。沙箱外全量 `npm test` 535 测 487 过 / 48 败，失败集中在 eval-* / blackout / ORCH_NODE / 优雅关闭 / cli e2e / sandbox / web 读面三态 / dist 安装形态 / plugins，均为本机环境（沙箱内 `git clone` 被 MSYS 拒、`gh` / 进程 / 平台分支）与本次改动无关；其中 `plugins: dsh-delegate 产物钉子` 是 Windows autocrlf：工作副本 `SKILL.md` 为 CRLF，`^---\n` 匹配不到，references 逐字节比对在 LF（脚本写出）与 CRLF（检出）之间必败，Linux 检出不受影响。
+7. **遗留**：用户是唯一评委，视觉是否达标待用户过目；48 项环境性失败没有在本机复绿，以 CI 为准。
+
+### 8.96 执行图重画：ChatGPT 式卡片图（2026-12-18，feat/web-redesign，GPT 主笔）
+
+1. **触发**：用户看过 §8.95 的 web 面后判定执行图「很难看」「起码看起来应该心情愉悦」，要求以 ChatGPT 桌面版为标杆重画，并指定「如果你不知道如何画一个美丽的流程图，请把这个工作交给 GPT」。主线程把设计 + 实现整体委派给 GPT（ccs-xingshu1/gpt-6.3-astra，high，worker「Fermat」）：首轮实现 → 主线程构建、真实浏览器截图回传 → 次轮精修；主线程负责集成、补两处交互与验证，评委仍是用户。
+2. **现状问题（截图判定）**：节点 150×50 塞 10px 等宽字；全部已完成节点描 1.8px 绿边，整图一片绿框；边标注互压、压节点（when / verdict:green 压 testing 框、门禁标注与回边标注重叠）；图例中英混排、解释文字堆一行；箭头小、边细灰，像调试视图。
+3. **实现（GPT）**：`graph.ts` 重写绘制层，布局算法 `layoutGraph` 三步不变——节点改卡片（`--surface` 面、1px `--line-2` 边、12px 圆角、轻阴影；名 13.5px sans 600，preset / 型号 11–11.5px；框高 76 / 带型号 94，宽 168 起、长名触顶 212）；状态收进右上角标——相位点（已完成绿 / 运行中蓝呼吸 / 就绪空心 / 失败红菱）与验证结论勾叉（有 verdict 时只留勾叉）；边 1.25px 细线，跨层长弧改「先水平起步再上扬」的两段相切贝塞尔（顶点距画布顶 ≥ 18px），失败回边虚线、触发过的回边 `--danger`；when / 门禁 / 回边标注改带底衬的 pill（`when verdict:green` → 「验证通过」、`manual-confirm` → 「人工门禁」、`on verdict:red → coding ×max2 · with: test-report` → 「验证未过 · 最多 2 次」，原文全留 `<title>`），门禁触发态用 `--warn` 琥珀；图例八项「已完成 / 运行中 / 就绪 / 失败 / 验证通过 / 验证未过 / 失败回边 / 人工门禁」；暗色边线对比度 4.38 → 5.16:1；自然宽 code-loop 696 / dev-flow 898。CSS 只走 token，图规则里没有 `data-theme='light'` 硬编码覆盖。
+4. **保留的契约**：`graphSVG` 签名与导出、`data-node` 点击锚点、全部语义 class、单 marker `#arr` + `context-stroke`、`escapeHtml`、确定性布局、数据边不穿框、同节点出边单锚点（用户既有裁决，未改）。测试只改钉旧字面量的断言：几何 50/64 → 76/94、150/186/198 → 168/190/212、`rx="7"` → `rx="12"`、标注文案改中文 + 原文进 title；不变量断言（转义 / 不穿框 / marker / 单锚点 / 确定性）原样。
+5. **主线程顺带两处**：① 图一律原尺寸呈现（`.gsvg { min-width: max-content }`——此前图库预览与发起面板把 696px 的图缩到约 74%，11px 次级字缩成 8px），放不下在 `.gsvg-wrap` 内横向滚动；② run 页点选节点后，抽屉（fixed 420px）盖住内容列右缘——抽屉打开时给图的滚动区留 440px 右余量（`#graph-view.drawerOpen .gsvg-wrap`），并把刚点的节点滚进未被盖住的可见区中线（`revealNode`：只跟点击走，轮询重绘不滚）。
+6. **验证**：内置浏览器亮 / 暗实测 dev-flow 门禁态、dev-flow 失败态（触发回边红）、code-loop、发起面板（code-loop / dev-flow）、图库预览原尺寸、点选节点滚入可见区、Esc 关闭后余量与滚动位复位；控制台零报错。`test/web-ui.test.ts` 55/55，四文件合跑 70/70；esbuild 构建通过；GPT 自报离线几何检查 12 个 SVG 样本 / 59 条边零穿框、全仓 tsc 诊断数改前后一致（736，既有环境问题）。`docs/usage.md` 的 run 页图段同步。
+7. **遗留**：GPT 两轮都没有见过真实浏览器，视觉结论以主线程截图回传为准；图工坊页的图（同一组件）未单独截图。
+
+### 8.97 Web 面第三轮：用户七条反馈的读面收敛（2026-12-18，feat/web-redesign，GPT 主笔）
+
+1. **触发**：用户看过 §8.96 后给出七条反馈并指定「交给 GPT 修复」：① delivered 页三个按钮哪些可删；② 图缺省项「agent 现场构图——缺省」改 auto；③ 起点分支占位「源仓库默认分支」改显示实际分支名；④ 删「并发槽」；⑤ 失败反馈看不懂，要系统设计；⑥ 「交付报告 mainline · …」与「决策与路由细节」看不懂，删或优化；⑦ 搜索框是半成品。委派记录：ccs-xingshu1/gpt-6.3-astra（high，worker「Ramanujan」）一次，简报只含用户原话、硬约束与代码/文档事实（含一条即时更正：忽略主线程的判断段落）；本任务额度 2，已用 1，余 1 未用——截图复核没有出现需要专家再介入的新重大事实。主线程负责构建、真实浏览器截图、集成、文档同步与提交；评委仍是用户。
+2. **决策与实现（GPT，全部读面）**：
+   - **交付出口（①）**：`integration.ts` 新增纯函数 `deliveryAction`——URL 源或有 origin 的副本走 PR 形态（查到开放 / 已合并的 PR 时主位置是「查看 PR」；已合入目标分支则不再提示），无 origin 走「合并进 <目标>」，副本未知时主位置是「选择本地副本…」，探测中不猜方向；「只取分支到本地」（原「同步到本地」）、「检出测试分支」与合并目标下拉收进 `<details class="exitMore">` 菜单（外点 / 焦点外移即收，随视图卸载解绑）。`exitLabels` 文案随之改为「只取分支到本地 / 合并进 <目标> / 检出测试分支 / 推送并开 PR」。design.md ADR-015 追加「修订（2026-12-18）」段，决策原文不动。
+   - **图缺省（②）**：下拉首项「自动」（title：由 agent 按任务自动决定流程）；选具体图后才出现「节点配置」。
+   - **起点分支（③）**：`launchForm.ts` 导出 `DEFAULT_BASE = 'main'`（对齐 cli.ts 的 `--base` 缺省与 ADR-015），纯函数 `branchChoices` 让首项恒为「main（默认）」且清单里不重复列 main，仓库没有 main 时提示必须另选；草稿只回填到本项目仍存在的分支；api.ts 过时注释「缺省 = 源仓库 HEAD」改正。
+   - **并发槽（④）**：控件、`body.jobs`、`LaunchDraft.jobs` 一并移除（旧草稿的 `jobs` 作未知字段丢弃）；「高级」改名「任务预算」，说明「仅用于自动规划，不限制实际消耗」（与 ADR-017 一致）。
+   - **失败反馈（⑤）**：新增纯函数模块 `failure.ts`——`failureSummary` 从 `terminal.why` 解析失败步骤 / 轮次 / 类别，只在终态原因与实例记录唯一对应时关联会话，不拿列表末项猜因果；`failureEvidence` 只摘一条相关证据（过滤 `exit=` / `signal=` / `refs/heads/` 等原文）；`orphanNote` 区分终态（「不影响最终结果」）与非终态。失败卡 = 人话标题 / 证据或「没有记录具体原因」/ 影响说明 / 动作（查看节点会话 · 查看完整报告 · 重新发起…）/ 残留实例说明 / 「技术细节」折叠（原文、实例与未记录结果清单不丢）。「重新发起」用原生 `<dialog>` 复用发起表单：只预填任务与项目、不读写全局草稿、模拟任务提示将真实调用模型。终态 run 不再出现 resume 指引。词表：orphan→「未记录结果」、stopped-unknown→「运行状态待确认」、crash→「程序意外退出」、timeout→「超过时限」、contract→「产出不符合要求」、budget-exhausted→「节点用量达到上限」。
+   - **报告与细节（⑥）**：「交付报告」→「完整报告」（摘要随成功 / 失败 / 放弃变化，纯文本面板排版可读化）；「决策与路由细节」→「执行记录（N 次尝试）」，失败 run 默认折叠，没有记录就不显示。
+   - **搜索（⑦）**：匹配项目名 / 任务全文 / run id / 图 id，命中片段高亮、长任务显示命中位置；Ctrl/⌘+K 聚焦（侧栏收起时展开）、Esc 清空、回车打开首条；搜索态命中的活跃任务只在「进行中」出现一次；焦点态改单层边框；空态带搜索词与范围说明（可见项目 × 每项目最近 50 条，对应 server `listRuns(home, slug, 50)`）。
+3. **保留的契约**：CLI（fetch / merge / pr / report / resume）与 spawn 端点零改动，`server.ts` 零改动；零新事件 / 状态字段 / 端点 / 运行时依赖；`exitLabels` / `integrationChips` / `branchChoices` / `failureSummary` 均为纯函数并有 node:test；既有断言只改钉旧字面量处（出口文案、草稿字段）。
+4. **主线程顺带**：usage.md「Web 界面」节里的 HTML 修订注释删除；README「交付出口三动作」改为新形态；`skill:refs` 重新生成（usage.md 变更）。
+5. **验证**：`test/web-ui.test.ts` + `brand` + `website` + `invariants` 76/76；esbuild web 构建通过；`skill:refs:check` 零漂移。内置浏览器 1440×900 亮 / 暗实测：已交付页两种形态（纯本地且副本未知：「选择本地副本…」+ 更多；有 origin：主按钮「推送并开 PR」+ 更多「检出测试分支 / 只取分支到本地」——用隔离 home 的一条 FAKE run 核对呈现后已清除）、失败页（失败卡 / 技术细节 / 执行记录 / 完整报告）、工作台（自动 / main（默认）/ 任务预算）、搜索（Ctrl+K、命中高亮、项目名命中、空态、Esc）、重新发起弹窗（取消）；控制台零报错。
+6. **遗留**：① 预览 home 的 demo 项目源目录已不存在，分支清单端点如实 500，表单提示「暂时无法读取分支清单」；② CLI `report` 文本对终态 run 的残留实例仍写「resume 可续跑」（`src/report/run.ts`，本轮写入集外）；③ 图下拉里 `compose@1.0.0` 自述「无需也不应手动选择」却可被选中（既有）；④ README「Web 界面」段其余描述仍是 §8.95 之前的布局，本轮只同步了交付出口与报告名；⑤ 真实远程仓的「推送并开 PR / 检出测试分支」只核对呈现，未实际点击执行。
+
+### 8.98 Web 面第四轮：失败提示、执行记录与图库（2026-12-18，feat/web-redesign）
+
+1. **分类与边界**。读面缺口（D-14）。根据用户反馈，先在 design.md 文末追加两段修订，调整 §18、ADR-014 决策 4 和 ADR-015 同日修订的呈现方式。没有改动执行器、事件、状态、端点、报告生成、图版本或依赖。
+2. **失败页**。删除整张失败卡、无依据的排查建议、分支清理猜测和未记录结果的单独提醒。页头状态、图上节点与验证角标表达结果。有原任务才显示「重新发起…」，复用只预填项目与任务的确认框。仅当终态明确为节点超时或用量耗尽，或唯一对应的失败实例以 error 结束且会话末行含明确认证错误码时，显示一条可采取行动的提示。其余情况保留诊断，不从自由文本或前一轮报错猜原因。仅认证判断提前取相关会话，其余失败会话按展开记录或点选节点加载。
+3. **运行页**。各状态共用正文结构，长任务原文可展开。执行图和已登记制品在前，页尾一个默认折叠的「执行记录」容纳时长、总用量、各次尝试、终态失败原文与引用、未记录结果的实例、自动选图依据、门禁及跳转。保留节点证据和会话，撤去网页报告及前端请求。服务端报告和 CLI `report` 保持原样。
+4. **图库**。六张图只改根字段 `description`，用途在清单首位，标识和来源次之，预览保留全文和节点详情。撤掉命令行和文件说明、重复导语与结构统计。列表与预览并排，窄列时上下排列，图保持原尺寸。预览可打开已有发起表单，归档图恢复后可用。自动规划入口显式选回「自动」，下拉仍保留配置规划节点的入口。两处共用 ADR-024 的展示顺序。同步 usage.md、README Web 段和生成引用。
+5. **实测**。Web UI、品牌、官网、结构不变量四文件 77/77。Web 单独构建通过，生成引用后 `--check` 零漂移。临时内存 DOM 与 API 替身检查十种运行情形、六张内置图预选、无描述注册图、乱序返回与归档恢复，无任务提交。九文件联测（compose、cli、web、dist-smoke、plugins、code-loop、presets、studio、report）沙箱内 35/102，大量本地克隆受 MSYS 限制。沙箱外 98/102。CLI 与 Web 的 ADR-022 夹具在 Windows 下将带反斜杠的路径拼进 file URL，克隆目标丢失分隔符。dist-smoke 缺 packages/node-plugin/dist/index.js。plugins 的 dsh-delegate 副本对账先报 commands.md 漂移，该文件本轮生成前后字节一致，另两份引用本轮有正文变更。附加 tsc 检查（加 DOM、Node 类型，跳过库检查）仍有项目既有诊断，src/web/ui 无诊断。
+6. **限制**。本轮不写 dsh-delegate、生成器或节点插件构建目录。三份引用原本各含 3 个独立 LF，生成脚本将 LF 首尾与手册 CRLF 正文拼接，原样生成仍混合，未手改。未做真实浏览器视觉验收，未运行真实模型或执行仓库交付操作。
+
+### 8.99 Web 节点失败说明（2026-12-18，ADR-029）
+
+1. **读面缺口**。§4 的会话持久化保证已写入的内容可回读。进程在落下报错前就结束时，档案可以止于工具调用。§6.6 的分类足够决定重试，却不保证有自然语言原因。模拟节点可以直接返回非零值，既没有会话，也没有可还原的错误文本。
+2. **已有证据**。运行详情的失败实例按需附带 `exit {code, wallS, stopRequested?}`。服务端单次扫描本次请求已读的日志，仅在该实例的 spawned 和 exited 之间出现 stop_requested 时标注。状态与相位仍取 reconcile。调度器用 -1 代替空退出码，恢复时也会补记 -1 和零耗时，因此只在终态前缀明确且实例唯一时说明恢复、启动失败或信号终止。退出码为零却按 crash 处理时，说明结果没有登记。旧端点不提供 exit 时仍能使用终态、模拟标记和会话。
+3. **呈现**。沿用 §8.98 的按实例缓存与懒加载。抽屉在失败徽标下方说明一次，执行记录同步更新，并保留各次尝试的错误原文与诊断。会话末行按结构化码识别 MISSING_CREDENTIAL（缺少模型密钥）、认证失败、TRANSPORT 和 INVALID_REQUEST，不解析正文，不假设词表封闭。缺少协议佐证时注明来自会话；未知错误只引到执行记录，不保证一定有原文。会话端点的 no-worktree、session-not-found、unsupported-version、unreadable 只按前缀分别解释，查档路径和诊断原文不进抽屉。
+   页头判断可提前读取唯一对应终态的真实失败会话。除协议 error 外，协议原因缺省且有正退出码时也检查（旧端点只认终态归因开头的固定退出格式）。只有末行明确缺密钥或认证失败才给凭据提示。恢复、停止、启动失败、信号、无退出码或协议另有结论均不据残留错误提醒。未改标准流、事件、插件、持久状态和 CLI。
+4. **验证**。本地保留预览数据的 CLI + Web 构建通过。全量 `npm test` 在仓内隔离临时目录、HOME 和 DSH_HOME。沙箱内 328/545，MSYS 被拒。沙箱外复跑 502/546，44 项失败均能在此前 535 项全量日志中找到同名失败，未做同版本对照。含评估 34 项，另有断电窗口、Windows 路径夹具、节点插件缺产物、委托插件引用漂移、优雅关闭、ORCH_NODE 和 sandbox 相关失败。Web UI 65 项、会话解析 18 项、结构守护 5 项、新增详情端点回归均通过。复跑期间缩短模拟说明并重建 Web，1280×720 实际查看原预览的首屏、失败节点和展开的执行记录，末版文案和换行已复验。预览仍用旧进程，新增退出投影由隔离端点用例验证，未做新服务端与真实会话的浏览器联调。
+5. **追加复核**。隔离预览中已有一次真实失败，三次尝试没有协议原因，退出码均为 1，会话末行均为 MISSING_CREDENTIAL。Web 单独重建通过。1280×720 只读查看：展开前页头提示配置模型密钥，三张卡逐一显示会话依据，展开执行记录可查三条原文，控制台无错误；切回模拟任务无凭据提示。未改预览配置，未发起任务。复查会话折叠时发现无码错误可能没有原文，通用引导改称「错误详情」后再次构建通过。全量 `npm test` 506/549，43 个失败名称均在首轮沙箱外失败清单内（优雅关闭此次通过）；Web UI 68 项、会话解析 18 项、结构守护 5 项及退出投影回归通过。
+6. **主线程复验**。沙箱外受影响六个测试文件（node-protocol、web、web-ui、web-dshsessions、invariants、report）136/137，唯一失败为既有的 Windows file URL 夹具（ADR-022 pr 端点分流）；沙箱内 Web UI 68、会话解析 18、结构守护 5 全部通过。全量失败清单与 12-17 的 535 项全量日志比对：44 项同名失败是其 48 项的子集，未做同提交基线复跑。预览服务重启加载新服务端后，8801 实测三类数据：模拟失败任务的七张卡均为模拟说明；真实历史任务（会话末行 TRANSPORT）显示连接失败；隔离预览里一条真实失败任务首屏直接提示配置模型密钥。预览进程重启须带原 DSH_HOME，否则读不到预览自身产生的会话档。
+
+### 8.100 Web 发起前检查与失败后指引（2026-12-18，ADR-030）
+
+1. **读面与契约缺口**。CLI 的环境事实、会话末行与退出观测已有；Web 没有规定在何时、如何把用户带回可发起的状态。ADR-025 决策 5 的拒跑范围结合决策 4、7 和 §8.82 理解：明确版本外拒跑，配置矛盾警告，不改变 CLI 行为。
+2. **读面**。GET /api/launch-check 只接图标识（缺省 compose）或图工坊新建检查，绝不把查询参数当本地文件。复用 PATH、版本窗口、配置矛盾、图名解析、注册表、模板版本范围、节点装配文件及 doctor 凭据在场判断。只回问题类别和操作所需的最小上下文（版本、模板标识、非默认目录），不送 profile 内容、密钥或密钥环境变量值。真实 POST 重新检查，不认客户端结论；模拟路径沿用原校验。图工坊不查任务节点的 profile 同步。检查不探活模型或守护进程，不代表后续一定能运行。
+3. **界面**。表单按当前选择检查，舍弃过期响应。只在有问题时给出可展开步骤和手动复查，保留草稿；不复制凭据，不执行命令。失败页按 ADR-029 的证据门槛给配置路径；历史原因不随新环境变化。
+4. **验证**。Windows 隔离 home 下 `npm test` 全量 554 项，512 通过、42 失败，失败名称均见此前本机 44 项失败记录（不是同提交空白对照）；唯一 Web 失败为 ADR-022 的 URL 源 PR 夹具，git clone 时本地 Windows 路径丢反斜杠。在此轮全量读取用例后，又调整了图工坊凭据提示、组合提示和启动反馈并增加一项断言用例。最终用 `npm test` 按名称复验：Web UI 71、预检 4、结构守护 5、模型配置 15、会话 18 均通过；另有 eval-e2e 文件清理钩子 EPERM。预检覆盖临时安装、升级、指定模板目录和 HTTP 提交时环境变化，未调用模型。保留预览数据的本地 CLI + Web 构建通过；未重启预览服务，实际页面待联调。
+
+### 8.101 自动规划的选择与依据（2026-12-18，ADR-010 / ADR-013 修订）
+
+1. **读面缺口**。§8.98 已把自动选图放到执行记录，但直接显示制品 JSON。图工坊也有另一套解释与 JSON 兜底。ADR-010 要求理由可查，未要求把原始格式当成用户说明；原文件仍是审计依据。
+2. **前端共用读面**。只从既有记录取已知形态、三类理由和未选方案，兼容旧字段。实际图以采纳记录或已验证的草稿为准；不以模型回填的图名覆盖实际身份。摘要不拼模型原文，详情按纯文本显示；复用现有折叠记忆，页面刷新数据时保留展开选择。不新增请求或写路径。
+3. **验证**。回归覆盖三种选择、旧字段、缺项、未知格式、图身份与单步冲突。1280×720 只读查看已有真实任务，确认展开执行记录只见一行安排，另行展开规划依据可读三类原文和两条未选方案。未进行图工坊实机交互。
+
+### 8.102 产出检查失败的说明（2026-12-18，ADR-029 修订）
+
+1. **读面缺口**。检查项已按实例写入 `contract_checked.missing`，CLI 报告也在用。运行详情复用退出记录的日志扫描，仅为产出检查失败的尝试附带检查项，不修改 fold。前端只识别校验器的固定格式，文件差异还要核对分支。旧端点可从唯一匹配的失败终态开头补证，不把其他尝试的结果移过来。
+2. **结果不是提醒**。图上方的「原因」、抽屉与执行记录共用解释。文件比对无差异和比对出错会走同一条检查，不说「从未改动」。不要求用户修改任务或重跑，不把报告格式错误说成验证没通过。「诊断原文」独立折叠，原始终态和逐次证据可查，表内不再把 completed 和失败并排显示。
+3. **两项联合验证**。保留预览数据的 `node dist/build.cjs` 构建通过。Windows 仓内隔离环境按名称运行 `npm test`，沙箱内本地 Git 夹具失败，沙箱外末次 163/164，唯一失败为 eval-e2e 文件级清理钩子 EPERM。所选 Web UI 75、Web 读面 10、产出检查 5、结构守护 5、品牌与官网文档 10 项均通过，未跑全量。运行中的旧服务端配新前端，真实失败任务在状态区、节点抽屉与执行记录均解释为未检测到可交付的文件改动；核对诊断原文可单独展开、控制台无错误。新端点的逐次证据由隔离 HTTP 测试验证，未重启预览，未调用模型。
+
+### 8.103 Windows Git 信道与命令受阻的读面（2026-12-18，ADR-031）
+
+1. **实证**。自动规划后采纳含 Git 和文件输出的图。dsh 与 sandbox-local 均为 0.2.2-rc.1。headless 支持传参，默认 Windows ACL 却在 workspace-write 收到额外写根时于启动前拒绝。真实会话 6 次 pwsh 全部失败，5 次 SANDBOX_UNSUPPORTED_POLICY，另一次审批不可用。未见实际执行 git commit。编辑、写文件成功，回合 completed、退出码 0，实例分支与基线一致，差异检查未通过，contract 未安排重试。此策略拒绝不依赖外层沙箱，其他环境限制另计。
+2. **实现缺陷与读面缺口**。v4 的 message.isError 与旧块、data.error 并读。只关联一致的调用标识，工具码与末行错误分开。工具诊断用受控词汇，不复制命令、路径、请求或密钥。节点会话保留有明确策略或审批诊断的失败行，技术细节默认折叠，普通工具过程继续隐藏。多档、损坏、截断、非唯一实例及恢复均不推断具体原因。检查项既有文案还可能来自 diff 调用失败，保留「未检测到」口径，区分二者另案。
+3. **测试夹具**。Windows 下 makeFakeBin 原有 .cmd 转发会在首个换行截断 job。采用 npm 同形 .js 入口，复用 spawnPlan 的 Node 直启，保留 CJS 假体。生产启动路径不变。
+4. **范围**。版本不证明实际后端，入口不明不套用默认发行说明。预检只解释已知默认组合，不能恢复命令执行能力。未改事件、终态、契约、Git 布局或重试。
+5. **零模型验证**。独立开发探针只调用实装默认提供方的 confine 生成参数，不执行命令，不创建 ACL 授权。临时单根 workspace-write 得到 partial，增加另一物理目录即返回 SANDBOX_UNSUPPORTED_POLICY。仓库解析器回放唯一精确 cwd 的归档，38 行中识别全部 6 次命令失败，末行错误 0。任务结果同时说明命令受限与未检出改动，详情补充文件编辑和 Windows 拒绝额外目录授权。旧端点无证据时只说明未检测到可交付的文件改动。
+6. **验证边界**。Windows 沙箱内隔离 HOME、DSH_HOME 和临时目录，十文件串行 132/182，50 项均停在 git clone --bare，须在沙箱外复跑。末次修订后会话解析、预检、UI、结构守护和 dshmodels 共 123/123，另按名运行 HTTP 读面与启动夹具 5/5。隔离 HTTP 串联详情、会话与 UI 解释函数，并验证显式 Git、自动规划、纯文件三种提示范围。隔离 doctor、node dist/build.cjs、git diff --check 通过。浏览器访问隔离端口超时，未完成目检。未重启既有预览，未发起任务。

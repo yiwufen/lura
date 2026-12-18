@@ -91,17 +91,17 @@ git（≥2.34，唯一出口 repo/git.ts，execFile 无 shell、单 argv 传参�
 3. **Windows 在 dsh 是一等公民**：有 Wine 阻断 CI + 自有原生 Windows runner 双轨测试，pwsh 工具栈替代 bash。
 
 **保留项核验结果（2026-09-11，P1 文档刀；实测底账 implementation.md §8.58）**：
-- windows-acl 强制级别 `partial` 影响评估：**仍开放，进刀 C C0 ADR 正式评估**（预期影响有限的论据按 §8.18 翻案后记更新口径——git 信道节点沙箱已收敛为 `--add-dir` 精确白名单且白名单覆盖 git 元数据写，主链路在白名单内自足，不再以「env 注入绕过沙箱」为论据；白名单 × windows-acl 方言交互如实待实测）；
+- **2026-12-18 修订（ADR-031）**：实装 dsh / sandbox-local 0.2.2-rc.1 的 Windows ACL 明确拒绝 workspace-write 额外写根。进程执法成立不能推出命令策略可用。
 - preset × bash/pwsh 门控：**已核验，零改造**——只读型（arch/req-analyst）自 M3 起同关 `tool-bash`+`tool-pwsh`，执行型不动 `tool-pwsh`（Windows 上放行 pwsh 等价物），与上游 `dsh-base/cordis.patch.yml` win32 门控（`tool-bash` disabled on win32 / `tool-pwsh` disabled unless win32）吻合；
-- 版本对账：**已对账**——历史记载 0.1.1-rc.2（T3.1 时代）/ 0.1.0-rc.7（本文调研时）均为当时事实，现行实装 `@deepseek-ai/dsh@0.1.5-rc.1`（子包 0.1.5-rc.2，含 sandbox-windows-acl / pwsh-sandbox 在列），后续以实装为准。
+- 版本对账：**已对账**——历史记载 0.1.1-rc.2（T3.1 时代）/ 0.1.0-rc.7（本文调研时）均为当时事实，当时实装 `@deepseek-ai/dsh@0.1.5-rc.1`（子包 0.1.5-rc.2，含 sandbox-windows-acl / pwsh-sandbox 在列），后续以实装为准。
 
 **对平台矩阵的影响**：
 
 | 平台 | R6 时判断 | 本文名义下判断 |
 |---|---|---|
-| Linux / WSL2 | supported | 不变 |
-| macOS 原生 | 未评估 | **收口补完级**：进程组/信号/unix socket/轮询全部成立（socket 路径上限 104 已被现有 100 字符护栏兼容），dsh 沙箱有 Seatbelt 后端；剩余工作 ≈ 词汇统一收尾 + 测试桩跨平台化 + 真跑验证 |
-| Windows 原生 | 前置阻塞（等上游） | **已立项（2026-09-11 D-C 拍板）**：上游阻塞解除 + 保证链实测成立（FAKE e2e delivered）+ 断裂面全量定位（implementation §8.58）+ 两项核验清零（preset 零改造 / 版本对账毕）；剩余 = 刀 A 坦白化降级 → 刀 C 执法方言（§5 P2） |
+| Linux / WSL2 | supported | bwrap / Landlock 有额外写根支持依据，具体宿主可用性另核 |
+| macOS 原生 | 未评估 | **收口补完级**：进程组/信号/unix socket/轮询全部成立（socket 路径上限 104 已被现有 100 字符护栏兼容），Seatbelt 有额外写根支持依据；剩余工作 ≈ 词汇统一收尾 + 测试桩跨平台化 + 真跑验证 |
+| Windows 原生 | 前置阻塞（等上游） | 进程执法已收口（§8.62）。默认 Windows ACL 不支持上述多根策略，Git / 混合输出的命令受限。纯文件输出不需要额外根。自定义执行器与其他版本须另核。 |
 
 ---
 

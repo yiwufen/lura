@@ -8,7 +8,7 @@ import { specOf, outputLine, fmtTokenCap, presetDescLine } from '../src/web/ui/n
 import { effectiveModel, effectiveEffort, shortModel, launchModelTags, runNodeModelTags, overrideBodyFields, visionOverrideWarning } from '../src/web/ui/graphConfig.ts';
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
-import { sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
+import { searchExcerpt, searchRun, sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
 import { parseArchivedList, filterVisible } from '../src/web/ui/projectArchive.ts';
 import { RUN_PAGE_SIZE, parseArchivedRunKeys, filterArchivedRuns, pageSlice, paginateRuns, runArchiveKey } from '../src/web/ui/runArchive.ts';
 import { filterVisibleGraphs, GRAPH_ARCHIVE_STORAGE_KEY, GRAPH_ARCHIVE_CHANGED_EVENT } from '../src/web/ui/graphArchive.ts';
@@ -18,7 +18,14 @@ import { ARCHIVE_STORAGE_KEY } from '../src/web/ui/projectArchive.ts';
 import { slugOfDir, dupStateOf, dupStateOfSlug, crumbsOf, volumeRootOf } from '../src/web/ui/addProject.ts';
 import { slugOfUrl } from '../src/slug.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
-import { integrationChips, exitLabels } from '../src/web/ui/integration.ts';
+import { branchChoices, DEFAULT_BASE, startupFeedback } from '../src/web/ui/launchForm.ts';
+import { credentialSteps, launchGuide } from '../src/web/ui/launchCheck.ts';
+import { automaticGraph, graphChoices } from '../src/web/ui/graphChoices.ts';
+import { planningNote } from '../src/web/ui/planning.ts';
+import {
+  attemptExplanation, canCheckAuth, exitReasonLabel, failureHint, failureResult, failureSummary, sessionEvidence,
+} from '../src/web/ui/failure.ts';
+import { integrationChips, exitLabels, deliveryAction } from '../src/web/ui/integration.ts';
 import type { ChatRow } from '../src/web/dshsessions.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
 import type { RunDetail } from '../src/web/ui/api.ts';
@@ -180,9 +187,9 @@ test('web-ui graph SVG：dev-flow 样张分层与标记（刀 3 验收断言）'
   const svg = graphSVG(doc, overlay, { gates: [], routes: [] });
   assert.ok(svg.includes('>requirement</text>') && svg.includes('>deploy</text>'), '节点名呈现');
   assert.ok(svg.includes('coder@2.x · fanout'), 'preset + fanout 声明标记');
-  // when/门禁 = 两行 tspan：单行宽于层间走廊（72px）会压两侧节点框
-  assert.ok(svg.includes('>when</tspan><tspan') && svg.includes('>verdict:green</tspan>'), '数据边 when 标记（两行）');
-  assert.ok(svg.includes('>门禁</tspan><tspan') && svg.includes('>manual-confirm</tspan>'), '门禁纯文字标记（§8.29-4 禁 icon 字符，两行）');
+  // 条件和门禁同列分开，原始谓词悬停可读。
+  assert.ok(svg.includes('class="gwhen"') && svg.includes('>验证通过</text>') && svg.includes('<title>when verdict:green</title>'), '条件标签与原始谓词');
+  assert.ok(svg.includes('class="ggate"') && svg.includes('>人工门禁</text>') && svg.includes('<title>人工门禁 manual-confirm'), '门禁文字与触发条件');
   assert.ok(svg.includes('on verdict:red → coding ×max2 · with: test-report'), '回边标签 on/goto/max/with');
   assert.ok(svg.includes('on conflict → resolve'), '第二条回边');
   assert.ok(svg.includes('×3 · att2 · 12k/8k'), '执行叠加行：轨数/attempt/token');
@@ -216,7 +223,7 @@ test('web-ui graph SVG：节点带 data-node 锚点 + 选中态 gsel 只落命�
   assert.ok(plain.includes('class="gnode" data-node="a"'), '无叠加无选中时裸 class');
 });
 
-test('web-ui graph SVG：节点实际模型标注（.gmodel）——有标注几何 64/无标注零变化（图库不传标注）', () => {
+test('web-ui graph SVG：节点实际模型标注（.gmodel）——有标注四行/无标注三行（图库不传标注）', () => {
   const doc = mkDoc(['a', 'b'], [{ from: 'a', to: 'b' }]);
   const overlay = new Map([['a', { tracks: 1, attempt: 1, phase: 'succeeded' as const, token: '1k' }]]);
   const tags: Parameters<typeof graphSVG>[4] = { a: 'deepseek-v4-flash', b: 'deepseek-v4-flash-vision-exp' };
@@ -225,17 +232,17 @@ test('web-ui graph SVG：节点实际模型标注（.gmodel）——有标注几
   assert.ok(tagged.includes('>deepseek-v4-flash</text>'), '未声明变体的节点 = 缺省档实际型号');
   assert.ok(tagged.includes('>deepseek-v4-flash-vision-exp</text>'), '声明变体的节点 = 变体档实际型号（真实型号非变体名 vision）');
   assert.ok(tagged.includes('<title>deepseek-v4-flash-vision-exp</title>'), '型号行悬停 title（触顶越框时悬停可读）');
-  assert.ok(tagged.includes('height="64"'), '有标注的图节点框增高到 64 容纳第四行');
-  assert.ok(tagged.includes('width="186"'), '最长型号 28 字符 → 节点框放宽到 186（型号行不截断不越框）');
+  assert.ok(tagged.includes('height="94"'), '有标注的图节点框增高到 94 容纳第四行');
+  assert.ok(tagged.includes('width="190"'), '最长型号 28 字符 → 节点框放宽到 190（型号行不截断不越框）');
   assert.ok(!tagged.includes('vision 模型档'), '标注是实际型号名，不是模型档/变体名');
-  // 型号 ≤22 字符（估宽 ≤ NODE_W）不触发放宽——保持 150 原宽；无标注调用同左（图库/图工坊零变化）
+  // 短型号适配默认宽度，未标注时同宽。
   const short = graphSVG(doc, overlay, { gates: [], routes: [] }, null, { a: 'deepseek-v4-flash', b: 'deepseek-v4-flash' });
-  assert.ok(short.includes('width="150"'), '短型号不触发放宽（原宽可容纳）');
-  // 无标注调用（图库/图工坊预览）输出与缺省完全一致：几何 50、无 gmodel 行、叠加仍在第三行
+  assert.ok(short.includes('width="168"'), '短型号不触发放宽（原宽可容纳）');
+  // 无标注调用（图库/图工坊预览）输出与缺省完全一致：几何 76、无 gmodel 行、叠加仍在第三行
   const plain = graphSVG(doc, overlay, { gates: [], routes: [] });
   assert.ok(!plain.includes('gmodel'), '无标注调用零变化（不含 gmodel 行）');
-  assert.ok(plain.includes('height="50"'), '无标注调用保持原节点框几何');
-  assert.ok(plain.includes('width="150"'), '无标注调用保持原节点框宽');
+  assert.ok(plain.includes('height="76"'), '无标注时容纳三行');
+  assert.ok(plain.includes('width="168"'), '无标注时保持默认框宽');
   assert.ok(plain.includes('class="goverlay"') && plain.includes('>1k</text>'), '无标注调用叠加行原样');
 });
 
@@ -249,11 +256,11 @@ test('web-ui graph SVG：文本与框宽兼容——常态无省略号，长名�
   assert.ok(calm.includes('>9.1M tok</text>'), '叠加行 = 紧凑总量');
   assert.ok(!calm.includes('…</text>'), '常态内容零省略号');
 
-  // 长节点名：框按名放宽、触顶 198 上限；超内宽的名字截断显示，title/data-node 保全名
+  // 长节点名：框按名放宽、触顶 212 上限；超内宽的名字截断显示，title/data-node 保全名
   const longName = 'deploy-canary-watcher-eu-west';
   const wide = graphSVG(mkDoc([longName, 'ok'], [{ from: longName, to: 'ok' }]), new Map(), { gates: [], routes: [] });
-  assert.ok(wide.includes('width="198"'), '29 字符名 → 29×7.5+18 超上限 → 框放宽到 198');
-  assert.ok(wide.includes('>deploy-canary-watcher-eu…</text>'), '名行截断到内宽容量（180/7.5 = 24 字符）');
+  assert.ok(wide.includes('width="212"'), '29 字符名触顶，框放宽到 212');
+  assert.ok(wide.includes('>deploy-canary-watcher-e…</text>'), '按字形宽度截断，留出省略号空间');
   assert.ok(wide.includes(`<title>${longName}</title>`), '名行悬停还原全名');
   assert.ok(wide.includes(`data-node="${longName}"`), '交互锚点 data-node 不受显示截断影响');
   assert.ok(wide.includes('<title>p@1.x</title>'), 'preset 行悬停 = 未截断声明原文');
@@ -431,8 +438,8 @@ test('web-ui splitUsage/fmtDuration/failureKindLabel：呈现层纯函数（UX �
   assert.equal(fmtDuration(120), '2m', '整分不呈现零秒');
   assert.equal(fmtDuration(3900), '1h5m');
 
-  assert.equal(failureKindLabel('budget-exhausted'), '预算耗尽（budget-exhausted）', '中文标签 + 枚举并列（可互查）');
-  assert.equal(failureKindLabel('timeout'), '超时（timeout）');
+  assert.equal(failureKindLabel('budget-exhausted'), '节点用量达到上限（budget-exhausted）', '中文标签 + 枚举并列（可互查）');
+  assert.equal(failureKindLabel('timeout'), '超过时限（timeout）');
   assert.equal(failureKindLabel('未知种类'), '未知种类', '枚举外原样透传');
 });
 
@@ -678,7 +685,8 @@ test('web-ui 图库归档偏好：存储键/事件与项目归档互不冲突（
 });
 
 test('web-ui 发起表单草稿：parseLaunchDraft 往返 + 容错（坏 JSON/非对象/字段非字符串整份弃用）', () => {
-  const draft = { task: '交付一个图', slug: 'bkit', graph: 'single@*', base: 'main', budget: '800000', jobs: '' };
+  const draft = { task: '交付一个图', slug: 'bkit', graph: 'single@*', base: 'main', budget: '800000' };
+  assert.deepEqual(parseLaunchDraft(JSON.stringify({ ...draft, jobs: '8' })), draft, '旧草稿只丢弃并发设置');
   assert.deepEqual(parseLaunchDraft(JSON.stringify(draft)), draft, '合法草稿原样往返');
   assert.deepEqual(parseLaunchDraft(JSON.stringify({ ...draft, extra: 'x' })), draft, '未知字段丢弃');
   assert.deepEqual(parseLaunchDraft(JSON.stringify({ ...draft, budget: '' })), { ...draft, budget: '' }, '空串字段原样保留（= 该项未填）');
@@ -928,10 +936,10 @@ test('web-ui 集成状态行：合入/推送/PR/本地徽章推导（色类语�
 
   // 本地三态：仅物化 / 未同步 / 坏副本
   const matOnly = integrationChips(mkInteg({ local: { into: '/w', target: 'main', materialized: 'yes', mergedIntoBranch: 'no', notes: [] } }));
-  assert.equal(matOnly[2]!.label, '已物化本地分支');
+  assert.equal(matOnly[2]!.label, '已取回分支');
   assert.equal(matOnly[2]!.cls, 'b-blue');
   const none = integrationChips(mkInteg({ local: { into: '/w', target: 'main', materialized: 'no', mergedIntoBranch: 'no', notes: [] } }));
-  assert.equal(none[2]!.label, '未同步本地');
+  assert.equal(none[2]!.label, '未取回分支');
   const bad = integrationChips(mkInteg({ local: { into: '/w', target: 'main', materialized: 'unknown', mergedIntoBranch: 'unknown', notes: ['/w 不是 git 工作副本——本地视角不可得'] } }));
   assert.equal(bad[2]!.label, '本地未知');
   assert.ok(bad[2]!.title.includes('不是 git 工作副本'));
@@ -984,7 +992,7 @@ test('web-ui 集成状态行分发（ADR-018）：有 origin 只出远程组；�
     mk({ pushed: 'no', local: { into: '/w', target: 'main', materialized: 'yes', mergedIntoBranch: 'no', notes: [] } }),
     false,
   );
-  assert.deepEqual(localMat.map((c) => c.label), ['已物化本地分支']);
+  assert.deepEqual(localMat.map((c) => c.label), ['已取回分支']);
 });
 
 test('web-ui 交付出口文案（ADR-018 分流）：有 origin = 短标签「检出测试分支」；无 origin/未探测 = 现状文案', () => {
@@ -992,15 +1000,413 @@ test('web-ui 交付出口文案（ADR-018 分流）：有 origin = 短标签「�
   const testing = exitLabels(true);
   assert.equal(testing.label.merge, '检出测试分支');
   assert.equal(testing.pending.merge, '检出中…');
-  assert.equal(testing.label.fetch, '同步到本地');
+  assert.equal(testing.label.fetch, '只取分支到本地');
   assert.equal(testing.label.pr, '推送并开 PR');
   assert.equal(testing.pending.pr, '推送开 PR 中…');
-  // 无 origin：现状文案逐项不变
+  // 无 origin 时始终写明合并目标
   const local = exitLabels(false);
-  assert.deepEqual(local.label, { fetch: '同步到本地', merge: '合并进本地', pr: '推送并开 PR' });
-  assert.deepEqual(local.pending, { fetch: '同步中…', merge: '合并中…', pr: '推送开 PR 中…' });
+  assert.deepEqual(local.label, { fetch: '只取分支到本地', merge: '合并进 main', pr: '推送并开 PR' });
+  assert.deepEqual(local.pending, { fetch: '取回中…', merge: '合并中…', pr: '推送开 PR 中…' });
   // 未探测（null）：按无 origin 形态呈现（探测失败同此降级）
   assert.deepEqual(exitLabels(null), local, '未探测/探测失败 = 纯本地形态');
+});
+
+test('web-ui 发起分支：默认项唯一，草稿只能恢复到本项目的已有分支，缺省不借用列表首项', () => {
+  assert.equal(DEFAULT_BASE, 'main', 'ADR-015 的缺省起点与 CLI 一致');
+  const refs = ['stable', DEFAULT_BASE, 'topic/one'];
+  for (const saved of [null, DEFAULT_BASE, 'gone', 'topic/one']) {
+    const choices = branchChoices(refs, saved);
+    assert.equal(choices.missing, false);
+    assert.ok(!choices.options.includes(DEFAULT_BASE));
+    assert.equal(choices.selected, saved === 'topic/one' ? saved : '');
+  }
+  assert.deepEqual(branchChoices(['stable'], null), { missing: true, options: ['stable'], selected: '' });
+  assert.equal(branchChoices(['stable'], 'stable').selected, 'stable');
+  assert.ok(branchChoices([], null).missing);
+});
+
+test('web-ui 交付动作：URL 源直接开 PR，探测中不猜合并方向，已完成的动作不重复引导', () => {
+  const data: Integration = {
+    present: true, branch: 'feature', base: 'main', sha: null,
+    origin: { mergedIntoBase: 'no', mergedVia: null, pushed: 'unknown', pr: null, notes: [] },
+    local: { target: 'stable', into: '/src', materialized: 'yes', mergedIntoBranch: 'yes', notes: [] },
+  };
+  for (const hasOrigin of [true, false, null]) assert.equal(deliveryAction(true, hasOrigin, null, 'main'), 'pr');
+  assert.equal(deliveryAction(false, null, null, 'main'), 'choose');
+  assert.equal(deliveryAction(false, false, data, 'main'), 'merge');
+  assert.equal(deliveryAction(false, false, data, 'stable'), 'done');
+  assert.ok(exitLabels(false, 'stable').label.merge.includes('stable'));
+  assert.ok(!exitLabels(true, 'stable').label.merge.includes('stable'));
+  assert.equal(deliveryAction(false, true, data, 'main'), 'pr');
+  for (const state of ['OPEN', 'MERGED', 'CLOSED'] as const) {
+    data.origin.pr = { number: 1, state, url: 'https://example.org/pr' };
+    assert.equal(deliveryAction(false, true, data, 'main'), state === 'CLOSED' ? 'pr' : 'view');
+  }
+  data.origin.mergedIntoBase = 'yes';
+  assert.equal(deliveryAction(true, null, data, 'main'), 'done');
+});
+
+const authError = { kind: 'error' as const, time: 4, text: '401: 私有错误内容', code: 'AUTH' };
+
+test('web-ui 未确认创建不催促重复提交；启动失败保留多行诊断，进度不混入提示', () => {
+  const rec = { exited: true, code: 1, output: 'progress\nerror: rejected\n- reason' };
+  for (const state of [null, { ...rec, exited: false }, { ...rec, code: 0 }]) {
+    const result = startupFeedback(state);
+    assert.match(result.message, /确认.*避免重复/);
+    assert.equal(result.detail, undefined);
+  }
+  const result = startupFeedback(rec);
+  assert.doesNotMatch(result.message, /error|progress|reason/);
+  assert.equal(result.detail, 'error: rejected\n- reason');
+});
+
+test('web-ui 正常启动不占位；缺命令、版本过旧和缺模板给对应操作，命令不插入外部输入', () => {
+  assert.equal(launchGuide({ warnings: [] }), null);
+  for (const block of [{ kind: 'dsh-missing' }, { kind: 'version-unsupported', version: '0.1.0' }] as const) {
+    const guide = launchGuide({ block, warnings: ['credentials-unconfirmed'] })!;
+    assert.match(guide.title, block.kind === 'dsh-missing' ? /找不到 dsh/ : /0\.1\.0.*0\.2/);
+    assert.ok(guide.steps.some(s => typeof s !== 'string' && s.command === 'npm install -g @deepseek-ai/dsh@latest'));
+    assert.doesNotMatch(guide.title, /凭据|密钥/);
+  }
+  const block = { kind: 'patch-missing', preset: 'node@1.x', bundled: true } as const;
+  const guide = launchGuide({ block, warnings: [] })!;
+  assert.match(guide.title, /node@1.x/);
+  assert.ok(guide.steps.some(s => typeof s !== 'string' && s.command === 'dsh-orchestra presets install'));
+  const custom = launchGuide({ block, warnings: [], customHome: 'private-home' })!;
+  assert.match(JSON.stringify(custom.steps), /--home/);
+  assert.doesNotMatch(JSON.stringify(custom.steps), /private-home/);
+  for (const check of [{ block, customPresets: 'custom' }, { block: { ...block, bundled: false } }]) {
+    assert.doesNotMatch(JSON.stringify(launchGuide({ ...check, warnings: [] })), /presets install/);
+  }
+});
+
+test('web-ui 密钥指引给出登录、环境变量与重启路径，不把凭据文件缺席当成密钥无效', () => {
+  const guide = launchGuide({ warnings: ['credentials-unconfirmed'] })!;
+  assert.match(guide.title, /环境变量.*可以直接发起/);
+  assert.doesNotMatch(guide.title, /认证失败|密钥无效|缺少模型密钥/);
+  assert.deepEqual(guide.steps, credentialSteps);
+  assert.match(JSON.stringify(credentialSteps), /模型设置.*dsh web.*登录.*密钥.*环境变量.*重启/);
+  assert.match(JSON.stringify(launchGuide({ warnings: ['config-elsewhere'] })), /第三方.*doctor --fix/);
+  assert.match(JSON.stringify(launchGuide({ warnings: ['legacy-settings'] })), /旧配置.*dsh web/);
+  const combined = launchGuide({ warnings: ['legacy-settings', 'config-elsewhere', 'credentials-unconfirmed'] })!;
+  assert.match(combined.title, /凭据/);
+  assert.match(JSON.stringify(combined.steps), /旧配置.*第三方/);
+  assert.deepEqual(combined.steps.filter(s => typeof s !== 'string').map(s => s.command), ['dsh web', 'dsh-orchestra doctor --fix']);
+});
+
+test('web-ui 自动规划只概述选择，依据和未选方案原文不混进摘要', () => {
+  const id = 't@1.0.0';
+  const value = {
+    graph: id, form: 'single-node',
+    rationale: { token成本: '用量原文', tokenCost: '重复内容', 失败面: 'fan-in <b>问题</b>', 归因难度: '定位原文' },
+    rejected: [{ form: 'builtin-graph', why: '第一段' }, { form: 'composed-graph', why: '第二段' }],
+  };
+  const note = planningNote(value, id, mkDoc(['one'], []))!;
+  assert.match(note.summary!, /一个步骤/);
+  assert.doesNotMatch(note.summary!, /[@{}]|single|原文|fan-in|简单|成功|失败|节省/);
+  assert.deepEqual(note.reasons.map(r => r.text), ['用量原文', 'fan-in <b>问题</b>', '定位原文', '第一段', '第二段']);
+  assert.match(note.reasons[3]!.label, /未采用.*内置/);
+  assert.match(note.reasons[4]!.label, /未采用.*单独/);
+  assert.match(planningNote({ form: 'builtin-graph' }, id)!.summary!, /内置流程/);
+  assert.match(planningNote({ form: 'composed-graph' }, id)!.summary!, /单独设计/);
+  assert.equal(planningNote(value, id, mkDoc(['one', 'two'], [])), null);
+  assert.equal(planningNote(value, id, { ...mkDoc(['one'], []), version: '2.0.0' }), null);
+  assert.equal(planningNote(value, 't@2.0.0'), null);
+});
+
+test('web-ui 规划旧字段按维度兼容；缺项不编造，不展示未知结构或序列化原文', () => {
+  const id = 't@1.0.0';
+  const old = planningNote({ graph: 't', form: 'single',
+    rationale: { token成本: ' ', tokenCost: 'a', failureSurface: 'b', attribution: 'c' },
+    rejected: [null, {}, { why: ' ' }, { why: {} }],
+  }, id)!;
+  assert.equal(old.summary, planningNote({ form: 'single-node' }, id)!.summary);
+  assert.deepEqual(old.reasons.map(r => r.text), ['a', 'b', 'c']);
+  assert.deepEqual(planningNote({ form: 'single' }, id)!.reasons, []);
+  const partial = planningNote({ form: 'unknown', rationale: { 归因: '旧记录' } }, id)!;
+  assert.equal(partial.summary, undefined);
+  assert.equal(partial.reasons[0]!.text, '旧记录');
+  for (const d of [null, 1, [], '{"form":"single"}', { graph: id }, { form: 'unknown', rationale: { extra: 'x', 失败面: [] } }]) {
+    assert.equal(planningNote(d, id), null);
+  }
+});
+
+test('web-ui 产出检查：只为唯一匹配的最终失败解释结果，不提示用户操作；旧端点同义', () => {
+  const i = { inst: 'edit-2', node: 'edit', attempt: 2, phase: 'failed', failedKind: 'contract',
+    branch: 'run/some/edit-2', exit: { code: 0, wallS: 1 }, exitReason: 'completed' };
+  const problem = 'outputs.changes: branch ' + i.branch + ' has empty diff vs base ' + 'a'.repeat(40);
+  const terminal = { status: 'failed', why: "节点 'edit' 第 2 次尝试失败（产物契约不符 contract）：" + problem + '。重试已耗尽' };
+  const prior = { ...i, inst: 'edit-1', attempt: 1 };
+  const data = { terminal, verdicts: null, insts: [prior, i] };
+  for (const focus of [i, { ...i, contractProblems: [problem] }]) {
+    const summary = failureSummary({ ...data, insts: [prior, focus] });
+    const text = failureResult(summary);
+    assert.match(text, /未检测到.*文件改动/);
+    assert.doesNotMatch(text, /请|重试|修改任务|从未|没有修改|diff|branch|outputs|run\/|aaaa|contract/);
+    assert.equal(failureHint(summary, authError), '');
+    assert.equal(attemptExplanation(focus, summary, false, sessionEvidence([authError])), text);
+    assert.equal(attemptExplanation(prior, summary, false, undefined), failureKindLabel('contract', true));
+    assert.equal(failureResult(failureSummary({ ...data, insts: [focus, { ...focus, inst: 'parallel' }] })), '');
+    assert.equal(failureResult(failureSummary({ ...data, insts: [focus], terminal: { ...terminal, status: 'delivered' } })), '');
+  }
+  for (const focus of [{ ...i, branch: 'other' }, { ...i, contractProblems: [] }, { ...i, failedKind: 'crash' }]) {
+    assert.equal(failureResult(failureSummary({ ...data, insts: [focus] })), '');
+  }
+  const own = { ...prior, contractProblems: ['outputs.docs: expected file missing at report.md'] };
+  assert.match(attemptExplanation(own, failureSummary(data), false, undefined), /未找到.*文件/);
+  const checked = { ...i, contractProblems: [problem] };
+  assert.match(failureResult(failureSummary({ ...data, insts: [checked], terminal: {
+    ...terminal, why: terminal.why.split('：')[0]!,
+  } })), /文件改动/);
+  for (const why of [terminal.why.replace('：', '：其他错误；'), terminal.why.replace('第 2', '第 3'), terminal.why.replace('aaaa', '???')]) {
+    assert.equal(failureResult(failureSummary({ ...data, terminal: { ...terminal, why } })), '');
+  }
+});
+
+test('web-ui 各次检查就地说明文件、证据或报告问题，不把格式问题说成验证未通过', () => {
+  const i = { inst: 'x', node: 'edit', attempt: 1, phase: 'failed', failedKind: 'contract' };
+  for (const [problem, expected] of [
+    ['outputs.report: expected file missing at private', /未找到.*文件/],
+    ['outputs.docs: directory private is empty (multiple output requires at least one file)', /未找到.*文件/],
+    ["evidence.check: companion 'proof' expected directory missing at private", /证明文件/],
+    ['verdict: private must carry verdict ∈ {green, red}', /无法.*验证报告/],
+    ['verdict: private is not parseable JSON with a verdict field', /无法.*验证报告/],
+    ['private: unknown', /产出不符合要求/],
+  ] as const) {
+    const text = attemptExplanation({ ...i, contractProblems: [problem] }, {}, false, undefined);
+    assert.match(text, expected);
+    assert.doesNotMatch(text, /private|验证未通过|请|重试/);
+  }
+});
+
+test('web-ui 失败提示只取终态可调整的限制，不展示轮次、原始诊断或残留实例', () => {
+  const categories = new Set<string>();
+  for (const failedKind of ['crash', 'timeout', 'contract', 'budget-exhausted']) {
+    const focus = { inst: 'step-3', node: 'step', attempt: 3, phase: 'failed', failedKind, exitReason: 'blocked' };
+    const terminal = { status: 'failed', why: `节点 '${focus.node}' 第 ${focus.attempt} 次尝试失败（分类 ${failedKind}）：exit=1 signal=- refs/heads/x` };
+    const insts = [focus, { ...focus, inst: 'old', attempt: 2 }, { ...focus, inst: 'other', node: 'other' },
+      { ...focus, inst: 'sibling', phase: 'orphan' }];
+    const data = { terminal, insts, verdicts: null };
+    const summary = failureSummary(data);
+    assert.equal(summary.instance, focus);
+    assert.equal(summary.kind, failedKind);
+    const hint = failureHint(summary);
+    if (failedKind === 'timeout') assert.match(hint, /step.*时限/);
+    else if (failedKind === 'budget-exhausted') assert.match(hint, /step.*token 上限/);
+    else assert.equal(hint, '');
+    assert.doesNotMatch(hint, /exit=|signal=|refs\/heads\/|crash|timeout|contract|budget-exhausted|尝试|实例|报告|未记录/);
+    const label = failureKindLabel(failedKind, true);
+    assert.match(label, /[一-龥]/);
+    categories.add(label);
+    const duplicate = { ...focus, inst: 'another', slot: 2 };
+    assert.equal(failureSummary({ ...data, insts: [...insts, duplicate] }).instance, undefined);
+    for (const t of [null, { ...terminal, status: 'delivered' }, { ...terminal, status: 'aborted' }]) {
+      assert.equal(failureHint(failureSummary({ ...data, terminal: t }), authError), '');
+    }
+  }
+  assert.equal(categories.size, 4);
+});
+
+test('web-ui 明确的认证失败才提醒，旧会话、并行歧义和退出文本不能冒充认证失败', () => {
+  const inst = { inst: 'job-1', node: 'job', attempt: 1, phase: 'failed', failedKind: 'crash', exitReason: 'error' };
+  const terminal = { status: 'failed', why: "节点 'job' 第 1 次尝试失败（进程崩溃 crash）：exit=1 signal=-。重试已耗尽" };
+  const data = { terminal, insts: [inst], verdicts: null };
+  const last = authError;
+  const summary = failureSummary(data);
+  const hint = failureHint(summary, last);
+  assert.match(hint, /认证.*密钥/);
+  assert.doesNotMatch(hint, /401|私有|AUTH|exit/);
+  for (const row of [undefined, { ...last, code: 'unknown' }, { ...last, code: undefined }]) {
+    assert.equal(failureHint(summary, row), '');
+  }
+  for (const insts of [[], [inst, { ...inst, inst: 'sibling' }], [{ ...inst, exitReason: 'aborted' }],
+    [{ ...inst, attempt: 0 }], [{ ...inst, failedKind: 'timeout' }]]) {
+    assert.equal(failureHint(failureSummary({ ...data, insts }), last), '');
+  }
+  assert.equal(exitReasonLabel('completed'), '');
+  assert.equal(exitReasonLabel('future-code'), 'future-code');
+  assert.equal(new Set(['aborted', 'blocked', 'interrupted', 'max-tokens', 'error'].map(exitReasonLabel)).size, 5);
+});
+
+test('web-ui 缺少协议原因也检查唯一终态会话，缺密钥与认证失败分别指引', () => {
+  const i = { inst: 'task-2', node: 'task', attempt: 2, phase: 'failed', failedKind: 'crash' };
+  const prior = { ...i, attempt: 1, inst: 'task-1' };
+  const terminal = { status: 'failed', why: "节点 'task' 第 2 次尝试失败（分类 crash）：exit=2 signal=-。重试已耗尽" };
+  const missing = { ...authError, code: 'MISSING_CREDENTIAL', text: '私有路径 401' };
+  const evidence = sessionEvidence([missing]);
+  for (const focus of [i, { ...i, exit: { code: 2, wallS: 10 } }, { ...i, exitReason: 'error' }]) {
+    const summary = failureSummary({ insts: [prior, focus], terminal, verdicts: null });
+    assert.equal(summary.instance, focus);
+    assert.ok(canCheckAuth(summary));
+    const hint = failureHint(summary, evidence.last);
+    assert.match(hint, /这次运行缺少模型密钥.*dsh.*配置.*重新发起/);
+    assert.doesNotMatch(hint, /登录|认证失败|私有|401|MISSING|crash|exit=|尝试|实例/);
+    assert.match(failureHint(summary, authError), /认证失败.*检查/);
+    const text = attemptExplanation(focus, summary, false, evidence);
+    assert.match(text, /缺少模型密钥/);
+    assert.doesNotMatch(text, /请|重新发起|私有|401|MISSING/);
+    assert.equal(failureHint(summary, sessionEvidence([missing, { kind: 'assistant', text: 'MISSING_CREDENTIAL', time: 5 }]).last), '');
+    assert.equal(failureHint(summary, { ...missing, code: 'unknown', text: missing.code }), '');
+  }
+});
+
+test('web-ui 缺少协议原因不从并行、停止、无退出码或终态自由文本推断凭据问题', () => {
+  const i = { inst: 'task-1', node: 'task', attempt: 1, phase: 'failed', failedKind: 'crash' };
+  const prefix = "节点 'task' 第 1 次尝试失败（分类 crash）：";
+  const missing = { ...authError, code: 'MISSING_CREDENTIAL' };
+  const exit = { code: 1, wallS: 8 };
+  for (const [insts, detail] of [
+    [[i, { ...i, inst: 'other' }], 'exit=1 signal=-'],
+    [[{ ...i, exit: { ...exit, stopRequested: true } }], 'exit=1 signal=-'],
+    [[{ ...i, exit: { ...exit, code: -1 } }], 'exit=1 signal=-'],
+    [[{ ...i, exit: { ...exit, code: 0 } }], 'exit=1 signal=-'],
+    [[{ ...i, exit, exitReason: 'completed' }], 'exit=1 signal=-'],
+    [[i], '其他内容：exit=1 signal=-'], [[i], 'exit=null signal=-'], [[i], 'exit=0 signal=-'],
+  ] as [RunDetail['insts'], string][]) {
+    const summary = failureSummary({ insts, terminal: { status: 'failed', why: prefix + detail }, verdicts: null });
+    assert.equal(canCheckAuth(summary), false);
+    assert.equal(failureHint(summary, missing), '');
+  }
+});
+
+test('web-ui 会话查找、缺档、版本、解码和请求错误分别解释，不展示私有诊断', () => {
+  const i = { inst: 'n-1', node: 'n', attempt: 1, phase: 'failed', failedKind: 'crash' };
+  for (const [code, expected] of [
+    ['no-worktree', /缺少.*查找.*信息/], ['session-not-found', /未找到.*可能未生成或已清理/],
+    ['unsupported-version', /不支持.*会话格式/], ['unreadable', /已找到.*无法读取/],
+    ['其他错误 session-not-found', /无法读取.*无法确认/],
+  ] as const) {
+    const text = attemptExplanation(i, {}, false, { reason: code + '：私有路径' });
+    assert.match(text, expected);
+    assert.ok(!text.includes(code));
+    assert.doesNotMatch(text, /私有|请|重试|从未/);
+  }
+});
+
+test('web-ui 每次尝试独立说明，模拟、会话读取中、不可读和无报错不混淆', () => {
+  const i = { inst: 'n-1', node: 'n', attempt: 1, phase: 'failed', failedKind: 'crash' };
+  const unknown = sessionEvidence([]);
+  const messages = [
+    attemptExplanation(i, {}, true, undefined),
+    attemptExplanation(i, {}, false, null),
+    attemptExplanation(i, {}, false, { reason: 'session-not-found 私有路径' }),
+    attemptExplanation({ ...i, exit: { code: 30, wallS: 8 } }, {}, false, unknown),
+  ];
+  assert.match(messages[0]!, /模拟.*没有会话/);
+  assert.match(messages[1]!, /正在读取/);
+  assert.match(messages[2]!, /无法读取/);
+  assert.match(messages[3]!, /没有.*失败原因/);
+  for (const text of messages) assert.doesNotMatch(text, /crash|意外退出|私有|请|重试|重新发起|session-not-found|30/);
+  for (const failedKind of ['contract', 'timeout', 'budget-exhausted']) {
+    const text = attemptExplanation({ ...i, failedKind, exitReason: 'completed' }, {}, true, unknown);
+    assert.equal(text, failureKindLabel(failedKind, true));
+    assert.doesNotMatch(text, /已完成|模拟/);
+  }
+  assert.equal(attemptExplanation({ ...i, phase: 'succeeded', failedKind: undefined }, {}, false, unknown), '');
+});
+
+test('web-ui 只解释末行结构化错误，诊断保留原文，普通错误不生成操作提示', () => {
+  const i = { inst: 'n-1', node: 'n', attempt: 1, phase: 'failed', failedKind: 'crash', exitReason: 'error' };
+  const old = { kind: 'error' as const, time: 1, code: 'AUTH', text: '私有错误' };
+  for (const [code, expected] of [
+    ['TRANSPORT', /连接失败/], ['INVALID_REQUEST', /未接受.*请求/], ['401', /认证失败/], ['unknown', /执行记录/],
+  ] as const) {
+    const last = { ...old, time: 2, code, text: 'AUTH 401 私有文本' };
+    const evidence = sessionEvidence([old, last]);
+    assert.deepEqual(evidence.errors, [old, last]);
+    const text = attemptExplanation(i, {}, false, evidence);
+    assert.match(text, expected);
+    assert.doesNotMatch(text, /私有|401|AUTH|crash|请检查/);
+    const fromSession = attemptExplanation({ ...i, exitReason: undefined }, {}, false, evidence);
+    assert.match(fromSession, expected);
+    if (code === 'TRANSPORT' || code === 'INVALID_REQUEST' || code === 'unknown') assert.match(fromSession, /执行记录.*诊断原文/);
+    assert.match(fromSession, code === 'unknown' ? /会话.*错误详情.*执行记录/ : /^会话记录显示：/);
+    if (code !== '401') {
+      assert.doesNotMatch(text, /认证/);
+      assert.equal(failureHint({ instance: i, kind: 'crash', node: i.node, detail: '' }, evidence.last), '');
+    }
+  }
+  const rows = sessionEvidence([old, { kind: 'assistant', time: 2, text: 'AUTH' }]);
+  assert.equal(rows.last, undefined);
+  assert.doesNotMatch(attemptExplanation(i, {}, false, rows), /认证|私有/);
+  assert.doesNotMatch(attemptExplanation({ ...i, exitReason: 'completed' }, {}, false, sessionEvidence([old])), /认证|已完成/);
+});
+
+test('web-ui 恢复与启动证据须唯一匹配，不能靠负值或残留会话断言崩溃、停止或认证失败', () => {
+  const i = { inst: 'n-1', node: 'n', attempt: 1, phase: 'failed', failedKind: 'crash', exitReason: 'error' };
+  const session = sessionEvidence([{ kind: 'error', code: 'AUTH', time: 1, text: '私有' }]);
+  for (const [detail, expected] of [
+    ['孤儿 attempt 收敛：supervisor 中断后重放', /恢复.*结束记录/],
+    ['未收集 attempt 收敛：supervisor 断电', /结果未能登记/],
+    ['exit=null signal=-；spawn 失败：私有', /未能启动/],
+    ['exit=null signal=SIGTERM。重试已耗尽', /终止信号/],
+  ] as const) {
+    const terminal = { status: 'failed', why: `节点 'n' 第 1 次尝试失败（进程崩溃 crash）：${detail}` };
+    const summary = failureSummary({ insts: [i], terminal, verdicts: null });
+    const text = attemptExplanation(i, summary, false, session);
+    assert.match(text, expected);
+    assert.doesNotMatch(text, /私有|crash|认证|崩溃/);
+    assert.equal(failureHint(summary, session.last), '');
+    const sibling = { ...i, inst: 'n-other' };
+    assert.doesNotMatch(attemptExplanation(sibling, summary, false, session), expected);
+    const parallel = failureSummary({ insts: [i, sibling], terminal, verdicts: null });
+    assert.doesNotMatch(attemptExplanation(i, parallel, false, session), expected);
+  }
+  const exit = { code: -1, wallS: 0 };
+  assert.doesNotMatch(attemptExplanation({ ...i, exit }, {}, false, session), /崩溃|停止请求|认证|恢复/);
+  assert.match(attemptExplanation({ ...i, exit: { ...exit, stopRequested: true } }, {}, false, session), /停止请求/);
+  assert.match(attemptExplanation({ ...i, exit: { ...exit, code: 0 } }, {}, false, session), /未能登记/);
+});
+
+test('web-ui 验证未过只关联当轮证据，流程内部失败不要求用户排查', () => {
+  const verify = { node: 'check', inst: 'check-2', attempt: 2, phase: 'succeeded' };
+  const insts = [verify, { ...verify, inst: 'check-1', attempt: 1, phase: 'failed', failedKind: 'crash' }];
+  const verdicts = [{ ...verify, path: 'report', verdict: 'red' as const, summary: null, reservations: ['缺少验证'] }];
+  for (const why of ["节点 'check' 交付自评未通过（verdict=red）", '反馈预算耗尽：check --verdict:red--> build']) {
+    const terminal = { status: 'failed', why };
+    const summary = failureSummary({ insts, verdicts, terminal });
+    assert.equal(summary.instance, verify);
+    assert.equal(failureHint(summary, authError), '');
+    const later = { ...verify, inst: 'check-3', attempt: 3 };
+    assert.equal(failureSummary({ insts: [...insts, later], verdicts, terminal }).instance, undefined);
+  }
+  for (const why of ['多个分支在合并时冲突', '未知原因 exit=1', 'fanout 数量解析失败', '孤儿 attempt 收敛', '未收集 attempt 收敛']) {
+    const summary = failureSummary({ insts, verdicts, terminal: { status: 'failed', why } });
+    assert.equal(summary.instance, undefined);
+    assert.equal(failureHint(summary, authError), '');
+  }
+});
+
+test('web-ui 图库与发起选项共用顺序，保留原始描述、无描述图和注册图次序', () => {
+  const automatic = { id: 'compose@2.0.0', source: 'builtin', nodes: 1, description: '规划' };
+  const parallel = { id: 'dev-flow@2.0.0', source: 'builtin', nodes: 6 };
+  const custom = { id: 'compose-more@1.0.0', source: 'registered', nodes: 2, description: '<自定义>' };
+  const regular = { id: 'simple@1.0.0', source: 'builtin', nodes: 1 };
+  const graphs = [custom, parallel, automatic, regular];
+  const choices = graphChoices(graphs);
+  assert.deepEqual(choices, [custom, regular, automatic, parallel]);
+  assert.equal(graphs[1], parallel);
+  assert.deepEqual(choices.filter(automaticGraph), [automatic]);
+  assert.equal(automaticGraph({ ...automatic, source: 'registered' }), false);
+  assert.deepEqual(graphChoices([]), []);
+});
+
+test('web-ui 侧栏搜索：项目、任务、运行和图均可命中，截断后保留字面匹配的原始大小写', () => {
+  const r = { run: 'UniqueId', graph: 'flow@2', task: '前'.repeat(80) + '<Test+?>' + '后'.repeat(80) };
+  for (const query of ['PROJECT', 'uniqueid', 'Flow@2', '<test+?>']) {
+    const hit = searchRun('project', r, query);
+    assert.equal(hit?.[1].toLowerCase(), query.toLowerCase());
+  }
+  const match = searchExcerpt(r.task, '  <test+?>  ')!;
+  assert.equal(match[1], '<Test+?>');
+  assert.ok(match.join('').length < r.task.length);
+  assert.equal(searchExcerpt('NewProject', 'project')?.[1], 'Project');
+  const byGraph = searchRun('project', { ...r, task: '唯一任务摘要' }, 'flow');
+  assert.ok(byGraph?.join('').includes('唯一任务摘要'), '同图任务保留可区分的任务内容');
+  assert.equal(searchRun('project', { ...r, task: null }, 'missing'), null);
+  assert.equal(searchExcerpt(r.task, '  '), null);
+  assert.equal(searchExcerpt('İx [a-z]', '[a-z]')?.[1], '[a-z]');
+  assert.equal(searchExcerpt('abc', '.*'), null);
 });
 
 test('web-ui 图工坊草稿：studioDraftKey 每会话一份，read/save/clear 往返与无 storage 降级', () => {
@@ -1105,7 +1511,7 @@ test('web-ui graph SVG：跨层边按需深弧绕行——与全部节点框零�
     assert.ok(vbox !== null, `${label}：viewBox 存在`);
     const W = Number(vbox![1]);
     const H = Number(vbox![2]);
-    const rects = [...svg.matchAll(/<rect x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="7"/g)]
+    const rects = [...svg.matchAll(/<rect x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="12"/g)]
       .map((m) => ({ x1: Number(m[1]), y1: Number(m[2]), x2: Number(m[1]) + Number(m[3]), y2: Number(m[2]) + Number(m[4]) }));
     assert.equal(rects.length, Object.keys(doc.nodes).length, `${label}：节点框全数提取`);
     const paths = [...svg.matchAll(/<path class="gedge" d="([^"]+)" \/>/g)].map((m) => m[1]!);
@@ -1231,4 +1637,53 @@ test('web-ui 验证证据行（ADR-027 报而不红）：计数 → 失败明细
   assert.equal(evidenceRows(parseVerdictEvidence({ checks: [{ item: 'A9', pass: false }] }))[1]!.text, 'A9');
   // checks 为空数组视为没有明细
   assert.deepEqual(evidenceRows(parseVerdictEvidence({ checks: [] })), []);
+});
+
+test('web-ui Git 产出失败只补充同一最终尝试未恢复的命令受阻事实', () => {
+  const i = { inst: 'work-2', node: 'work', attempt: 2, phase: 'failed', failedKind: 'contract', branch: 'run/id/work-2',
+    contractProblems: ['outputs.code: branch run/id/work-2 has empty diff vs base ' + 'b'.repeat(40)],
+    exitReason: 'completed', exit: { code: 0, wallS: 2 }, retry: false };
+  const data = { terminal: { status: 'failed', why: "节点 'work' 第 2 次尝试失败（产物契约不符 contract）" },
+    insts: [i], verdicts: null };
+  const summary = failureSummary(data);
+  const failed = { kind: 'tool', name: 'pwsh', callId: 'a', hasResult: true, time: 1, argsPreview: 'private',
+    isError: true, errorCode: 'SANDBOX_UNSUPPORTED_POLICY', diagnosis: 'acl-extra-root', resultOrder: 1 } as const;
+  const edited = { kind: 'tool', name: 'edit', callId: 'e', hasResult: true, time: 2, argsPreview: 'private',
+    isError: false, resultOrder: 2 } as const;
+  const denied = { ...failed, callId: 'b', diagnosis: 'approval-unavailable', errorCode: undefined, resultOrder: 3 } as const;
+  const rows = [failed, edited, denied];
+  const source = { inst: i.inst, complete: true };
+  const ev = sessionEvidence(rows, source);
+  assert.equal(ev.errors.length, 0);
+  assert.equal(ev.toolFailures.length, 2);
+  assert.match(ev.toolFailures[1]!.detail, /审批.*不可用/);
+  assert.doesNotMatch(JSON.stringify(ev), /private/);
+  assert.deepEqual(convergeRows(rows), [failed, denied]);
+  assert.match(failureResult(summary, ev), /限制.*命令.*未检测到.*改动/);
+  assert.match(attemptExplanation(i, summary, false, ev), /文件编辑.*Windows.*额外目录.*Git/);
+  assert.equal(failureHint(summary, ev.last), '');
+  const generic = sessionEvidence([{ ...failed, diagnosis: undefined }], source);
+  assert.match(failureResult(summary, generic), /沙箱策略/);
+  assert.doesNotMatch(attemptExplanation(i, summary, false, generic), /Windows|额外目录/);
+  const success = { ...edited, name: 'pwsh', resultOrder: 4 };
+  for (const evidence of [null, undefined, { reason: 'unreadable' }, sessionEvidence(rows),
+    sessionEvidence(rows, { ...source, complete: false }), sessionEvidence(rows, { ...source, inst: 'work-1' }),
+    sessionEvidence([success, ...rows], source), sessionEvidence([{ ...failed, name: 'read' }], source),
+    sessionEvidence([{ kind: 'user', time: 0, text: 'SANDBOX_UNSUPPORTED_POLICY' }], source)]) {
+    assert.equal(failureResult(summary, evidence), '这一步未检测到可交付的文件改动。');
+  }
+  for (const insts of [[i, { ...i, slot: 1, inst: 'parallel' }], [i, { ...i, attempt: 3, phase: 'succeeded' }],
+    [{ ...i, retry: true }], [{ ...i, branch: 'other' }], [{ ...i, exitReason: 'error' }]]) {
+    assert.doesNotMatch(failureResult(failureSummary({ ...data, insts }), ev), /命令|沙箱/);
+  }
+  assert.doesNotMatch(attemptExplanation(i, summary, true, ev), /命令|沙箱/);
+});
+
+test('web-ui 已知默认沙箱限制只作条件说明，不要求用户操作', () => {
+  for (const warning of ['git-default-limit', 'planned-git-limit'] as const) {
+    const guide = launchGuide({ warnings: [warning] })!;
+    assert.match(guide.title, warning === 'planned-git-limit' ? /如果.*可能/ : /需要提交/);
+    assert.match(guide.steps.join(''), /默认.*Windows ACL.*纯文件.*自定义/);
+    assert.doesNotMatch(JSON.stringify(guide), /请|command|无法启动|重试/);
+  }
 });

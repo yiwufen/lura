@@ -127,7 +127,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 
 **验收**：即 §1 v1 行的验收。
 
-**收口备注（实测改写认知）**：T4.5 真跑发现 dsh 沙箱（workspace-write 单可写根）锁死 git 信道节点的 worktree 外 commit——按节点注入 `DSH_PERMISSION_MODE` 修复（v4 生产化收敛；史实实录——该 env 注入已于 §8.18 翻案后记废止，现行态为 `--add-dir <repoDir>` 精确白名单）；coder completion 补交付纯度约束（inputs/ 与 .dsh-outputs/ 永不进分支）；dev-flow 图给 requirement/testing 补 crash 一轮重试（无 retry 节点被中断收敛即判死 run）。gc 收窄为 worktree 层（非终态 run 一律保留）。详见 implementation.md §8.5。
+**收口备注（实测改写认知）**：T4.5 真跑发现 dsh 沙箱（workspace-write 单可写根）锁死 git 信道节点的 worktree 外 commit——按节点注入 `DSH_PERMISSION_MODE` 修复（v4 生产化收敛；史实实录——该 env 注入已于 §8.18 翻案后记废止，现行态请求 `--add-dir <repoDir>`，后端限制见 §8.103）；coder completion 补交付纯度约束（inputs/ 与 .dsh-outputs/ 永不进分支）；dev-flow 图给 requirement/testing 补 crash 一轮重试（无 retry 节点被中断收敛即判死 run）。gc 收窄为 worktree 层（非终态 run 一律保留）。详见 implementation.md §8.5。
 
 ---
 
@@ -714,7 +714,7 @@ packages/                   # （v1.5 引入）monorepo 拆分：
 | R3 内存足迹未知 | T3.1/T3.5 实测后定并发默认值 |
 | R4 preset 目录容忍 sidecar | T3.2 首个验证项 |
 | R5 worktree .env 语义 | 文档已明示；T3.4 env 注入走进程环境 |
-| R6 Windows | **2026-09-12 修订（刀 C，ADR-020）**：Windows 原生执法方言实施中（D-C 拍板立项 2026-09-11，上游阻塞解除 + 断裂面定位 implementation §8.58；刀 A 坦白化已并）——~~v1 不做；v4 评估~~（§8.21-3 论据失效已修订）；WSL2 supported 形态不变 |
+| R6 Windows | 2026-09-12 进程执法已收口（ADR-020，§8.62）。2026-12-18 现行限制（ADR-031，§8.103）为 dsh 0.2.2-rc.1 默认 Windows ACL 拒绝 Git 输出所需额外写根。仅补充解释及非阻断说明，拦截与原生交付方案待确认。WSL2 supported 形态不变 |
 | R8 多 run 并发 | M2 命名空间实现即测 |
 
 ---

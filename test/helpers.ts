@@ -50,7 +50,9 @@ export function makeFakeBin(dir: string, name: string, body: string): string {
   writeFileSync(script, body);
   if (process.platform === 'win32') {
     const shim = join(dir, `${name}.cmd`);
-    writeFileSync(shim, `@echo off\r\nnode "%~dp0${name}.cjs" %*\r\n`);
+    // npm 同形入口让 spawnPlan 直启 Node，避免 cmd 在换行处截断 job。
+    writeFileSync(join(dir, `${name}.js`), `import(${JSON.stringify('./' + name + '.cjs')});\n`);
+    writeFileSync(shim, `@echo off\r\nnode "%~dp0\\${name}.js" %*\r\n`);
     return shim;
   }
   const shim = join(dir, name);

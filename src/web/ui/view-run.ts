@@ -1,27 +1,23 @@
 import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp, type PresetSpecView, type ModelEnv } from './api.ts';
-import { el, errorBar, phaseClass, splitUsage, fmtDuration, failureKindLabel, truncate } from './util.ts';
+import { el, errorBar, keepDetailsOpen, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel } from './util.ts';
+import { planningNote, renderPlanning } from './planning.ts';
+import { iconElement } from './icon.ts';
+import { buildLaunchForm, DEFAULT_BASE } from './launchForm.ts';
+import { credentialSteps, setupDetails, syncSteps } from './launchCheck.ts';
+import {
+  attemptExplanation, canCheckAuth, canCheckGit, exitReasonLabel, failureHint, failureResult, failureSummary,
+  sessionEvidence, type NodeError, type SessionEvidence,
+} from './failure.ts';
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG, type NodeModelTags } from './graph.ts';
 import { fmtTokenCap, loadModels, loadSpecs, renderNodeInfo, specOf } from './nodeinfo.ts';
 import { runNodeModelTags } from './graphConfig.ts';
 import { hrefGraphsId, hrefSession } from './router.ts';
 import { renderMarkdown } from './markdown.ts';
-import { integrationChips, exitLabels, type ExitKind } from './integration.ts';
+import { integrationChips, deliveryAction, exitLabels, type ExitKind } from './integration.ts';
 import type { Integration } from '../../repo/integration.ts';
 import { evidenceRows } from '../../report/evidence.ts';
-import type { ChatRow } from '../dshsessions.ts';
 import { onRunArchivedChanged, readArchivedRunKeys, runArchiveKey, setRunArchived } from './runArchive.ts';
-
-/** 节点自报错误行（会话档 `turn/end` reason=error 折叠产物） */
-export type NodeError = Extract<ChatRow, { kind: 'error' }>;
-
-/**
- * 会话行 → 节点自报错误。runtime 事件对节点失败只记 `kind=crash` + 插件 `reason=error`，
- * 「模型不可达 / 鉴权失败」等原文只存在于节点会话档——run 页据此把死因原文呈现出来。
- */
-export function nodeErrorsOf(rows: ChatRow[]): NodeError[] {
-  return rows.filter((r): r is NodeError => r.kind === 'error');
-}
 
 /** 图片制品（ADR-014 读面补齐）：server 端点按同一扩展名集分派 image/* Content-Type */
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']);
@@ -44,16 +40,13 @@ function artifactBody(path: string, text: string): HTMLElement {
   return d;
 }
 
-/** 运行中节点边框呼吸的相位对齐：run 详情每次刷新都整树重建图（innerHTML 重挂），CSS 动画会随旧节点
- *  移除而归零重放——边框每逢 SSE/5s 轮询就从头闪一遍。这里按固定纪元把新节点 animation-delay 回拨到
- *  当前全局相位（任意时刻相位 = (now-epoch) % 周期），使重绘前后无缝接续；周期从计算样式读，与 CSS 单一来源。 */
+/** SSE / 轮询重建 SVG 时，按固定纪元续接运行中状态点的呼吸相位。 */
 const breatheEpoch = performance.now();
 function alignBreathe(root: HTMLElement): void {
-  const rects = root.querySelectorAll('g.gnode.gn-run rect');
-  for (const rect of rects) {
-    const durMs = parseFloat(getComputedStyle(rect).animationDuration) * 1000;
+  for (const dot of root.querySelectorAll('g.gnode.gn-run .gstatus')) {
+    const durMs = parseFloat(getComputedStyle(dot).animationDuration) * 1000;
     if (Number.isFinite(durMs) && durMs > 0) {
-      (rect as SVGElement).style.animationDelay = `${-((performance.now() - breatheEpoch) % durMs)}ms`;
+      (dot as SVGElement).style.animationDelay = `${-((performance.now() - breatheEpoch) % durMs)}ms`;
     }
   }
 }
@@ -63,7 +56,7 @@ function alignBreathe(root: HTMLElement): void {
  * SSE 通知驱动的防抖 refetch（+5s 保险轮询兜底）；终态即停订阅。
  * 布局（D-14 图为中心）：图对全部运行状态打头（正文不按终态特化重排）；节点可点开——
  * 节点注意力卡四区（结论/制品/过程/会话），验证结论（verdict+summary）在卡内上浮；
- * 决策记录/人工门禁/路由为参考细节，收进默认折叠的「细节」组。
+ * 自动选图、门禁、路由与诊断只在执行记录中呈现。
  * 图节点可点选 → 右侧抽屉呈现实例明细；节点会话视图 = 刀 2c。
  */
 export function renderRun(main: HTMLElement, slug: string, runId: string): () => void {
@@ -72,11 +65,13 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   // 详情页就地给出「已归档」状态与恢复入口，否则归档后在该页面无从找回
   const archBar = el('div', { class: 'runArchBar off' });
   const headTitle = el('h1', { class: 'mono', title: runId }, [runId]);
-  // 任务旁注（run 页可识别当前在追哪个 run）：定长截断同侧栏会话标题机制，全文在正文引言块；旧日志无任务时隐藏
   const headTask = el('span', { class: 'headTask', title: '' }, []);
+  const headGraph = el('span', { class: 'mono headGraph' }, []);
+  const headMeta = el('div', { class: 'headMeta' }, [headTask, el('span', { class: 'sep' }, ['·']), headGraph]);
+  const headMain = el('div', { class: 'headMain' }, [headTitle, headMeta]);
   const headStatus = el('span', { class: 'headStatus' }, []);
   const headActions = el('span', { class: 'headActions' }, []);
-  const headBar = el('div', { class: 'contentHead' }, [headTitle, headTask, headStatus, headActions]);
+  const headBar = el('div', { class: 'contentHead' }, [headMain, headStatus, headActions]);
   const drawer = el('div', { class: 'nodeDrawer off' });
 
   // 节点契约卡数据源（preset 契约清单 + 本 home 模型档，会话级缓存）；到达后补绘一次——
@@ -92,17 +87,29 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     }
   });
 
-  // 正文区块（各自带 h2 标题——顺序随运行状态重排，见 layout()）
-  const metaBox = el('div', {});
-  const outcomeBox = el('div', {});
+  const metaBox = el('div', { class: 'runMeta' });
+  const fullTask = el('details', { class: 'taskBlock' });
+  const hint = el('div', { class: 'runConclusion', role: 'status', hidden: true });
+  let shownHint = '';
   const graphBox = el('div', { id: 'graph-view' });
-  const instsBox = el('div', {});
+  const instsBox = el('div', { class: 'instsTable' });
   const artsBox = el('div', {});
-  const reportBody = el('div', {});
-  const reportBox = el('details', { class: 'fold' }, [el('summary', {}, ['交付报告']), reportBody]);
+  const historyStats = el('div', { class: 'kv muted' });
   const detailBody = el('div', {});
-  const detailFold = el('details', { class: 'fold' }, [el('summary', {}, ['细节：决策记录 · 人工门禁 · 路由']), detailBody]);
-  const scroll = el('div', { class: 'contentScroll' }, [errBox, archBar, metaBox, graphBox, instsBox, artsBox, detailFold]);
+  const applyFold = keepDetailsOpen(detailBody);
+  const diagnostics = el('div', {});
+  const diagnosticFold = el('details', { class: 'runDiagnostics', hidden: true }, [
+    el('summary', {}, ['诊断原文']), diagnostics,
+  ]);
+  const history = el('details', { class: 'fold runHistory' }, [
+    el('summary', {}, ['执行记录']), historyStats, instsBox, detailBody, diagnosticFold,
+  ]);
+  const exitNoteBox = el('div', {});
+  // 运行中与终态共用同一棵正文树，切换状态不重挂制品查看器。
+  const runBody = el('div', { class: 'runBody' }, [
+    errBox, archBar, metaBox, hint, exitNoteBox, graphBox, artsBox, history,
+  ]);
+  const scroll = el('div', { class: 'contentScroll' }, [runBody]);
 
   main.append(headBar, scroll, drawer);
 
@@ -118,20 +125,18 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let lastD: RunDetail | null = null;
   let lastG: GraphResp | null = null;
   let lastLib: GraphsResp | null = null; // 图库清单（「图不可回读」时给同名图跳转）
-  // 失败实例的节点自报错误（死因原文）：模型不可达/鉴权失败等只在节点会话档里，run 事件只有
-  // kind=crash + 插件 reason=error。按 inst 懒拉一次会话快照并缓存（5s 轮询不重拉）。
+  // 凭据等错误可能只在会话档里，事件不一定有插件 reason。按 inst 缓存，5s 轮询不重拉。
   // null = 拉取中；{reason} = 会话档不可用（降级原因）；{errors:[]} = 档可用但无错误原文
-  const nodeErrs = new Map<string, { errors: NodeError[] } | { reason: string } | null>();
+  const nodeErrs = new Map<string, SessionEvidence>();
   let saveGraphNote: string | null = null; // 沉淀动作反馈（refresh 重绘保持）
   // 交付出口三件（ADR-015）：物化 / 本地合并 / 托管 PR——同一目标推导与 spawn 轮询。
   // 本地路径源 = 源仓库即用户工作副本，纯按钮直达；远程源点击后才展开一次输入（localStorage 按项目记住，服务器零状态）
-  let syncBusy = false; // 三出口互斥：任一在途即全部置灰
+  let syncBusy = false; // 三出口互斥
   let runningExit: ExitKind | null = null; // 在途动作归属（按钮进行中文案用它区分，不再三钮同变"…"）
   let sourceInto: string | null = null; // 本地路径源的 origin（source 端点异步到达）
   let sourceKind: 'url' | 'local' | 'empty' | null = null; // 项目源形态（ADR-022：URL 源 pr 免副本直达）
   // 交付出口反馈条（正文顶部，成功/停摆/失败同位）：状态点 + 一行摘要 + 折叠原文 + 可关闭。
   // 舒适纪律 = 成功轻声（绿点 muted 一行不打扰）、停摆/失败才提高存在感（琥珀/红左边线）、原文永不默认展开
-  const exitNoteBox = el('div', {});
   let exitNote: { kind: ExitKind; status: 'ok' | 'halt' | 'error'; summary: string; output: string } | null = null;
   const remoteBox = el('span', {}); // 远程源的展开输入（点交付出口按钮才出现）
   // 集成状态行（收口后迭代）：delivered 才有 mainline 可查——惰性拉一次（5s 轮询不重拉），
@@ -139,29 +144,39 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let integrationData: Integration | null = null;
   let integrationLoaded = false;
   let integrationError: string | null = null;
-  // 交付出口随 --into 副本有无 origin 分流（ADR-018）：有 origin = PR 工作流形态（merge 钮改测试
-  // 集成语义、无 ▾ 分支清单——合入方向恒 main → run 分支）；无 origin/未探测 = 纯本地形态现状不变。
-  // 探测失败（路径不存在/非 git 仓）诚实降级无 origin 形态呈现，CLI 侧自检兜底。文案单源 = exitLabels
+  // 只有副本探测结果能决定合并方向（ADR-018），URL 源的 PR 独立于副本（ADR-022）。
   let intoOrigin: boolean | null = null;
   let probedInto: string | null | undefined = undefined; // undefined = 未探测过；同路径不重探
   let exitProbeSeq = 0; // 路径连续变更时的探测竞态防抖：旧响应不覆盖新探测
-  let pendingExit: ExitKind = 'fetch'; // 远程源展开输入时记住是哪个出口要的目标
-  // 合并拆分钮的选择状态（仅无 origin 纯本地形态存在）：▾ 选合入目标分支（缺省 main，ADR-015 二轮）——
-  // 有 origin 测试集成形态动作恒定（检出 run 分支并合入 main，无可选项，▾ 隐藏）
-  let mergeTarget = 'main';
-  let mergeListOpen = false;
-  let mergeBranches: string[] | null = null; // 惰性加载（GET branches）
-  const mergeSplit = el('span', { class: 'exitSplit' });
+  let mergeTarget = DEFAULT_BASE;
+  let integrationSeq = 0;
+  let sourceLoaded = false;
+  let probing = false;
+  const more = el('details', { class: 'exitMore' });
+  const moreLabel = el('summary', { title: '更多交付操作' }, ['更多 ▾']);
+  more.append(moreLabel);
+  const closeOutside = (event: Event): void => {
+    if (more.open && !more.contains(event.target as Node)) more.open = false;
+  };
+  document.addEventListener('pointerdown', closeOutside);
+  document.addEventListener('focusin', closeOutside);
   void api
     .source(slug)
     .then((s) => {
+      sourceLoaded = true;
       sourceKind = s.kind;
       sourceInto = s.intoDefault ?? null;
       probeExitMode(); // intoDefault 出现可能改变同步目标 → 重探出口形态
       // 按钮可用性取决于 target 是否可推导——source 到达后刷新一次头部动作区
-      if (!syncBusy && lastD !== null && lastD.terminal?.status === 'delivered') renderHead(lastD);
+      if (!syncBusy && lastD?.terminal?.status === 'delivered') {
+        renderHead(lastD);
+        renderMeta(lastD);
+      }
     })
-    .catch(() => {}); // 源信息不可得 → 远程源路径：点击按钮后手填一次
+    .catch(() => {
+      sourceLoaded = true;
+      if (lastD?.terminal?.status === 'delivered') renderHeadActions(lastD);
+    });
 
   function syncTarget(): string | null {
     const saved = localStorage.getItem(`dsh-orchestra:fetchInto:${slug}`);
@@ -176,47 +191,62 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     if (probedInto === into) return;
     probedInto = into;
     const seq = ++exitProbeSeq;
-    if (into === null) {
-      intoOrigin = null;
-      return;
-    }
+    intoOrigin = null;
+    probing = into !== null;
+    if (into === null) return;
+    if (integrationLoaded) loadIntegration();
     void api
       .exitMode(slug, into)
       .then((r) => {
         if (seq !== exitProbeSeq) return;
+        probing = false;
         intoOrigin = r.intoOrigin;
         if (!syncBusy && lastD !== null && lastD.terminal?.status === 'delivered') {
           renderHead(lastD);
-          renderMeta(lastD, lastG);
+          renderMeta(lastD);
         }
       })
       .catch(() => {
         if (seq !== exitProbeSeq) return;
-        intoOrigin = false;
+        probing = false;
+        intoOrigin = null;
         if (!syncBusy && lastD !== null && lastD.terminal?.status === 'delivered') {
           renderHead(lastD);
-          renderMeta(lastD, lastG);
+          renderMeta(lastD);
         }
       });
   }
 
-  /** 远程源的一次性输入（无常驻输入框）：确认即记住，下次回到纯按钮 */
-  function showRemoteInput(): void {
+  /** 选择路径时不代为执行 merge。先探测方向，用户看到准确动作后再点击。 */
+  function showRemoteInput(fetchOnly: boolean): void {
+    more.open = false;
     const inp = el('input', {
-      type: 'text',
-      placeholder: '本地工作副本路径（填一次，按项目记住）',
-      class: 'syncInto mono',
+      type: 'text', class: 'syncInto mono', placeholder: '本地工作副本路径', 'aria-label': '本地工作副本路径',
     }) as HTMLInputElement;
-    const go = el('button', { class: 'primary' }, ['执行']);
-    go.addEventListener('click', () => {
-      const v = inp.value.trim();
-      if (v.length === 0) return;
-      localStorage.setItem(`dsh-orchestra:fetchInto:${slug}`, v);
+    inp.value = syncTarget() ?? '';
+    const go = el('button', { class: 'primary' }, [fetchOnly ? '只取分支到本地' : '选择副本']);
+    const cancel = el('button', {}, ['取消']);
+    const close = (): void => {
       remoteBox.replaceChildren();
-      void doExit(pendingExit, v);
-    });
-    remoteBox.replaceChildren(inp, go);
-    if (lastD !== null) renderHead(lastD);
+      if (lastD !== null) renderHeadActions(lastD);
+    };
+    cancel.onclick = close;
+    go.onclick = () => {
+      const into = inp.value.trim();
+      if (!into) return inp.focus();
+      localStorage.setItem(`dsh-orchestra:fetchInto:${slug}`, into);
+      mergeTarget = DEFAULT_BASE;
+      probedInto = undefined;
+      close();
+      if (fetchOnly) doExit('fetch', into);
+    };
+    inp.onkeydown = (event) => {
+      if (event.isComposing) return;
+      if (event.key === 'Enter') go.click();
+      if (event.key === 'Escape') { event.stopPropagation(); close(); }
+    };
+    remoteBox.replaceChildren(inp, go, cancel);
+    headActions.replaceChildren(remoteBox);
     inp.focus();
   }
 
@@ -229,7 +259,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const cls = exitNote.status === 'ok' ? '' : exitNote.status === 'halt' ? ' e-halt' : ' e-error';
     const box = el('div', { class: `exitNote${cls}` }, [
       el('span', { class: 'exitNoteDot' }),
-      el('span', { class: 'exitNoteSummary' }, [`${exitLabels(intoOrigin).label[exitNote.kind]}：${exitNote.summary}`]),
+      el('span', { class: 'exitNoteSummary' }, [`${exitLabels(intoOrigin, mergeTarget).label[exitNote.kind]}：${exitNote.summary}`]),
       el('details', {}, [
         el('summary', {}, ['CLI 输出']),
         el('pre', {}, [exitNote.output]),
@@ -248,6 +278,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
    *  轮询子进程退出即结果；结果进正文反馈条（成功轻声、停摆/失败带指引），不在动作行内。
    *  into = null 仅 pr + URL 源（ADR-022 镜像直推）；fetch/merge 真需要本地路径，null 即拒绝。 */
   function doExit(kind: ExitKind, into: string | null, branch?: string): void {
+    more.open = false;
     syncBusy = true;
     runningExit = kind;
     if (lastD !== null) renderHead(lastD);
@@ -290,8 +321,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           const out = rec.output.trim();
           // ADR-018：测试集成形态的 merge 成功收尾带一句引导（main 只由 PR 合入写一次，本地只快进——不产生第二次合并）
           const mergeNext =
-            kind === 'merge' && intoOrigin === true && rec.code === 0
-              ? ' 测试通过后推送并开 PR——main 只由 PR 合入写入这一次，本地 main 用 git pull --ff-only 快进更新'
+            kind === 'merge' && intoOrigin === true && rec.code === 0 && !integrationData?.origin.pr
+              ? ' 测试通过后可推送并开 PR。'
               : '';
           exitNote =
             rec.code === 0
@@ -300,8 +331,11 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
                 ? { kind, status: 'halt', summary: out.split('\n')[0] ?? '停摆——展开 CLI 输出看手工指引', output: out }
                 : { kind, status: 'error', summary: `失败（退出码 ${rec.code ?? '?'}）`, output: out };
           renderExitNote();
-          if (lastD !== null) renderHead(lastD);
-          loadIntegration(); // 动作落地即重拉集成状态行（合入/推送/PR 可能已变）
+          loadIntegration();
+          if (lastD !== null) {
+            renderHead(lastD);
+            renderMeta(lastD);
+          }
           return;
         }
       })
@@ -316,17 +350,29 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
 
   /** 集成状态行取数：工作副本路径与合入目标随交付出口动作面（填过就有本地视角） */
   function loadIntegration(): void {
+    const seq = ++integrationSeq;
     integrationData = null;
     integrationError = null;
     void api
       .integration(slug, runId, syncTarget() ?? undefined, mergeTarget)
       .then((r) => {
+        if (seq !== integrationSeq || !alive) return;
         integrationData = r;
-        if (lastD !== null) renderMeta(lastD, lastG);
+        if (lastD !== null && !syncBusy) {
+          if (more.open) more.addEventListener('toggle', () => {
+            if (!more.open && alive && !syncBusy) renderDelivery();
+          }, { once: true });
+          else renderHeadActions(lastD);
+        }
+        if (lastD !== null) renderMeta(lastD);
       })
       .catch((e: Error) => {
+        if (seq !== integrationSeq || !alive) return;
         integrationError = e.message;
-        if (lastD !== null) renderMeta(lastD, lastG);
+        if (lastD !== null) {
+          if (!syncBusy) renderHeadActions(lastD);
+          renderMeta(lastD);
+        }
       });
   }
 
@@ -339,10 +385,34 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     if (name === null || lastD === null) return;
     if (name !== selectedNode) dv = null; // 换节点即弃置抽屉内查看器
     selectedNode = selectedNode === name ? null : name;
+    if (selectedNode !== null) ensureNodeErrors(lastD);
     renderGraph(lastD, lastG);
     renderDrawer(lastD, lastG);
+    if (selectedNode !== null) revealNode(selectedNode);
   });
+  /** 图点击选中后，节点抽屉（fixed，420px）盖住内容列右缘——图在 .gsvg-wrap 里横向滚到把刚点的节点
+   *  放进「未被抽屉盖住的可见区」中线（只跟点击走；轮询重绘不滚，不打断用户正在看的别处）。
+   *  等一帧让抽屉先落位；可见区按抽屉实际宽度算。 */
+  function revealNode(name: string): void {
+    requestAnimationFrame(() => {
+      const wrap = graphBox.querySelector<HTMLElement>('.gsvg-wrap');
+      const node = wrap?.querySelector<SVGElement>(`g.gnode[data-node="${CSS.escape(name)}"]`);
+      if (wrap === null || wrap === undefined || node === null || node === undefined) return;
+      const wr = wrap.getBoundingClientRect();
+      const nr = node.getBoundingClientRect();
+      const drawer = document.querySelector<HTMLElement>('.nodeDrawer:not(.off)');
+      const covered = drawer === null ? 0 : Math.max(0, wr.right - drawer.getBoundingClientRect().left);
+      const visibleMid = (Math.max(wr.left, 0) + (wr.right - covered)) / 2;
+      wrap.scrollLeft += nr.left + nr.width / 2 - visibleMid;
+    });
+  }
   const onKey = (ev: KeyboardEvent): void => {
+    if (ev.isComposing || ev.defaultPrevented) return;
+    if (ev.key === 'Escape' && more.open) {
+      more.open = false;
+      more.querySelector('summary')?.focus();
+      return;
+    }
     if (ev.key !== 'Escape' || selectedNode === null || lastD === null) return;
     selectedNode = null;
     dv = null;
@@ -351,202 +421,111 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   };
   window.addEventListener('keydown', onKey);
 
-  /** 已上屏的正文区块序（layout 稳定性判据）：区块元素恒为同一组引用，序不变即不换位 */
-  let laidOut: HTMLElement[] | null = null;
-
-  /** 正文布局（D-14：图对全部运行状态打头，正文不按终态特化重排）：
-   *  failed 保留终态横幅（why/mainline 是 run 级事实）；报告仅终态呈现（运行中随事件增长，呈现无锚）。 */
-  function layout(d: RunDetail): void {
-    const failed = d.terminal !== null && d.terminal.status === 'failed';
-    const order: HTMLElement[] = [
-      metaBox,
-      ...(failed ? [outcomeBox] : [exitNoteBox]),
-      graphBox,
-      instsBox,
-      artsBox,
-      ...(d.terminal !== null ? [reportBox] : []),
-      detailFold,
-    ];
-    // 整树换位（终态进出时顺序变化）会带走滚动容器的阅读位置——先记后还；
-    // 序未变（周期刷新的常态）不做换位：detach/重挂会清掉制品查看器等内滚元素的 scrollTop，
-    // 且发生在 drawArts 的「先记后还」之前，读面表现为阅读位置每隔一个刷新周期被拨回顶部。
-    const same = laidOut !== null && laidOut.length === order.length && laidOut.every((b, k) => b === order[k]);
-    if (same) return;
-    // 真要换位（终态进出）：内滚查看器的 scrollTop 会在 detach 时丢——先寄存，drawArts 重建后回还
-    const prevBody = viewerHost?.querySelector('pre, .artMd');
-    if (prevBody instanceof HTMLElement) stashedViewerTop = prevBody.scrollTop;
-    const top = scroll.scrollTop;
-    scroll.replaceChildren(errBox, archBar, ...order);
-    scroll.scrollTop = top;
-    // 换位重挂后立即回还查看器内滚位置（终态进出只有一次，但避免 drawArts 异步重建前的一帧跳顶）
-    if (stashedViewerTop !== null && stashedViewerTop > 0) {
-      const pb = viewerHost?.querySelector('pre, .artMd');
-      if (pb instanceof HTMLElement) pb.scrollTop = stashedViewerTop;
-    }
-    laidOut = order;
-  }
-
   /** M21：采纳图沉淀入注册处（spawn CLI graphs save，幂等；202 = 子进程已起） */
   function saveGraphBtn(): HTMLElement {
     const btn = el('button', {}, [saveGraphNote === 'busy' ? '沉淀中…' : '沉淀入图库']);
     if (saveGraphNote === 'busy') btn.disabled = true;
     btn.addEventListener('click', () => {
       saveGraphNote = 'busy';
-      renderMeta(lastD!, lastG);
+      renderMeta(lastD!);
       void api
         .saveGraph(slug, runId)
         .then(() => {
-          saveGraphNote = '已触发沉淀（graphs save 子进程，幂等）——稍后图库可见';
-          if (lastD !== null) renderMeta(lastD, lastG);
+          saveGraphNote = '已提交保存请求，请稍后在图库查看。';
+          if (lastD !== null) renderMeta(lastD);
         })
         .catch((e: Error) => {
           saveGraphNote = `沉淀失败：${e.message}`;
-          if (lastD !== null) renderMeta(lastD, lastG);
+          if (lastD !== null) renderMeta(lastD);
         });
     });
     return btn;
   }
 
-  /** 交付出口三钮（ADR-015）：同步到本地（物化）/ 合并进本地（--no-ff 进检出分支）/ 推送并开 PR。
-   *  三钮同权重统一样式（merge/pr 自带物化，fetch 是「仅取分支」的独立出口，无主次之分）；
-   *  在途动作在自己的按钮上显示进行中文案（其余置灰保持原标签），结果一律进正文反馈条——按钮不是状态显示器。
-  /** 合并拆分钮（ADR-015 二轮修订 + ADR-018 分流）：语义随形态——
-   *  无 origin 纯本地形态：主体「合并进 <目标>」+ ▾ 改合入目标（缺省 main，渐进披露）。
-   *  有 origin 测试集成形态：单钮「检出测试分支」，动作恒定（检出 run 分支并把 main 合进来，
-   *  main 零写入）无可选项——非 main 集成来源会把外来提交带进后续 PR（污染交付），不提供；
-   *  点击不传 branch，分流在 CLI 与呈现层，路由参数形态不变。 */
-  function renderMergeSplit(): void {
-    const ready = syncTarget() !== null;
-    const running = runningExit === 'merge';
-    const testing = intoOrigin === true;
-    const labels = exitLabels(intoOrigin);
-    const body = el(
-      'button',
-      {
-        ...(syncBusy && !running
-          ? { title: '有交付动作在途' }
-          : ready
-            ? testing
-              ? { title: '检出 run 分支并把 main 合进来（main 不会被写入）；测试通过后推送并开 PR' }
-              : {}
-            : { title: '选择本地工作副本（填一次，按项目记住）' }),
-      },
-      [running ? labels.pending.merge : testing ? labels.label.merge : `合并进 ${mergeTarget}`],
-    );
-    if (syncBusy) body.disabled = true;
-    body.addEventListener('click', () => {
-      if (syncBusy) return;
-      const into = syncTarget();
-      if (into === null) {
-        pendingExit = 'merge';
-        showRemoteInput();
-        return;
-      }
-      if (testing) {
-        doExit('merge', into); // 测试集成形态不传 branch（CLI 侧按有无 origin 分流）
-        return;
-      }
-      void doExit('merge', into, mergeTarget);
-    });
-    if (testing) {
-      mergeSplit.replaceChildren(body);
-      return;
-    }
-    const caret = el('button', { class: 'exitCaret', title: '选择目标分支' }, ['▾']);
-    if (syncBusy) caret.disabled = true;
-    caret.addEventListener('click', () => {
-      mergeListOpen = !mergeListOpen;
-      if (mergeListOpen && mergeBranches === null) {
-        void api
-          .branches(slug)
-          .then((r) => {
-            mergeBranches = r.branches;
-            renderMergeSplit();
-          })
-          .catch(() => {
-            mergeBranches = [];
-            renderMergeSplit();
-          });
-      }
-      renderMergeSplit();
-    });
-    mergeSplit.replaceChildren(body, caret);
-    if (mergeListOpen) {
-      const list = el('span', { class: 'exitList' });
-      const items = mergeBranches ?? [];
-      for (const b of items) {
-        const item = el('button', { class: `exitBranch${b === mergeTarget ? ' cur' : ''}` }, [b]);
-        item.addEventListener('click', () => {
-          mergeTarget = b;
-          mergeListOpen = false;
-          renderMergeSplit();
-        });
-        list.append(item);
-      }
-      if (items.length === 0) list.append(el('span', { class: 'exitBranchEmpty muted' }, ['分支清单不可得']));
-      mergeSplit.append(list);
-    }
-  }
-
-  /** 交付出口三钮（ADR-015）：同步到本地（物化）/ 合并进本地（合入目标分支，缺省 main）/ 推送并开 PR。
-   *  三钮同权重统一样式；在途动作在自己的按钮上显示进行中文案（其余按钮保持原标签）。
-   *  本地源纯按钮直达源仓库；远程源点击展开一次输入。结果一律进正文反馈条，按钮不是状态显示器。
-   *  URL 源项目的 pr 钮不问路径直达（ADR-022 镜像直推——推送目标 = 镜像 origin 即托管仓）。 */
   function exitBtn(kind: ExitKind): HTMLElement {
-    const urlDirect = kind === 'pr' && sourceKind === 'url';
-    const ready = urlDirect || syncTarget() !== null;
-    const running = runningExit === kind;
-    const { label, pending } = exitLabels(intoOrigin);
-    const btn = el(
-      'button',
-      {
-        ...(syncBusy && !running ? { title: '有交付动作在途' } : ready ? {} : { title: '选择本地工作副本（填一次，按项目记住）' }),
-      },
-      [running ? pending[kind] : ready ? label[kind] : `${label[kind]}…`],
-    );
-    if (syncBusy) btn.disabled = true;
-    btn.addEventListener('click', () => {
+    const into = kind === 'pr' && sourceKind === 'url' ? null : syncTarget();
+    const { label, pending } = exitLabels(intoOrigin, mergeTarget);
+    const tip = kind === 'fetch' ? '只取回交付分支，不切换或合并'
+      : kind === 'pr' ? '推送交付分支并在 GitHub 创建 PR'
+      : intoOrigin ? '检出交付分支并把 main 合进来，本地 main 不变'
+      : `切换到 ${mergeTarget} 并合入交付分支`;
+    const btn = el('button', { title: tip }, [
+      runningExit === kind ? pending[kind] : label[kind] + (kind === 'fetch' && !into ? '…' : ''),
+    ]) as HTMLButtonElement;
+    btn.disabled = syncBusy || (kind !== 'fetch' && integrationData === null && integrationError === null &&
+      exitNote?.status === 'ok' && exitNote.kind === kind);
+    btn.onclick = () => {
       if (syncBusy) return;
-      if (urlDirect) {
-        void doExit('pr', null);
-        return;
-      }
-      const into = syncTarget();
-      if (into === null) {
-        pendingExit = kind;
-        showRemoteInput();
-        return;
-      }
-      void doExit(kind, into);
-    });
+      if (kind === 'fetch' && !into) return showRemoteInput(true);
+      doExit(kind, into, kind === 'merge' && intoOrigin === false ? mergeTarget : undefined);
+    };
     return btn;
   }
 
-  /** 交付报告折叠块：仅终态入 layout；展开时惰性拉取，终态稳定后不重取 */
-  function renderReport(d: RunDetail): void {
-    if (d.terminal === null) {
-      reportBox.dataset.loaded = '0';
+  function branchPicker(): HTMLElement {
+    const select = el('select', { 'aria-label': '合并目标' }) as HTMLSelectElement;
+    const picker = el('label', { class: 'mergeTarget' }, ['合并目标', select]);
+    select.append(el('option', {}, [mergeTarget]));
+    select.onchange = () => {
+      mergeTarget = select.value;
+      more.open = false;
+      loadIntegration();
+      if (lastD !== null) {
+        renderHeadActions(lastD);
+        renderMeta(lastD);
+        moreLabel.focus();
+      }
+    };
+    more.ontoggle = () => {
+      if (!more.open || !select.isConnected || select.options.length > 1 || select.disabled) return;
+      select.disabled = true;
+      void api.branches(slug).then(({ branches }) => {
+        select.replaceChildren(...[...new Set([mergeTarget, ...branches])].map((name) => el('option', { value: name }, [name])));
+        select.disabled = false;
+      }).catch(() => {
+        select.replaceChildren(el('option', {}, ['读取失败']));
+        select.disabled = false;
+      });
+    };
+    return picker;
+  }
+
+  function renderDelivery(): void {
+    probeExitMode();
+    if (remoteBox.childElementCount) return;
+    if (!sourceLoaded) {
+      headActions.replaceChildren();
       return;
     }
-    reportBox.replaceChildren(
-      el('summary', {}, [
-        `交付报告（mainline · 节点时间线 · 制品溯源 · token 成本${d.terminal.status === 'failed' ? ' · 失败归因' : ''}）`,
-      ]),
-      reportBody,
-    );
+    if (syncBusy && runningExit) {
+      headActions.replaceChildren(exitBtn(runningExit));
+      return;
+    }
+    const action = deliveryAction(sourceKind === 'url', intoOrigin, integrationData, mergeTarget);
+    const choose = el('button', {}, [syncTarget() ? '更换本地副本…' : '选择本地副本…']);
+    choose.onclick = () => showRemoteInput(false);
+    const items = el('div', { class: 'exitList' });
+    more.ontoggle = null;
+    if (intoOrigin === true || (sourceKind === 'url' && intoOrigin === false && integrationData?.local?.mergedIntoBranch !== 'yes')) {
+      items.append(exitBtn('merge'));
+    }
+    if (intoOrigin === false) items.append(branchPicker());
+    items.append(exitBtn('fetch'));
+    if (!sourceInto && action !== 'choose') items.append(choose);
+    more.replaceChildren(moreLabel, items);
+    const pr = integrationData?.origin.pr;
+    if (action === 'view' && pr) {
+      headActions.replaceChildren(el('a', { class: 'viewPr', href: pr.url, target: '_blank', rel: 'noreferrer' }, [`查看 PR #${pr.number}`]), more);
+    } else if (action === 'merge' || action === 'pr') {
+      const primary = exitBtn(action);
+      primary.classList.add('primary');
+      headActions.replaceChildren(primary, more);
+    } else if (action === 'choose' && !probing) {
+      headActions.replaceChildren(choose, more);
+    } else {
+      headActions.replaceChildren(more);
+    }
   }
-  reportBox.addEventListener('toggle', () => {
-    if (!reportBox.open || reportBox.dataset.loaded === '1') return;
-    void api
-      .report(slug, runId)
-      .then(({ report }) => {
-        reportBox.dataset.loaded = '1';
-        reportBody.replaceChildren(el('pre', {}, [report]));
-      })
-      .catch((e: Error) => {
-        reportBody.replaceChildren(errorBar(e.message));
-      });
-  });
 
   /** 已归档提示条：归档集合命中 = 提示 + 就地恢复；恢复/归档事件到达即重绘 */
   function renderArchBar(): void {
@@ -567,9 +546,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
 
   function renderHead(d: RunDetail): void {
     // 标题锚点 = run id（任务文本变长且将多模态，不作标题）；任务以旁注常显在头行，全文在正文引言块
-    const task = d.run?.task ?? '';
+    const task = d.run?.task?.trim() ?? '';
     if (task.length > 0) {
-      headTask.textContent = truncate(task, 26);
+      headTask.textContent = truncate(task.replace(/\s+/g, ' '), 60);
       headTask.title = task;
       headTask.hidden = false;
     } else {
@@ -577,39 +556,39 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       headTask.title = '';
       headTask.hidden = true;
     }
+    headGraph.textContent = d.adopted?.graph ?? d.summary.graph;
+    headGraph.title = d.summary.graph;
+    // 一颗状态 pill 说清：等门禁时「等待确认」就是状态本身（interrupted 是内部枚举，不与它并列）
     headStatus.replaceChildren(
-      el('span', { class: `badge ${phaseClass(d.summary.status)}` }, [d.summary.status]),
-      ...(d.summary.awaitingGate ? [el('span', { class: 'badge b-blue' }, ['等待门禁确认'])] : []),
+      el('span', {
+        class: `badge ${d.summary.awaitingGate ? 'b-amber' : phaseClass(d.summary.status)}`,
+        title: d.summary.awaitingGate ? `${d.summary.status} · 等待人工门禁确认` : d.summary.status,
+      }, [statusLabel(d.summary.status, d.summary.awaitingGate)]),
     );
     renderHeadActions(d);
   }
 
-  /** 动作常驻内容头（等门禁时不用滚就能拍板）；动作错误落 errBox。
-   *  delivered 的动作 = 交付出口三钮（物化 / 合并进本地 / 推送并开 PR）——只放按钮不放结果文本
-   *  （结果进正文反馈条，动作行不因反馈变宽）；本地源零输入纯按钮，远程源点击后才展开一次输入。 */
   function renderHeadActions(d: RunDetail): void {
     if (d.terminal !== null) {
       if (d.terminal.status === 'delivered') {
-        probeExitMode(); // 出口钮渲染时对同步目标探测一次（路径变更后重探；ADR-018）
-        renderMergeSplit();
-        // pr 出口需要远程：无 origin 纯本地形态不出现死按钮（探测未知时仍呈现，探测到达即归位）；
-        // URL 源项目 pr 走镜像直推（ADR-022）不依赖本地副本——探测结论不折损该钮
-        headActions.replaceChildren(
-          exitBtn('fetch'),
-          mergeSplit,
-          ...(intoOrigin === false && sourceKind !== 'url' ? [] : [exitBtn('pr')]),
-          remoteBox,
-        );
+        renderDelivery();
+        return;
+      }
+      const task = d.run?.task;
+      if (d.terminal.status === 'failed' && task?.trim()) {
+        const retry = el('button', { title: '核对项目和任务后再发起' }, ['重新发起…']);
+        retry.onclick = () => openRetry(task);
+        headActions.replaceChildren(retry);
         return;
       }
       headActions.replaceChildren();
       return;
     }
     if (actioning) {
-      headActions.replaceChildren(el('span', { class: 'muted' }, ['已触发 CLI 子进程——事件到达后自动刷新']));
+      headActions.replaceChildren(el('span', { class: 'muted' }, ['正在处理…']));
       return;
     }
-    const fire = (buttons: HTMLElement[], run: () => Promise<unknown>): void => {
+    const fire = (buttons: HTMLButtonElement[], run: () => Promise<unknown>): void => {
       actioning = true;
       for (const b of buttons) b.disabled = true;
       void run()
@@ -636,72 +615,57 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       resume.addEventListener('click', () => fire([resume], () => api.resume(slug, runId)));
       headActions.replaceChildren(resume);
     } else {
-      // 停止（§6.12）：SIGINT 转发 = Ctrl+C 同语义——web 发起的 run 无终端，这是唯一中断入口；
-      // run 驻留非终态，之后 resume 续跑或（门禁/放弃路径）处置。resume 对在跑 run 会被 run 锁
-      // 诚实拒绝（提示带 supervisor pid）——按钮并存，行为由锁守门
       const stop = el('button', { class: 'danger' }, ['停止']);
-      const resume = el('button', {}, ['恢复']);
-      stop.addEventListener('click', () => fire([stop, resume], () => api.stop(slug, runId)));
-      resume.addEventListener('click', () => fire([stop, resume], () => api.resume(slug, runId)));
-      headActions.replaceChildren(stop, resume);
+      stop.addEventListener('click', () => fire([stop], () => api.stop(slug, runId)));
+      headActions.replaceChildren(stop);
     }
   }
 
-  function renderMeta(d: RunDetail, g: GraphResp | null): void {
-    // done/total 是终态实例数；「完成」与失败态并存会自相矛盾——按失败数如实计数
-    const failed = d.insts.filter((i) => i.phase === 'failed').length;
-    const usage = splitUsage(d.tokens.total);
+  function renderMeta(d: RunDetail): void {
     const notes: string[] = [];
-    if (d.summary.awaitingGate) notes.push('run 停在人工门禁——用右上角按钮放行（续跑下游）或放弃（下游 cancelled，终态 aborted）');
-    else if (d.summary.status === 'stopped' || d.summary.status === 'stopped-unknown')
-      notes.push('run 已停止（supervisor 不在执行，被终止的实例待收敛）——resume 续跑或 confirm --abort 放弃');
-    else if (d.terminal === null && d.orphans.length > 0) notes.push(`检测到 ${d.orphans.length} 个孤儿实例——右上角 resume 重放处理`);
-    const kv = el('div', { class: 'kv' }, [
-      el('span', { class: 'muted' }, [`${d.summary.done}/${d.summary.total} 实例结束${failed > 0 ? ` · ${failed} 失败` : ''}`]),
-      el('span', { class: 'muted' }, [`时长 ${fmtDuration(d.durationS)}`]),
-      el('span', { class: 'muted', title: `${d.tokens.covered}/${d.tokens.of} 实例上报用量` }, [
-        `token ${usage.total}`,
-        ...usage.parts.map((p) => ` · ${p.label} ${p.value}`),
-      ]),
-      ...(d.orphans.length > 0 ? [el('span', { class: 'badge b-red' }, [`孤儿 ${d.orphans.length}`])] : []),
-      ...notes.map((n) => el('span', { class: 'muted' }, [n])),
-    ]);
-    // 非失败终态：结论行收进 meta（失败终态走 outcomeBox 置顶，见 layout）
-    const terminalLine =
-      d.terminal !== null && d.terminal.status !== 'failed'
-        ? el('div', { class: 'kv' }, [
-            el('span', { class: `badge ${phaseClass(d.terminal.status)}` }, [`终态：${d.terminal.status}`]),
-            el('span', { class: 'muted' }, [d.terminal.why]),
-            ...(d.terminal.mainline !== undefined ? [el('span', { class: 'mono muted' }, [`mainline → ${d.terminal.mainline}`])] : []),
-          ])
-        : null;
-    const graphLine = el('div', { class: 'kv' }, [
-      el('span', { class: 'mono' }, [`图 ${g?.graphId ?? d.summary.graph}`]),
-      g !== null && g.available
-        ? el('span', { class: 'muted' }, [
-            g.source === 'adopted' ? '（来源：采纳图制品）' : g.source === 'registered' ? '（来源：注册图）' : '（来源：内置图）',
-          ])
-        : el('span', { class: 'muted' }, ['（显式路径图，内容未随 run 存档——说明见下方「图」区）']),
-    ]);
-    const adoptedLine =
-      d.adopted !== null
-        ? el('div', { class: 'kv' }, [
-            el('span', { class: 'muted' }, [`采纳切换：${d.adopted.graph}（来自 ${d.adopted.inst} 的图制品）`]),
-            saveGraphBtn(),
-            ...(saveGraphNote !== null ? [el('span', { class: 'muted' }, [saveGraphNote])] : []),
-          ])
-        : null;
-    // 集成状态行（收口后迭代）：紧随终态行——交付后用户第一问「进 main 没、推没推、PR 咋样」；
+    if (d.summary.awaitingGate) notes.push('请确认是否继续。选择「放行」执行后续步骤，或「放弃」结束任务。');
+    else if (d.summary.status === 'stopped') notes.push('任务已停止。点「恢复」可继续执行。');
+    else if (d.summary.status === 'stopped-unknown') notes.push('无法确认任务是否还在运行。若已停止，可尝试恢复。');
+
+    const noteBox = notes.length ? el('div', { class: 'runConclusion' }, notes) : null;
+    const statusRows: HTMLElement[] = [];
+    const summary = failureSummary(d);
+    const result = failureResult(summary, summary.instance && nodeErrs.get(summary.instance.inst));
+    if (result) {
+      statusRows.push(el('div', { class: 'statusRow' }, [
+        el('span', { class: 'slabel' }, ['原因']),
+        el('div', { class: 'sbody' }, [result]),
+      ]));
+    }
+    if (d.terminal !== null && d.terminal.status !== 'failed') {
+      statusRows.push(
+        el('div', { class: 'statusRow' }, [
+          el('span', { class: 'slabel' }, ['结论']),
+          el('div', { class: 'sbody' }, [
+            el('span', { class: `badge ${phaseClass(d.terminal.status)}`, title: `终态 ${d.terminal.status}` }, [statusLabel(d.terminal.status)]),
+            el('span', { class: 'swhy' }, [d.terminal.why]),
+            ...(d.terminal.mainline !== undefined
+              ? [
+                  el('span', { class: 'smain mono', title: `交付制品所在的 git 引用：${d.terminal.mainline}` }, [
+                    iconElement('branch', 'icon icon-sm'),
+                    shortRef(d.terminal.mainline),
+                  ]),
+                ]
+              : []),
+          ]),
+        ]),
+      );
+    }
+    // 集成状态行（收口后迭代）：紧随终态——交付后用户第一问「进 main 没、推没推、PR 咋样」；
     // 徽章即状态面（结果态不上按钮），判定来源与失败原因走 title 悬停
-    const integrationRow = (() => {
-      if (d.terminal === null || d.terminal.status !== 'delivered') return null;
+    if (d.terminal !== null && d.terminal.status === 'delivered') {
       if (!integrationLoaded) {
         integrationLoaded = true;
         loadIntegration();
       }
       const chips =
         integrationData !== null
-          ? integrationChips(integrationData, intoOrigin).map((c) =>
+          ? integrationChips(integrationData, sourceKind === 'url' ? true : intoOrigin).map((c) =>
               c.href !== undefined
                 ? el('a', { class: `badge ${c.cls}`, href: c.href, title: c.title, target: '_blank', rel: 'noreferrer' }, [c.label])
                 : el('span', { class: `badge ${c.cls}`, title: c.title }, [c.label]),
@@ -711,48 +675,76 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
                 integrationError !== null ? `集成状态不可得：${integrationError}` : '集成状态查询中…',
               ]),
             ];
-      return el('div', { class: 'kv integrationChips' }, [el('span', { class: 'muted' }, ['集成：']), ...chips]);
-    })();
-    // 任务引言块（run 的意图常显打头——用户进 run 页第一问是「这个 run 在做什么」；默认展开展示全文）
-    const taskLead =
-      d.run?.task !== undefined && d.run.task.length > 0
-        ? el('div', { class: 'taskBlock' }, [
-            el('div', { class: 'taskBlockLabel' }, ['任务']),
-            el('div', { class: 'task-quote' }, [d.run.task]),
-          ])
-        : el('div', { class: 'muted' }, ['（旧日志无任务记录）']);
+      statusRows.push(el('div', { class: 'statusRow' }, [el('span', { class: 'slabel' }, ['集成']), el('div', { class: 'sbody' }, chips)]));
+    }
+    if (d.adopted !== null) {
+      statusRows.push(
+        el('div', { class: 'statusRow' }, [
+          el('span', { class: 'slabel' }, ['流程']),
+          el('div', { class: 'sbody' }, [
+            el('span', { class: 'muted', title: d.adopted.inst }, [`自动规划 · ${d.adopted.graph}`]),
+            saveGraphBtn(),
+            ...(saveGraphNote !== null ? [el('span', { class: 'muted' }, [saveGraphNote])] : []),
+          ]),
+        ]),
+      );
+    }
+    const statusPanel = statusRows.length > 0 ? el('div', { class: 'statusPanel' }, statusRows) : null;
+    const task = d.run?.task?.trim();
+    let taskLead: HTMLElement | null = null;
+    if (task) {
+      const text = el('div', { class: 'task-quote' }, [task]);
+      if (task.length > 120 || task.split('\n').length > 3) {
+        if (fullTask.querySelector('.task-quote')?.textContent !== task) {
+          fullTask.replaceChildren(el('summary', {}, ['任务原文']), text);
+        }
+        taskLead = fullTask;
+      } else {
+        taskLead = el('div', { class: 'taskBlock' }, [el('div', { class: 'taskBlockLabel' }, ['任务']), text]);
+      }
+    }
     metaBox.replaceChildren(
-      taskLead,
-      kv,
-      ...(terminalLine !== null ? [terminalLine] : []),
-      ...(integrationRow !== null ? [integrationRow] : []),
-      graphLine,
-      ...(adoptedLine !== null ? [adoptedLine] : []),
+      ...(taskLead ? [taskLead] : []),
+      ...(noteBox !== null ? [noteBox] : []),
+      ...(statusPanel !== null ? [statusPanel] : []),
     );
   }
 
   /** 失败实例的节点自报错误：按 inst 懒拉一次会话档快照（缓存；未拉过才发请求） */
   function ensureNodeErrors(d: RunDetail): void {
+    if (d.run?.fake) return;
+    const summary = failureSummary(d);
+    const focus = summary.instance;
+    const checkFocus = canCheckAuth(summary) || canCheckGit(summary);
     for (const i of d.insts) {
-      if (i.phase !== 'failed' || nodeErrs.has(i.inst)) continue;
+      const inspecting = (history.open || i.node === selectedNode) && (i.phase === 'failed' || i === focus);
+      if (!inspecting && !(checkFocus && i === focus)) continue;
+      if (nodeErrs.has(i.inst)) continue;
       nodeErrs.set(i.inst, null);
       void api
         .session(slug, runId, i.inst)
-        .then((s) => {
-          nodeErrs.set(i.inst, s.available ? { errors: nodeErrorsOf(s.rows) } : { reason: s.reason });
-          redrawErrSurfaces();
-        })
-        .catch((e: Error) => {
-          nodeErrs.set(i.inst, { reason: e.message });
-          redrawErrSurfaces();
-        });
+        .then(
+          (s) => nodeErrs.set(i.inst, s.available ? sessionEvidence(s.rows, {
+            inst: i.inst, complete: s.complete === true && s.header.cwd === i.worktree && !!i.worktree,
+          }) : { reason: s.reason }),
+          (e: Error) => nodeErrs.set(i.inst, { reason: e.message }),
+        )
+        .then(redrawErrSurfaces);
     }
   }
 
-  /** 节点错误到达后的定点补绘（失败块与节点抽屉；其余区块不受影响） */
+  history.addEventListener('toggle', () => {
+    if (history.open && lastD) {
+      ensureNodeErrors(lastD);
+      renderInsts(lastD);
+    }
+  });
+
   function redrawErrSurfaces(): void {
     if (!alive || lastD === null) return;
-    renderOutcome(lastD);
+    renderMeta(lastD);
+    renderDiagnostics(lastD);
+    renderInsts(lastD);
     renderDrawer(lastD, lastG);
   }
 
@@ -766,61 +758,103 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     ]);
   }
 
-  /** 实例卡里的节点自报错误行（无原文 = 无行，卡不噪音） */
-  function instNodeErrLines(inst: string): HTMLElement[] {
-    const st = nodeErrs.get(inst);
-    if (st === undefined || st === null || !('errors' in st)) return [];
-    return st.errors.map((e) =>
-      el('div', { class: 'kv nodeErr' }, [
-        el('span', { class: 'muted' }, ['节点自报错误：']),
-        ...(e.code !== undefined ? [el('span', { class: 'badge b-red' }, [e.code])] : []),
-        el('span', { class: 'errText' }, [e.text]),
-      ]),
-    );
-  }
-
   /** 失败实例里读到的节点自报错误行（无原文 = 空数组，不占位不噪音） */
   function nodeErrBlock(d: RunDetail): HTMLElement[] {
     const lines: HTMLElement[] = [];
     for (const i of d.insts) {
-      if (i.phase !== 'failed') continue;
       const st = nodeErrs.get(i.inst);
       if (st === undefined || st === null || !('errors' in st)) continue;
       for (const e of st.errors) lines.push(nodeErrLine(i.inst, e));
     }
     if (lines.length === 0) return [];
     return [
-      el('div', { class: 'nodeErrHead', title: '节点内 dsh 会话档的 turn/end 错误原文；页面上的「进程崩溃」只是 runtime 的归因类别' }, [
-        '节点自报错误（节点内 dsh 会话档原文——runtime 的「进程崩溃」只是归因类别）',
-      ]),
+      el('div', { class: 'nodeErrHead' }, ['各次尝试的会话错误']),
       ...lines,
     ];
   }
 
-  /** 失败终态的死因块（layout 置顶：失败时它是唯一对象） */
-  function renderOutcome(d: RunDetail): void {
-    if (d.terminal === null || d.terminal.status !== 'failed') {
-      outcomeBox.replaceChildren();
-      return;
+  let retryDialog: HTMLDialogElement | null = null;
+  function openRetry(task: string): void {
+    if (retryDialog) return;
+    const dialog = el('dialog', { class: 'retryDialog', 'aria-label': '重新发起' }) as HTMLDialogElement;
+    retryDialog = dialog;
+    const close = (): void => dialog.close();
+    const form = buildLaunchForm({
+      retryTask: task, retryWasFake: lastD?.run?.fake, prefillSlug: slug, heading: '重新发起', onCancel: close, onNavigate: close,
+    });
+    dialog.addEventListener('close', () => {
+      form.dispose();
+      dialog.remove();
+      retryDialog = null;
+    }, { once: true });
+    dialog.addEventListener('keydown', (event) => event.stopPropagation());
+    dialog.append(form.node);
+    document.body.append(dialog);
+    dialog.showModal();
+    form.focus();
+  }
+
+  function toolFailureLines(failures: { detail: string }[]): string[] {
+    const counts = new Map<string, number>();
+    for (const { detail } of failures) {
+      if (detail) counts.set(detail, (counts.get(detail) ?? 0) + 1);
     }
-    outcomeBox.replaceChildren(
-      el('div', { class: 'outcomeFailed' }, [
-        el('div', { class: 'kv' }, [
-          el('span', { class: 'badge b-red' }, [`终态：${d.terminal.status}`]),
-          el('span', {}, [d.terminal.why]),
-        ]),
-        ...(d.terminal.mainline !== undefined ? [el('div', { class: 'mono muted', style: 'margin-top:6px' }, [`mainline → ${d.terminal.mainline}`])] : []),
-        ...nodeErrBlock(d),
-      ]),
+    return Array.from(counts, ([message, count]) => message + ' × ' + count);
+  }
+
+  function renderDiagnostics(d: RunDetail): void {
+    const summary = failureSummary(d);
+    const inst = summary.instance;
+    const session = inst && nodeErrs.get(inst.inst);
+    const message = failureHint(summary, session && 'errors' in session ? session.last : undefined);
+    if (shownHint !== message) {
+      shownHint = message;
+      hint.replaceChildren(message);
+      if (message && canCheckAuth(summary)) {
+        hint.append(setupDetails('如何配置', [
+          '如果启动网页服务时指定了 DSH_HOME，请在同一环境下操作。',
+          ...credentialSteps, ...syncSteps,
+          d.run?.task?.trim() ? '配置完成后回到这里，点「重新发起」核对任务。原任务不会自动重跑。'
+            : '配置完成后，请回到工作台发起新任务。',
+        ]));
+      }
+    }
+    hint.hidden = !message;
+    const facts = d.insts.flatMap(i => {
+      const evidence = nodeErrs.get(i.inst);
+      const fields = [
+        i.failedKind === 'contract' ? '产出检查未通过 (contract)' : i.failedKind,
+        i.failedKind && i.exitReason === 'completed' ? '会话正常结束 (completed)' : i.failedKind ? i.exitReason : '',
+        i.exit ? `code=${i.exit.code} · ${i.exit.wallS}s` : '',
+        i.retry === false ? '未安排重试' : i.retry ? '已安排重试' : '',
+        evidence && 'reason' in evidence ? '会话不可用 · ' +
+          (/^(no-worktree|session-not-found|unsupported-version|unreadable)\b/.exec(evidence.reason)?.[1] ?? '读取失败') : '',
+        ...(evidence && 'toolFailures' in evidence ? toolFailureLines(evidence.toolFailures) : []),
+      ].filter(Boolean);
+      if (!fields.length) return [];
+      const checks = i.contractProblems?.filter(p => i !== inst || !summary.detail?.includes(p)) ?? [];
+      return [[i.inst, ...fields].join(' · '), ...checks];
+    });
+    const raw = [
+      ...(d.terminal?.status === 'failed' ? [d.terminal.why, d.terminal.mainline] : []),
+      inst && !inst.failedKind ? `实例 ${inst.inst}` : '',
+      d.orphans.length ? `未记录结果 · ${d.orphans.join('、')}` : '',
+      ...facts,
+    ].filter(Boolean).join('\n');
+    diagnostics.replaceChildren(
+      ...(raw ? [el('pre', {}, [raw])] : []),
+      ...(inst && session && 'errors' in session ? [el('a', { href: hrefSession(slug, runId, inst.inst) }, ['查看节点会话'])] : []),
+      ...nodeErrBlock(d),
     );
+    diagnosticFold.hidden = !diagnostics.hasChildNodes();
   }
 
   function renderGraph(d: RunDetail, g: GraphResp | null): void {
     if (g === null) {
-      graphBox.replaceChildren(el('h2', {}, ['图（冻结图 + 执行叠加）']), el('div', { class: 'muted' }, ['图数据不可读']));
+      graphBox.replaceChildren(el('h2', {}, ['执行图']), el('div', { class: 'muted' }, ['图数据不可读']));
       return;
     }
-    const h2 = el('h2', {}, ['图（冻结图 + 执行叠加）']);
+    const h2 = el('h2', {}, ['执行图']);
     if (!g.available || g.graph === undefined) {
       // 显式路径图诚实降级（ADR-011 决策 6）：不画假图；给同名图跳转替代「去 CLI」指挥。
       // 同名判定 = 图 id 去版本后缀（@）前缀匹配——内置/注册处只会命中另一版本，须注明不保证同版。
@@ -850,25 +884,19 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       return;
     }
     const legendItems: readonly (readonly [string, string])[] = [
-      ['ok', '成功'],
-      ['run', '进行'],
+      ['ok', '已完成'],
+      ['run', '运行中'],
       ['ready', '就绪'],
       ['fail', '失败'],
-      ['vgreen', '验证 green'],
-      ['vred', '验证 red'],
+      ['vgreen', '验证通过'],
+      ['vred', '验证未过'],
+      ['route', '失败回边'],
+      ['gate', '人工门禁'],
     ];
-    // 型号行说明只在实际有标注时出现（specs/模型档不可得 = 无标注，图例不悬空解释）；
-    // 标注 = run 覆盖（run_started.node_models）> 节点默认型号 > 全局缺省——发起时选的模型在这里如实呈现
     const modelTags = runNodeModelTags(g.graph, specs, models, d.run?.nodeModels);
-    const hasModelTags = Object.values(modelTags).some((s) => s.length > 0);
-    const legend = el('div', { class: 'kv glegend' }, [
-      el('span', { class: 'muted' }, ['执行叠加：']),
-      ...legendItems.map(([k, label]) =>
-        el('span', { class: 'lgspan' }, [el('i', { class: `lg lg-${k}` }), ` ${label}`]),
-      ),
-      el('span', { class: 'muted' }, ['· 虚线弯边 = 失败路由回边（触发后变实线红）·「门禁」= 该边需人工确认后才放行']),
-      ...(hasModelTags ? [el('span', { class: 'muted' }, ['· 框内型号行（如 deepseek-v4-flash）= 节点实际工作模型'])] : []),
-    ]);
+    const legend = el('div', { class: 'kv glegend' }, legendItems.map(([k, label]) =>
+      el('span', { class: 'lgspan' }, [el('i', { class: `lg lg-${k}` }), label]),
+    ));
     const holder = el('div', { class: 'gsvg-wrap' });
     holder.innerHTML = graphSVG(
       g.graph,
@@ -881,6 +909,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       modelTags,
     );
     graphBox.replaceChildren(h2, legend, holder);
+    // 抽屉打开期间给图留出等宽的右侧滚动余量：被抽屉盖住的那段图能滚出来（见 revealNode）
+    graphBox.classList.toggle('drawerOpen', selectedNode !== null);
     alignBreathe(holder);
   }
 
@@ -945,8 +975,10 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     });
     const decl = g?.graph?.nodes[selectedNode];
     const insts = d.insts.filter((i) => i.node === selectedNode);
+    const summary = failureSummary(d);
     const cards: HTMLElement[] = [];
     for (const i of insts) {
+      const explanation = attemptExplanation(i, summary, !!d.run?.fake, nodeErrs.get(i.inst));
       const openSession = el('button', {}, ['查看会话']);
       openSession.addEventListener('click', () => {
         location.hash = hrefSession(slug, runId, i.inst);
@@ -1025,21 +1057,19 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         el('div', { class: 'instCard' }, [
           el('div', { class: 'kv' }, [
             el('span', { class: 'mono' }, [i.inst]),
-            el('span', { class: `badge ${phaseClass(i.phase)}` }, [i.phase]),
+            el('span', { class: `badge ${phaseClass(i.phase)}`, title: i.phase }, [statusLabel(i.phase)]),
           ]),
+          ...(explanation ? [el('div', { class: 'kv' }, [explanation])] : []),
           ...verdictZone,
           ...filesZone,
           ...dvView,
           el('div', { class: 'kv muted' }, [
-            i.slot !== undefined ? `attempt ${i.attempt} · fanout 轨 ${i.slot}` : `attempt ${i.attempt}`,
+            `第 ${i.attempt} 次尝试${i.slot !== undefined ? ` · 并行任务 ${i.slot}` : ''}`,
           ]),
           ...(i.branch !== undefined ? [el('div', { class: 'kv mono muted' }, [i.branch])] : []),
           ...(i.usage !== undefined ? [el('div', { class: 'kv' }, [`token ${i.usage}`])] : []),
-          ...(i.failedKind !== undefined ? [el('div', { class: 'kv' }, [`失败原因：${failureKindLabel(i.failedKind)}`])] : []),
-          ...(i.exitReason !== undefined ? [el('div', { class: 'kv muted' }, [`节点终端归因：${i.exitReason}`])] : []),
-          ...instNodeErrLines(i.inst),
           ...(i.worktree !== undefined ? [el('div', { class: 'kv muted mono' }, [i.worktree])] : []),
-          el('div', { class: 'kv' }, [openSession]),
+          ...(!d.run?.fake ? [el('div', { class: 'kv' }, [openSession])] : []),
         ]),
       );
     }
@@ -1080,16 +1110,17 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     if (drawerTop > 0) drawer.scrollTop = drawerTop;
   }
 
+  /** 正文小节标题（与 contentScroll h2 同级）：左标题 + 右侧可选元信息（引用/计数） */
+  function secHead(title: string, ...tail: HTMLElement[]): HTMLElement {
+    return el('div', { class: 'secHead' }, [el('h2', {}, [title]), ...tail]);
+  }
+
   function renderInsts(d: RunDetail): void {
     const tbody = el('tbody', {});
+    const summary = failureSummary(d);
     for (const i of d.insts) {
-      // 失败种类与终态归因并列时恒有一列空——合并为一列；成功行的 completed 由相位徽标表达，不重复
-      const outcome =
-        i.failedKind !== undefined
-          ? failureKindLabel(i.failedKind)
-          : i.exitReason !== undefined && i.exitReason !== 'completed'
-            ? i.exitReason
-            : '';
+      const session = nodeErrs.get(i.inst);
+      const outcome = attemptExplanation(i, summary, !!d.run?.fake, session) || exitReasonLabel(i.exitReason);
       // token 细分收进悬停（表格横宽的主因），格内只留总量
       const usage = i.usage !== undefined ? splitUsage(i.usage) : null;
       tbody.append(
@@ -1097,25 +1128,34 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           el('td', { class: 'mono' }, [i.inst]),
           el('td', {}, [i.slot !== undefined ? `${i.node}[i${i.slot}]` : i.node]),
           el('td', {}, [String(i.attempt)]),
-          el('td', {}, [el('span', { class: `badge ${phaseClass(i.phase)}` }, [i.phase])]),
+          el('td', {}, [el('span', { class: `badge ${phaseClass(i.phase)}`, title: i.phase }, [statusLabel(i.phase)])]),
           el('td', { class: 'mono' }, [i.branch ?? '']),
           el('td', { ...(usage !== null ? { title: i.usage! } : {}) }, [usage !== null ? usage.total : '']),
           el('td', {}, [outcome]),
         ]),
       );
     }
+    const usage = splitUsage(d.tokens.total);
+    historyStats.replaceChildren(
+      el('span', {}, [`${d.insts.length} 次尝试`]),
+      el('span', {}, [fmtDuration(d.durationS)]),
+      el('span', { title: `${d.tokens.covered}/${d.tokens.of} 实例上报用量 · ${usage.parts.map((p) => `${p.label} ${p.value}`).join(' · ') || '无细分'}` }, [`${usage.total} token`]),
+    );
+    if (!d.insts.length) {
+      instsBox.replaceChildren();
+      return;
+    }
     instsBox.replaceChildren(
-      el('h2', {}, ['实例时间线']),
       el('table', {}, [
         el('thead', {}, [
           el('tr', {}, [
             el('th', {}, ['实例']),
             el('th', {}, ['节点']),
-            el('th', {}, ['attempt']),
-            el('th', {}, ['相位']),
+            el('th', {}, ['尝试次数']),
+            el('th', {}, ['状态']),
             el('th', {}, ['分支']),
             el('th', {}, ['token']),
-            el('th', {}, ['失败原因']),
+            el('th', {}, ['执行情况']),
           ]),
         ]),
         tbody,
@@ -1123,35 +1163,24 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     );
   }
 
-  /** 细节折叠组：决策记录 + 人工门禁 + 路由（参考细节，默认收起） */
-  function renderDetails(d: RunDetail): void {
-    const decision =
-      d.decision === null || d.decision === undefined
-        ? [el('div', { class: 'foldLabel muted' }, ['决策记录']), el('div', { class: 'muted' }, ['本次直接指定了图（未经 agent 现场构图），因此没有构图决策记录。'])]
-        : [
-          el('div', { class: 'foldLabel muted' }, ['决策记录（agent 现场构图的产物，登记树回读）']),
-          el('pre', {}, [JSON.stringify(d.decision, null, 2)]),
-        ];
-    const gates =
-      d.gates.length === 0
-        ? [el('div', { class: 'foldLabel muted' }, ['人工门禁']), el('div', { class: 'muted' }, ['无门禁触发'])]
-        : [
-          el('div', { class: 'foldLabel muted' }, ['人工门禁（已触发的一次性门禁）']),
-          ...d.gates.map((g) => el('div', { class: 'kv' }, [`${g.from} → ${g.to}（on ${g.on}）`])),
-        ];
-    const routes =
-      d.routes.length === 0
-        ? [el('div', { class: 'foldLabel muted' }, ['路由']), el('div', { class: 'muted' }, ['无路由触发'])]
-        : [
-          el('div', { class: 'foldLabel muted' }, ['路由']),
-          ...d.routes.map((r) =>
-            el('div', { class: 'kv' }, [
-              `${r.from} → ${r.to}（on ${r.on}）`,
-              r.with.length > 0 ? el('span', { class: 'muted' }, [` with: ${r.with.join(', ')}`]) : null,
-            ]),
-          ),
-        ];
-    detailBody.replaceChildren(...decision, ...gates, ...routes);
+  function renderDetails(d: RunDetail, g: GraphResp | null): void {
+    const rows: HTMLElement[] = [];
+    for (const gate of d.gates) {
+      rows.push(el('div', { class: 'kv', title: gate.on }, [`从 ${gate.from} 到 ${gate.to} 前需要人工确认`]));
+    }
+    for (const route of d.routes) {
+      const reason = route.on === 'verdict:red' ? '验证未通过' : route.on === 'conflict' ? '合并冲突' : route.on;
+      rows.push(el('div', { class: 'kv', title: route.on }, [
+        `${route.from} → ${route.to}（${reason}）`,
+        route.with.length ? el('span', { class: 'muted' }, [`附带 ${route.with.join('、')}`]) : null,
+      ]));
+    }
+    if (d.adopted) {
+      const graph = g?.source === 'adopted' ? g.graph : undefined;
+      const note = renderPlanning(planningNote(d.decision, d.adopted.graph, graph), applyFold, '自动规划');
+      if (note) rows.push(note);
+    }
+    detailBody.replaceChildren(...rows);
   }
 
   async function refreshArts(): Promise<void> {
@@ -1172,8 +1201,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
    * refresh 周期重建树会丢内容——已取文本缓存于 openedContent，重绘时同步回填（不重取、不滚动）。 */
   let viewerHost: HTMLElement | null = null;
   let openedContent: string | null = null;
-  /** layout 真换位（终态进出）时寄存的查看器内滚位置：换位 detach 在 drawArts 捕获之前发生 */
-  let stashedViewerTop: number | null = null;
 
   /** 打开制品查看器（制品树与节点注意力卡的证据/制品区共用入口）：
    *  同路径且文本在手 = 只滚动不重取；内容缺失（首开/上次失败）= 重取（防「读取…」挂死）。 */
@@ -1219,8 +1246,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const prevTop = prevBody instanceof HTMLElement ? prevBody.scrollTop : 0;
     viewerHost = null;
     if (arts === null) {
-      stashedViewerTop = null;
-      artsBox.replaceChildren(el('h2', {}, ['制品']), el('div', { class: 'muted' }, ['…']));
+      artsBox.replaceChildren(secHead('制品'), el('div', { class: 'muted' }, ['…']));
       return;
     }
     const groups = new Map<string, { path: string }[]>();
@@ -1235,18 +1261,47 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       g.push(it);
     }
     const tree = el('div', { class: 'art-tree' });
-    if (groups.size === 0) tree.append(el('div', { class: 'empty' }, ['无制品登记']));
+    if (groups.size === 0) {
+      artsBox.replaceChildren();
+      return;
+    }
     for (const [inst, items] of groups) {
       const meta = arts.metas[inst];
-      tree.append(el('div', { class: 'art-inst' }, [inst, meta?.preset !== undefined ? ` · ${meta.preset}` : '']));
+      const card = el('div', { class: 'artGroup' });
+      card.append(
+        el('div', { class: 'artGroupHead' }, [
+          el('span', { class: 'artInst mono' }, [inst]),
+          ...(meta?.preset !== undefined ? [el('span', { class: 'badge' }, [meta.preset])] : []),
+          el('span', { class: 'muted artCount' }, [`${items.length} 个文件`]),
+        ]),
+      );
+      // 输入溯源（制品树 .meta 回读）：谁喂了这一步——chips 行，悬停看来源实例
       if (meta?.inputs !== undefined) {
-        const ins = Object.entries(meta.inputs)
-          .map(([k, v]) => `${k} ← ${v}`)
-          .join('，');
-        if (ins.length > 0) tree.append(el('div', { class: 'muted' }, [`输入：${ins}`]));
+        const entries = Object.entries(meta.inputs);
+        if (entries.length > 0) {
+          card.append(
+            el('div', { class: 'artInputs' }, [
+              el('span', { class: 'artInputsLabel' }, ['输入']),
+              ...entries.map(([k, v]) => {
+                // 值形如 `kind:source-inst`（制品种类:来源实例）；数字键是输入槽位号，不呈现
+                const [kind, from] = v.split(':');
+                const label = from !== undefined ? `${kind} ← ${from}` : v;
+                const named = /^\d+$/.test(k) ? '' : `${k}：`;
+                return el('span', { class: 'artInput mono', title: `输入槽 ${k} ← ${v}` }, [`${named}${label}`]);
+              }),
+            ]),
+          );
+        }
       }
+      const files = el('div', { class: 'artFiles' });
+      let host: HTMLElement | null = null;
       for (const it of items) {
-        const item = el('div', { class: `art-item mono${openedPath === it.path ? ' open' : ''}` }, [it.path]);
+        // 组头已给实例名，文件行只列组内相对路径（全路径在 title）
+        const name = it.path.startsWith(`${inst}/`) ? it.path.slice(inst.length + 1) : it.path;
+        const item = el('div', { class: `art-item mono${openedPath === it.path ? ' open' : ''}`, title: it.path }, [
+          iconElement('file', 'icon icon-sm'),
+          el('span', { class: 'artFileName' }, [name]),
+        ]);
         item.addEventListener('click', () => {
           // 再点已打开项 = 收起（toggle）；打开/重试统一走 openArtifact（ux 实测：拉取失败再点须可重试，ADR-014）
           if (openedPath === it.path && (isImagePath(it.path) || openedContent !== null)) {
@@ -1257,24 +1312,27 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           }
           openArtifact(it.path);
         });
-        tree.append(item);
+        files.append(item);
+        if (it.path === openedPath) {
+          host = el('div', { class: 'artView' });
+          if (isImagePath(openedPath!)) renderImageInto(host, openedPath!);
+          else if (openedContent !== null) renderViewerInto(host, openedPath!, openedContent);
+          else host.append(el('div', { class: 'muted', style: 'margin:0.5rem 0' }, [`读取 ${openedPath}…`]));
+          viewerHost = host;
+        }
       }
-      if (items.some((it) => it.path === openedPath)) {
-        const host = el('div', { class: 'artView' });
-        if (isImagePath(openedPath!)) renderImageInto(host, openedPath!);
-        else if (openedContent !== null) renderViewerInto(host, openedPath!, openedContent);
-        else host.append(el('div', { class: 'muted', style: 'margin:0.5rem 0' }, [`读取 ${openedPath}…`]));
-        tree.append(host);
-        viewerHost = host;
-      }
+      card.append(files);
+      if (host !== null) card.append(host);
+      tree.append(card);
     }
-    artsBox.replaceChildren(el('h2', {}, ['制品']), el('div', { class: 'muted mono' }, [arts.ref]), tree);
+    artsBox.replaceChildren(
+      secHead('制品', el('span', { class: 'mono muted artsRef', title: arts.ref }, [shortRef(arts.ref)])),
+      tree,
+    );
     // 回还阅读位置：必须先挂树再设 scrollTop——离屏（未 attach）元素没有滚动盒，赋值会被钳到 0
-    const restoreTop = prevTop > 0 ? prevTop : (stashedViewerTop ?? 0);
-    stashedViewerTop = null;
-    if (restoreTop > 0) {
+    if (prevTop > 0) {
       const nb = viewerHost?.querySelector('pre, .artMd');
-      if (nb instanceof HTMLElement) nb.scrollTop = restoreTop;
+      if (nb instanceof HTMLElement) nb.scrollTop = prevTop;
     }
   }
 
@@ -1309,14 +1367,12 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       ensureNodeErrors(d); // 失败实例的节点自报错误（懒拉一次，缓存）
       renderHead(d);
       renderArchBar();
-      renderMeta(d, g);
-      renderOutcome(d);
-      renderReport(d);
+      renderMeta(d);
+      renderDiagnostics(d);
       renderGraph(d, g);
       renderDrawer(d, g);
       renderInsts(d);
-      renderDetails(d);
-      layout(d);
+      renderDetails(d, g);
       if (d.terminal !== null) {
         events.close();
         clearInterval(guard);
@@ -1333,9 +1389,12 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   void refresh();
   return () => {
     alive = false;
+    retryDialog?.close();
     events.close();
     clearInterval(guard);
     window.removeEventListener('keydown', onKey);
+    document.removeEventListener('pointerdown', closeOutside);
+    document.removeEventListener('focusin', closeOutside);
     unsubRunArch();
   };
 }

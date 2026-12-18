@@ -1,7 +1,7 @@
 import type { GraphDoc } from '../../graph/schema.ts';
 import type { RunDetail } from './api.ts';
 import { aggregatePhase } from '../../report/vocabulary.ts';
-import { escapeHtml, splitUsage, truncate } from './util.ts';
+import { escapeHtml, splitUsage } from './util.ts';
 
 /**
  * 冻结图可视化（T19.4 刀 3）：最长路径分层布局 + 执行叠加，SVG 字符串机械生成。
@@ -9,13 +9,9 @@ import { escapeHtml, splitUsage, truncate } from './util.ts';
  * 零 DOM（view 层 innerHTML 注入），全部文本经 escapeHtml；纯模块可被 node:test 直测。
  */
 
-const NODE_W = 150;
-const NODE_H = 50;
-const COL_GAP = 72;
-const ROW_GAP = 24;
-const PAD = 16;
-/** 回边弓高（节点下方/上方绕行弧线的控制点偏移） */
-const BOW = 44;
+const NODE_H = 76;
+const ROW_GAP = 42;
+const PAD = 8;
 
 export interface NodePos {
   layer: number;
@@ -30,8 +26,7 @@ export interface NodePos {
  *    最小化交叉；无邻居者重心 = 现行位（保序），并列稳序——确定性（同图同布局，refetch 不跳变）。
  * ③ align（coordCenter 贪心近似）：按（层, 层内序）落行，desired = round(邻居行重心)，
  *    最近空闲行占位（层内先到先得保持 decross 序）；无数据邻居 = 声明序位（resolve 落 row1）。
- * d3-dag 的 dummy-node 长边打散不吸收：其层向自上而下、长边垂直穿虚拟槽零风险，本布局层向左→右，
- * 等价形态即列间走廊绕行（正交，已否决）——span>1 遮盖由 graphSVG 按需深弧承担。
+ * 跨层边的避让由 graphSVG 按节点实际尺寸计算，不改变分层或行序。
  */
 export function layoutGraph(doc: GraphDoc): Record<string, NodePos> {
   const memo = new Map<string, number>();
@@ -219,6 +214,39 @@ function overlayClass(phase: string | undefined): string {
  */
 export type NodeModelTags = Readonly<Record<string, string>>;
 
+// SVG 在无 DOM 的环境也会生成。按字形预留宽度，省略号本身计入预算。
+type LineKind = 'gname' | 'gpreset' | 'gmodel' | 'goverlay';
+function textWidth(s: string, kind: LineKind): number {
+  let w = 0;
+  for (const ch of s) {
+    if (ch.charCodeAt(0) > 255) w += kind === 'gname' ? 14 : 12;
+    else if (kind === 'goverlay') w += 7;
+    else if (kind === 'gpreset' && 'iljtfr .-:'.includes(ch)) w += 3.5;
+    else if ('mwMW@%'.includes(ch)) w += kind === 'gname' ? 12 : 10;
+    else if ('iljtfr .-:1'.includes(ch)) w += kind === 'gname' ? 5.5 : 4.5;
+    else w += kind === 'gname' ? 8 : 6.5;
+  }
+  return w;
+}
+
+function fitText(s: string, kind: LineKind, width: number): string {
+  if (textWidth(s, kind) <= width) return s;
+  let line = '';
+  let left = width - textWidth('…', kind);
+  for (const ch of s) {
+    left -= textWidth(ch, kind);
+    if (left < 0) break;
+    line += ch;
+  }
+  return line + '…';
+}
+
+function pill(cls: string, cx: number, cy: number, width: number, text: string, title: string): string {
+  return `<g class="${cls}"><title>${escapeHtml(title)}</title>` +
+    `<rect x="${cx - width / 2}" y="${cy - 11}" width="${width}" height="22" rx="11" />` +
+    `<text x="${cx}" y="${cy + 4}" text-anchor="middle">${escapeHtml(text)}</text></g>`;
+}
+
 export function graphSVG(
   doc: GraphDoc,
   overlay: Map<string, NodeOverlay>,
@@ -226,291 +254,206 @@ export function graphSVG(
   selected?: string | null,
   modelTags?: NodeModelTags,
 ): string {
-  const tags = modelTags ?? {};
-  const hasModelTag = Object.values(tags).some((s) => s.length > 0);
-  // 有模型标注的图：节点框 50→64，文字行 19/32/45/57（name/preset/model/overlay）；
-  // 无标注保持 19/34/46 原几何（图库/图工坊等无标注调用零变化）。
-  const boxH = hasModelTag ? 64 : NODE_H;
-  const yName = 19;
-  const yPreset = hasModelTag ? 32 : 34;
-  const yModel = 45;
-  const yOverlay = hasModelTag ? 57 : 46;
-  // .gmodel 型号行不截断（型号 = 用户要看的完整事实，截断会吞掉区分后缀如 -vision-exp）→ 框宽按内容驱动：
-  // 节点名（.gname 12.5px 等宽 ≈7.5px/字符）与型号行（10px ≈6px/字符，实测 28 字符 ≈ 146px）取最长者放宽，
-  // 左右各 9px 内衬；上限防放宽框侵入下一层（层距 = NODE_W + COL_GAP，超限靠 halo + <title> 兜底）。
-  // 短内容（图库/图工坊常规图）恒落在 NODE_W，输出零变化。
-  const estNameLen = Object.keys(doc.nodes).reduce((m, s) => Math.max(m, s.length), 0);
-  const estModelLen = hasModelTag ? Math.max(...Object.values(tags).map((s) => s.length)) : 0;
-  const nodeW = Math.min(Math.max(NODE_W, estNameLen * 7.5 + 18, estModelLen * 6 + 18), NODE_W + COL_GAP - 24);
-  // 截断上限按框内宽算（常态内容装得下，截断只是长尾兜底，省略号信息由各行 <title> 悬停还原）：
-  // preset/model/overlay ≈6px/字符，name ≈7.5px/字符；150px 框 = 22/22/17 字符。
-  const textLim = Math.floor((nodeW - 18) / 6);
-  const nameLim = Math.floor((nodeW - 18) / 7.5);
   const pos = layoutGraph(doc);
-  const layers = Object.values(pos).map((p) => p.layer);
-  const rows = Object.values(pos).map((p) => p.row);
-  const maxLayer = Math.max(0, ...layers);
-  const maxRow = Math.max(0, ...rows);
-
-  // 回边方向预判：goto 在触发端左侧 → 节点下方绕行；右侧/同列（一次性偏移路由）→ 上方绕行
-  const routeAnchor = (decl: GraphDoc['failureRoutes'][number]): { trigger: string; goto: string; backward: boolean } => {
-    const trigger = decl.scope.kind === 'edge' ? decl.scope.to : decl.scope.node;
-    const backward = pos[decl.goto] !== undefined && pos[trigger] !== undefined
-      ? pos[decl.goto].layer < pos[trigger].layer
-      : true;
-    return { trigger, goto: decl.goto, backward };
-  };
-  const anyBelow = doc.failureRoutes.some((x) => routeAnchor(x).backward);
-  const anyAbove = doc.failureRoutes.some((x) => !routeAnchor(x).backward);
-  const topExtra = anyAbove ? BOW + 12 : 0;
-
-  const x = (n: string): number => PAD + (pos[n]?.layer ?? 0) * (NODE_W + COL_GAP);
-  const y = (n: string): number => PAD + topExtra + (pos[n]?.row ?? 0) * (boxH + ROW_GAP);
-
-  // 跨层直边（span>1）是否穿过中间层节点框（inset 容差防贴缘抖动）——按需绕行判据
-  const blockedSpan = (f: string, to: string): boolean => {
-    const span = (pos[to]?.layer ?? 0) - (pos[f]?.layer ?? 0);
-    if (span <= 1) return false;
-    const sx = x(f) + nodeW;
-    const sy = y(f) + boxH / 2;
-    const tx = x(to);
-    const ty = y(to) + boxH / 2;
-    return Object.keys(doc.nodes).some((n) => {
-      if (n === f || n === to) return false;
-      const l = pos[n]?.layer ?? -1;
-      if (l <= (pos[f]?.layer ?? 0) || l >= (pos[to]?.layer ?? 0)) return false;
-      const rx = x(n);
-      const ry = y(n);
-      return segHitsRect(sx, sy, tx, ty, rx + 1.25, ry + 1.25, rx + nodeW - 1.25, ry + boxH - 1.25);
-    });
-  };
-
-  // 跨层绕行弧（blockedSpan 命中时）：单条三次贝塞尔深弧 C (x1+K,c),(x2-K,c) 统一下垂绕行——
-  // 弓高 c 采样迭代求解（曲线与全部中间层节点框保持 ARC_MARGIN 余量，逐步加深直至无相交），
-  // 整条曲线无拼接（衔接折痕观感差）。深度槽位按跨度升序分配：越远的目标弧垂越深（层次可辨），
-  // 同一 from 的多条绕行弧锚点 y 三档错开（出线不挤同一点）。
-  // 弧最深点可能低于末行框底，maxY 供 H 预留。旧固定弓高二次曲线最深只在中点，
-  // 进出段贴两端行带，dev-flow 实测 3 条遭框遮盖。
-  const ARC_MARGIN = 14;
-  const midBoxes = (f: string, to: string): Array<[number, number, number, number]> => {
-    const out: Array<[number, number, number, number]> = [];
-    for (const n of Object.keys(doc.nodes)) {
-      if (n === f || n === to) continue;
-      const l = pos[n]?.layer ?? -1;
-      if (l <= (pos[f]?.layer ?? 0) || l >= (pos[to]?.layer ?? 0)) continue;
-      out.push([x(n), y(n), x(n) + nodeW, y(n) + boxH]);
-    }
-    return out;
-  };
-  const detourArc = (f: string, to: string, slot: number): { d: string; maxY: number } => {
-    // 起点恒为 from 右缘中点（同节点全部出边同锚点出发——锚点错开观感是漂移，用户裁决）；
-    // slot 只驱动弓深梯度（跨距越远弧越深可辨），不移动锚点
-    const x1 = x(f) + nodeW;
-    const y1 = y(f) + boxH / 2;
-    const x2 = x(to);
-    const y2 = y(to) + boxH / 2;
-    const K = Math.max(70, Math.min(120, (x2 - x1) * 0.2)); // 水平提前量下限保入射角不「横擦」
-    const boxes = midBoxes(f, to);
-    const bez = (c: number, t: number): [number, number] => {
-      const u = 1 - t;
-      return [
-        u * u * u * x1 + 3 * u * u * t * (x1 + K) + 3 * u * t * t * (x2 - K) + t * t * t * x2,
-        u * u * u * y1 + 3 * u * u * t * c + 3 * u * t * t * c + t * t * t * y2,
-      ];
-    };
-    let c = (y1 + y2) / 2 + 25 + slot * 16; // 保底弧深 + 跨度梯度槽位
-    for (let step = 0; step < 200; step++) {
-      let hit = false;
-      for (let i = 0; i <= 64 && !hit; i++) {
-        const [px, py] = bez(c, i / 64);
-        for (const [rx1, ry1, rx2, ry2] of boxes) {
-          if (px > rx1 - 2 && px < rx2 + 2 && py > ry1 - ARC_MARGIN && py < ry2 + ARC_MARGIN) {
-            hit = true;
-            break;
-          }
-        }
-      }
-      if (!hit) break;
-      c += 4;
-    }
-    let maxY = 0;
-    for (let i = 0; i <= 32; i++) maxY = Math.max(maxY, bez(c, i / 32)[1]);
-    return { d: `M ${r(x1)} ${r(y1)} C ${r(x1 + K)} ${r(c)}, ${r(x2 - K)} ${r(c)}, ${r(x2)} ${r(y2)}`, maxY };
-  };
-
-  // 深度槽位表：绕行边按跨度升序（同跨度按遍历序）得 rank；渲染按遍历序 shift 消费（同键多值时
-  // 槽位互换视觉等价）
-  const detourEdges: Array<{ f: string; to: string; i: number }> = [];
-  {
-    let i = 0;
-    for (const e of doc.edges) {
-      for (const f of e.from) {
-        if (blockedSpan(f, e.to)) {
-          detourEdges.push({ f, to: e.to, i: i++ });
-        }
-      }
-    }
-  }
-  const slotQueue = new Map<string, number[]>();
-  let arcMaxY = 0;
-  [...detourEdges]
-    .sort((a, b) => ((pos[a.to]?.layer ?? 0) - (pos[a.f]?.layer ?? 0)) - ((pos[b.to]?.layer ?? 0) - (pos[b.f]?.layer ?? 0)) || a.i - b.i)
-    .forEach((it, rank) => {
-      const k = `${it.f}\0${it.to}`;
-      const q = slotQueue.get(k) ?? [];
-      q.push(rank);
-      slotQueue.set(k, q);
-      arcMaxY = Math.max(arcMaxY, detourArc(it.f, it.to, rank).maxY);
-    });
-  const takeSlot = (f: string, to: string): number => slotQueue.get(`${f}\0${to}`)?.shift() ?? 0;
-  const rowBottom = PAD + topExtra + maxRow * (boxH + ROW_GAP) + boxH;
-  const botExtra = Math.max(anyBelow ? BOW + 26 : 0, Math.max(0, Math.ceil(arcMaxY + 12 - rowBottom)));
-  const W = PAD * 2 + maxLayer * (NODE_W + COL_GAP) + nodeW;
-  const H = PAD * 2 + topExtra + maxRow * (boxH + ROW_GAP) + boxH + botExtra;
-
-  const svg: string[] = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" class="gsvg">`,
-    '<defs>',
-    // 箭头 fill=context-stroke（宣传网站同款）：颜色继承引用边的 stroke——灰边灰箭头、
-    // 触发回边红边红箭头，边色 token 改值零配置跟随（旧 arr/arrR 硬编码色与 CSS 双处维护必漂移；
-    // context-stroke 需 Chromium 119+，宣传网站已同基线）
-    '<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>',
-    '</defs>',
-  ];
-
-  // 数据边：from 各成员右缘中点 → to 左缘中点（层深保证从左向右）；when 标注延后到节点之后统一绘制。
-  // 形态分流（d3-dag 渲染端/宣传网站 e-c1t 同款）：
-  //  span=1 异行 → 走廊 smoothstep S 弧（控制点 x = 走廊中点，曲线全程 x∈[x1,x2] ⊂ 列间走廊无框区，
-  //               结构性零穿框，入/出切线水平 → 箭头水平入左缘）；
-  //  span=1 同行 / span>1 不穿框 → 直线；
-  //  span>1 穿框 → 按需弓深单条深弧绕行（detourArc）。
-  const whenTexts: string[] = [];
+  const names = Object.keys(doc.nodes);
+  const last = Math.max(0, ...names.map((n) => pos[n].layer));
+  const compact = last >= 4;
+  const tags = modelTags ?? {};
+  const hasModelTag = names.some((n) => tags[n]?.length > 0);
+  const boxH = NODE_H + (hasModelTag ? 18 : 0);
+  const inset = 12;
+  // 五列以上不让单个长型号撑宽整图。较短的图按内容扩展，给型号后缀留出空间。
+  const nodeW = compact ? 136 : Math.min(212, Math.max(last === 3 ? 156 : 168,
+    ...names.map((n) => Math.ceil(Math.max(textWidth(n, 'gname') + 18, textWidth(tags[n] ?? '', 'gmodel')) + 2 * inset)),
+  ));
+  const gaps = Array<number>(last).fill(compact ? 38 : last === 3 ? 68 : 88);
+  // fan-in 条件属于整条边，在汇入目标前标一次。中断与条件共用目标前的留白。
+  const labels: { to: string; cls: string; text: string; title: string }[] = [];
   for (const e of doc.edges) {
-    for (const f of e.from) {
-      const x1 = x(f) + nodeW;
-      const y1 = y(f) + boxH / 2;
-      const x2 = x(e.to);
-      const y2 = y(e.to) + boxH / 2;
-      let d: string;
-      if (blockedSpan(f, e.to)) {
-        d = detourArc(f, e.to, takeSlot(f, e.to)).d;
-      } else if ((pos[e.to]?.layer ?? 0) - (pos[f]?.layer ?? 0) === 1 && Math.abs(y2 - y1) > 0.5) {
-        const mx = r((x1 + x2) / 2);
-        d = `M ${r(x1)} ${r(y1)} C ${mx} ${r(y1)}, ${mx} ${r(y2)}, ${r(x2)} ${r(y2)}`;
+    if (e.when === undefined) continue;
+    labels.push({ to: e.to, cls: 'gwhen', text: e.when === 'verdict:green' ? '验证通过' : '验证未过', title: `when ${e.when}` });
+  }
+  for (const { edge, on } of doc.interrupts) {
+    if (!doc.edges.some((e) => e.to === edge.to && e.from.includes(edge.from))) continue;
+    const hit = fired.gates.some((g) => g.from === edge.from && g.to === edge.to);
+    const gate = on.kind === 'manual-confirm' ? '人工门禁' : '环境变化';
+    labels.push({
+      to: edge.to, cls: hit ? 'ggate-on' : 'ggate', text: hit ? '门禁触发' : gate,
+      title: `${gate} ${on.raw}${hit ? '（已触发）' : ''} · ${edge.from} → ${edge.to}`,
+    });
+  }
+  for (const { to } of labels) {
+    const i = pos[to].layer - 1;
+    gaps[i] = Math.max(88, gaps[i]);
+  }
+  const columns = [PAD];
+  for (const gap of gaps) columns.push(columns.at(-1)! + nodeW + gap);
+  const x = (n: string): number => columns[pos[n].layer];
+  const center = (n: string): number => x(n) + nodeW / 2;
+  const rowY = (n: string): number => pos[n].row * (boxH + ROW_GAP);
+  const rowBottom = Math.max(0, ...names.map(rowY)) + boxH;
+  const members = doc.edges.flatMap((e) => e.from.map((from) => ({ from, to: e.to })));
+  const span = ({ from, to }: typeof members[number]): number => pos[to].layer - pos[from].layer;
+  const blocked = ({ from, to }: typeof members[number]): boolean =>
+    pos[to].layer - pos[from].layer > 1 && names.some((n) =>
+      pos[n].layer > pos[from].layer && pos[n].layer < pos[to].layer &&
+      segHitsRect(x(from) + nodeW, rowY(from) + boxH / 2, x(to), rowY(to) + boxH / 2,
+        x(n), rowY(n), x(n) + nodeW, rowY(n) + boxH));
+  // 上方通道从短到长分配。不相交的跨度复用高度，同源长边先离开主链。
+  const lanes: number[] = [];
+  const detours = new Map<typeof members[number], number>();
+  for (const m of members.filter(blocked).sort((a, b) => span(a) - span(b))) {
+    let lane = lanes.findIndex((end) => end <= pos[m.from].layer);
+    if (lane < 0) lane = lanes.length;
+    lanes[lane] = pos[m.to].layer;
+    detours.set(m, lane);
+  }
+  const railTop = 18;
+  const top = lanes.length ? railTop + 32 + 24 * (lanes.length - 1) : PAD;
+  const y = (n: string): number => top + rowY(n);
+  const W = columns[last] + nodeW + PAD;
+  let bottom = top + rowBottom;
+  const paths: string[] = [];
+  const pills: string[] = [];
+  for (const m of members) {
+    const { from, to } = m;
+    const sx = x(from) + nodeW;
+    const sy = y(from) + boxH / 2;
+    const ex = x(to);
+    const ey = y(to) + boxH / 2;
+    const lane = detours.get(m);
+    let d = `M ${sx} ${sy}`;
+    if (lane !== undefined) {
+      const rail = railTop + 24 * (lanes.length - lane - 1);
+      const gap = gaps[pos[from].layer];
+      const exit = sx + gap + (pos[from].row === 0 ? 36 : 0);
+      // 同锚点水平起步，外弧提前抬升；两段在拐点共切线。非首行须在列间隙内完成爬升。
+      const step = Math.max(2, Math.ceil(gap / (6 * (lane + 1))));
+      const turn = sx + 3 * step;
+      d += ` C ${sx + step} ${sy}, ${turn - step} ${sy}, ${turn} ${sy - 10}` +
+        ` C ${turn + 2 * step} ${sy - 30}, ${turn + step} ${rail}, ${exit} ${rail}`;
+      if (pos[to].row === 0) {
+        const end = center(to);
+        // 跨越另一条入边时只在水平段下留白，交点不会被误读为汇合。
+        if (lane < lanes.length - 1) {
+          paths.push(`<path class="gclear" d="M ${exit} ${rail} L ${end - 40} ${rail}" />`);
+        }
+        d += ` L ${end - 40} ${rail} C ${end - 14} ${rail}, ${end} ${rail + 6}, ${end} ${y(to) - 2}`;
       } else {
-        d = `M ${r(x1)} ${r(y1)} L ${r(x2)} ${r(y2)}`;
+        const entry = ex - gaps[pos[to].layer - 1];
+        d += ` L ${entry} ${rail} C ${ex - 12} ${rail}, ${entry + 12} ${ey - 18}, ${ex - 2} ${ey - 18}`;
       }
-      svg.push(`<path class="gedge" d="${d}" />`);
+    } else if (span(m) === 1 && sy !== ey) {
+      const mx = r((sx + ex) / 2);
+      d += ` C ${mx} ${sy}, ${mx} ${ey}, ${ex} ${ey}`;
+    } else {
+      d += ` L ${ex} ${ey}`;
     }
-    if (e.when !== undefined) {
-      const fromX = e.from.reduce((s, m) => s + x(m) + nodeW, 0) / e.from.length;
-      const fromY = e.from.reduce((s, m) => s + y(m) + boxH / 2, 0) / e.from.length;
-      const midY = (fromY + y(e.to) + boxH / 2) / 2;
-      // 两行 tspan（when / 谓词）：谓词原文常宽于层间走廊（72px），单行必然压两侧节点框
-      const cx = r((fromX + x(e.to)) / 2);
-      whenTexts.push(
-        `<text class="gwhen" text-anchor="middle" x="${cx}" y="${r(midY - 20)}">` +
-          `<tspan x="${cx}" dy="0">when</tspan><tspan x="${cx}" dy="11">${escapeHtml(e.when)}</tspan></text>`,
-      );
-    }
+    paths.push(`<path class="gedge" d="${d}" />`);
   }
 
-  // 节点：名 + preset（fanout 声明）+ 模型标注行（.gmodel，run 读面）+ 叠加行（轨数/attempt/token），
-  // 着色 class 随聚合相位。data-node 是刀 2b 交互锚点（view 层事件委托按它命中节点）；
-  // gsel = 选中态（跨 refresh 由 view 层持有）。
-  // 绘制序 = 边线 → 节点框 → when/门禁/回边文字：走廊窄于长标签，标注压框时靠 halo 保持可读（框不遮字）。
-  for (const [name, decl] of Object.entries(doc.nodes)) {
-    const o = overlay.get(name);
-    const cls = o === undefined ? '' : overlayClass(o.phase);
-    const presetFull = decl.preset.raw + (decl.fanout !== undefined ? ' · fanout' : '');
-    const presetLine = truncate(presetFull, textLim);
-    const modelTag = tags[name] ?? '';
-    const parts: string[] = [];
-    if (o !== undefined && o.tracks > 1) parts.push(`×${o.tracks}`);
-    if (o !== undefined && o.attempt > 1) parts.push(`att${o.attempt}`);
-    if (o?.token !== undefined) parts.push(o.token);
-    const overlayFull = parts.join(' · ');
-    const overlayLine = overlayFull.length > 0 ? truncate(overlayFull, textLim) : '';
-    const nameLine = truncate(name, nameLim);
-    // 叠加行悬停标题优先给 tokenDetail（四桶分项原文，框内只有总量）——悬停还原被紧凑化省掉的细节
-    const overlayTitle = o?.tokenDetail ?? overlayFull;
-    // 验证结论角标（D-14）：右上角实心圆——red 是路由事实不改相位色（gn-fail 仍属 attempt 失败）
-    const vbadge =
-      o?.verdict !== undefined
-        ? `<circle class="gv gv-${o.verdict}" cx="${r(x(name) + nodeW - 9)}" cy="${r(y(name) + 10)}" r="5"><title>验证 ${o.verdict}</title></circle>`
-        : '';
-    svg.push(
-      `<g class="gnode${cls.length > 0 ? ` ${cls}` : ''}${selected === name ? ' gsel' : ''}" data-node="${escapeHtml(name)}">`,
-      `<rect x="${r(x(name))}" y="${r(y(name))}" width="${nodeW}" height="${boxH}" rx="7" />`,
-      `<text class="gname" x="${r(x(name) + 9)}" y="${r(y(name) + yName)}"><title>${escapeHtml(name)}</title>${escapeHtml(nameLine)}</text>`,
-      `<text class="gpreset" x="${r(x(name) + 9)}" y="${r(y(name) + yPreset)}"><title>${escapeHtml(presetFull)}</title>${escapeHtml(presetLine)}</text>`,
-      modelTag.length > 0
-        ? `<text class="gmodel" x="${r(x(name) + 9)}" y="${r(y(name) + yModel)}"><title>${escapeHtml(modelTag)}</title>${escapeHtml(modelTag)}</text>`
-        : '',
-      overlayLine.length > 0
-        ? `<text class="goverlay" x="${r(x(name) + 9)}" y="${r(y(name) + yOverlay)}"><title>${escapeHtml(overlayTitle)}</title>${escapeHtml(overlayLine)}</text>`
-        : '',
-      vbadge,
-      `</g>`,
-    );
-  }
-  svg.push(...whenTexts);
-
-  // 门禁标记：挂在 interrupt 引用边的成员线中点下方（纯文字，§8.29-4 禁 icon 字符）；
-  // 与同边的 when 标记上下分离（when 两行在线上方、门禁两行在线下方），防同走廊叠字。
-  // 「门禁」与谓词/确认态分两行：单行宽于层间走廊会压两侧节点框
-  for (const it of doc.interrupts) {
-    const member = doc.edges.find((e) => e.to === it.edge.to && e.from.includes(it.edge.from));
-    if (member === undefined) continue;
-    const x1 = x(it.edge.from) + nodeW;
-    const y1 = y(it.edge.from) + boxH / 2;
-    const x2 = x(it.edge.to);
-    const y2 = y(it.edge.to) + boxH / 2;
-    const gateHit = fired.gates.some((g) => g.from === it.edge.from && g.to === it.edge.to);
-    const gx = r((x1 + x2) / 2);
-    const gy = r((y1 + y2) / 2) + 16;
-    svg.push(
-      `<text class="${gateHit ? 'ggate-on' : 'ggate'}" text-anchor="middle" x="${gx}" y="${gy}">` +
-        `<tspan x="${gx}" dy="0">门禁</tspan><tspan x="${gx}" dy="11">${escapeHtml(`${it.on.raw}${gateHit ? '（已触发）' : ''}`)}</tspan></text>`,
-    );
+  // 同一目标的条件和门禁分别贴在边的上下两侧，触发前后占位不变。
+  for (const n of names) {
+    const group = labels.filter((l) => l.to === n);
+    if (!group.length) continue;
+    const cx = x(n) - gaps[pos[n].layer - 1] / 2;
+    group.forEach(({ cls, text, title }, i) => {
+      const cy = y(n) + boxH / 2 + (i === 0 ? -18 : 18 + (i - 1) * 26);
+      pills.push(pill(cls, cx, cy, 64, text, title));
+      bottom = Math.max(bottom, cy + 11);
+    });
   }
 
-  // 路由回边：edge 形态从引用边 to 端（触发节点）弯回 goto；node 形态从节点自身；触发过实线高亮
-  doc.failureRoutes.forEach((decl, k) => {
-    const { trigger, goto, backward } = routeAnchor(decl);
-    if (pos[trigger] === undefined || pos[goto] === undefined) return;
-    const firedHit = fired.routes.some((t) => t.from === trigger && t.to === goto && t.on === decl.on.raw);
-    const off = ((k % 3) - 1) * 20; // 同触发端多条回边锚点横向错开
-    const label =
-      `on ${decl.on.raw} → ${goto}` +
+  // 短回边靠近主链，长回边在其外侧。标签锚在各自曲线的水平切线处。
+  const routes = doc.failureRoutes.map((decl) => ({
+    decl, from: decl.scope.kind === 'edge' ? decl.scope.to : decl.scope.node, to: decl.goto,
+  })).filter(({ from, to }) => pos[from] && pos[to]).sort((a, b) => Math.abs(span(a)) - Math.abs(span(b)));
+  const ports = new Map<string, number>();
+  const port = (n: string): number => {
+    const count = ports.get(n) ?? 0;
+    ports.set(n, count + 1);
+    const total = routes.reduce((s, m) => s + Number(m.from === n) + Number(m.to === n), 0);
+    return center(n) + (count - (total - 1) / 2) * Math.min(30, (nodeW - 32) / total);
+  };
+  let lastRail = 0;
+  for (const { decl, from, to } of routes) {
+    const hit = fired.routes.some((t) => t.from === from && t.to === to && t.on === decl.on.raw);
+    const title = `on ${decl.on.raw} → ${to}` +
       (decl.max !== undefined ? ` ×max${decl.max}` : '') +
       (decl.with.length > 0 ? ` · with: ${decl.with.join(', ')}` : '');
-    let d: string;
-    let lx: number;
-    let ly: number;
-    if (backward) {
-      const sx = x(trigger) + nodeW / 2 + off;
-      const sy = y(trigger) + boxH;
-      const ex = x(goto) + nodeW / 2;
-      const ey = y(goto) + boxH;
-      d = `M ${r(sx)} ${r(sy)} C ${r(sx)} ${r(sy + BOW)}, ${r(ex)} ${r(ey + BOW)}, ${r(ex)} ${r(ey)}`;
-      lx = (sx + ex) / 2;
-      ly = Math.max(sy, ey) + BOW * 0.78 + k * 11;
-    } else {
-      const sx = x(trigger) + nodeW / 2 + off;
-      const sy = y(trigger);
-      const ex = x(goto) + nodeW / 2;
-      const ey = y(goto);
-      d = `M ${r(sx)} ${r(sy)} C ${r(sx)} ${r(sy - BOW)}, ${r(ex)} ${r(ey - BOW)}, ${r(ex)} ${r(ey)}`;
-      lx = (sx + ex) / 2;
-      ly = Math.min(sy, ey) - BOW * 0.78 - k * 11;
-    }
-    svg.push(`<path class="${firedHit ? 'groute-on' : 'groute'}" d="${d}" />`);
-    svg.push(
-      `<text class="${firedHit ? 'groute-label-on' : 'groute-label'}" text-anchor="middle" x="${r(lx)}" y="${r(ly)}">${escapeHtml(label)}</text>`,
-    );
-  });
+    const reason = decl.on.kind === 'verdict' ? '验证未过' : decl.on.kind === 'conflict' ? '合并冲突'
+      : decl.on.kind === 'exhausted' ? '重试耗尽' : decl.on.raw;
+    const text = reason + (decl.max !== undefined ? ` · 最多 ${decl.max} 次` : '');
+    const width = Math.min(nodeW - 6, Math.ceil(textWidth(text, 'gpreset') + 16));
+    const sx = port(from);
+    const sy = y(from) + boxH;
+    const ey = y(to) + boxH;
+    // 独占末行的分支可以直接从侧面接入，避免在空白处再兜一圈。
+    const side = ey === top + rowBottom && sy < ey && pos[from].layer > pos[to].layer &&
+      ey - boxH / 2 >= lastRail + 32 && !names.some((n) => n !== to && y(n) === y(to));
+    const ex = side ? x(to) + nodeW + 2 : port(to);
+    const rail = side ? ey - boxH / 2 : Math.max(lastRail + 38, sy + 48, ey + 40);
+    const mx = (sx + ex) / 2;
+    const dx = Math.sign(ex - sx) * Math.min(80, Math.abs(ex - sx) / 3);
+    const d = side
+      ? `M ${sx} ${sy} C ${sx} ${rail}, ${sx + dx} ${rail}, ${mx} ${rail} L ${ex} ${rail}`
+      : `M ${sx} ${sy} C ${sx} ${rail}, ${mx - dx} ${rail}, ${mx} ${rail}` +
+        ` C ${mx + dx} ${rail}, ${ex} ${rail}, ${ex} ${ey + 2}`;
+    paths.push(`<path class="${hit ? 'groute-on' : 'groute'}" d="${d}" />`);
+    pills.push(pill(hit ? 'groute-label-on' : 'groute-label', mx, rail, width, fitText(text, 'gpreset', width - 12), title));
+    lastRail = rail;
+    bottom = Math.max(bottom, rail + 11);
+  }
+  const H = bottom + PAD;
+  const svg = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" class="gsvg">`,
+    '<defs><marker id="arr" viewBox="0 0 10 10" refX="10" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 L2,5 Z" fill="context-stroke"/></marker></defs>',
+    ...paths, ...pills,
+  ];
 
+  for (const [name, decl] of Object.entries(doc.nodes)) {
+    const o = overlay.get(name);
+    const cls = overlayClass(o?.phase);
+    const completedVerdict = cls === 'gn-ok' && !!o?.verdict;
+    const showPhase = !!cls && !completedVerdict;
+    const left = x(name) + inset;
+    const right = x(name) + nodeW - inset;
+    const cy = y(name) + 19;
+    const parts: string[] = [];
+    if (o && o.tracks > 1) parts.push(`×${o.tracks}`);
+    if (o && o.attempt > 1) parts.push(`att${o.attempt}`);
+    if (o?.token) parts.push(o.token);
+    const summary = parts.join(' · ');
+    const line = (kind: LineKind, dy: number, raw: string, title = raw): string => {
+      if (!raw) return '';
+      const reserve = kind === 'gname' ? (showPhase ? 16 : 0) + (o?.verdict ? 18 : 0) : 0;
+      const text = fitText(raw, kind, right - left - reserve);
+      return `<text class="${kind}" x="${left}" y="${y(name) + dy}"><title>${escapeHtml(title)}</title>${escapeHtml(text)}</text>`;
+    };
+    svg.push(
+      `<g class="gnode${cls ? ` ${cls}` : ''}${selected === name ? ' gsel' : ''}" data-node="${escapeHtml(name)}">`,
+      `<rect x="${x(name)}" y="${y(name)}" width="${nodeW}" height="${boxH}" rx="12" />`,
+      line('gname', 24, name),
+      line('gpreset', 43, decl.preset.raw + (decl.fanout ? ' · fanout' : '')),
+      line('gmodel', 61, tags[name] ?? ''),
+      line('goverlay', boxH - 13, summary, o?.tokenDetail ? `${o.tokenDetail}\n${summary}` : summary),
+    );
+    if (showPhase) {
+      const phase = { 'gn-ok': '已完成', 'gn-run': '运行中', 'gn-ready': '就绪', 'gn-fail': '失败', 'gn-idle': '已中断' }[cls];
+      svg.push(`<g class="gstatus" transform="translate(${right - 4} ${cy})"><title>${escapeHtml(phase ?? '')}</title>`,
+        cls === 'gn-fail' ? '<path d="M0 -6 L6 0 L0 6 L-6 0 Z"/>' : '<circle r="4"/>', '</g>');
+    }
+    if (o?.verdict) {
+      const green = o.verdict === 'green';
+      const title = (completedVerdict ? '已完成 · ' : '') + (green ? '验证通过' : '验证未过');
+      const mark = green ? 'M-3 0 L-1 2 L3 -2' : 'M-2 -2 L2 2 M-2 2 L2 -2';
+      svg.push(
+        `<g class="gv gv-${green ? 'green' : 'red'}" transform="translate(${right - (showPhase ? 22 : 6)} ${cy})">`,
+        `<title>${escapeHtml(title)}</title><circle r="6.5"/><path d="${mark}"/></g>`,
+      );
+    }
+    svg.push('</g>');
+  }
   svg.push('</svg>');
-  return svg.filter((s) => s.length > 0).join('');
+  return svg.join('');
 }

@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { packageRoot } from '../pkgroot.ts';
@@ -112,6 +112,11 @@ export function writeNodeModelOverride(
 /** 节点组装叠加文件：与 node-spec.yml 同目录（模板目录即安装单元） */
 export function nodePatchPath(presetsDir: string, presetId: string): string {
   return join(presetsDir, presetId, 'node.patch.yml');
+}
+
+export function missingNodePatch(dir: string, id: string): string | undefined {
+  const patch = nodePatchPath(dir, id);
+  return existsSync(patch) ? undefined : patch;
 }
 
 export interface InstallResult {

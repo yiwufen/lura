@@ -239,3 +239,40 @@ test('dshsessions: aborted/interrupted 不是节点错误（主动取消/被中�
   strictEqual(rows.length, 0);
 });
 
+test('dshsessions: v4 多帧结果按不同来源的调用标识配对，审批不可用及 message.isError 均记失败', () => {
+  const head = { type: 'session', version: 4, id: 's', createdAt: 0, delegationDepth: 0 };
+  const events = [
+    { type: 'tool/call', data: { callId: 'one', name: 'pwsh', arguments: 'private-key' } },
+    { type: 'tool/call', data: { callId: 'two', name: 'pwsh' } },
+    { type: 'approval/asked', data: { id: 'a', callId: 'two', toolName: 'pwsh' } },
+    { type: 'approval/decided', data: { id: 'a', outcome: 'unavailable' } },
+    { type: 'tool/result', data: { message: { source: { callId: 'two' }, isError: true } } },
+    { type: 'tool/result', data: { message: { toolCallId: 'one', content: [{ type: 'text',
+      text: 'Error: Windows ACL confinement does not support additional writable directories; private-path' }] },
+      error: { code: 'SANDBOX_UNSUPPORTED_POLICY', name: 'SandboxUnsupportedPolicyError' } } },
+  ];
+  const frames = [head, ...events].map(e => zstdCompressSync(Buffer.from(JSON.stringify(e) + '\n')));
+  const rows = foldChatRows(parseSessionLog(decodeZstdFrames(Buffer.concat(frames)).toString()).events);
+  deepStrictEqual(rows.map(t => t.kind === 'tool' && [t.isError, t.diagnosis, t.errorCode, t.resultOrder]), [
+    [true, 'acl-extra-root', 'SANDBOX_UNSUPPORTED_POLICY', 2], [true, 'approval-unavailable', undefined, 1],
+  ]);
+  ok(!JSON.stringify(rows).includes('private-'));
+  const unavailable = foldChatRows(events.slice(1, 4))[0];
+  ok(unavailable?.kind === 'tool' && unavailable.isError && unavailable.diagnosis === 'approval-unavailable');
+  const [only] = foldChatRows([events[0], { type: 'tool/result', data: { message: { toolCallId: 'one', isError: true } } }]);
+  ok(only?.kind === 'tool' && only.isError && !only.diagnosis);
+});
+
+test('dshsessions: 冲突标识、空标识及重复结果不能提供唯一关联，用户文本不提供策略证据', () => {
+  for (const callId of ['', 'x']) {
+    const call = { type: 'tool/call', data: { callId, name: 'pwsh' } };
+    const result = { type: 'tool/result', data: { message: { toolCallId: callId }, error: { code: 'SANDBOX_UNSUPPORTED_POLICY' } } };
+    for (const sequence of [[call, result, result], [call, call, result], [call, { ...result, data: {
+      ...result.data, message: { toolCallId: callId, source: { callId: 'other' } },
+    } }]]) {
+      ok(!foldChatRows(sequence).some(r => r.kind === 'tool' && r.resultOrder !== undefined));
+    }
+  }
+  const rows = foldChatRows([{ type: 'user/message', data: { content: [{ type: 'text', text: 'SANDBOX_UNSUPPORTED_POLICY' }] } }]);
+  deepStrictEqual(rows.map(r => r.kind), ['user']);
+});

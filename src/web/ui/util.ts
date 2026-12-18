@@ -52,6 +52,12 @@ export function keepDetailsOpen(
 
 export type Child = Node | string | null | undefined;
 
+export function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attrs?: Record<string, string | boolean>,
+  children?: Child[],
+): HTMLElementTagNameMap[K];
+export function el(tag: string, attrs?: Record<string, string | boolean>, children?: Child[]): HTMLElement;
 export function el(
   tag: string,
   attrs: Record<string, string | boolean> = {},
@@ -70,6 +76,37 @@ export function el(
 }
 
 /** run/节点相位 → 徽标色（对齐 style.ts 状态色约定） */
+/** run/实例状态的界面用词（原始值留 title/日志；界面不说 delivered/succeeded 这类内部枚举名） */
+export function statusLabel(status: string, awaitingGate = false): string {
+  if (awaitingGate) return '等待确认';
+  switch (status) {
+    case 'delivered':
+      return '已交付';
+    case 'succeeded':
+      return '成功';
+    case 'failed':
+      return '失败';
+    case 'running':
+      return '运行中';
+    case 'ready':
+      return '就绪';
+    case 'interrupted':
+      return '已中断';
+    case 'stopped':
+      return '已停止';
+    case 'stopped-unknown':
+      return '运行状态待确认';
+    case 'aborted':
+      return '已放弃';
+    case 'cancelled':
+      return '已取消';
+    case 'orphan':
+      return '未记录结果';
+    default:
+      return status;
+  }
+}
+
 export function phaseClass(phase: string): string {
   if (phase === 'succeeded' || phase === 'delivered') return 'b-green';
   if (phase === 'failed') return 'b-red';
@@ -160,14 +197,23 @@ export function fmtDuration(s: number): string {
   return hm === 0 ? `${h}h` : `${h}h${hm}m`;
 }
 
-/** 失败种类枚举 → 中文标签（保留原枚举并列，便于与 CLI/事件日志互查） */
-export function failureKindLabel(kind: string): string {
+/** git 引用的人读短形：去 refs/heads/ 前缀；`ref@sha` 的 sha 截 8 位（全文留在 title） */
+export function shortRef(ref: string): string {
+  const at = ref.lastIndexOf('@');
+  const base = at > 0 ? ref.slice(0, at) : ref;
+  const sha = at > 0 ? ref.slice(at + 1) : '';
+  const short = base.replace(/^refs\/heads\//, '').replace(/^refs\//, '');
+  return sha.length > 8 ? `${short} @${sha.slice(0, 8)}` : sha.length > 0 ? `${short} @${sha}` : short;
+}
+
+export function failureKindLabel(kind: string, compact = false): string {
   const map: Record<string, string> = {
-    'budget-exhausted': '预算耗尽',
-    crash: '进程崩溃',
-    timeout: '超时',
-    contract: '产物契约不符',
+    'budget-exhausted': '节点用量达到上限',
+    crash: '执行中断',
+    timeout: '超过时限',
+    contract: '产出不符合要求',
   };
-  const label = map[kind];
+  const label = Object.hasOwn(map, kind) ? map[kind] : undefined;
+  if (compact) return label ?? '执行失败';
   return label !== undefined ? `${label}（${kind}）` : kind;
 }

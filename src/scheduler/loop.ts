@@ -914,17 +914,13 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
           );
         }
       }
-      // git 信道节点（按输出信道判定，判定点不变）：commit 的 worktree 元数据在 repo.git
-      // （cwd 外），dsh 0.2.2 起 --add-dir 可加额外可写根——精确白名单 = session cwd + repoDir，
-      // 不再做任何沙箱放开 env 注入（§8.5-1 翻案后记，implementation §8.18）
-      const gitChannel = Object.values(node.spec.outputs).some((o) => o.channel === 'git');
       exe = realNodeExecutable({
         presetsDir: opts.presetsDir ?? defaultPresetsDir(),
         presetId: node.spec.id,
         jobText: job.text,
         profile: !opts.noPlugin && enhancedProfileReady() ? 'orchestra-node' : 'headless',
         overridePatch,
-        ...(gitChannel ? { addDirs: [opts.repoDir] } : {}),
+        workspace: { spec: node.spec, repoDir: opts.repoDir },
       });
     }
     // fanout 命名空间注入（ADR-008 决策 9）：并行实例的端口等固定资源按 index 错开

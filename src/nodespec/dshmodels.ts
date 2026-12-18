@@ -7,7 +7,7 @@
  * 值表示 = `<provider>/<型号>` 复合 id（agent-default-model 需要 provider+model 两元）。
  * dsh 包定位失败（未装/桩环境）= 诚实降级为 deepseek 缺省目录，不造假数据。
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { commandEntryCandidates } from '../pathenv.ts';
@@ -358,6 +358,20 @@ export function dshVersionInfo(pathEnv?: string): DshVersionInfo | null {
   }
 }
 
+/** PATH 上的包可能位于实际启动入口之后。默认发行说明仅适用于已核实的入口和版本。 */
+export function knownGitSandboxLimit(ver: DshVersionInfo | null, entry: string | undefined,
+  home: string, patches: string[] = []): boolean {
+  if (!entry || ver?.version !== '0.2.2-rc.1' || process.env.DSH_PERMISSION_MODE !== undefined) return false;
+  try {
+    if (realpathSync(entry) !== realpathSync(join(ver.root, 'lib', 'bin.js'))) return false;
+  } catch {
+    return false; // 预检期间入口变化，无法确认
+  }
+  const files = [profilePatchPathIn(home), profilePatchPathIn(home, 'headless'), ...patches];
+  return !files.some(file => readProfilePatch(file).some(e =>
+    e.id === 'sandbox' || e.id === 'sandbox-policy' || e.config?.runnerCommand !== undefined));
+}
+
 /** dsh 环境矛盾清单（ADR-025 决策 4：红灯项）——run 前轻检与 doctor 共用。
  *  「配置在他处」= 迁移痕迹（settings.yaml.imported）或其他 profile patch 有 llm-pi-ai，
  *  而 orchestra-node patch 没有——dsh ≥0.2 配置 per-profile，orchestra 读不到即如实报。 */
@@ -368,9 +382,11 @@ export type DshEnvIssue =
 
 /** 矛盾检测（纯读）。legacy-settings = `~/.dsh/settings.yaml` 在场（0.1.x 世界残留，dsh ≥0.2
  *  不再消费）；version-unsupported = 装了 dsh 但 <0.2（orchestra 不支持，ADR-025 决策 1） */
-export function dshEnvIssues(paths: { profilePatch?: string; dshHomeDir?: string; pathEnv?: string } = {}): DshEnvIssue[] {
+export function dshEnvIssues(
+  paths: { profilePatch?: string; dshHomeDir?: string; pathEnv?: string } = {},
+  ver = dshVersionInfo(paths.pathEnv),
+): DshEnvIssue[] {
   const issues: DshEnvIssue[] = [];
-  const ver = dshVersionInfo(paths.pathEnv);
   if (ver !== null && !ver.supported) issues.push({ kind: 'version-unsupported', version: ver.version });
   const home = paths.dshHomeDir ?? dshHome();
   const legacy = join(home, 'settings.yaml');

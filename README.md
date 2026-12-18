@@ -47,19 +47,25 @@ npm install -g @lihangcz/dsh-orchestra
 
 ## 快速上手（Web 模式）
 
-终端三步引导（安装、装 preset、注册项目），其余在浏览器里完成——发起、图监督、门禁放行、制品审阅（以下输出为实测）：
+第一次使用先装 dsh（要求 ≥0.2）。在终端运行 `dsh web`，打开它显示的网址，在模型设置里为要用的服务登录或保存 API 密钥。也可以让启动 Web 的终端提供模型要求的环境变量。密钥只交给 dsh，不要填进任务。
 
 ```bash
+npm install -g @deepseek-ai/dsh@latest
 npm install -g @lihangcz/dsh-orchestra
-dsh-orchestra presets install          # 内置 preset（10 个）；模型配置在 dsh profile patch（要求 dsh ≥0.2，凭据沿用 ~/.dsh 原位）
+dsh web                               # 完成模型设置后，另开终端继续
+dsh-orchestra presets install
 dsh-orchestra init /path/to/your-repo --name demo
 dsh-orchestra web
 # web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
 ```
 
+发起表单会检查本机环境。有问题就展开提示，按步骤处理后点「重新检查」，不用重填任务。检查不调用模型，找不到凭据文件也不代表密钥不可用。实际认证失败时，任务页有配置方法。第三方模型在 dsh 中改过后，用 `dsh-orchestra doctor --fix` 同步配置。详见[模型与凭据](docs/usage.md#模型与凭据)。
+
 浏览器里的第一次任务（真跑，耗真实 token）：工作台发起表单 → 图选 `code-loop`（旗舰交付环：需求 → 实现 ⇄ 独立验证；内嵌图示随之展开，点击节点可按需改模型、思考深度与 token 上限，不动 = 跟随缺省）、起点分支缺省 main → 提交后实时图监督、节点会话回放 → 终态 delivered 后制品审阅（验证结论角标答方向、节点注意力卡答内容——逐条验收明细、保留项与未验证项也在卡上，带保留的 green 不等于全绿）。最后取回交付：`dsh-orchestra fetch --project demo --into /path/to/your-repo`（物化为同名分支 `run/<id>/mainline`，不碰你的当前分支）→ `merge`（本地 `--no-ff` 合入 main，可整体 revert）或 `pr`（push + 开 PR 合入远程 main）。
 
 ## 命令行模式
+
+Windows 用户请注意，dsh 0.2.2-rc.1 默认的 Windows ACL 沙箱不支持 Git 提交所需的额外可写目录。`doctor` 与 Web 发起前会说明这一已知限制，仍允许发起。纯文件输出不受这项限制。
 
 CLI 与 web 同一运行时、同一命令面。直跑旗舰交付环（需求 → 实现 ⇄ 独立验证红回环；节点是真实 dsh preset。要求 dsh ≥0.2（ADR-025），模型配置读 `~/.dsh/profiles/orchestra-node/cordis.patch.yml`，凭据沿用 `~/.dsh` 原位；环境异常时 `dsh-orchestra doctor` 体检指路）：
 
@@ -76,7 +82,13 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-
 
 ## Web 界面
 
-`dsh-orchestra web` 起本机图形操作面（仅绑定 `127.0.0.1:8787`），dsh web 同构的工作区式壳层。落地页 = **工作台**：发起表单常驻页首（hero 形态：项目/图/起点分支三个 pill chip + 任务输入卡；选具体图后内嵌**图配置面板**——分层图示标注各节点实际会用的模型，点击节点可覆盖**模型**（按 provider 分组列出 dsh 环境实际可用的全部型号——与 dsh web 同源，如 deepseek 与 zai-coding-cn 各系；带 image 输入声明的型号标 `· vision`，preset 声明 `model_requires: [vision]` 的节点选了无声明型号会即时警示并在发起时硬拦截——ADR-016 修订四）、**思考深度**（off/high/max）、**token 上限**与**时限**（秒，任务难时单独放宽墙钟），对应 CLI `--node-model` / `--node-effort` / `--node-budget` / `--node-time`；web 发起缺省真跑），「等待确认」区对停在门禁的 run 行内直接放行/放弃，进行中与最近 run（失败红标）一屏可见；侧栏「进行中」组跨项目置顶活跃 run，项目按最近活跃排序。run 会话 = 可交互的冻结图监督——布局随状态重排（失败 = 死因置顶、成功 = 制品打头、运行中 = 图打头；放行/放弃/resume 常驻内容头），分层布局 + 执行叠加（节点着色、fanout 轨数、门禁徽标、路由回边），点击节点看实例明细（attempt / 轨 / 相位 / token）与**节点契约**（能做什么、产出什么：一句话人话描述 + 产出信道 + 深折叠的完成标准指令原文），并可直接点开**节点会话**只读回放该实例里智能体的工作过程（聊天气泡 + markdown，运行中 SSE 实时 / 终态归档全量）；制品树带溯源与内容查看（截图等图片制品按图片渲染）。**交付出口闭环**：delivered run 页有「交付报告」折叠块（= CLI `report` 同一文案）与**交付出口三动作**——同步到本地（= `fetch`：物化 `run/<id>/mainline` 同名分支，当前分支零触碰）、合并进本地（= `merge`：`--no-ff` 合入检出分支，冲突停摆给手工指引不代决）、推送并开 PR（= `pr`：push + `gh pr create`）——决策信息与决策动作同在浏览器，不用回终端。**图库**视图（`#/graphs`）并列浏览注册图与内置图（结构预览 + 节点契约卡 + 一键发起），compose 两段式 run 的采纳图可一键沉淀入注册处。**图工坊**（`#/studio`）聊天式构图：图画布占主列（验证徽标 + 定稿按钮挂画布头），聊天退窄侧列，每轮图工件过与运行时完全相同的静态验证（绿/红徽标），定稿命名入图库。详见 [docs/usage.md](docs/usage.md) 的「Web 界面」章节。
+`dsh-orchestra web` 启动本机界面，仅绑定 `127.0.0.1:8787`。在**工作台**写下任务，选择项目和起点分支（默认 `main`）。图保留「自动」即可让系统安排步骤。选定具体图后，可以逐个节点设置模型、思考深度、token 上限和时限。网页提交会实际调用模型。
+
+- **跟进任务**。侧栏可以搜索项目和任务。打开任务后，在执行图上点一个步骤，查看验证结论、制品和会话。需要人工确认时可以放行或放弃。任务因未检测到可交付的文件改动等原因失败时，图上方会说明原因。只有需要你处理时才提示操作。有任务原文时可以点「重新发起」核对后再提交。页尾「执行记录」列出各次尝试和用量，排查问题可展开「诊断原文」。使用自动规划时，还能看到任务是怎么安排的，有理由时可展开「规划依据」查看。
+- **取回交付**。纯本地仓可「合并进 main」，有远程仓库时可「推送并开 PR」。在「更多」中可按仓库情况检出测试分支或只取分支到本地。
+- **选择流程**。在**图库**（`#/graphs`）按用途浏览，点开步骤看输入和产出，从预览直接打开已选好流程的发起表单。自建图可以归档和恢复。自动规划采用的图可以从任务页存入图库，也可以在**图工坊**（`#/studio`）通过对话创建、检查并定稿。
+
+详见 [Web 界面](docs/usage.md#web-界面)。
 
 ## 命令一览
 
@@ -98,7 +110,7 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-
 | `graphs list\|register\|save` | 图注册处：列可用图（内置 + 注册，含节点数/门禁/description）/ 注册本地图 / 沉淀 run 采纳图（`<home>/graphs/` 命名资产） |
 | `models` | 列 dsh 环境聚合模型目录（`--node-model` 值域，provider 分组 + 全局缺省档/vision 标注） |
 | `doctor` | dsh 集成面体检（版本窗口 / 配置矛盾 / 凭据；`--verify` 核验换档，`--fix` 配置同步） |
-| `web` | 本机图形界面（工作台落地页 + 工作区栏 + 交互图监督 + 节点会话回放 + 图库 + 门禁交互 + 制品审阅 + 交付报告/交付出口三动作） |
+| `web` | 本机图形界面（工作台落地页 + 工作区栏 + 交互图监督 + 节点会话回放 + 图库 + 门禁交互 + 制品审阅 + 执行记录 + 交付操作） |
 
 帮助与版本：`dsh-orchestra -h`（或 `--help`）打印使用说明；`-v` / `--version` 打印版本；`<cmd> -h` 查看单命令用法。
 
