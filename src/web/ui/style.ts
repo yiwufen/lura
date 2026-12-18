@@ -477,7 +477,7 @@ body.colResizing .frame { transition: none; }
 .runHistory .kv { align-items: flex-start; overflow-wrap: anywhere; }
 .runHistory pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .runHistory .nodeErrHead { margin-top: 8px; font-size: 12px; color: var(--ink-3); }
-.runHistory .nodeErr .errText, .instCard .nodeErr .errText { color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
+.runHistory .nodeErr .errText { color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
 details.fold[hidden], .runConclusion[hidden] { display: none; }
 /* 参考细节折叠组（决策记录/人工门禁/路由） */
 details.fold { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 8px 14px 10px; }
@@ -572,6 +572,7 @@ pre {
 .mergeTarget select { flex: 1; min-width: 0; font-size: 12px; }
 .headActions > span:not(:empty) { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .instsTable { overflow-x: auto; }
+.instsTable td:last-child { white-space: normal; min-width: 16em; overflow-wrap: anywhere; }
 .fold .instsTable { margin-top: 12px; }
 
 /* 图视图：状态只落在角标，边框留给悬停和选择。 */

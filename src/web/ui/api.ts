@@ -107,6 +107,8 @@ export interface RunDetail {
     branch?: string;
     usage?: string;
     failedKind?: string;
+    /** 失败尝试的退出记录。-1 也用于恢复记账，不能当作实测退出码。 */
+    exit?: { code: number; wallS: number; stopRequested?: boolean };
     exitReason?: string;
     /** worktree 绝对路径（worktree_added 事件留存；FAKE/未物化实例缺省）——节点会话定位用 */
     worktree?: string;

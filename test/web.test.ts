@@ -105,6 +105,39 @@ async function gatedRun(ctx: Ctx): Promise<string> {
   return result.runId;
 }
 
+test('web 读侧按实例投影退出记录，停止请求不串到此前退出或后来重试的实例', async (t) => {
+  const home = tmpRoot(t);
+  const root = join(home, 'projects', 'demo');
+  mkdirSync(join(root, 'repo.git'), { recursive: true });
+  mkdirSync(join(root, 'events'));
+  const run = 'rexit';
+  const log = new EventLog(join(root, 'events', `${run}.jsonl`));
+  log.append({ type: 'run_started', run, graph: 'missing@1', base: 'base' });
+  const start = (inst: string, attempt: number) => {
+    log.append({ type: 'node_ready', inst, node: 'dev', attempt });
+    log.append({ type: 'spawned', inst, pid: 1, job_sha: 'job' });
+  };
+  const end = (inst: string, code: number, wall_s: number) => {
+    log.append({ type: 'exited', inst, code, wall_s });
+    log.append({ type: 'attempt_failed', inst, kind: 'crash', retry: true });
+  };
+  start('a', 1);
+  end('a', 17, 0.25);
+  start('b', 2);
+  log.append({ type: 'stop_requested' });
+  end('b', -1, 0);
+  start('c', 3);
+  end('c', -1, 0);
+  const { port, close } = await startWebServer({ home, dshHome: join(home, 'dsh'), port: 0 });
+  t.after(() => close());
+  const res = await j(`http://127.0.0.1:${port}/api/projects/demo/runs/${run}`);
+  assert.equal(res.status, 200);
+  const detail = await res.json() as import('../src/web/ui/api.ts').RunDetail;
+  assert.deepEqual(detail.insts.map((i) => i.exit), [
+    { code: 17, wallS: 0.25 }, { code: -1, wallS: 0, stopRequested: true }, { code: -1, wallS: 0 },
+  ]);
+});
+
 test('web 读侧：projects/runs 列表与单 run 详情（fold 同源）', async (t) => {
   const ctx = await setup(t);
   const runId = await gatedRun(ctx);

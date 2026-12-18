@@ -1,8 +1,11 @@
 import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp, type PresetSpecView, type ModelEnv } from './api.ts';
-import { el, errorBar, phaseClass, splitUsage, fmtDuration, failureKindLabel, truncate, shortRef, statusLabel } from './util.ts';
+import { el, errorBar, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel } from './util.ts';
 import { iconElement } from './icon.ts';
 import { buildLaunchForm, DEFAULT_BASE } from './launchForm.ts';
-import { exitReasonLabel, failureSummary, failureHint, authFailure } from './failure.ts';
+import {
+  attemptExplanation, canCheckAuth, exitReasonLabel, failureHint, failureSummary,
+  sessionEvidence, type NodeError, type SessionEvidence,
+} from './failure.ts';
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG, type NodeModelTags } from './graph.ts';
 import { fmtTokenCap, loadModels, loadSpecs, renderNodeInfo, specOf } from './nodeinfo.ts';
@@ -12,19 +15,7 @@ import { renderMarkdown } from './markdown.ts';
 import { integrationChips, deliveryAction, exitLabels, type ExitKind } from './integration.ts';
 import type { Integration } from '../../repo/integration.ts';
 import { evidenceRows } from '../../report/evidence.ts';
-import type { ChatRow } from '../dshsessions.ts';
 import { onRunArchivedChanged, readArchivedRunKeys, runArchiveKey, setRunArchived } from './runArchive.ts';
-
-/** 节点自报错误行（会话档 `turn/end` reason=error 折叠产物） */
-export type NodeError = Extract<ChatRow, { kind: 'error' }>;
-
-/**
- * 会话行 → 节点自报错误。runtime 事件对节点失败只记 `kind=crash` + 插件 `reason=error`，
- * 「模型不可达 / 鉴权失败」等原文只存在于节点会话档——run 页据此把死因原文呈现出来。
- */
-export function nodeErrorsOf(rows: ChatRow[]): NodeError[] {
-  return rows.filter((r): r is NodeError => r.kind === 'error');
-}
 
 /** 图片制品（ADR-014 读面补齐）：server 端点按同一扩展名集分派 image/* Content-Type */
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']);
@@ -127,10 +118,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   let lastD: RunDetail | null = null;
   let lastG: GraphResp | null = null;
   let lastLib: GraphsResp | null = null; // 图库清单（「图不可回读」时给同名图跳转）
-  // 失败实例的节点自报错误：模型不可达/鉴权失败等只在节点会话档里，run 事件只有
-  // kind=crash + 插件 reason=error。按 inst 懒拉一次会话快照并缓存（5s 轮询不重拉）。
+  // 凭据等错误可能只在会话档里，事件不一定有插件 reason。按 inst 缓存，5s 轮询不重拉。
   // null = 拉取中；{reason} = 会话档不可用（降级原因）；{errors:[]} = 档可用但无错误原文
-  const nodeErrs = new Map<string, { errors: NodeError[]; auth: boolean } | { reason: string } | null>();
+  const nodeErrs = new Map<string, SessionEvidence>();
   let saveGraphNote: string | null = null; // 沉淀动作反馈（refresh 重绘保持）
   // 交付出口三件（ADR-015）：物化 / 本地合并 / 托管 PR——同一目标推导与 spawn 轮询。
   // 本地路径源 = 源仓库即用户工作副本，纯按钮直达；远程源点击后才展开一次输入（localStorage 按项目记住，服务器零状态）
@@ -710,7 +700,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     if (d.run?.fake) return;
     const summary = failureSummary(d);
     const focus = summary.instance;
-    const checkAuth = summary.kind === 'crash' && focus?.exitReason === 'error';
+    const checkAuth = canCheckAuth(summary);
     for (const i of d.insts) {
       const inspecting = (history.open || i.node === selectedNode) && (i.phase === 'failed' || i === focus);
       if (!inspecting && !(checkAuth && i === focus)) continue;
@@ -719,7 +709,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       void api
         .session(slug, runId, i.inst)
         .then(
-          (s) => nodeErrs.set(i.inst, s.available ? { errors: nodeErrorsOf(s.rows), auth: authFailure(s.rows.at(-1)) } : { reason: s.reason }),
+          (s) => nodeErrs.set(i.inst, s.available ? sessionEvidence(s.rows) : { reason: s.reason }),
           (e: Error) => nodeErrs.set(i.inst, { reason: e.message }),
         )
         .then(redrawErrSurfaces);
@@ -727,12 +717,16 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   }
 
   history.addEventListener('toggle', () => {
-    if (history.open && lastD) ensureNodeErrors(lastD);
+    if (history.open && lastD) {
+      ensureNodeErrors(lastD);
+      renderInsts(lastD);
+    }
   });
 
   function redrawErrSurfaces(): void {
     if (!alive || lastD === null) return;
     renderDiagnostics(lastD);
+    renderInsts(lastD);
     renderDrawer(lastD, lastG);
   }
 
@@ -744,19 +738,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       el('span', { class: 'errText' }, [e.text]),
       el('a', { class: 'muted', href: hrefSession(slug, runId, inst) }, ['会话 →']),
     ]);
-  }
-
-  /** 实例卡里的节点自报错误行（无原文 = 无行，卡不噪音） */
-  function instNodeErrLines(inst: string): HTMLElement[] {
-    const st = nodeErrs.get(inst);
-    if (st === undefined || st === null || !('errors' in st)) return [];
-    return st.errors.map((e) =>
-      el('div', { class: 'kv nodeErr' }, [
-        el('span', { class: 'muted' }, ['会话错误']),
-        ...(e.code !== undefined ? [el('span', { class: 'badge b-red' }, [e.code])] : []),
-        el('span', { class: 'errText' }, [e.text]),
-      ]),
-    );
   }
 
   /** 失败实例里读到的节点自报错误行（无原文 = 空数组，不占位不噪音） */
@@ -799,14 +780,12 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const summary = failureSummary(d);
     const inst = summary.instance;
     const session = inst && nodeErrs.get(inst.inst);
-    const message = failureHint(summary, !!session && 'auth' in session && session.auth);
+    const message = failureHint(summary, session && 'errors' in session ? session.last : undefined);
     if (hint.textContent !== message) hint.textContent = message;
     hint.hidden = !message;
     const raw = [
       ...(d.terminal?.status === 'failed' ? [d.terminal.why, d.terminal.mainline] : []),
       inst ? `实例 ${inst.inst}` : '',
-      inst?.exitReason ? `退出原因 ${inst.exitReason}` : '',
-      session && 'reason' in session ? `会话不可用 · ${session.reason}` : '',
       d.orphans.length ? `未记录结果 · ${d.orphans.join('、')}` : '',
     ].filter(Boolean).join('\n');
     diagnostics.replaceChildren(
@@ -942,8 +921,10 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     });
     const decl = g?.graph?.nodes[selectedNode];
     const insts = d.insts.filter((i) => i.node === selectedNode);
+    const summary = failureSummary(d);
     const cards: HTMLElement[] = [];
     for (const i of insts) {
+      const explanation = attemptExplanation(i, summary, !!d.run?.fake, nodeErrs.get(i.inst));
       const openSession = el('button', {}, ['查看会话']);
       openSession.addEventListener('click', () => {
         location.hash = hrefSession(slug, runId, i.inst);
@@ -1024,6 +1005,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
             el('span', { class: 'mono' }, [i.inst]),
             el('span', { class: `badge ${phaseClass(i.phase)}`, title: i.phase }, [statusLabel(i.phase)]),
           ]),
+          ...(explanation ? [el('div', { class: 'kv' }, [explanation])] : []),
           ...verdictZone,
           ...filesZone,
           ...dvView,
@@ -1032,9 +1014,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           ]),
           ...(i.branch !== undefined ? [el('div', { class: 'kv mono muted' }, [i.branch])] : []),
           ...(i.usage !== undefined ? [el('div', { class: 'kv' }, [`token ${i.usage}`])] : []),
-          ...(i.failedKind !== undefined ? [el('div', { class: 'kv' }, [`执行情况：${failureKindLabel(i.failedKind)}`])] : []),
-          ...(i.exitReason !== undefined ? [el('div', { class: 'kv muted' }, [`退出原因：${exitReasonLabel(i.exitReason) || '已完成'}`])] : []),
-          ...instNodeErrLines(i.inst),
           ...(i.worktree !== undefined ? [el('div', { class: 'kv muted mono' }, [i.worktree])] : []),
           ...(!d.run?.fake ? [el('div', { class: 'kv' }, [openSession])] : []),
         ]),
@@ -1084,12 +1063,15 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
 
   function renderInsts(d: RunDetail): void {
     const tbody = el('tbody', {});
+    const summary = failureSummary(d);
     for (const i of d.insts) {
-      // 失败种类与终态归因并列时恒有一列空——合并为一列；成功行的 completed 由相位徽标表达，不重复
-      const outcome =
-        i.failedKind !== undefined
-          ? failureKindLabel(i.failedKind, true)
-          : exitReasonLabel(i.exitReason);
+      const session = nodeErrs.get(i.inst);
+      const outcome = attemptExplanation(i, summary, !!d.run?.fake, session) || exitReasonLabel(i.exitReason);
+      const facts = [
+        i.failedKind, i.failedKind ? i.exitReason : '',
+        i.exit ? `code=${i.exit.code} · ${i.exit.wallS}s` : '',
+        session && 'reason' in session ? `会话不可用 · ${session.reason}` : '',
+      ].filter(Boolean).join(' · ');
       // token 细分收进悬停（表格横宽的主因），格内只留总量
       const usage = i.usage !== undefined ? splitUsage(i.usage) : null;
       tbody.append(
@@ -1100,7 +1082,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           el('td', {}, [el('span', { class: `badge ${phaseClass(i.phase)}`, title: i.phase }, [statusLabel(i.phase)])]),
           el('td', { class: 'mono' }, [i.branch ?? '']),
           el('td', { ...(usage !== null ? { title: i.usage! } : {}) }, [usage !== null ? usage.total : '']),
-          el('td', { title: [i.failedKind, i.exitReason].filter(Boolean).join(' · ') }, [outcome]),
+          el('td', {}, [outcome, ...(facts ? [el('div', { class: 'muted' }, [facts])] : [])]),
         ]),
       );
     }

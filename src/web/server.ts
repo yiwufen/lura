@@ -14,6 +14,7 @@ import { artifactsRef } from '../repo/refs.ts';
 import { git, gitBuffer } from '../repo/git.ts';
 import { lsArtifacts } from '../repo/artifacts/materialize.ts';
 import { EventLog } from '../events/log.ts';
+import type { Event } from '../events/types.ts';
 import { fold } from '../events/fold.ts';
 import { groupPidsOf, localLiveness, reconcile, runView, type RunView } from '../report/reconcile.ts';
 import { buildRunReport } from '../report/run.ts';
@@ -39,6 +40,24 @@ import type { ChatRow } from './dshsessions.ts';
 import { taskExcerpt } from './ui/util.ts';
 
 const HOST = '127.0.0.1';
+
+/** stop_requested 属于整次运行，只有启动与退出之间的请求才与这次尝试有关。 */
+function attemptExits(events: Event[]) {
+  const starts = new Map<string, number>();
+  const exits = new Map<string, { code: number; wallS: number; stopRequested?: boolean }>();
+  let stop = -1;
+  for (const [index, event] of events.entries()) {
+    if (event.type === 'spawned') starts.set(event.inst, index);
+    if (event.type === 'stop_requested') stop = index;
+    if (event.type !== 'exited') continue;
+    const start = starts.get(event.inst);
+    exits.set(event.inst, {
+      code: event.code, wallS: event.wall_s,
+      ...(start !== undefined && stop > start ? { stopRequested: true } : {}),
+    });
+  }
+  return exits;
+}
 
 /** URL 路径分量防注入：slug/runId/制品路径不接受遍历与绝对路径 */
 function safeSegment(seg: string): boolean {
@@ -823,6 +842,7 @@ export function startWebServer(opts: {
         // GET /runs/:id —— 详情 JSON（fold 全量 + token 合计 + 决策记录 + 验证结论，D-14）
         if (req.method === 'GET' && parts.length === 5) {
           const ref = artifactsRef(runId);
+          const exits = attemptExits(loaded.events);
           const decision = state.adopted
             ? await readArtifactJson(repoDir, ref, `${state.adopted.inst}/routing-decision.json`)
             : null;
@@ -868,6 +888,7 @@ export function startWebServer(opts: {
               ...(i.worktree ? { worktree: i.worktree.path, branch: i.worktree.branch } : {}),
               ...(i.usage ? { usage: fmtTokens(i.usage.tokens) } : {}),
               ...(i.failedKind ? { failedKind: i.failedKind } : {}),
+              ...(i.failedKind && exits.has(i.inst) ? { exit: exits.get(i.inst) } : {}),
               ...(i.exitReason ? { exitReason: i.exitReason } : {}),
             })),
           });

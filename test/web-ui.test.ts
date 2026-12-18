@@ -20,7 +20,9 @@ import { slugOfUrl } from '../src/slug.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
 import { branchChoices, DEFAULT_BASE } from '../src/web/ui/launchForm.ts';
 import { automaticGraph, graphChoices } from '../src/web/ui/graphChoices.ts';
-import { failureSummary, failureHint, authFailure, exitReasonLabel } from '../src/web/ui/failure.ts';
+import {
+  attemptExplanation, canCheckAuth, exitReasonLabel, failureHint, failureSummary, sessionEvidence,
+} from '../src/web/ui/failure.ts';
 import { integrationChips, exitLabels, deliveryAction } from '../src/web/ui/integration.ts';
 import type { ChatRow } from '../src/web/dshsessions.ts';
 import type { GraphDoc } from '../src/graph/schema.ts';
@@ -1042,6 +1044,8 @@ test('web-ui 交付动作：URL 源直接开 PR，探测中不猜合并方向，
   assert.equal(deliveryAction(true, null, data, 'main'), 'done');
 });
 
+const authError = { kind: 'error' as const, time: 4, text: '401: 私有错误内容', code: 'AUTH' };
+
 test('web-ui 失败提示只取终态可调整的限制，不展示轮次、原始诊断或残留实例', () => {
   const categories = new Set<string>();
   for (const failedKind of ['crash', 'timeout', 'contract', 'budget-exhausted']) {
@@ -1053,7 +1057,7 @@ test('web-ui 失败提示只取终态可调整的限制，不展示轮次、原�
     const summary = failureSummary(data);
     assert.equal(summary.instance, focus);
     assert.equal(summary.kind, failedKind);
-    const hint = failureHint(summary, false);
+    const hint = failureHint(summary);
     if (failedKind === 'timeout') assert.match(hint, /step.*时限/);
     else if (failedKind === 'budget-exhausted') assert.match(hint, /step.*token 上限/);
     else assert.equal(hint, '');
@@ -1064,7 +1068,7 @@ test('web-ui 失败提示只取终态可调整的限制，不展示轮次、原�
     const duplicate = { ...focus, inst: 'another', slot: 2 };
     assert.equal(failureSummary({ ...data, insts: [...insts, duplicate] }).instance, undefined);
     for (const t of [null, { ...terminal, status: 'delivered' }, { ...terminal, status: 'aborted' }]) {
-      assert.equal(failureHint(failureSummary({ ...data, terminal: t }), true), '');
+      assert.equal(failureHint(failureSummary({ ...data, terminal: t }), authError), '');
     }
   }
   assert.equal(categories.size, 4);
@@ -1074,21 +1078,150 @@ test('web-ui 明确的认证失败才提醒，旧会话、并行歧义和退出�
   const inst = { inst: 'job-1', node: 'job', attempt: 1, phase: 'failed', failedKind: 'crash', exitReason: 'error' };
   const terminal = { status: 'failed', why: "节点 'job' 第 1 次尝试失败（进程崩溃 crash）：exit=1 signal=-。重试已耗尽" };
   const data = { terminal, insts: [inst], verdicts: null };
-  const last = { kind: 'error' as const, time: 4, text: '401: 私有错误内容', code: 'AUTH' };
+  const last = authError;
   const summary = failureSummary(data);
-  const hint = failureHint(summary, authFailure(last));
+  const hint = failureHint(summary, last);
   assert.match(hint, /认证.*密钥/);
   assert.doesNotMatch(hint, /401|私有|AUTH|exit/);
   for (const row of [undefined, { ...last, code: 'unknown' }, { ...last, code: undefined }]) {
-    assert.equal(failureHint(summary, authFailure(row)), '');
+    assert.equal(failureHint(summary, row), '');
   }
   for (const insts of [[], [inst, { ...inst, inst: 'sibling' }], [{ ...inst, exitReason: 'aborted' }],
     [{ ...inst, attempt: 0 }], [{ ...inst, failedKind: 'timeout' }]]) {
-    assert.equal(failureHint(failureSummary({ ...data, insts }), true), '');
+    assert.equal(failureHint(failureSummary({ ...data, insts }), last), '');
   }
   assert.equal(exitReasonLabel('completed'), '');
   assert.equal(exitReasonLabel('future-code'), 'future-code');
   assert.equal(new Set(['aborted', 'blocked', 'interrupted', 'max-tokens', 'error'].map(exitReasonLabel)).size, 5);
+});
+
+test('web-ui 缺少协议原因也检查唯一终态会话，缺密钥与认证失败分别指引', () => {
+  const i = { inst: 'task-2', node: 'task', attempt: 2, phase: 'failed', failedKind: 'crash' };
+  const prior = { ...i, attempt: 1, inst: 'task-1' };
+  const terminal = { status: 'failed', why: "节点 'task' 第 2 次尝试失败（分类 crash）：exit=2 signal=-。重试已耗尽" };
+  const missing = { ...authError, code: 'MISSING_CREDENTIAL', text: '私有路径 401' };
+  const evidence = sessionEvidence([missing]);
+  for (const focus of [i, { ...i, exit: { code: 2, wallS: 10 } }, { ...i, exitReason: 'error' }]) {
+    const summary = failureSummary({ insts: [prior, focus], terminal, verdicts: null });
+    assert.equal(summary.instance, focus);
+    assert.ok(canCheckAuth(summary));
+    const hint = failureHint(summary, evidence.last);
+    assert.match(hint, /缺少模型密钥.*配置.*重新发起/);
+    assert.doesNotMatch(hint, /登录|认证失败|私有|401|MISSING|crash|exit=|尝试|实例/);
+    assert.match(failureHint(summary, authError), /认证失败.*检查/);
+    const text = attemptExplanation(focus, summary, false, evidence);
+    assert.match(text, /缺少模型密钥/);
+    assert.doesNotMatch(text, /请|重新发起|私有|401|MISSING/);
+    assert.equal(failureHint(summary, sessionEvidence([missing, { kind: 'assistant', text: 'MISSING_CREDENTIAL', time: 5 }]).last), '');
+    assert.equal(failureHint(summary, { ...missing, code: 'unknown', text: missing.code }), '');
+  }
+});
+
+test('web-ui 缺少协议原因不从并行、停止、无退出码或终态自由文本推断凭据问题', () => {
+  const i = { inst: 'task-1', node: 'task', attempt: 1, phase: 'failed', failedKind: 'crash' };
+  const prefix = "节点 'task' 第 1 次尝试失败（分类 crash）：";
+  const missing = { ...authError, code: 'MISSING_CREDENTIAL' };
+  const exit = { code: 1, wallS: 8 };
+  for (const [insts, detail] of [
+    [[i, { ...i, inst: 'other' }], 'exit=1 signal=-'],
+    [[{ ...i, exit: { ...exit, stopRequested: true } }], 'exit=1 signal=-'],
+    [[{ ...i, exit: { ...exit, code: -1 } }], 'exit=1 signal=-'],
+    [[{ ...i, exit: { ...exit, code: 0 } }], 'exit=1 signal=-'],
+    [[{ ...i, exit, exitReason: 'completed' }], 'exit=1 signal=-'],
+    [[i], '其他内容：exit=1 signal=-'], [[i], 'exit=null signal=-'], [[i], 'exit=0 signal=-'],
+  ] as [RunDetail['insts'], string][]) {
+    const summary = failureSummary({ insts, terminal: { status: 'failed', why: prefix + detail }, verdicts: null });
+    assert.equal(canCheckAuth(summary), false);
+    assert.equal(failureHint(summary, missing), '');
+  }
+});
+
+test('web-ui 会话查找、缺档、版本、解码和请求错误分别解释，不展示私有诊断', () => {
+  const i = { inst: 'n-1', node: 'n', attempt: 1, phase: 'failed', failedKind: 'crash' };
+  for (const [code, expected] of [
+    ['no-worktree', /缺少.*查找.*信息/], ['session-not-found', /未找到.*可能未生成或已清理/],
+    ['unsupported-version', /不支持.*会话格式/], ['unreadable', /已找到.*无法读取/],
+    ['其他错误 session-not-found', /无法读取.*无法确认/],
+  ] as const) {
+    const text = attemptExplanation(i, {}, false, { reason: code + '：私有路径' });
+    assert.match(text, expected);
+    assert.ok(!text.includes(code));
+    assert.doesNotMatch(text, /私有|请|重试|从未/);
+  }
+});
+
+test('web-ui 每次尝试独立说明，模拟、会话读取中、不可读和无报错不混淆', () => {
+  const i = { inst: 'n-1', node: 'n', attempt: 1, phase: 'failed', failedKind: 'crash' };
+  const unknown = sessionEvidence([]);
+  const messages = [
+    attemptExplanation(i, {}, true, undefined),
+    attemptExplanation(i, {}, false, null),
+    attemptExplanation(i, {}, false, { reason: 'session-not-found 私有路径' }),
+    attemptExplanation({ ...i, exit: { code: 30, wallS: 8 } }, {}, false, unknown),
+  ];
+  assert.match(messages[0]!, /模拟.*没有会话/);
+  assert.match(messages[1]!, /正在读取/);
+  assert.match(messages[2]!, /无法读取/);
+  assert.match(messages[3]!, /没有.*失败原因/);
+  for (const text of messages) assert.doesNotMatch(text, /crash|意外退出|私有|请|重试|重新发起|session-not-found|30/);
+  for (const failedKind of ['contract', 'timeout', 'budget-exhausted']) {
+    const text = attemptExplanation({ ...i, failedKind, exitReason: 'completed' }, {}, true, unknown);
+    assert.equal(text, failureKindLabel(failedKind, true));
+    assert.doesNotMatch(text, /已完成|模拟/);
+  }
+  assert.equal(attemptExplanation({ ...i, phase: 'succeeded', failedKind: undefined }, {}, false, unknown), '');
+});
+
+test('web-ui 只解释末行结构化错误，诊断保留原文，普通错误不生成操作提示', () => {
+  const i = { inst: 'n-1', node: 'n', attempt: 1, phase: 'failed', failedKind: 'crash', exitReason: 'error' };
+  const old = { kind: 'error' as const, time: 1, code: 'AUTH', text: '私有错误' };
+  for (const [code, expected] of [
+    ['TRANSPORT', /连接失败/], ['INVALID_REQUEST', /未接受.*请求/], ['401', /认证失败/], ['unknown', /执行记录/],
+  ] as const) {
+    const last = { ...old, time: 2, code, text: 'AUTH 401 私有文本' };
+    const evidence = sessionEvidence([old, last]);
+    assert.deepEqual(evidence.errors, [old, last]);
+    const text = attemptExplanation(i, {}, false, evidence);
+    assert.match(text, expected);
+    assert.doesNotMatch(text, /私有|401|AUTH|crash|请检查/);
+    const fromSession = attemptExplanation({ ...i, exitReason: undefined }, {}, false, evidence);
+    assert.match(fromSession, expected);
+    assert.match(fromSession, code === 'unknown' ? /会话.*错误详情.*执行记录/ : /^会话记录显示：/);
+    if (code !== '401') {
+      assert.doesNotMatch(text, /认证/);
+      assert.equal(failureHint({ instance: i, kind: 'crash', node: i.node, detail: '' }, evidence.last), '');
+    }
+  }
+  const rows = sessionEvidence([old, { kind: 'assistant', time: 2, text: 'AUTH' }]);
+  assert.equal(rows.last, undefined);
+  assert.doesNotMatch(attemptExplanation(i, {}, false, rows), /认证|私有/);
+  assert.doesNotMatch(attemptExplanation({ ...i, exitReason: 'completed' }, {}, false, sessionEvidence([old])), /认证|已完成/);
+});
+
+test('web-ui 恢复与启动证据须唯一匹配，不能靠负值或残留会话断言崩溃、停止或认证失败', () => {
+  const i = { inst: 'n-1', node: 'n', attempt: 1, phase: 'failed', failedKind: 'crash', exitReason: 'error' };
+  const session = sessionEvidence([{ kind: 'error', code: 'AUTH', time: 1, text: '私有' }]);
+  for (const [detail, expected] of [
+    ['孤儿 attempt 收敛：supervisor 中断后重放', /恢复.*结束记录/],
+    ['未收集 attempt 收敛：supervisor 断电', /结果未能登记/],
+    ['exit=null signal=-；spawn 失败：私有', /未能启动/],
+    ['exit=null signal=SIGTERM。重试已耗尽', /终止信号/],
+  ] as const) {
+    const terminal = { status: 'failed', why: `节点 'n' 第 1 次尝试失败（进程崩溃 crash）：${detail}` };
+    const summary = failureSummary({ insts: [i], terminal, verdicts: null });
+    const text = attemptExplanation(i, summary, false, session);
+    assert.match(text, expected);
+    assert.doesNotMatch(text, /私有|crash|认证|崩溃/);
+    assert.equal(failureHint(summary, session.last), '');
+    const sibling = { ...i, inst: 'n-other' };
+    assert.doesNotMatch(attemptExplanation(sibling, summary, false, session), expected);
+    const parallel = failureSummary({ insts: [i, sibling], terminal, verdicts: null });
+    assert.doesNotMatch(attemptExplanation(i, parallel, false, session), expected);
+  }
+  const exit = { code: -1, wallS: 0 };
+  assert.doesNotMatch(attemptExplanation({ ...i, exit }, {}, false, session), /崩溃|停止请求|认证|恢复/);
+  assert.match(attemptExplanation({ ...i, exit: { ...exit, stopRequested: true } }, {}, false, session), /停止请求/);
+  assert.match(attemptExplanation({ ...i, exit: { ...exit, code: 0 } }, {}, false, session), /未能登记/);
 });
 
 test('web-ui 验证未过只关联当轮证据，流程内部失败不要求用户排查', () => {
@@ -1099,14 +1232,14 @@ test('web-ui 验证未过只关联当轮证据，流程内部失败不要求用�
     const terminal = { status: 'failed', why };
     const summary = failureSummary({ insts, verdicts, terminal });
     assert.equal(summary.instance, verify);
-    assert.equal(failureHint(summary, true), '');
+    assert.equal(failureHint(summary, authError), '');
     const later = { ...verify, inst: 'check-3', attempt: 3 };
     assert.equal(failureSummary({ insts: [...insts, later], verdicts, terminal }).instance, undefined);
   }
   for (const why of ['多个分支在合并时冲突', '未知原因 exit=1', 'fanout 数量解析失败', '孤儿 attempt 收敛', '未收集 attempt 收敛']) {
     const summary = failureSummary({ insts, verdicts, terminal: { status: 'failed', why } });
     assert.equal(summary.instance, undefined);
-    assert.equal(failureHint(summary, true), '');
+    assert.equal(failureHint(summary, authError), '');
   }
 });
 
