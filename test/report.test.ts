@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { ok, strictEqual, deepStrictEqual } from 'node:assert';
+import { ok, strictEqual, deepStrictEqual, throws } from 'node:assert';
 import { fixedSection } from '../src/report/sections.ts';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
@@ -257,6 +257,24 @@ test('制品固定小节截取（ADR-027）——按标题取正文到下一个�
   strictEqual(fixedSection('## 已知限制与未覆盖项\n- x\n', '已知限制'), null, '变形标题不算命中');
   // 小节名里的正则特殊字符按字面匹配
   strictEqual(fixedSection('## A.B（x）\n- y\n', 'A.B'), '- y');
+});
+
+test('report: 只读回查不依赖执行工具，仍校验图与 preset，实际启动仍检查 PATH', async t => {
+  const dir = tmpRoot(t);
+  const presetsDir = repoPresetsDir();
+  const id = 'verify-single@1.0.0';
+  const graphText = readFileSync(builtinGraphPath(id), 'utf8');
+  const opts = { repoDir: dir, runId: 'offline', events: [], graphText, presetsDir };
+  const previous = process.env.PATH;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PATH;
+    else process.env.PATH = previous;
+  });
+  process.env.PATH = dir;
+  throws(() => loadBuiltinGraph(id, loadRegistry(presetsDir)), /environment requires/);
+  deepStrictEqual(await collectVerdicts(opts), []);
+  strictEqual(await collectVerdicts({ ...opts, presetsDir: dir }), null);
+  strictEqual(await collectVerdicts({ ...opts, graphText: 'nodes: {}' }), null);
 });
 
 test('report ADR-026/027: 单发验证（无 verdict 路由）的结论也上浮——载体按类型流回查；red 是制品事实，run 照常 delivered', async (t: TestContext) => {
