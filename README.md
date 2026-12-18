@@ -59,13 +59,13 @@ dsh-orchestra web
 # web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
 ```
 
+> **Windows 安全提示**　所有真实任务节点（含规划和验证）都会请求 `danger-full-access`，可用当前账户权限修改工作区外的文件。仅运行可信的任务、仓库和模板。详见[使用手册](docs/usage.md#windows-permissions)。
+
 发起表单会检查本机环境。有问题就展开提示，按步骤处理后点「重新检查」，不用重填任务。检查不调用模型，找不到凭据文件也不代表密钥不可用。实际认证失败时，任务页有配置方法。第三方模型在 dsh 中改过后，用 `dsh-orchestra doctor --fix` 同步配置。详见[模型与凭据](docs/usage.md#模型与凭据)。
 
 浏览器里的第一次任务（真跑，耗真实 token）：工作台发起表单 → 图选 `code-loop`（旗舰交付环：需求 → 实现 ⇄ 独立验证；内嵌图示随之展开，点击节点可按需改模型、思考深度与 token 上限，不动 = 跟随缺省）、起点分支缺省 main → 提交后实时图监督、节点会话回放 → 终态 delivered 后制品审阅（验证结论角标答方向、节点注意力卡答内容——逐条验收明细、保留项与未验证项也在卡上，带保留的 green 不等于全绿）。最后取回交付：`dsh-orchestra fetch --project demo --into /path/to/your-repo`（物化为同名分支 `run/<id>/mainline`，不碰你的当前分支）→ `merge`（本地 `--no-ff` 合入 main，可整体 revert）或 `pr`（push + 开 PR 合入远程 main）。
 
 ## 命令行模式
-
-Windows 用户请注意，dsh 0.2.2-rc.1 默认的 Windows ACL 沙箱不支持 Git 提交所需的额外可写目录。`doctor` 与 Web 发起前会说明这一已知限制，仍允许发起。纯文件输出不受这项限制。
 
 CLI 与 web 同一运行时、同一命令面。直跑旗舰交付环（需求 → 实现 ⇄ 独立验证红回环；节点是真实 dsh preset。要求 dsh ≥0.2（ADR-025），模型配置读 `~/.dsh/profiles/orchestra-node/cordis.patch.yml`，凭据沿用 `~/.dsh` 原位；环境异常时 `dsh-orchestra doctor` 体检指路）：
 
