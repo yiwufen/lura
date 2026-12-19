@@ -111,7 +111,7 @@ export function composeJob(opts: {
   }
   lines.push(`- 工作区：分支 ${opts.branch}，基线 ${opts.base}`);
   // 运行时只陈述事实（身份/输入/工作区），交付契约（含是否 commit）全在 node-spec completion——
-  // 通用尾句曾对 file 信道节点下不可能指令（§8.13-5），契约单源化后删除
+  // 通用尾句曾对 file 信道节点下不可能指令，契约单源化后删除
   lines.push(`完成标准：${target.spec.completion}`);
   const text = `${lines.join('\n')}\n`;
   return { text, sha: createHash('sha256').update(text).digest('hex'), inputs: opts.inputs };

@@ -187,7 +187,7 @@ export async function buildRunReport(opts: {
   out.push('');
 
   // ── 节点时间线：每节点逐 attempt（成功 = 制品与耗时；失败 = kind 与缺失明细）
-  // fanout 实例行带实例名轨标识（§8.17-8：多轨同 attempt 失败行否则不可区分）
+  // fanout 实例行带实例名轨标识（多轨同 attempt 失败行否则不可区分）
   out.push('── 节点时间线 ──');
   for (const [node, fact] of state.nodeFacts) {
     const insts = [...state.insts.entries()]

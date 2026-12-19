@@ -7,7 +7,7 @@ import { git, gitOk } from './git.ts';
  *
  * 不变量：喂给 update-ref 的名字必须带 refs/ 全名前缀——update-ref 按字面落盘，
  * 无前缀名字会写成 $GIT_DIR/<名字> 的游离伪引用，fetch/for-each-ref 不可见
- * （用户级实测发现三，§8.8-7）。worktree add -b / rev-parse 消费短名（按
+ * （用户级实测发现）。worktree add -b / rev-parse 消费短名（按
  * refs/heads/ 解释），两种约定按调用点解析语义选用，禁止按函数形态类比混用。
  */
 

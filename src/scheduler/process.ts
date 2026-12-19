@@ -233,7 +233,7 @@ let groupAddressingOverride: boolean | undefined;
  * 负 pid 组寻址能力（implementation §6.14 能力探测）：
  * 模块级一次性探测。判别式 = 牺牲品正 pid 活 ∧ 负 pid ESRCH → 能力缺席——正 pid 复核排除
  * 牺牲品竞态退出的假阴性；EPERM 等 = 能力在只是权限面，保守 true。Linux/macOS 恒 true、
- * Windows 恒 false（§8.58-2 实测）。
+ * Windows 恒 false（实测）。
  */
 export function groupAddressingSupported(): boolean {
   if (groupAddressingOverride !== undefined) return groupAddressingOverride;

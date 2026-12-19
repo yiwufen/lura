@@ -4,7 +4,7 @@ import { git } from '../repo/git.ts';
 import type { NodeSpec, OutputConvention } from '../nodespec/schema.ts';
 
 /**
- * 收集时契约验证（roadmap T2.3，design §8.4 第②步 / implementation §6.6 第三行）：
+ * 收集时契约验证（roadmap T2.3，design §8.4 第②步 / implementation §6.6）：
  * 输出存在性、git 信道非空 diff、证据伴随、verdict 产物 schema——全部确定性检查，零 token。
  */
 

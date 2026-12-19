@@ -1,5 +1,5 @@
 /**
- * 评估器读面的钉子（ADR-028）：golden 日志逐位复现 M31 文档数（implementation §8.77）；
+ * 评估器读面的钉子（ADR-028）：golden 日志逐位复现 M31 文档数；
  * invalid 规则逐条可触发。纪律：reader 每新读一个字段，同步在这里加一条 golden 断言。
  */
 import { test } from 'node:test';

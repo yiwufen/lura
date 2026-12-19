@@ -18,7 +18,7 @@ import type { FakePluginPlan } from '../src/fake/plan.ts';
 
 /**
  * v2 M8 验收（roadmap §3.6，ADR-007）：条件边求值器执行语义——
- * 多轮收敛、反馈预算超限（诚实地板 / goto 升级路由）、exhausted 放弃终态（§8.5-13 清偿）、
+ * 多轮收敛、反馈预算超限（诚实地板 / goto 升级路由）、exhausted 放弃终态、
  * 回路由后中断 resume、with 证据回带物化、预算软着陆在修复轮生效。
  */
 
@@ -80,7 +80,7 @@ failure_routes:
   - { node: coding, on: exhausted, goto: reviewer, with: [test-report] }
 `;
 
-/** 放弃终态图：coding 耗尽升级到无入边的 auditor，原节点判放弃（v1 此形态死锁，§8.5-13） */
+/** 放弃终态图：coding 耗尽升级到无入边的 auditor，原节点判放弃（v1 此形态死锁） */
 const ABANDON_GRAPH = `
 graph: abandon@1.0.0
 nodes:
@@ -156,7 +156,7 @@ test('e2e v2: 反馈预算耗尽且声明升级路由——证据回带 goto 目
   ok(seen['reviewer-1']?.includes('testing-2'), `reviewer 应物化 testing-2 的红报告: ${seen['reviewer-1']}`);
 });
 
-test('e2e v2: exhausted 升级后原节点判放弃——delivered 不再死锁（implementation §8.5-13 清偿）', async (t: TestContext) => {
+test('e2e v2: exhausted 升级后原节点判放弃——delivered 不再死锁', async (t: TestContext) => {
   const p = await setup(t);
   const graph = loadGraph(ABANDON_GRAPH, registry);
   const result = await run(p, { behaviors: { coding: 'crash' }, graph });
