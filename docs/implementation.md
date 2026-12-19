@@ -86,7 +86,7 @@ budget: { wall_clock_s: 1800, max_attempts: 2 }   # 图 retry 是重试权威，
 
 指针纪律的模板化；不内联任何制品内容。文件输入指针 = `inputs/<生产实例>/<basename>`，与制品树地址同构（design §8.3）——生产实例由派发时就绪态解析（该生产节点最新成功登记的实例，§6.9）。
 
-**分层规则（§8.13-5 修正）**：运行时只陈述事实（身份/输入指针/工作区），交付契约（产出落位、是否提交、纯度）**单源**于 node-spec 的 completion——通用尾句「完成后所有产出落在约定位置并提交」曾对 file 信道节点构成不可能指令，已删除；新 preset 的 completion 自洽陈述交付方式即可（规则停在原理层，不按信道形态枚举条款——枚举随新形态漂移，原理不漂移）。
+**分层规则**：运行时只陈述事实（身份/输入指针/工作区），交付契约（产出落位、是否提交、纯度）**单源**于 node-spec 的 completion——通用尾句「完成后所有产出落在约定位置并提交」曾对 file 信道节点构成不可能指令，已删除；新 preset 的 completion 自洽陈述交付方式即可（规则停在原理层，不按信道形态枚举条款——枚举随新形态漂移，原理不漂移）。
 
 ### 6.3 制品登记（无工作区的 git plumbing 序列）
 
@@ -129,7 +129,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 
 图声明 verdict 路由时，按图与契约定位文件信道的 JSON 报告，读取顶层 `verdict`（green 或 red）。所需报告缺失或不合法属于契约失败。有效 red 可通过路由携带证据返回生产者，回环次数由图约束，不消耗节点失败重试额度。详见 [ADR-007](./decisions.md#adr-007)。
 
-**未决边界**　图未声明 verdict 路由时的行为与设计 §10.4 有冲突，见[路线图 §8](./roadmap.md#pending)与 [ADR-026](./decisions.md#adr-026)。修改前须用户裁定。
+**边界**　图未声明 verdict 路由时不解析 verdict，red 是制品事实，run 照常 delivered；报告按 `verdictCarrierOf` 上浮（[ADR-026](./decisions.md#adr-026) 决策 2、[ADR-027](./decisions.md#adr-027) 决策 7）。
 
 ### 6.9 就绪判定（seq 比较规则，fold 推导）
 
@@ -139,7 +139,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **新鲜度**：e 中至少一个生产者的最近 `registered` seq > N 的最近 `node_ready` seq（`max(lastRegSeq) > lastReadySeq`，默认 0）。
 
 - `routed{to}` 事件把 to 的最近尝试标记清零——goto 节点输入未变也重新 eligible；
-- 下游自动重跑：反馈环中**只需重跑的生产者**重新登记即满足新鲜度，静态生产者（如 requirement）不重新登记不算欠账——单生产者 seq 全量比较会把回环卡死，此规则是实测修正（§8.3-3）；
+- 下游自动重跑：反馈环中**只需重跑的生产者**重新登记即满足新鲜度，静态生产者（如 requirement）不重新登记不算欠账——单生产者 seq 全量比较会把回环卡死，此规则是实测修正；
 - 文件信道消费指针解析：`(类型, 生产节点) → 最新成功登记实例`，树路径 = `<该实例>/<basename>`——与 git 信道出芽（latestSucceededBranch）同取"最新 attempt 胜出"，verdict 回路由后消费者自然取到重跑生产者的新实例制品；
 - 根节点（无入边）：`lastReadySeq === 0` 才派发（首轮或 routed 重置后恰好一次）；
 - 每轮循环从磁盘全量重放 fold（日志小、确定性；崩溃恢复零额外机制）。
@@ -204,10 +204,10 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 
 **定位**：多平台适配的第一刀（诚实化，[ADR-020](./decisions.md#adr-020) 前置）。原则 = **零行为变更的诚实化**——不加任何新执法动作（taskkill / 直杀等是下一刀的降级矩阵条目），只把"静默空转的执法"变成"可见的降级事实"。上游做法 = fail-closed + 诚实分级。
 
-- **组寻址能力探测**（process.ts；§6.16"能力探测采事实"形态，零 `process.platform` 分支）：`groupAddressingSupported()` 模块级缓存一次性探测——spawn 牺牲品 detached 子进程，正 pid 探活成功后试负 pid signal 0；**判别式 = 正 pid 活 ∧ 负 pid ESRCH → 能力缺席**（区分牺牲品竞态退出，杜绝 POSIX 假阴性）。Linux/macOS 恒 true、Windows 恒 false（§8.58-2 实测）。`setGroupAddressingOverride(v?)` 测试缝（dsh `internals.platform` 注入先例——Linux CI 离线覆盖能力缺席分支）。
+- **组寻址能力探测**（process.ts；§6.16"能力探测采事实"形态，零 `process.platform` 分支）：`groupAddressingSupported()` 模块级缓存一次性探测——spawn 牺牲品 detached 子进程，正 pid 探活成功后试负 pid signal 0；**判别式 = 正 pid 活 ∧ 负 pid ESRCH → 能力缺席**（区分牺牲品竞态退出，杜绝 POSIX 假阴性）。Linux/macOS 恒 true、Windows 恒 false（实测）。`setGroupAddressingOverride(v?)` 测试缝（dsh `internals.platform` 注入先例——Linux CI 离线覆盖能力缺席分支）。
 - **probeGroup 三态**：`GroupVerdict = 'alive' | 'dead' | 'unknown'`，能力缺席 → unknown（不猜）；非法 pid 保守 alive（原语义）。消费面涟漪：`Liveness.groupsAlive` 三态 + reconcile orphan 判定（见 §6.13 增补）。
 - **ensureGroupDead 返回 `'dead' | 'incapable'`**：能力缺席立即返 incapable（不发无效信号、不空等）；resume 孤儿收敛收 incapable 时**记账照旧收敛**（exited code -1 + attempt_failed——run 不悬置），exited detail 注记「组杀不可用，进程可能仍在」并落 enforcement_gap。
-- **`node_injected` 增 `delivered?: boolean`**（可选字段，旧日志容忍同 `exited.detail` 先例；fold 无 case、零呈现涟漪）：BudgetGuard 捕获 `sendCommand` 投递布尔入事件（soft/hard 均带）。修复平台无关现行 bug——Linux 插件 listen 降级时（socket EINVAL 静默关闭）同样投递失败谎报 hard（§8.58-2 第四项）。
+- **`node_injected` 增 `delivered?: boolean`**（可选字段，旧日志容忍同 `exited.detail` 先例；fold 无 case、零呈现涟漪）：BudgetGuard 捕获 `sendCommand` 投递布尔入事件（soft/hard 均带）。修复平台无关现行 bug——Linux 插件 listen 降级时（socket EINVAL 静默关闭）同样投递失败谎报 hard。
 - **新事件 `enforcement_gap`（observe 类，fold 无 case——纯审计，同 node_injected 先例）**：`{type:'enforcement_gap', inst, op:'wallclock-kill'|'graceful-close'|'orphan-convergence', pid}`。三条产生通道：launchNode opts 增 `onEnforcementGap` 回调（墙钟超时触发时能力缺席——kill 发生在 promise 内部无事件句柄，回调是唯一通道）；`terminate()` 返 boolean（false = 能力缺席未发信号），loop 优雅关闭路径逐 inst 落事件；resume 孤儿收敛见上。呈现面零改（审计事件，读面消费待刀 C 需要时再议）。
 - **零改动面**：probePid/runlock（正 pid signal-0 三平台可用，§6.11 平台契约不变）；cmdStop SIGINT 语义（刀 C stop 方言）；studio escalateKill（Windows 上 TerminateProcess 可用无谎报）；协议/插件（delivered 是内部事件非协议字段——node-protocol.md 零改动）；spawn/超时行为本身（能力在场路径逐字节不变）。
 
@@ -219,7 +219,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **launchNode 诚实失败**：child 补挂 `error` 事件——spawn 失败（ENOENT 等）resolve `{code:null, signal:null, timedOut:false, spawnError}`（SpawnResult 可选字段），done 永久 pending（run 挂死）根修；handleExit 对 spawnError 复用 attempt_failed 落败（不新增事件类型）。Linux 净收益（原 ENOENT 同样挂死）。
 - **组杀方言（process.ts 内部）**：私有 `canKillTree()` 收口（POSIX = groupAddressingSupported()；win32 = taskkill 可用性探测一次缓存）——**外部 API 签名全不变**（terminate/ensureGroupDead/probeGroup），loop/resume/reconcile 零改动。win32 原语 = `execFile('taskkill', ['/PID', pid, '/T', '/F'])`（无 shell，错误吞 best-effort）；墙钟回调（§6.14 能力缺席分支的方言化）：`ctrlEndpoint` 在（增强节点）→ sendCommand inject 收尾指令（budget.ts soft 同源 wrapupText）→ 宽限 → taskkill；黑盒直接 taskkill；**POSIX 路径逐字节不变**。probeGroup win32 = probePid(组长) 三态映射。cmdStop win32 = taskkill 树杀 supervisor + awaitPidExit（SIGINT 跨进程不可达；130/stop_requested Windows 如实缺席，恢复由 resume 承接）。launchNode opts 增可选 `ctrlEndpoint`（loop.ts 传 sockPath，变量已在手）。测试缝：killTree 原语注入（internals.platform 先例）。
 - **起始时刻入锁（消 /proc，ADR-019 决策 2 修订）**：runlock writeLock 增 `startMs = Date.now() − process.uptime()×1000`（旧锁缺字段容忍）；judgeSupervisor 阶梯简化 = 无锁→dead / pid 亡→dead / 其余→alive（startMs 审计事实）；procStartMs 删除。Windows 活 run 的 stopped-unknown 误报消除；复用对账语义变化与误判方向分析见 ADR-020 决策 4。
-- **ctrl 端点地址词汇（ipc.ts 新立）**：`agentCtrlPath(run, inst, agentDir)`——win32 = `\\.\pipe\dsh-orchestra-ctrl-<run>-<inst>`（sanitizeSlug 过滤）；POSIX = worktree 内 ctrl.sock + 100 字符护栏回落 tmpdir（原逻辑迁入）；`isPipeEndpoint(path)` 判别。loop.ts 路径决策改消费；插件/FAKE 桩残留 unlink 对 pipe 端点跳过（pipe 随末句柄自灭）；协议词汇零改动（node-protocol.md 措辞同步三处：下行信道按平台双形）。**验收读数 = Windows happy run `delivered:true` + `enforcement_gap` 归零**（§8.59-4 预言兑现）。
+- **ctrl 端点地址词汇（ipc.ts 新立）**：`agentCtrlPath(run, inst, agentDir)`——win32 = `\\.\pipe\dsh-orchestra-ctrl-<run>-<inst>`（sanitizeSlug 过滤）；POSIX = worktree 内 ctrl.sock + 100 字符护栏回落 tmpdir（原逻辑迁入）；`isPipeEndpoint(path)` 判别。loop.ts 路径决策改消费；插件/FAKE 桩残留 unlink 对 pipe 端点跳过（pipe 随末句柄自灭）；协议词汇零改动（node-protocol.md 措辞同步三处：下行信道按平台双形）。**验收读数 = Windows happy run `delivered:true` + `enforcement_gap` 归零**。
 
 ---
 
@@ -304,4 +304,4 @@ dsh 宿主的委托操作面出口：以 cordis 函数插件把四宿主单源�
 
 主包发布编译后的 CLI 和 Web、图与 preset 资产，并携带同版本节点插件。发布内容由 [package.json](../package.json) 的 files 清单限定。插件经协议与主包解耦，同一 tag 构建分发，避免版本错配。
 
-流程载体 [npm-release.yml](../.github/workflows/npm-release.yml)：push `v*` tag → 校验 tag 与 package.json 版本一致（tag 是发布意图唯一锚点）→ `npm ci` → `pnpm install --frozen-lockfile`（插件构建依赖，2026-09-11 起）→ `npm run build` → `npm test`（FAKE 桩离线套件 + dist 形态回归，CI 零模型调用）→ `pnpm -C packages/node-plugin test` → `pnpm -C packages/delegate test` → `npm publish`（`NPM_TOKEN` secret；**2026-11-16 起版本号含 prerelease 段（`x.y.z-<channel>.n`）发 `--tag <channel>` dist-tag，latest 只归正式版**——内测/候选版不占 latest，用户 `npm install` 零影响，仅显式 `@<channel>`/精确版本号可装；GitHub Release 对 prerelease 版本标 `--prerelease`）→ `npm pack` tgz + sha256 清单建 GitHub Release（对齐 deployer preset 的发布物清单纪律，§8.21）。触发语义：Actions 取 tag 所指提交上的 workflow 文件——流程变更须先合入基线分支再打 tag。
+流程载体 [npm-release.yml](../.github/workflows/npm-release.yml)：push `v*` tag → 校验 tag 与 package.json 版本一致（tag 是发布意图唯一锚点）→ `npm ci` → `pnpm install --frozen-lockfile`（插件构建依赖，2026-09-11 起）→ `npm run build` → `npm test`（FAKE 桩离线套件 + dist 形态回归，CI 零模型调用）→ `pnpm -C packages/node-plugin test` → `pnpm -C packages/delegate test` → `npm publish`（`NPM_TOKEN` secret；**2026-11-16 起版本号含 prerelease 段（`x.y.z-<channel>.n`）发 `--tag <channel>` dist-tag，latest 只归正式版**——内测/候选版不占 latest，用户 `npm install` 零影响，仅显式 `@<channel>`/精确版本号可装；GitHub Release 对 prerelease 版本标 `--prerelease`）→ `npm pack` tgz + sha256 清单建 GitHub Release（对齐 deployer preset 的发布物清单纪律）。触发语义：Actions 取 tag 所指提交上的 workflow 文件——流程变更须先合入基线分支再打 tag。

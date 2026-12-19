@@ -9,7 +9,7 @@ AI 端到端交付运行时：以 dsh preset 为唯一节点形态，用「制�
 https://github.com/user-attachments/assets/76bb2f71-7016-4954-9732-47dc5acf6dd6
 
 - npm 包：`@lihangcz/dsh-orchestra`，安装后可执行名为 `dsh-orchestra`
-- 当前版本 0.0.x（早期阶段）：命令面已稳定，文档见 [docs/usage.md](docs/usage.md)
+- 当前版本 0.7.x：命令面已稳定，文档见 [docs/usage.md](docs/usage.md)
 - 许可证：Apache-2.0（见 [LICENSE](LICENSE)）
 
 ## 什么时候用它

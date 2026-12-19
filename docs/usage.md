@@ -790,7 +790,7 @@ dsh-orchestra run --project demo --source /path/to/repo --task "写一份项目�
 
 ### 做「验证者」preset
 
-想让一个节点的验证结论能被图拿来路由（`failure_routes` 里的 `on: verdict:red`、边上的 `when: verdict:green`），它的报告必须是一个文件，JSON 顶层有 `"verdict"` 字段，值是 `"green"` 或 `"red"`。运行时只读这一个字段，其余字段随你。节点产出多种类型时，以路由 `with` 清单里属于它的最后一个类型为准。内置的参考实现是 `tester`（`test-report.json`：verdict、summary、逐条 checks，另有可选的 `reservations` 和 `unverified`）和 `ux-eval`（`ux-report.json` 加截图）。图里没声明任何 verdict 路由时，节点交了 red，run 直接失败。
+想让一个节点的验证结论能被图拿来路由（`failure_routes` 里的 `on: verdict:red`、边上的 `when: verdict:green`），它的报告必须是一个文件，JSON 顶层有 `"verdict"` 字段，值是 `"green"` 或 `"red"`。运行时只读这一个字段，其余字段随你。节点产出多种类型时，以路由 `with` 清单里属于它的最后一个类型为准。内置的参考实现是 `tester`（`test-report.json`：verdict、summary、逐条 checks，另有可选的 `reservations` 和 `unverified`）和 `ux-eval`（`ux-report.json` 加截图）。图里没声明 verdict 路由时，运行时不读这个字段：red 只是报告里的事实，run 照常 delivered，要不要回炉由你看报告决定。
 
 ### 写好 completion 与人格
 
