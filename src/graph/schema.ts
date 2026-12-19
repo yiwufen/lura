@@ -4,7 +4,7 @@ import { NAME_RE } from '../nodespec/schema.ts';
 /**
  * 图制品 schema 与解析（roadmap T1.1，design §6.1）。
  * 图是数据不是代码：加载即冻结，执行器不新增构造。字段级校验全量收集后一次性抛出。
- * fanout 是 v3 图语言特性（design §6.6 / ADR-008）：显式声明 N 来源 {source, count}。
+ * fanout 是 v3 图语言特性（design §6.5 / ADR-008）：显式声明 N 来源 {source, count}。
  */
 
 const FIELD_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;

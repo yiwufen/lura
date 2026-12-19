@@ -79,4 +79,4 @@
 
 ---
 
-*文档版本：v1.1（proto=1：hello/turn/usage/tool 上行 + inject/cancel 下行均已实现；usage 报点=每 assistant 消息流式，M6 实测修正）· 分支 `feat/v1.5-m6` · 定稿先于代码（2026-09-01）。*
+*文档版本：v1.1（proto=1：hello/turn/usage/tool 上行 + inject/cancel 下行均已实现；usage 报点=每 assistant 消息流式，M6 实测修正）· 定稿先于代码（2026-09-01）。*

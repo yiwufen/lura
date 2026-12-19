@@ -5,7 +5,7 @@ import { validateGraph, type EnvChecker } from './validate.ts';
 
 /**
  * 图加载器：parse → 静态验证 → 冻结图（roadmap T1.1/T1.4 组合出口）。
- * 执行器只消费 FrozenGraph（图是数据，加载即冻结，design §6.1/§6.6）。
+ * 执行器只消费 FrozenGraph（图是数据，加载即冻结，design §6.1/§6.5）。
  */
 
 export interface FrozenGraphNode {
