@@ -247,7 +247,7 @@ test('cli v4: run 暂停 awaiting-confirm（退出码 0）→ confirm 续跑 del
   ok(abortRes.stdout.includes('delivered'), abortRes.stdout);
 });
 
-test('cli v5: confirm 不带 --fake 缺省跟随 run_started 身份（T18.5，§8.24-5 回归）', async (t: TestContext) => {
+test('cli v5: confirm 不带 --fake 缺省跟随 run_started 身份（T18.5 回归）', async (t: TestContext) => {
   const root = tmpRoot(t);
   const src = join(root, 'src');
   await makeSrcRepo(src, { 'README.md': '# gate follow\n' });
@@ -265,7 +265,7 @@ test('cli v5: confirm 不带 --fake 缺省跟随 run_started 身份（T18.5，§
   const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
   ok(runId, runRes.stdout);
 
-  // §8.24-5 事故场景：confirm 忘带 --fake。修复前在此落真跑检查（model patch missing，exit 1）；
+  // 事故场景：confirm 忘带 --fake。修复前在此落真跑检查（model patch missing，exit 1）；
   // 修复后缺省跟随 run_started 记录的 fake 身份走桩收尾
   const confirmRes = await sh(process.execPath, [
     CLI, 'confirm', '--project', 'gate-follow', '--run', runId!,

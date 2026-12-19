@@ -2,7 +2,7 @@
 // 形态：cordis 函数插件（named exports: name / inject / apply，无 default export）。
 // 纪律：插件是节点的出口器官——对上只认协议（env + NDJSON + socket），对内才耦合 dsh；
 // 零决策（预算/路由判断在 supervisor）、不打宿主 stdout、一切副作用 try-catch 隔离
-// （缺陷 = 无 hello = 黑盒降级，绝不拖垮节点进程，node-plugin.md P2）。
+// （缺陷 = 无 hello = 黑盒降级，绝不拖垮节点进程，design §10.9）。
 import { closeSync, fsyncSync, mkdirSync, openSync, unlinkSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createRequire } from 'node:module';

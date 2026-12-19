@@ -9,7 +9,7 @@ AI 端到端交付运行时：以 dsh preset 为唯一节点形态，用「制�
 https://github.com/user-attachments/assets/76bb2f71-7016-4954-9732-47dc5acf6dd6
 
 - npm 包：`@lihangcz/dsh-orchestra`，安装后可执行名为 `dsh-orchestra`
-- 当前版本 0.0.x（早期阶段）：命令面已稳定，文档见 [docs/usage.md](docs/usage.md)
+- 当前版本 0.7.x：命令面已稳定，文档见 [docs/usage.md](docs/usage.md)
 - 许可证：Apache-2.0（见 [LICENSE](LICENSE)）
 
 ## 什么时候用它
@@ -37,7 +37,7 @@ https://github.com/user-attachments/assets/76bb2f71-7016-4954-9732-47dc5acf6dd6
 | git | 在 PATH | 项目基座与代码制品信道 |
 | dsh | 在 PATH | 节点智能体的运行底座（要求 ≥ 0.2） |
 | pnpm | 可选 | 节点代理增强模式（插件已随包，pnpm 仅用于 profile 装配）；缺失自动降级黑盒模式，不影响交付 |
-| docker | 可选 | 仅 `gc` 的镜像回收 |
+| docker | 可选 | deploy 节点构建镜像（本机有 daemon 时）与 `gc` 回收镜像 |
 
 ## 安装
 
@@ -140,7 +140,10 @@ dsh 形态把 skill 注册进 dsh 会话目录（`ctx.skills.register`），触�
 ## 文档
 
 - [docs/usage.md](docs/usage.md) — 用户手册（命令参考、内置图与 preset、自建图指南）
-- [docs/design.md](docs/design.md) — 现行设计与[架构决策](docs/adr/README.md)
-- [docs/implementation.md](docs/implementation.md) — 模块与实现约束，附[实测索引](docs/archive/experiments/README.md)
+- [docs/design.md](docs/design.md) — 现行设计
+- [docs/decisions.md](docs/decisions.md) — 架构决策记录（ADR-001 起，按主题，含修订与状态）
+- [docs/implementation.md](docs/implementation.md) — 模块与实现约束
+- [docs/node-protocol.md](docs/node-protocol.md) — 节点代理协议契约
 - [docs/roadmap.md](docs/roadmap.md) — 当前任务、验收条件与待决项
-- [docs/usage.md § 评估流水线](docs/usage.md) — 仓库自带的独立评估器（`node eval/cli.ts`）：种子集、判据链探针、锚点与裁决、变异库回放；第一次评估读数见 [docs/reports/eval-e1-report.md](docs/reports/eval-e1-report.md)
+- [eval/README.md](eval/README.md) — 独立评估器（`node eval/cli.ts`）：命令、口径、首批结果与限制
+- [AGENTS.md](AGENTS.md) — agent 会话工作规则

@@ -9,7 +9,7 @@ import { bill, type UsageRaw } from './reader.ts';
 
 export const DAILY_CAP_TOKENS = 100_000_000;
 
-/** 无同集历史时的先验：真实使用里 code-loop 的折算成本中位（实录 §8.93-3）——M31 单例 160.5k 只有它的三分之一，偏乐观 */
+/** 无同集历史时的先验：真实使用里 code-loop 的折算成本中位——M31 单例 160.5k 只有它的三分之一，偏乐观 */
 export const PRIOR_FOLDED = 485_000;
 /** 原始口径约为折算的 7 倍（同一批读数）。用户没确认 1 亿按哪种口径：两种都查，按更严的拦 */
 export const RAW_PER_FOLDED = 7;

@@ -11,7 +11,7 @@ export const COMPOSE_SINGLE_GRAPH =
   'retry:\n' +
   '  deliver: { max: 1, on: [crash] }\n';
 
-// §8.27-6 处置①（D-12）：契约随发行版 presets/ 对齐——coder@2.x 起 consumes 含 arch，
+// 契约随发行版 presets/ 对齐——coder@2.x 起 consumes 含 arch，
 // 图里必须有 architecture 节点，否则对 presets install 后的 home 静态验证必拒
 export const COMPOSE_FLOW_GRAPH =
   'graph: flow@1.1.0\n' +

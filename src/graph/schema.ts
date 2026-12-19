@@ -4,12 +4,12 @@ import { NAME_RE } from '../nodespec/schema.ts';
 /**
  * 图制品 schema 与解析（roadmap T1.1，design §6.1）。
  * 图是数据不是代码：加载即冻结，执行器不新增构造。字段级校验全量收集后一次性抛出。
- * fanout 是 v3 图语言特性（design §6.6 / ADR-008）：显式声明 N 来源 {source, count}。
+ * fanout 是 v3 图语言特性（design §6.5 / ADR-008）：显式声明 N 来源 {source, count}。
  */
 
 const FIELD_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
-/** 与 events AttemptFailedEvent.kind 对齐（implementation §6.6 失败矩阵）；
+/** 与 events AttemptFailedEvent.kind 对齐（implementation §6.6 失败与重试）；
  * budget-exhausted = 内环预算耗尽（v1.5 节点代理协议细化，design §10.5 独立失败种类） */
 export type RetryKind = 'crash' | 'timeout' | 'contract' | 'budget-exhausted';
 export const RETRY_KINDS: readonly RetryKind[] = ['crash', 'timeout', 'contract', 'budget-exhausted'];

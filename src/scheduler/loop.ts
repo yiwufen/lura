@@ -887,7 +887,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       exe = { file: process.execPath, args: [FAKE_SCRIPT] };
       env = { FAKE_NODE_PLAN: JSON.stringify(plan) };
     } else {
-      // ORCH_NODE 恒注入（提案防递归闸 1）：真节点本身是 dsh 会话，节点侧 delegate 见此即不注册
+      // ORCH_NODE 恒注入（防递归闸 1，implementation §10.2）：真节点本身是 dsh 会话，节点侧 delegate 见此即不注册
       // 早期 headless 不识别 --permission-mode。权限只在真实节点的子进程环境中设置。
       const permissionMode = graphNodePermissionMode();
       env = { ORCH_NODE: '1', ...(permissionMode ? { DSH_PERMISSION_MODE: permissionMode } : {}) };

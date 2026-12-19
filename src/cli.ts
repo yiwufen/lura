@@ -426,7 +426,7 @@ async function cmdResume(args: Args): Promise<number> {
 }
 
 /**
- * resume/confirm 的执行身份（v5 T18.5，§8.24-5 实测欠账）：显式 --fake >
+ * resume/confirm 的执行身份（v5 T18.5）：显式 --fake >
  * run_started 记录的 fake 身份（缺省跟随——fake run 不带旗标续跑仍走桩，
  * 忘带不再以真节点跑收尾实例）> 真跑；旧日志未记录身份按真跑处理并提示。
  * 跟随态下有效身份即 fake，--inject 合法（与显式 --fake 同语义）。
@@ -1445,7 +1445,7 @@ function cmdDoctor(args: Args): number {
     );
   }
 
-  // 提案防递归闸 3（doctor 对账）：orchestra-node profile 误装 delegate = 节点会话内 skill
+  // 防递归闸 3（doctor 对账，implementation §10.2）：orchestra-node profile 误装 delegate = 节点会话内 skill
   // 再次委托发车的无限递归——只读检查；profile 缺席/坏形 = 无基线跳过（既有缺席语义）
   const profilePkgPath = join(orchestraProfileDir(), 'package.json');
   if (existsSync(profilePkgPath)) {

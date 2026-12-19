@@ -139,7 +139,7 @@ test('commandEntryCandidates：候选列表契约——真身优先 + 脚本本�
   writeFileSync(join(d2, 'lib', 'bin.js'), '// entry\n');
   // 夹具文件名大小写须与注入的 pathExt 同形（此处均大写）：existsSync 问的是真实文件系统，
   // 而宿主大小写敏感（win32 不敏感——文件名大小写在该平台不是语义轴）。「小写名 + 大写 PATHEXT」
-  // 的组合在大小写敏感宿主上不可复现，该组合锚在真 win32 实测（implementation §8.63-3）。
+  // 的组合在大小写敏感宿主上不可复现，该组合锚在真 win32 实测。
   writeFileSync(join(d1, 'pkgshim.CMD'), '@echo off\r\necho hello %*\r\n');
   // npm 同构 shim：%dp0% 变量形态 + 反斜杠目标（与实机 C:\Program Files\nodejs\dsh.cmd 同款）
   writeFileSync(join(d2, 'pkgshim.CMD'), `@ECHO off\r\nSET dp0=%~dp0\r\n"%dp0%\\node.exe"  "%dp0%\\lib\\bin.js" %*\r\n`);

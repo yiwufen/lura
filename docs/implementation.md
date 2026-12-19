@@ -1,6 +1,6 @@
 # dsh-orchestra 实现指南
 
-改模块先查 §5，再读对应机制。设计约束见[设计正文](./design.md)和[架构决策](./adr/README.md)，进度与未决冲突见[路线图](./roadmap.md)。旧文所引的 §8.x 均可由[实测索引](./archive/experiments/README.md)定位。
+改模块先查 §5，再读对应机制。设计约束见[设计正文](./design.md)和[架构决策](./decisions.md)，进度与未决冲突见[路线图](./roadmap.md)。已收口阶段的实测底账由 Git 历史保存，现行约束只在本文件维护。
 
 ## 1. 运行边界
 
@@ -10,17 +10,17 @@
 
 ### 2.1 执行与回退
 
-dsh 要求 ≥0.2，运行前检查版本窗口。增强路径使用 `orchestra-node`，黑盒路径使用 `headless`。插件缺席或指定 `--no-plugin` 时仍按退出事实、文件和分支收集。stdout 只供诊断。版本检查、配置和凭据规则见 [ADR-025](./adr/025.md)，节点协议见 §6.10。
+dsh 要求 ≥0.2，运行前检查版本窗口。增强路径使用 `orchestra-node`，黑盒路径使用 `headless`。插件缺席或指定 `--no-plugin` 时仍按退出事实、文件和分支收集。stdout 只供诊断。版本检查、配置和凭据规则见 [ADR-025](./decisions.md#adr-025)，节点协议见 §6.10。
 
 ### 2.2 模板、配置与换档
 
-- `presets install` 安装模板和节点 profile。运行时从模板读 `node-spec.yml`，dsh 通过 `--patch` 消费 `node.patch.yml`。安装清单与运行前漂移警告见 [ADR-023](./adr/023.md)。
+- `presets install` 安装模板和节点 profile。运行时从模板读 `node-spec.yml`，dsh 通过 `--patch` 消费 `node.patch.yml`。安装清单与运行前漂移警告见 [ADR-023](./decisions.md#adr-023)。
 - 模型目录读取 `<DSH_HOME>/profiles/orchestra-node/cordis.patch.yml`。安装或 `doctor --fix` 同步其他 profile 的 provider，web 同名配置优先，保留目标独有项，默认模型只补缺。运行前检查只读。不要恢复旧的 settings 整文档透传。
-- 显式选图支持逐节点覆盖。型号优先级为本次覆盖、节点默认、全局默认。按声明核对图像能力。覆盖随启动事件记录，续跑复用。两条执行路径的环境 patch 都带模型、凭据插件启用行与已配置的 provider。参见 [ADR-016 修订四、五](./adr/016.md)以及 [ADR-025 决策 7 和凭据补记](./adr/025.md)。
+- 显式选图支持逐节点覆盖。型号优先级为本次覆盖、节点默认、全局默认。按声明核对图像能力。覆盖随启动事件记录，续跑复用。两条执行路径的环境 patch 都带模型、凭据插件启用行与已配置的 provider。参见 [ADR-016 修订四、五](./decisions.md#adr-016)以及 [ADR-025 决策 7 和凭据补记](./decisions.md#adr-025)。
 
 ### 2.3 会话与审计
 
-dsh 管理会话存档，Web 只读回放。运行时独立维护事件、制品树与分支，回收不清理 dsh 会话。历史格式兼容性见[§8.61](./archive/experiments/47-63.md#exp-8-61)和[§8.85](./archive/experiments/82-89.md#exp-8-85)。
+dsh 管理会话存档，Web 只读回放。运行时独立维护事件、制品树与分支，回收不清理 dsh 会话。会话档格式随 dsh 演进，读取侧对档缺失、格式版本不识别一律诚实降级（设计 §18）。
 
 ## 3. 技术选型
 
@@ -28,7 +28,7 @@ Node ≥24 直接运行可擦除 TypeScript，相对导入带 `.ts`。系统 Git
 
 ## 4. 进程模型
 
-- 每次尝试由 supervisor 派发，工作目录是本次物化的 worktree。job 是单个 argv 元素。按 [ADR-031 修订一](./adr/031.md#win-permissions)，Windows 的真实图节点统一通过子进程环境请求 `danger-full-access`。其他平台仍仅对含 Git 输出的节点传 `--add-dir <repoDir>`，范围包括共享引用、对象、实例元数据、钩子及配置，实际授权取决于 dsh 后端。黑盒与增强路径一致。
+- 每次尝试由 supervisor 派发，工作目录是本次物化的 worktree。job 是单个 argv 元素。按 [ADR-031 修订一](./decisions.md#win-permissions)，Windows 的真实图节点统一通过子进程环境请求 `danger-full-access`。其他平台仍仅对含 Git 输出的节点传 `--add-dir <repoDir>`，范围包括共享引用、对象、实例元数据、钩子及配置，实际授权取决于 dsh 后端。黑盒与增强路径一致。
 - 进程控制集中在 `scheduler/process.ts`。POSIX 使用进程组和信号，Windows 的进程树终止、可执行文件解析和命名管道见 §6.14–15。墙钟与用量由 supervisor 判断，插件只上报事实、执行控制请求。
 - 同一个 run 的写者先取锁再读日志。正常停止保留可恢复状态，显式放弃才进入 aborted。恢复重放事件并核对孤儿进程，重试重新物化 worktree。界面只消费读侧推导结果。详见 §6.11–13。
 - 默认并发见 §9 R3，可用 `--jobs` 覆盖。历史内存测量只适用于当时的机器与模型。
@@ -46,10 +46,10 @@ Node ≥24 直接运行可擦除 TypeScript，相对导入带 `.ts`。系统 Git
 | 节点输入、契约与登记 | [job](../src/job/)、[contract](../src/contract/)、[artifacts](../src/repo/artifacts/) | §6.2–4，登记即信任边界 |
 | 仓库、工作树、集成、回收 | [src/repo](../src/repo/)、[gc.ts](../src/gc.ts) | 设计 §7–9，交付出口见 §7 |
 | 调度、控制和恢复 | [src/scheduler](../src/scheduler/)、[src/events](../src/events/) | §6.5–12、§6.14–15，只有事件可持久化运行事实 |
-| 节点增强 | [packages/node-plugin](../packages/node-plugin/) | §6.10、[节点协议](./node-protocol.md)、[插件边界](./node-plugin.md)。双方零 import |
-| 状态、报告与 Web | [report](../src/report/)、[web](../src/web/)、[studio](../src/studio/) | §6.13、[ADR-019](./adr/019.md)、[ADR-020 决策 4（探活修订）](./adr/020.md)及设计 §18，写动作复用 CLI |
-| 第三方委托 | [plugins](../plugins/)、[packages/delegate](../packages/delegate/) | [M36 定稿 §4](./proposal-dsh-plugin.md)，保留防递归约束 |
-| 测试与独立评估 | [桩](../src/fake/)、[test](../test/)、[eval](../eval/) | §6.7、[ADR-028](./adr/028.md)。评估器经 CLI 调用产品，套件禁止调用模型 |
+| 节点增强 | [packages/node-plugin](../packages/node-plugin/) | §6.10、§10.1、[节点协议](./node-protocol.md)、设计 §10.9。双方零 import |
+| 状态、报告与 Web | [report](../src/report/)、[web](../src/web/)、[studio](../src/studio/) | §6.13、[ADR-019](./decisions.md#adr-019)、[ADR-020 决策 4（探活修订）](./decisions.md#adr-020)及设计 §18，写动作复用 CLI |
+| 第三方委托 | [plugins](../plugins/)、[packages/delegate](../packages/delegate/) | §10.2，保留防递归三道闸 |
+| 测试与独立评估 | [桩](../src/fake/)、[test](../test/)、[eval](../eval/) | §6.7、[ADR-028](./decisions.md#adr-028)。评估器经 CLI 调用产品，套件禁止调用模型 |
 
 ## 6. 关键机制落地细节
 
@@ -70,7 +70,7 @@ environment: {}               # requires: [可执行名] → 图加载时 PATH �
 budget: { wall_clock_s: 1800, max_attempts: 2 }   # 图 retry 是重试权威，max_attempts 仅解析
 ```
 
-安装后各取所需：运行时读 `node-spec.yml` 做静态验证与收集，dsh 经 `--patch` 消费 `node.patch.yml`（persona + 工具裁剪；headless 无 roster，见 §2.2）。**completion 原文进 job 文本——真实模板必须把产出路径与 JSON 形态写进 completion**（这是模型得知输出约定的唯一来源，§8.4-10）。
+安装后各取所需：运行时读 `node-spec.yml` 做静态验证与收集，dsh 经 `--patch` 消费 `node.patch.yml`（persona + 工具裁剪；headless 无 roster，见 §2.2）。**completion 原文进 job 文本——真实模板必须把产出路径与 JSON 形态写进 completion**（这是模型得知输出约定的唯一来源，见 §6.2）。
 
 ### 6.2 job 文本组装
 
@@ -86,7 +86,7 @@ budget: { wall_clock_s: 1800, max_attempts: 2 }   # 图 retry 是重试权威，
 
 指针纪律的模板化；不内联任何制品内容。文件输入指针 = `inputs/<生产实例>/<basename>`，与制品树地址同构（design §8.3）——生产实例由派发时就绪态解析（该生产节点最新成功登记的实例，§6.9）。
 
-**分层规则（§8.13-5 修正）**：运行时只陈述事实（身份/输入指针/工作区），交付契约（产出落位、是否提交、纯度）**单源**于 node-spec 的 completion——通用尾句「完成后所有产出落在约定位置并提交」曾对 file 信道节点构成不可能指令，已删除；新 preset 的 completion 自洽陈述交付方式即可（规则停在原理层，不按信道形态枚举条款——枚举随新形态漂移，原理不漂移）。
+**分层规则**：运行时只陈述事实（身份/输入指针/工作区），交付契约（产出落位、是否提交、纯度）**单源**于 node-spec 的 completion——通用尾句「完成后所有产出落在约定位置并提交」曾对 file 信道节点构成不可能指令，已删除；新 preset 的 completion 自洽陈述交付方式即可（规则停在原理层，不按信道形态枚举条款——枚举随新形态漂移，原理不漂移）。
 
 ### 6.3 制品登记（无工作区的 git plumbing 序列）
 
@@ -115,7 +115,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 
 ### 6.7 FAKE_NODE 桩协议（M2）
 
-`FAKE_NODE=1` 时 scheduler 经同一条 spawn 路径启动桩脚本（T3.4 真节点只换可执行体）。桩不读图、不做决策，只按环境变量 `FAKE_NODE_PLAN`（JSON）行动：
+`FAKE_NODE=1` 时 scheduler 经同一条 spawn 路径启动桩脚本（真节点只换可执行体）。桩不读图、不做决策，只按环境变量 `FAKE_NODE_PLAN`（JSON）行动：
 
 | 字段 | 内容 |
 |---|---|
@@ -127,9 +127,9 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 
 ### 6.8 验证报告与路由
 
-图声明 verdict 路由时，按图与契约定位文件信道的 JSON 报告，读取顶层 `verdict`（green 或 red）。所需报告缺失或不合法属于契约失败。有效 red 可通过路由携带证据返回生产者，回环次数由图约束，不消耗节点失败重试额度。详见 [ADR-007](./adr/007.md)。
+图声明 verdict 路由时，按图与契约定位文件信道的 JSON 报告，读取顶层 `verdict`（green 或 red）。所需报告缺失或不合法属于契约失败。有效 red 可通过路由携带证据返回生产者，回环次数由图约束，不消耗节点失败重试额度。详见 [ADR-007](./decisions.md#adr-007)。
 
-**未决边界**　图未声明 verdict 路由时的行为有冲突，见[路线图 §8](./roadmap.md#pending)、[ADR-026](./adr/026.md)和[原始记录 §8.90-9](./archive/experiments/90-91.md#exp-8-90)。修改前须用户裁定。
+**边界**　图未声明 verdict 路由时不解析 verdict，red 是制品事实，run 照常 delivered；报告按 `verdictCarrierOf` 上浮（[ADR-026](./decisions.md#adr-026) 决策 2、[ADR-027](./decisions.md#adr-027) 决策 7）。
 
 ### 6.9 就绪判定（seq 比较规则，fold 推导）
 
@@ -139,7 +139,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **新鲜度**：e 中至少一个生产者的最近 `registered` seq > N 的最近 `node_ready` seq（`max(lastRegSeq) > lastReadySeq`，默认 0）。
 
 - `routed{to}` 事件把 to 的最近尝试标记清零——goto 节点输入未变也重新 eligible；
-- 下游自动重跑：反馈环中**只需重跑的生产者**重新登记即满足新鲜度，静态生产者（如 requirement）不重新登记不算欠账——单生产者 seq 全量比较会把回环卡死，此规则是实测修正（§8.3-3）；
+- 下游自动重跑：反馈环中**只需重跑的生产者**重新登记即满足新鲜度，静态生产者（如 requirement）不重新登记不算欠账——单生产者 seq 全量比较会把回环卡死，此规则是实测修正；
 - 文件信道消费指针解析：`(类型, 生产节点) → 最新成功登记实例`，树路径 = `<该实例>/<basename>`——与 git 信道出芽（latestSucceededBranch）同取"最新 attempt 胜出"，verdict 回路由后消费者自然取到重跑生产者的新实例制品；
 - 根节点（无入边）：`lastReadySeq === 0` 才派发（首轮或 routed 重置后恰好一次）；
 - 每轮循环从磁盘全量重放 fold（日志小、确定性；崩溃恢复零额外机制）。
@@ -155,7 +155,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **时序事实**：hello 到达即增强（无窗口）；usage 经 500ms 轮询实时落事件；进程退出时 `tail.flush()` 终读补落（短命节点可能在首个轮询周期前退出，M5 实测修正）后折叠归因；resume 孤儿收敛同样读残留尾部。
 - **双模式切换**：`orchestra-node` 专有 profile（bundles = dsh-base + dsh-headless + node-runner，`presets install` 顺带 pnpm link 装配，失败仅警告）；spawn 探测该 profile 即切换，`--no-plugin` 强制黑盒。
 - **安装资产**：`src/nodespec/profile.ts`——DSH_HOME 解析（$DSH_HOME > ~/.dsh）、profile 目录/探测/装配。
-- **预算执行（M6 增补）**：`src/scheduler/budget.ts` BudgetGuard——node-spec `budget.max_tokens`（design §13.1）声明时启用；软线 80% 经协议 `inject` 收尾（幂等一次）、硬限 `cancel`；guard 驱动挂在 tail 回调与 handleExit flush 终读（审计兜底）；supervisor 主动 cancel 的退出归因 budget-exhausted。时序语义与实测见 §8.7。（2026-09-11 增补：`node_injected` 增可选 `delivered` 字段记录协议下行投递事实，见 §6.14。）
+- **预算执行（M6 增补）**：`src/scheduler/budget.ts` BudgetGuard——node-spec `budget.max_tokens`（design §13.1）声明时启用；软线 80% 经协议 `inject` 收尾（幂等一次）、硬限 `cancel`；guard 驱动挂在 tail 回调与 handleExit flush 终读（审计兜底）；supervisor 主动 cancel 的退出归因 budget-exhausted。时序语义：注入只在轮次边界生效，打不断当前轮，单轮超支只能靠 cancel 或墙钟止损；硬限 cancel 发出后节点仍合格交付时判 delivered；cancel 追不上已完成轮是常态。实测底账在 Git 历史。（2026-09-11 增补：`node_injected` 增可选 `delivered` 字段记录协议下行投递事实，见 §6.14。）
 
 ### 6.11 run 级单写者锁（2026-09-10）
 
@@ -191,35 +191,45 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 **模块三件**：
 
 - **`src/report/vocabulary.ts`**（零依赖叶模块，浏览器 bundle 可引）：run 级闭集词 `RUN_WORDS`（delivered/failed/aborted/interrupted/running/stopped/stopped-unknown）+ 实例级闭集词 `INST_WORDS`（ready/running/orphan/succeeded/failed/cancelled 占位）+ 节点聚合优先级数组与 `aggregatePhase()`（failed > running > orphan > ready > succeeded，沿用二轮序）。前端图聚合/状态点/徽标与 api/cli 载荷闭集断言共用——词表是唯一状态词汇来源。
-- **`src/report/reconcile.ts`**：`reconcile(fold 态, LivenessSnapshot) → RunView` 纯函数（无时钟/无 IO，实例相位对账内化：fold running ∧ 组确死 → orphan，吸收原 `trueOrphans`；`web/orphans.ts` 撤销）；`runView({eventsFile, root, live})` 一次性编排，**采样顺序契约内化**——supervisor 探活 → 日志读取 → 组探活（pid 集来自日志故第三；其对账目标是非吸收态，误向只产生自纠瞬态），合并时持久事实优先（终态/吸收态覆盖探活）。[ADR-020 决策 4](./adr/020.md) 已替代 [ADR-019](./adr/019.md) 的外部起始时刻对账。`judgeSupervisor` 在无锁或 PID 不存在时返回 dead，其他情况返回 alive。锁中的 `startMs` 仅供审计，接受 PID 复用导致暂时误报 running 的风险。生产探针 `localLiveness` 依赖仅 scheduler/process + scheduler/runlock（零 web 依赖，无 report→web 倒置）。
+- **`src/report/reconcile.ts`**：`reconcile(fold 态, LivenessSnapshot) → RunView` 纯函数（无时钟/无 IO，实例相位对账内化：fold running ∧ 组确死 → orphan，吸收原 `trueOrphans`；`web/orphans.ts` 撤销）；`runView({eventsFile, root, live})` 一次性编排，**采样顺序契约内化**——supervisor 探活 → 日志读取 → 组探活（pid 集来自日志故第三；其对账目标是非吸收态，误向只产生自纠瞬态），合并时持久事实优先（终态/吸收态覆盖探活）。[ADR-020 决策 4](./decisions.md#adr-020) 已替代 [ADR-019](./decisions.md#adr-019) 的外部起始时刻对账。`judgeSupervisor` 在无锁或 PID 不存在时返回 dead，其他情况返回 alive。锁中的 `startMs` 仅供审计，接受 PID 复用导致暂时误报 running 的风险。生产探针 `localLiveness` 依赖仅 scheduler/process + scheduler/runlock（零 web 依赖，无 report→web 倒置）。
 - **消费面接线**：web `summarize`/detail insts、CLI status 列表与单 run——全部从 RunView 取状态与相位；`stopped-unknown` 与 stopped 同视觉（词自述）；view-run 动作区/notes 对 stopped-unknown 同 stopped 给 resume 指引。**机制侧不接入**：scheduler/resume/gc/verdicts 与 server 内部判定继续直接 fold。**cmdStop 豁免**：动作命令即时反馈非呈现面，内联探活+终态优先复读本就是顺序契约正确实践，保留。
 
 **边界纪律（ADR-019 决策 4/5）**：①机制侧禁消费 reconcile（CQRS 读模型不回流写侧）——import 断言钉；②前端不复制推导，只渲染 RunView；③api/cli JSON 载荷 status/phase ∈ 词表闭集——载荷边界断言（不扫源码：词表词在 reconcile 自身与测试合法出现）；④reconcile 纯读零写。**误判方向闭环**：读侧假 stopped（实活）→ 用户 resume → 写侧 runlock O_EXCL + 探活保守拒绝——读侧假态无写路径放大。
 
 **组探活三态增补（2026-09-11，刀 A）**：`Liveness.groupsAlive`/`LivenessSnapshot.groups` 升三态（`'alive'|'dead'|'unknown'`），orphan 判定收紧为 `=== 'dead'`——「证不出死不标 orphan」（与 judgeSupervisor「证不出活不显示 running」同哲学）；unknown 实例相位保持 fold 原始 running（fold 相位是事件事实非探活断言，无新词位）。设计事实见 §6.14。
 
+**一致性边界（[ADR-019](./decisions.md#adr-019)）**：保证——同一载荷内一致（一次推导渲染所有面）；终态吸收、死组不复活；探活证不出活就不显示 running。不保证——stop 呈现 0–5s 滞后（锁释放后靠轮询纠正）；resume 落在探活与读日志之间的瞬态过时（下轮自纠，误动作由写侧锁保守拒绝兜底）；相邻采样之间的跨请求差异；探活证据不可读时按 unknown / stopped-unknown 呈现。存活事实原则上在事件日志之外（supervisor 写不了自己的死亡事件，心跳与第二写者都被否决），读面永远是「持久日志 fold + 易逝事实」的 join，join 只放在这一处。
+
 ### 6.14 执法坦白化：能力探测与降级如实上报（2026-09-11，fix/honest-degrade）
 
-**定位**：platform-adaptation §5 P2 刀 A。原则 = **零行为变更的诚实化**——不加任何新执法动作（taskkill / 直杀等是刀 C C0 降级矩阵条目），只把"静默空转的执法"变成"可见的降级事实"。动机与断裂面实测见 §8.58；上游做法参照 platform-adaptation §3 #2（fail-closed + 诚实分级）。
+**定位**：多平台适配的第一刀（诚实化，[ADR-020](./decisions.md#adr-020) 前置）。原则 = **零行为变更的诚实化**——不加任何新执法动作（taskkill / 直杀等是下一刀的降级矩阵条目），只把"静默空转的执法"变成"可见的降级事实"。上游做法 = fail-closed + 诚实分级。
 
-- **组寻址能力探测**（process.ts；platform-adaptation §4.3"能力探测采事实"形态，零 `process.platform` 分支）：`groupAddressingSupported()` 模块级缓存一次性探测——spawn 牺牲品 detached 子进程，正 pid 探活成功后试负 pid signal 0；**判别式 = 正 pid 活 ∧ 负 pid ESRCH → 能力缺席**（区分牺牲品竞态退出，杜绝 POSIX 假阴性）。Linux/macOS 恒 true、Windows 恒 false（§8.58-2 实测）。`setGroupAddressingOverride(v?)` 测试缝（dsh `internals.platform` 注入先例——Linux CI 离线覆盖能力缺席分支）。
+- **组寻址能力探测**（process.ts；§6.16"能力探测采事实"形态，零 `process.platform` 分支）：`groupAddressingSupported()` 模块级缓存一次性探测——spawn 牺牲品 detached 子进程，正 pid 探活成功后试负 pid signal 0；**判别式 = 正 pid 活 ∧ 负 pid ESRCH → 能力缺席**（区分牺牲品竞态退出，杜绝 POSIX 假阴性）。Linux/macOS 恒 true、Windows 恒 false（实测）。`setGroupAddressingOverride(v?)` 测试缝（dsh `internals.platform` 注入先例——Linux CI 离线覆盖能力缺席分支）。
 - **probeGroup 三态**：`GroupVerdict = 'alive' | 'dead' | 'unknown'`，能力缺席 → unknown（不猜）；非法 pid 保守 alive（原语义）。消费面涟漪：`Liveness.groupsAlive` 三态 + reconcile orphan 判定（见 §6.13 增补）。
 - **ensureGroupDead 返回 `'dead' | 'incapable'`**：能力缺席立即返 incapable（不发无效信号、不空等）；resume 孤儿收敛收 incapable 时**记账照旧收敛**（exited code -1 + attempt_failed——run 不悬置），exited detail 注记「组杀不可用，进程可能仍在」并落 enforcement_gap。
-- **`node_injected` 增 `delivered?: boolean`**（可选字段，旧日志容忍同 `exited.detail` 先例；fold 无 case、零呈现涟漪）：BudgetGuard 捕获 `sendCommand` 投递布尔入事件（soft/hard 均带）。修复平台无关现行 bug——Linux 插件 listen 降级时（socket EINVAL 静默关闭）同样投递失败谎报 hard（§8.58-2 第四项）。
+- **`node_injected` 增 `delivered?: boolean`**（可选字段，旧日志容忍同 `exited.detail` 先例；fold 无 case、零呈现涟漪）：BudgetGuard 捕获 `sendCommand` 投递布尔入事件（soft/hard 均带）。修复平台无关现行 bug——Linux 插件 listen 降级时（socket EINVAL 静默关闭）同样投递失败谎报 hard。
 - **新事件 `enforcement_gap`（observe 类，fold 无 case——纯审计，同 node_injected 先例）**：`{type:'enforcement_gap', inst, op:'wallclock-kill'|'graceful-close'|'orphan-convergence', pid}`。三条产生通道：launchNode opts 增 `onEnforcementGap` 回调（墙钟超时触发时能力缺席——kill 发生在 promise 内部无事件句柄，回调是唯一通道）；`terminate()` 返 boolean（false = 能力缺席未发信号），loop 优雅关闭路径逐 inst 落事件；resume 孤儿收敛见上。呈现面零改（审计事件，读面消费待刀 C 需要时再议）。
 - **零改动面**：probePid/runlock（正 pid signal-0 三平台可用，§6.11 平台契约不变）；cmdStop SIGINT 语义（刀 C stop 方言）；studio escalateKill（Windows 上 TerminateProcess 可用无谎报）；协议/插件（delivered 是内部事件非协议字段——node-protocol.md 零改动）；spawn/超时行为本身（能力在场路径逐字节不变）。
 
 ### 6.15 Windows 执法方言与传输层词汇（2026-09-12，feat/win32-enforcement，ADR-020）
 
-**定位**：platform-adaptation §5 P2 刀 C。刀 A（§6.14）完成诚实化，本刀把执法推进到方言化——全仓第一批 `process.platform` 分支，合法居所收口三词汇表（process.ts / pathenv.ts / **ipc.ts 新立**），调用方零平台感知。断裂面实测 = §8.58；降级矩阵与 named pipe 细则 = ADR-020。
+**定位**：多平台适配的第二刀（方言化，[ADR-020](./decisions.md#adr-020)）。刀 A（§6.14）完成诚实化，本刀把执法推进到方言化——全仓第一批 `process.platform` 分支，合法居所收口三词汇表（process.ts / pathenv.ts / **ipc.ts 新立**），调用方零平台感知。降级矩阵与 named pipe 细则见 ADR-020。
 
 - **spawn 词汇（pathenv.ts 扩展）**：`resolveExecutable(name, opts?)`——POSIX = PATH 首中（firstOnPath 语义）；win32 = PATHEXT（.COM/.EXE/.BAT/.CMD + 裸名）逐目录展开。`spawnPlan(file, args, opts?)`——.cmd/.bat 命中 → `cmd.exe /d /s /c` 数组包装（不用 shell:true 的字符串拼接，argv 边界保持）；两者纯函数参数化 `{platform, pathEnv, pathExt}`，双平台同测免注入缝。四处裸名消费点收口：exec.ts 真节点（dsh）、studio/session.ts 会话轮（dsh）、cli runBin（gh）、nodespec/profile.ts 装配（pnpm）。
 - **launchNode 诚实失败**：child 补挂 `error` 事件——spawn 失败（ENOENT 等）resolve `{code:null, signal:null, timedOut:false, spawnError}`（SpawnResult 可选字段），done 永久 pending（run 挂死）根修；handleExit 对 spawnError 复用 attempt_failed 落败（不新增事件类型）。Linux 净收益（原 ENOENT 同样挂死）。
 - **组杀方言（process.ts 内部）**：私有 `canKillTree()` 收口（POSIX = groupAddressingSupported()；win32 = taskkill 可用性探测一次缓存）——**外部 API 签名全不变**（terminate/ensureGroupDead/probeGroup），loop/resume/reconcile 零改动。win32 原语 = `execFile('taskkill', ['/PID', pid, '/T', '/F'])`（无 shell，错误吞 best-effort）；墙钟回调（§6.14 能力缺席分支的方言化）：`ctrlEndpoint` 在（增强节点）→ sendCommand inject 收尾指令（budget.ts soft 同源 wrapupText）→ 宽限 → taskkill；黑盒直接 taskkill；**POSIX 路径逐字节不变**。probeGroup win32 = probePid(组长) 三态映射。cmdStop win32 = taskkill 树杀 supervisor + awaitPidExit（SIGINT 跨进程不可达；130/stop_requested Windows 如实缺席，恢复由 resume 承接）。launchNode opts 增可选 `ctrlEndpoint`（loop.ts 传 sockPath，变量已在手）。测试缝：killTree 原语注入（internals.platform 先例）。
 - **起始时刻入锁（消 /proc，ADR-019 决策 2 修订）**：runlock writeLock 增 `startMs = Date.now() − process.uptime()×1000`（旧锁缺字段容忍）；judgeSupervisor 阶梯简化 = 无锁→dead / pid 亡→dead / 其余→alive（startMs 审计事实）；procStartMs 删除。Windows 活 run 的 stopped-unknown 误报消除；复用对账语义变化与误判方向分析见 ADR-020 决策 4。
-- **ctrl 端点地址词汇（ipc.ts 新立）**：`agentCtrlPath(run, inst, agentDir)`——win32 = `\\.\pipe\dsh-orchestra-ctrl-<run>-<inst>`（sanitizeSlug 过滤）；POSIX = worktree 内 ctrl.sock + 100 字符护栏回落 tmpdir（原逻辑迁入）；`isPipeEndpoint(path)` 判别。loop.ts 路径决策改消费；插件/FAKE 桩残留 unlink 对 pipe 端点跳过（pipe 随末句柄自灭）；协议词汇零改动（node-protocol.md 措辞同步三处：下行信道按平台双形）。**验收读数 = Windows happy run `delivered:true` + `enforcement_gap` 归零**（§8.59-4 预言兑现）。
+- **ctrl 端点地址词汇（ipc.ts 新立）**：`agentCtrlPath(run, inst, agentDir)`——win32 = `\\.\pipe\dsh-orchestra-ctrl-<run>-<inst>`（sanitizeSlug 过滤）；POSIX = worktree 内 ctrl.sock + 100 字符护栏回落 tmpdir（原逻辑迁入）；`isPipeEndpoint(path)` 判别。loop.ts 路径决策改消费；插件/FAKE 桩残留 unlink 对 pipe 端点跳过（pipe 随末句柄自灭）；协议词汇零改动（node-protocol.md 措辞同步三处：下行信道按平台双形）。**验收读数 = Windows happy run `delivered:true` + `enforcement_gap` 归零**。
 
 ---
+
+### 6.16 多平台适配约束
+
+- **保证链不动**：OS 是执行基座，制品契约、git、events fold、图数据零改动。
+- **词汇表收口**：每类 OS 能力只有一个定义点（`scheduler/process.ts`、`pathenv.ts`、`ipc.ts`）；新的 `process.platform` 分支必须伴随 ADR，且只能出现在词汇表模块内部。
+- **能力探测与诚实降级**：平台事实在边界采为事实（§6.14），能力缺失时降级执行并把事实记入事件；降级矩阵封顶复杂度，不做「全有或全无」承诺。
+- **不做**：接口包 + 平台实现包的抽象层、FFI / native 依赖、多平台 CI 矩阵、平台立项前的第二方言代码。
+- **平台现状**：Linux / WSL2 为实测主形态；Windows 原生已立项（用户 2026-09-11 拍板直接 Windows；ctrl 下行用 named pipe，否决 stdio），进程执法已收口，真实图节点按 [ADR-031 修订一](./decisions.md#win-permissions)临时全权限；macOS 挂起（进程组、信号、unix socket 均成立，余词汇收尾与真跑验证）。preset 的 bash / pwsh 门控与上游 win32 门控吻合，零改造。
 
 ---
 
@@ -227,23 +237,15 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 
 参数、退出码和故障排查统一见[使用手册](./usage.md)。维护 [CLI](../src/cli.ts) 时核对以下边界。
 
-- 不指定图时先运行 compose，采纳图通过同一套静态检查后冻结。续跑优先显式图，其次已采纳制品，再按图身份解析。见 [ADR-010](./adr/010.md)。
-- run 预算作为 composer 的输入，节点预算由 supervisor 执行。计量见 [ADR-017](./adr/017.md)。
-- `fetch` 物化同名分支。`merge` 按副本有无 origin 决定方向，`pr` 按本地路径源或 URL 源选择推送路径。参见设计 §7.5 及 [ADR-015](./adr/015.md)、[018](./adr/018.md)、[022](./adr/022.md)。
+- 不指定图时先运行 compose，采纳图通过同一套静态检查后冻结。续跑优先显式图，其次已采纳制品，再按图身份解析。见 [ADR-010](./decisions.md#adr-010)。
+- run 预算作为 composer 的输入，节点预算由 supervisor 执行。计量见 [ADR-017](./decisions.md#adr-017)。
+- `fetch` 物化同名分支。`merge` 按副本有无 origin 决定方向，`pr` 按本地路径源或 URL 源选择推送路径。参见设计 §7.5 及 [ADR-015](./decisions.md#adr-015)、[ADR-018](./decisions.md#adr-018)、[ADR-022](./decisions.md#adr-022)。
 
-## 8. 实测索引
+## 8. 实测记录
 
-按旧编号或标题查[完整目录](./archive/experiments/README.md)。早期选型、进程与命令草案、发布实录见[早期记录](./archive/experiments/early.md)。历史数据保留原环境与结论，当前模块约束在对应章节维护。
+已收口阶段的实测底账由 Git 历史保存。现行模块约束在 §6 各节维护，新的实测结论就地写入对应章节，不另开记录文件。
 
-- [§8.1–8.27 存储、调度与组合节点](./archive/experiments/01-27.md)
-- [§8.28–8.46 Web、图库与构图会话](./archive/experiments/28-46.md)
-- [§8.47–8.63 交付出口、模型配置与 Windows](./archive/experiments/47-63.md)
-- [§8.64–8.81 图、委托插件与发布](./archive/experiments/64-81.md)
-- [§8.82–8.89 dsh 适配与原子图](./archive/experiments/82-89.md)
-- [§8.90–8.91 M37 判据与验证](./archive/experiments/90-91.md)
-- [§8.92–8.93 M38 评估](./archive/experiments/92-93.md)
-- [§8.94 官网](./archive/experiments/94-94.md)
-- [§8.95–8.103 Web 改版、失败说明与 Windows Git 信道](./archive/experiments/95-103.md)
+---
 
 ## 9. 环境和运行风险
 
@@ -251,9 +253,9 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 |---|---|
 | R1 | 保留旧 Git 试合并和冲突中止路径 |
 | R2、R4 | 黑盒回退见 §2，增强模式见 §6.10。模板安装与 dsh profile 分离 |
-| R3 | [默认并发](../src/scheduler/loop.ts)为 `max(1, min(8, floor(总内存字节数 / 2 / (300 × 1024 × 1024)), CPU 数 - 1))`，显式 `--jobs` 优先。依据见 [ADR-008 决策 10](./adr/008.md)。容量估算参考 §8.4-6、§8.16-5，不能外推为固定占用 |
+| R3 | [默认并发](../src/scheduler/loop.ts)为 `max(1, min(8, floor(总内存字节数 / 2 / (300 × 1024 × 1024)), CPU 数 - 1))`，显式 `--jobs` 优先。依据见 [ADR-008 决策 10](./decisions.md#adr-008)。容量估算只对当时机器与模型成立，不能外推为固定占用 |
 | R5 | 工作树内的项目环境可能被节点读取，编排变量通过进程环境传入 |
-| R6 | Windows 进程控制见 [ADR-020](./adr/020.md) 和 §6.15。真实图节点的文件写权限超出工作区，运行条件与恢复默认沙箱的前提见 [ADR-031 修订一](./adr/031.md#win-permissions)。 |
+| R6 | Windows 进程控制见 [ADR-020](./decisions.md#adr-020) 和 §6.15。真实图节点的文件写权限超出工作区，运行条件与恢复默认沙箱的前提见 [ADR-031 修订一](./decisions.md#win-permissions)。 |
 | R7、R8 | 不清除用户会话。并行 run 使用独立的 ref 命名空间、工作树和事件日志 |
 
 ## 10. 与设计文档的边界再确认（防重造清单）
@@ -268,22 +270,30 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 
 ---
 
-## 10.5 节点插件（v1.5 增强层）
+## 10.1 节点插件（v1.5 增强层）
 
-黑盒集成的缺口经第一性推导收敛为插件的三项必要功能：N1 运行中消息注入（预算=收敛而非销毁）、N2 实时用量测量（token 预算执行）、N3 终态分类声明（失败矩阵精确路由）。观测流为增强件；契约验证、图语义、制品搬运第一性排除。**插件补节点，不搬编排**；黑盒语义保持完备回退（双模式握手降级）。完整推导与实证见 [node-plugin.md](./node-plugin.md)。v1 切片不变：M5 = N2+N3（纯增量），M6 = N1（唯一控制语义，实测后进入）。
+插件只补黑盒做不到的三件事，必要性与双模式语义见[设计 §10.9](./design.md)。黑盒是完备回退：插件缺席时运行时零正确性损失，只降经济性与归因。
+
+- **N1 注入**：supervisor 经下行端点投递一条消息，节点侧用 `agent.followup` 排入下一轮；硬中止用 `agent.cancel`。注入与取消的时机由 supervisor 的 BudgetGuard 决定（§6.10）。
+- **N2 用量**：每条 assistant 消息流式上报累计读数（turn/end 报点追不上单任务毫秒级退出，M6 实测修正）。
+- **N3 终态**：每次 turn/end 追加一行原因；supervisor 折叠尾部并映射失败 kind，崩溃后残留尾部仍可归因。
+- **观测流与 hello 握手是增强件**；契约验证、图语义、制品搬运、模型路由永远不进插件。
+- **安装形态**：`presets install` 顺带装配专有 profile `orchestra-node`（dsh-base + dsh-headless + node-runner），不污染用户 headless profile；装配失败只警告，spawn 探测不到 profile 即走黑盒，`--no-plugin` 强制黑盒。
+- 契约见[节点协议](./node-protocol.md)，supervisor 侧消费落点见 §6.10。
+
+## 10.2 委托插件（`@dsh-orchestra/delegate`）
+
+dsh 宿主的委托操作面出口：以 cordis 函数插件把四宿主单源的 dsh-orchestra skill 注册进用户会话（`ctx.skills.register`），让会话里的 agent 拿到发车与收车手册。它只注册 skill，零预算判断、零终态分类、零 spawn 决策。
+
+- **单源**：源包 `packages/delegate/`；skill 正文与 references 原样来自 `plugins/dsh-orchestra/skills/dsh-orchestra/`，dsh 差异全部收敛在 `assets-src/preamble-dsh.md`；description 构建时从四宿主 frontmatter 抽取。`plugins/dsh-delegate/` 是纯产物（无 scripts），CI 校验零漂移（`test/plugins.test.ts`）。
+- **组合不集成**：只认 `ctx.skills` 服务面，宿主缺席即静默不激活；运行时依赖为零，dist 自包含。git `#path:` 安装，不走 npm，不进 marketplace.json。
+- **防递归三道闸**：orchestra 真节点就是 dsh 会话，delegate 若装进节点侧 profile 会让节点任务再次发车。① supervisor 真节点 spawn env 恒注入 `ORCH_NODE=1`（FAKE 不注入），插件探测到即静默不注册；② 前言红线行「env 有 `ORCH_NODE` 即本 skill 失效，立即自行完成任务」兜底手工装配；③ `doctor` 读 `orchestra-node` profile 的 bundles，误含 delegate 即红灯并给卸载指引。
+- 安装与使用见[插件说明](../plugins/README.md)。
 
 ---
 
-## 11. 待定项
+## 11. 发布流程
 
-统一查[设计 §16](./design.md)与[路线图 §8](./roadmap.md)。原有四项已决问题见[早期记录](./archive/experiments/early.md)。
+主包发布编译后的 CLI 和 Web、图与 preset 资产，并携带同版本节点插件。发布内容由 [package.json](../package.json) 的 files 清单限定。本机编译须在 POSIX shell（WSL）下执行：build 脚本的 `--banner:js` 参数用单引号，Windows 原生 shell 会把它拆散。插件经协议与主包解耦，同一 tag 构建分发，避免版本错配。
 
-## 12. 设计与实现映射
-
-按 §5 的模块导航定位。历史版本切片和阶段验收见[里程碑索引](./roadmap.md)。
-
-## 13. 发布流程
-
-主包发布编译后的 CLI 和 Web、图与 preset 资产，并携带同版本节点插件。发布内容由 [package.json](../package.json) 的 files 清单限定。插件经协议与主包解耦，同一 tag 构建分发，避免版本错配。版本门槛联动的历史原因见[§8.81](./archive/experiments/64-81.md#exp-8-81)。
-
-流程载体 [npm-release.yml](../.github/workflows/npm-release.yml)：push `v*` tag → 校验 tag 与 package.json 版本一致（tag 是发布意图唯一锚点）→ `npm ci` → `pnpm install --frozen-lockfile`（插件构建依赖，2026-09-11 起）→ `npm run build` → `npm test`（FAKE 桩离线套件 + dist 形态回归，CI 零模型调用）→ `pnpm -C packages/node-plugin test` → `pnpm -C packages/delegate test` → `npm publish`（`NPM_TOKEN` secret；**2026-11-16 起版本号含 prerelease 段（`x.y.z-<channel>.n`）发 `--tag <channel>` dist-tag，latest 只归正式版**——内测/候选版不占 latest，用户 `npm install` 零影响，仅显式 `@<channel>`/精确版本号可装；GitHub Release 对 prerelease 版本标 `--prerelease`）→ `npm pack` tgz + sha256 清单建 GitHub Release（对齐 deployer preset 的发布物清单纪律，§8.21）。触发语义：Actions 取 tag 所指提交上的 workflow 文件——流程变更须先合入基线分支再打 tag。
+流程载体 [npm-release.yml](../.github/workflows/npm-release.yml)：push `v*` tag → 校验 tag 与 package.json 版本一致（tag 是发布意图唯一锚点）→ `npm ci` → `pnpm install --frozen-lockfile`（插件构建依赖，2026-09-11 起）→ `npm run build` → `npm test`（FAKE 桩离线套件 + dist 形态回归，CI 零模型调用）→ `pnpm -C packages/node-plugin test` → `pnpm -C packages/delegate test` → `npm publish`（`NPM_TOKEN` secret；**2026-11-16 起版本号含 prerelease 段（`x.y.z-<channel>.n`）发 `--tag <channel>` dist-tag，latest 只归正式版**——内测/候选版不占 latest，用户 `npm install` 零影响，仅显式 `@<channel>`/精确版本号可装；GitHub Release 对 prerelease 版本标 `--prerelease`）→ `npm pack` tgz + sha256 清单建 GitHub Release（对齐 deployer preset 的发布物清单纪律）。触发语义：Actions 取 tag 所指提交上的 workflow 文件——流程变更须先合入基线分支再打 tag。

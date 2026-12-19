@@ -1,5 +1,5 @@
 // @dsh-orchestra/delegate：dsh 宿主的委托操作面出口——把 dsh-orchestra skill
-// （四宿主单源正文 + dsh 前言）注册进 dsh 会话目录（docs/proposal-dsh-plugin.md §4.1）。
+// （四宿主单源正文 + dsh 前言）注册进 dsh 会话目录（docs/implementation.md §10.6）。
 // 形态：cordis 函数插件（named exports: name / apply，无 default export）。
 // 纪律：只注册 skill（组合不集成）——零预算判断、零终态分类、零 spawn 决策；
 // 一切缺席与残缺静默降级，绝不拖垮宿主。

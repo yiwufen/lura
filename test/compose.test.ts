@@ -105,7 +105,7 @@ test('e2e v5: 默认路径 → composer 产单节点图 → graph_adopted → de
 
 test('e2e v5: 默认路径 → composer 产线性流图 → 四节点续跑 delivered（现场构图形态，发行版契约）', async (t: TestContext) => {
   const p = await setup(t);
-  // §8.33（§8.27-6 处置①）：flow 桩契约随发行版 presets/（coder@2.x + architecture）——
+  // flow 桩契约随发行版 presets/（coder@2.x + architecture）——
   // 验证注册表 = 随包契约的内存形态（environment 剥除，无 dsh 环境不拒图），fixtures 语义不再覆盖该矩阵
   const rel = releaseContractRegistry();
   const result = await runGraph({

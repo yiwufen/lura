@@ -23,7 +23,7 @@ jobs:
         with:
           fetch-depth: 1 # 快照：不需要历史
 
-      # 产物零漂移校验（M36，提案 §4.5）：plugins/dsh-delegate 是纯产物——源
+      # 产物零漂移校验（M36）：plugins/dsh-delegate 是纯产物——源
       # （packages/delegate + 四宿主 SKILL.md）变更未重建提交即漂移。发布前当场
       # 重建对账，git status 非空 = 产物与源不一致，先重建提交再发快照。
       - uses: pnpm/action-setup@v4

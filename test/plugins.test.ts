@@ -184,6 +184,6 @@ test('plugins: dsh-delegate 产物钉子——纯产物零脚本、四宿主单�
     join(PLUGINS, '.agents', 'plugins', 'marketplace.json'),
   ]) {
     const names = (readJson(p).plugins as Record<string, unknown>[]).map((e) => String(e.name));
-    ok(!names.includes('dsh-delegate'), `${p} 不得登记 dsh-delegate（提案 §6 明确不做）`);
+    ok(!names.includes('dsh-delegate'), `${p} 不得登记 dsh-delegate（implementation §10.2 明确不做）`);
   }
 });

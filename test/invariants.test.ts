@@ -52,7 +52,7 @@ const FORBIDDEN_CALL_PATTERNS: readonly [string, RegExp][] = [
 ];
 
 /**
- * 插件零路由决策（design §3.3 D3 / node-plugin.md N1–N3）：插件只报事实，判断在 supervisor。
+ * 插件零路由决策（design §3.3 D3 / §10.9 N1–N3）：插件只报事实，判断在 supervisor。
  * 「supervisor」是注释里指认消费方的合法用词，不入表；入表的是插件自己去做判断时的词汇。
  */
 const PLUGIN_ROUTING_WORDS = [
