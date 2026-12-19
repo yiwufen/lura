@@ -122,7 +122,7 @@
 | `expect` | `pass`（常规题）或 `intercept`（该拦的需求问题题） |
 | `mutants` | `mutants/` 下的文件名，不带 `.patch` |
 | `task` | 任务书原文，发车单写法：背景 / 任务 / 验收标准 |
-| `oracle.test` | 检查命令（argv）。用 `--test-reporter=tap`，预言机按 TAP 读用例名 |
+| `oracle.test` | 检查命令（argv）。用 `--test-reporter=tap`，预言机按 TAP 读用例名。首项写 `node` 会替换成当前进程的 node |
 | `oracle.fail_to_pass` / `pass_to_pass` | 必须由失败转为通过的用例名 / 必须保持通过的用例名 |
 | `oracle.protected_paths` | base 上已有的这些路径不得被改动，预言机先恢复再判；新增文件不算 |
 | `oracle.scope_allow` | 给出时 diff 只允许落在这些路径下 |

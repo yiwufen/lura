@@ -46,9 +46,9 @@ Node ≥24 直接运行可擦除 TypeScript，相对导入带 `.ts`。系统 Git
 | 节点输入、契约与登记 | [job](../src/job/)、[contract](../src/contract/)、[artifacts](../src/repo/artifacts/) | §6.2–4，登记即信任边界 |
 | 仓库、工作树、集成、回收 | [src/repo](../src/repo/)、[gc.ts](../src/gc.ts) | 设计 §7–9，交付出口见 §7 |
 | 调度、控制和恢复 | [src/scheduler](../src/scheduler/)、[src/events](../src/events/) | §6.5–12、§6.14–15，只有事件可持久化运行事实 |
-| 节点增强 | [packages/node-plugin](../packages/node-plugin/) | §6.10、§10.5、[节点协议](./node-protocol.md)、设计 §10.9。双方零 import |
+| 节点增强 | [packages/node-plugin](../packages/node-plugin/) | §6.10、§10.1、[节点协议](./node-protocol.md)、设计 §10.9。双方零 import |
 | 状态、报告与 Web | [report](../src/report/)、[web](../src/web/)、[studio](../src/studio/) | §6.13、[ADR-019](./decisions.md#adr-019)、[ADR-020 决策 4（探活修订）](./decisions.md#adr-020)及设计 §18，写动作复用 CLI |
-| 第三方委托 | [plugins](../plugins/)、[packages/delegate](../packages/delegate/) | §10.6，保留防递归三道闸 |
+| 第三方委托 | [plugins](../plugins/)、[packages/delegate](../packages/delegate/) | §10.2，保留防递归三道闸 |
 | 测试与独立评估 | [桩](../src/fake/)、[test](../test/)、[eval](../eval/) | §6.7、[ADR-028](./decisions.md#adr-028)。评估器经 CLI 调用产品，套件禁止调用模型 |
 
 ## 6. 关键机制落地细节
@@ -70,7 +70,7 @@ environment: {}               # requires: [可执行名] → 图加载时 PATH �
 budget: { wall_clock_s: 1800, max_attempts: 2 }   # 图 retry 是重试权威，max_attempts 仅解析
 ```
 
-安装后各取所需：运行时读 `node-spec.yml` 做静态验证与收集，dsh 经 `--patch` 消费 `node.patch.yml`（persona + 工具裁剪；headless 无 roster，见 §2.2）。**completion 原文进 job 文本——真实模板必须把产出路径与 JSON 形态写进 completion**（这是模型得知输出约定的唯一来源，§8.4-10）。
+安装后各取所需：运行时读 `node-spec.yml` 做静态验证与收集，dsh 经 `--patch` 消费 `node.patch.yml`（persona + 工具裁剪；headless 无 roster，见 §2.2）。**completion 原文进 job 文本——真实模板必须把产出路径与 JSON 形态写进 completion**（这是模型得知输出约定的唯一来源，见 §6.2）。
 
 ### 6.2 job 文本组装
 
@@ -115,7 +115,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 
 ### 6.7 FAKE_NODE 桩协议（M2）
 
-`FAKE_NODE=1` 时 scheduler 经同一条 spawn 路径启动桩脚本（T3.4 真节点只换可执行体）。桩不读图、不做决策，只按环境变量 `FAKE_NODE_PLAN`（JSON）行动：
+`FAKE_NODE=1` 时 scheduler 经同一条 spawn 路径启动桩脚本（真节点只换可执行体）。桩不读图、不做决策，只按环境变量 `FAKE_NODE_PLAN`（JSON）行动：
 
 | 字段 | 内容 |
 |---|---|
@@ -155,7 +155,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **时序事实**：hello 到达即增强（无窗口）；usage 经 500ms 轮询实时落事件；进程退出时 `tail.flush()` 终读补落（短命节点可能在首个轮询周期前退出，M5 实测修正）后折叠归因；resume 孤儿收敛同样读残留尾部。
 - **双模式切换**：`orchestra-node` 专有 profile（bundles = dsh-base + dsh-headless + node-runner，`presets install` 顺带 pnpm link 装配，失败仅警告）；spawn 探测该 profile 即切换，`--no-plugin` 强制黑盒。
 - **安装资产**：`src/nodespec/profile.ts`——DSH_HOME 解析（$DSH_HOME > ~/.dsh）、profile 目录/探测/装配。
-- **预算执行（M6 增补）**：`src/scheduler/budget.ts` BudgetGuard——node-spec `budget.max_tokens`（design §13.1）声明时启用；软线 80% 经协议 `inject` 收尾（幂等一次）、硬限 `cancel`；guard 驱动挂在 tail 回调与 handleExit flush 终读（审计兜底）；supervisor 主动 cancel 的退出归因 budget-exhausted。时序语义与实测见 §8.7。（2026-09-11 增补：`node_injected` 增可选 `delivered` 字段记录协议下行投递事实，见 §6.14。）
+- **预算执行（M6 增补）**：`src/scheduler/budget.ts` BudgetGuard——node-spec `budget.max_tokens`（design §13.1）声明时启用；软线 80% 经协议 `inject` 收尾（幂等一次）、硬限 `cancel`；guard 驱动挂在 tail 回调与 handleExit flush 终读（审计兜底）；supervisor 主动 cancel 的退出归因 budget-exhausted。时序语义：注入只在轮次边界生效，打不断当前轮，单轮超支只能靠 cancel 或墙钟止损；硬限 cancel 发出后节点仍合格交付时判 delivered；cancel 追不上已完成轮是常态。实测底账在 Git 历史。（2026-09-11 增补：`node_injected` 增可选 `delivered` 字段记录协议下行投递事实，见 §6.14。）
 
 ### 6.11 run 级单写者锁（2026-09-10）
 
@@ -270,7 +270,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 
 ---
 
-## 10.5 节点插件（v1.5 增强层）
+## 10.1 节点插件（v1.5 增强层）
 
 插件只补黑盒做不到的三件事，必要性与双模式语义见[设计 §10.9](./design.md)。黑盒是完备回退：插件缺席时运行时零正确性损失，只降经济性与归因。
 
@@ -281,7 +281,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **安装形态**：`presets install` 顺带装配专有 profile `orchestra-node`（dsh-base + dsh-headless + node-runner），不污染用户 headless profile；装配失败只警告，spawn 探测不到 profile 即走黑盒，`--no-plugin` 强制黑盒。
 - 契约见[节点协议](./node-protocol.md)，supervisor 侧消费落点见 §6.10。
 
-## 10.6 委托插件（`@dsh-orchestra/delegate`）
+## 10.2 委托插件（`@dsh-orchestra/delegate`）
 
 dsh 宿主的委托操作面出口：以 cordis 函数插件把四宿主单源的 dsh-orchestra skill 注册进用户会话（`ctx.skills.register`），让会话里的 agent 拿到发车与收车手册。它只注册 skill，零预算判断、零终态分类、零 spawn 决策。
 
@@ -292,16 +292,8 @@ dsh 宿主的委托操作面出口：以 cordis 函数插件把四宿主单源�
 
 ---
 
-## 11. 待定项
+## 11. 发布流程
 
-统一查[设计 §16](./design.md)与[路线图 §8](./roadmap.md)。
-
-## 12. 设计与实现映射
-
-按 §5 的模块导航定位。阶段与进度见[路线图](./roadmap.md)。
-
-## 13. 发布流程
-
-主包发布编译后的 CLI 和 Web、图与 preset 资产，并携带同版本节点插件。发布内容由 [package.json](../package.json) 的 files 清单限定。插件经协议与主包解耦，同一 tag 构建分发，避免版本错配。
+主包发布编译后的 CLI 和 Web、图与 preset 资产，并携带同版本节点插件。发布内容由 [package.json](../package.json) 的 files 清单限定。本机编译须在 POSIX shell（WSL）下执行：build 脚本的 `--banner:js` 参数用单引号，Windows 原生 shell 会把它拆散。插件经协议与主包解耦，同一 tag 构建分发，避免版本错配。
 
 流程载体 [npm-release.yml](../.github/workflows/npm-release.yml)：push `v*` tag → 校验 tag 与 package.json 版本一致（tag 是发布意图唯一锚点）→ `npm ci` → `pnpm install --frozen-lockfile`（插件构建依赖，2026-09-11 起）→ `npm run build` → `npm test`（FAKE 桩离线套件 + dist 形态回归，CI 零模型调用）→ `pnpm -C packages/node-plugin test` → `pnpm -C packages/delegate test` → `npm publish`（`NPM_TOKEN` secret；**2026-11-16 起版本号含 prerelease 段（`x.y.z-<channel>.n`）发 `--tag <channel>` dist-tag，latest 只归正式版**——内测/候选版不占 latest，用户 `npm install` 零影响，仅显式 `@<channel>`/精确版本号可装；GitHub Release 对 prerelease 版本标 `--prerelease`）→ `npm pack` tgz + sha256 清单建 GitHub Release（对齐 deployer preset 的发布物清单纪律）。触发语义：Actions 取 tag 所指提交上的 workflow 文件——流程变更须先合入基线分支再打 tag。

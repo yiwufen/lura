@@ -7,7 +7,7 @@
 | 准备改动 | 先读正文 | 补读决策 |
 |---|---|---|
 | 图、组合与验证 | §6、§10–11、§13 | [ADR-007](./decisions.md#adr-007)、[ADR-008](./decisions.md#adr-008)、[ADR-010](./decisions.md#adr-010)、[ADR-024](./decisions.md#adr-024)、[ADR-026](./decisions.md#adr-026)、[ADR-027](./decisions.md#adr-027) |
-| 存储与交付出口 | §7–9 | [ADR-014](./decisions.md#adr-014)、[ADR-015](./decisions.md#adr-015)、[ADR-018](./decisions.md#adr-018)、[ADR-021](./decisions.md#adr-021)、[ADR-022](./decisions.md#adr-022) |
+| 存储与交付出口 | §7–9 | [ADR-006](./decisions.md#adr-006)、[ADR-014](./decisions.md#adr-014)、[ADR-015](./decisions.md#adr-015)、[ADR-018](./decisions.md#adr-018)、[ADR-021](./decisions.md#adr-021)、[ADR-022](./decisions.md#adr-022) |
 | 节点、模型、预算与平台 | §10、§13、[协议](./node-protocol.md) | [ADR-009](./decisions.md#adr-009)、[ADR-016](./decisions.md#adr-016)、[ADR-017](./decisions.md#adr-017)、[ADR-020](./decisions.md#adr-020)、[ADR-023](./decisions.md#adr-023)、[ADR-025](./decisions.md#adr-025) |
 | Web 与状态呈现 | §12、§18 | [ADR-011](./decisions.md#adr-011)、[ADR-012](./decisions.md#adr-012)、[ADR-013](./decisions.md#adr-013)、[ADR-019](./decisions.md#adr-019)、[ADR-020 决策 4（探活修订）](./decisions.md#adr-020)、[ADR-029](./decisions.md#adr-029)、[ADR-030](./decisions.md#adr-030)、[ADR-031](./decisions.md#adr-031) |
 | 独立评估 | [路线图 M38](./roadmap.md#active) | [ADR-028](./decisions.md#adr-028) |
@@ -168,7 +168,7 @@ retry:
 
 **运行时从 v1 就是通用图执行器**——500 行的调度器本来就是"拓扑排序 + 条件边 + fan-out"，它不关心图长什么样；v1 的"线性流水线"以图数据出厂，不为它写一行专用代码。v2–v4 增加的是图语言特性（反馈环、并行、interrupt），不是执行器内核；v5 增加的是组合节点。
 
-**`description` 可选根字段（2026-09-24 增补，用户指派）**：一句话人读的图用途/适用场景，**与图文件一体存放**（不设旁车文件——用户拍板否决 sidecar 形态）。纪律：①**零执行语义**——调度、静态验证、路由、事件推导一律不消费，`GraphDoc` 透传，图身份（name@version）与执行契约不因增删它而变（图不为此 bump 版本）；②非空字符串，缺省合法（既有图零改动继续合法），parse 层拒空串/非串（防拼写静默，与全 schema 同纪律）；③读面（web 图库清单/预览、发起表单图下拉）供出，缺省诚实缺席不造摘要——与 preset 侧 `preset.yml` name/description同一人读元数据哲学：节点级元数据挂 preset 目录，图级元数据挂图文件本体。
+**`description` 可选根字段（2026-09-24 增补，用户指派）**：一句话人读的图用途/适用场景，**与图文件一体存放**（不设旁车文件——用户拍板否决 sidecar 形态）。纪律：①**零执行语义**——调度、静态验证、路由、事件推导一律不消费，`GraphDoc` 透传，图身份（name@version）与执行契约不因增删它而变（图不为此 bump 版本）；②非空字符串，缺省合法（既有图零改动继续合法），parse 层拒空串/非串（防拼写静默，与全 schema 同纪律）；③读面（web 图库清单/预览、发起表单图下拉）供出，缺省诚实缺席不造摘要——与 preset 侧 `preset.yml` name/description 同一人读元数据哲学：节点级元数据挂 preset 目录，图级元数据挂图文件本体。
 
 ### 6.2 加载时静态验证（第零道验证）
 
@@ -179,7 +179,8 @@ retry:
 - 每条 failure_route 指向存在的节点；
 - 反馈环规则（v2，[ADR-007](./decisions.md#adr-007)）：数据流边（edges）仍必须 DAG；**环只允许由路由边（goto）闭合**——路由触发节点经数据边可达 goto 目标即成环；**成环路由必须声明 `max`**（反馈预算，正整数，终止性由图数据声明）；**环内节点离开环的数据出边必须声明 `when` 出口谓词**（词汇 `verdict:green|red`，求值于边生产者的最新 verdict——红时不前进、沿路由回修，绿时出口满足）；**带 `when` 的边，from 成员中至少一个须是某条 verdict 路由的触发端，否则加载拒绝**（无 verdict 事实的边求不了值）；
 - interrupt 规则（v4，[ADR-009](./decisions.md#adr-009)）：interrupts 只能挂数据边 leg（`a->b` 引用须存在，不得引用路由 goto）；`on` 封闭词汇 `manual-confirm`（生产）/ `env-changed`（预留：解析合法、运行时永假，与 conflict 在 v2 的先例同型）；同边重复声明拒绝；与出环边 `when` 谓词允许共存（求值序：when 先、gate 后——边满足才谈得上派发）；
-- 节点声明的环境要求（如须有 docker daemon）在本机检查。
+- 节点声明的环境要求（如须有 docker daemon）在本机检查；
+- 校验错误全量收集后一次报出，逐条带节点或边的定位，不遇错即停。
 
 ### 6.3 可编排的安全性从契约来，不从机制来
 
@@ -188,10 +189,10 @@ retry:
 
 ### 6.4 编排的两个来源，同一个消费接口
 
-1. **用户显式选图**——`--graph <name|path>`：内置名（含版本 range）或本地图文件，用户已做决策，composer 不复核、不覆盖；显式选择之外不设第二种用户构图方式（改图 = 改数据文件）；**v6 增补（[ADR-011](./decisions.md#adr-011) 决策 4）：图注册处 `<home>/graphs/`（M21，v6 重排前为 M20，[ADR-012](./decisions.md#adr-012) 决策 4）**——命名注册的用户图与内置图走同一 range 解析（裸名取最高版本），内置名保留（注册拒重名，解析无遮蔽歧义）；resume/confirm 图回查扩展到注册处（已注册图免重传）；「改图 = 改数据文件」语义不变（注册处里就是数据文件）；
-2. **组合节点（composer）**——默认路径（无显式图）任务图的第一个节点，本身也是一个 preset 节点：读任务 + 读可用 Node Spec 清单 + 读可用图清单，在 {**单节点图**（结构开销为零的基线）、**某内置图**、**现场构图**} 之间按 **token 成本 × 失败面 × 归因难度** 做结构粒度经济决策，产出图制品 + 决策记录制品（routing-decision：选中形态、三维权衡理由、否决项）。v5 定稿见 [ADR-010](./decisions.md#adr-010)（输入面 2026-09-19 增补为五信号）：判据 = 纯模型判断（原则进人格，不设硬规则/打分表；输入五信号——任务文本、Node Spec 清单、可用图清单（内置 + 注册处命名图并列，逐图一行 = id + 文件路径，指针纪律不内联内容；文件全文兼作图文档 schema 的合格示例指针）、本机资源档位、run 级预算）；执行 = 两段式（run 先跑内置单节点图 compose@1，图制品过同一套静态验证，通过后经 graph_adopted 事件冻结为执行图续跑；不合法 = contract 失败重试打回重写，exhausted = 诚实地板，无静默回退）；
+1. **用户显式选图**——`--graph <name|path>`：内置名（含版本 range）或本地图文件，用户已做决策，composer 不复核、不覆盖；显式选择之外不设第二种用户构图方式（改图 = 改数据文件；v6 起另有图注册处与独立构图会话，见本项增补与本节末）；**v6 增补（[ADR-011](./decisions.md#adr-011) 决策 4）：图注册处 `<home>/graphs/`（M21，v6 重排前为 M20，[ADR-012](./decisions.md#adr-012) 决策 4）**——命名注册的用户图与内置图走同一 range 解析（裸名取最高版本），内置名保留（注册拒重名，解析无遮蔽歧义）；resume/confirm 图回查扩展到注册处（已注册图免重传）；「改图 = 改数据文件」语义不变（注册处里就是数据文件）；
+2. **组合节点（composer）**——默认路径（无显式图）任务图的第一个节点，本身也是一个 preset 节点：读任务 + 读可用 Node Spec 清单 + 读可用图清单，在 {**单节点图**（结构开销为零的基线）、**某内置图**、**现场构图**} 之间按 **token 成本 × 失败面 × 归因难度** 做结构粒度经济决策，产出图制品 + 决策记录制品（routing-decision：选中形态、三维权衡理由、否决项）。v5 定稿见 [ADR-010](./decisions.md#adr-010)（输入面 2026-09-19 增补为五信号）：判据 = 纯模型判断（原则进人格，不设硬规则/打分表；输入五信号——任务文本、Node Spec 清单、可用图清单（内置 + 注册处命名图并列，逐图一行 = id + 文件路径，指针纪律不内联内容；文件全文兼作图文档 schema 的合格示例指针）、本机资源档位、run 级预算）；执行 = 两段式（run 先跑内置单节点图 compose@1，图制品过同一套静态验证，通过后经 graph_adopted 事件冻结为执行图续跑；不合法 = contract 失败重试打回重写，exhausted = 诚实地板，无静默回退）。
 
-图与 preset 的来源：内置图随包出厂（`graphs/`），用户图经 `graphs register`、`graphs save` 或图工坊定稿进 `<home>/graphs/`；preset 目录随包出厂，`presets install` 拷入 `<home>/presets/`。两者都是数据文件，可版本化、可审计。
+图与 preset 的来源：内置图随包出厂（`graphs/`），用户图经 `graphs register`、`graphs save` 或图工坊定稿进 `<home>/graphs/`；preset 目录随包出厂，`presets install` 拷入 `<home>/presets/`。图与 preset 都是随包或注册分发的数据，可版本化、可审计。
 
 **v6 增补（[ADR-011](./decisions.md#adr-011) 决策 5）：独立构图会话（来源 2 的交互形态，M22，v6 重排前为 M21，[ADR-012](./decisions.md#adr-012) 决策 4）**——构图是 run 之外的轻交互会话（不设 run 内暂停形态，不动 interrupt 词汇）：会话多轮产图制品 + 决策记录、每轮过同一静态验证，定稿命名入图注册处；默认两段式路径原样保留；run 永远引用一张有身份的图（内置/注册/会话产物统一形态），纠偏重跑 = 改注册图再跑，自然闭合。
 
@@ -206,7 +207,7 @@ retry:
 | 初始计划动态 | 组合节点产出图制品 → 静态验证 → `graph_adopted` 冻结为执行图（两段式，[ADR-010](./decisions.md#adr-010)）。图一旦冻结，run 内不重规划；计划修正靠验证回环或新 run | v5 |
 | 执行中结构突变 | **永不做**——执行器只跑冻结的图，所有"动态"发生在图成为执行对象之前（组合）或之外（路由参数）。这是 500 行能守住的原因 | — |
 
-图不能当节点：没有子图机制，执行器不递归调用自己。跨 run 的编排（接力、持环、发散多验证）由会话层承担（[ADR-024](./decisions.md#adr-024) 决策 5、[ADR-026](./decisions.md#adr-026) 决策 3）。
+**不做子图**：图不能当节点，执行器不递归调用自己。跨 run 的编排（接力、持环、发散多验证）由会话层承担（[ADR-024](./decisions.md#adr-024) 决策 5、[ADR-026](./decisions.md#adr-026) 决策 3）。
 
 ---
 
@@ -228,8 +229,8 @@ retry:
 ~/.dsh-orchestra/projects/<slug>/
   repo.git/                        ← bare 仓库：项目唯一状态层
     refs/
-      run/<id>/mainline            ← 代码信道：本 run 主线
-      run/<id>/code-N              ← 代码信道：编码实例私有分支
+      heads/run/<id>/mainline      ← 代码信道：本 run 主线
+      heads/run/<id>/<inst>        ← 代码信道：节点实例私有分支
       run/<id>/artifacts           ← 文件信道：append-only 制品树
         requirement-1/spec.md  coding-1/test-report.json  …
         .meta/requirement-1.json   ← 溯源 + 证据（运行时写，非生产者自述）
@@ -238,7 +239,8 @@ retry:
   worktrees/<id>-deploy-1/
   events/<run>.jsonl               ← 事件溯源日志（按 run 分文件：多 run 并发同项目互不阻塞，R8）
   checkpoints/                     ← 运行期；run 终态归档进 artifacts ref
-~/.dsh-orchestra/graphs/           ← 图注册处（v6/M20，ADR-011 决策 4）：命名注册的用户图（与内置图同一 range 解析）
+~/.dsh-orchestra/presets/         ← preset 注册表（presets install 装入）
+~/.dsh-orchestra/graphs/           ← 图注册处（v6/M21，ADR-011 决策 4）：命名注册的用户图（与内置图同一 range 解析）
 ~/.dsh-orchestra/caches/           ← 共享缓存目录，运行时只做限额 LRU 回收、不往里写
 本机 docker daemon                  ← 二进制原生仓（镜像带 run label）
 ```
@@ -250,7 +252,7 @@ retry:
 
 **run 基线语义（[ADR-014](./decisions.md#adr-014)，2026-09-06）**：每次 run 启动前先对项目 bare 仓做**源同步**（`git fetch origin +refs/heads/*:refs/heads/*`——`--bare` clone 不写 fetch refspec，必须显式指定；不 prune，`run/*` 内部 ref 不在 origin 广告中天然不动；本地路径源零成本，URL 源失败诚实报错，不静默用旧基线）；base = `--base <ref>` 显式指定（分支名 / commit / 内部 mainline ref 均可，rev-parse 校验）缺省 = 同步后的 HEAD。基线新鲜度是 run 启动时点的确定性行为，取代「init 时快照 + 用户手动 push 进 bare 仓」的旧事实。
 
-**golden（用户项目本体作为运行时概念）已砍掉**——决策与理由见 [ADR-001](./decisions.md#adr-001)。golden 降级为入口，不再进运行时宇宙；**未提交变更默认不参与本次 run**，检测到即警告"这些变更不参与本次运行"（脏状态从机制问题降维成一句警告；opt-in 快照列为开放决策）。
+**golden（用户项目本体作为运行时概念）已砍掉**——决策与理由见 [ADR-001](./decisions.md#adr-001)。golden 降级为入口，不再进运行时宇宙；**未提交变更默认不参与本次 run**，检测到即警告"这些变更不参与本次运行"（脏状态从机制问题降维成一句警告；不做显式快照，半成品先 commit，§16 第 1 项）。
 
 ### 7.4 并行与合并（git 原生）
 
@@ -271,7 +273,7 @@ retry:
 
 **run 起点缺省 = main（显式展示，非隐形协议）**：`--base` 缺省从「镜像 HEAD」改为 `main`，解析结果在 run 启动输出打印（`base: <ref>@<sha10>`），web 发起表单缺省选中并显示；镜像无 main 且未显式指定时诚实拒绝。统一心智 = 主干开发：run 基于 main 起跑 → 产出分支 → 集成 = 该分支合入 main（本地 merge 或平台 PR）。
 
-**裁决依据面（D-14，2026-09-06）**：合入决策的信任支点是**独立验证结论**，不是用户重做代码审查——diff 视图明确不做；也不加「完成自述」制品（tester 的 summary 够裁决）。验证结论必须上浮到决策发生的地方：verdict 比特已在 `contract_checked` 事件（v2 起路由推导源），summary 全文在登记树的 verdict 制品（`test-report.json` 契约：green/red + 一句话结论、red 时失败要点）——上浮路径 = ① web 图节点结论角标 + 节点注意力卡（§7.3）；② CLI 交付报告头部 verdict 一节（终端没有可点的图，报告是对应面）。载体定位从图数据反查（`verdictOutputOf` 查表，spec 数据驱动），summary 从登记树 `git show` 纯读（不变量 5：制品内容不走事件流）；图不可回读（显式路径图 / preset 缺失）时诚实缺席，不猜测。
+**裁决依据面（D-14，2026-09-06）**：合入决策的信任支点是**独立验证结论**，不是用户重做代码审查——diff 视图明确不做；也不加「完成自述」制品（tester 的 summary 够裁决）。验证结论必须上浮到决策发生的地方：verdict 比特已在 `contract_checked` 事件（v2 起路由推导源），summary 全文在登记树的 verdict 制品（`test-report.json` 契约：green/red + 一句话结论、red 时失败要点）——上浮路径 = ① web 图节点结论角标 + 节点注意力卡（§18）；② CLI 交付报告头部 verdict 一节（终端没有可点的图，报告是对应面）。载体定位从图数据反查（`verdictOutputOf` 查表，spec 数据驱动），summary 从登记树 `git show` 纯读（不变量 5：制品内容不走事件流）；图不可回读（显式路径图 / preset 缺失）时诚实缺席，不猜测。
 
 ### 7.6 回收（细则 v4 定稿，[ADR-009](./decisions.md#adr-009) 决策 6）
 
@@ -286,9 +288,9 @@ retry:
 
 preset 看到的是自己 worktree 里的检出 + `inputs/` 里的物化文件，仅此而已；repo 内部 ref 结构是运行时的私有实现。这条保住节点的可移植性——preset 不绑死在任何存储布局上，换个运行时照样跑。
 
-### 7.8 非 git 目录
+### 7.8 项目源的 git 前提
 
-项目源必须是 git 仓：本地路径先探测，非 git 目录直接拒绝并报出路径；URL 源走 `git clone --bare`。不做目录快照式的复制后端。
+项目源必须是 git 仓：本地路径先探测，非 git 目录直接拒绝并报出路径；URL 源走 `git clone --bare`。
 
 ---
 
@@ -330,7 +332,7 @@ preset 看到的是自己 worktree 里的检出 + `inputs/` 里的物化文件�
 ```
 ① 生产者内环收敛（自测绿）
 ② 运行时按 Node Spec 的输出约定收集：
-     类型 schema 校验、证据伴随检查、输出集完整性 —— 全部确定性检查，零 token
+     输出约定校验（存在性、证据伴随、verdict 载体 JSON）、输出集完整性 —— 全部确定性检查，零 token
      （git 信道产出的非空性对照 **run 起点**：产出须携带相对任务起点的真实变更。
        2026-09-06 修订：原实现对照出芽基线[上游生产者分支 tip]，会把传递面生产者
        ——消费上游分支、偶发自有提交——的稳态安静轮[零自有提交]误判为契约失败；
@@ -360,12 +362,12 @@ preset 看到的是自己 worktree 里的检出 + `inputs/` 里的物化文件�
 
 ## 9. 二进制处理
 
-**二进制不过图，图上只过记录。** 镜像、安装包、编译产物留在各自的原生仓（docker daemon、包仓），运行时不存 blob、不做 digest 寻址；过图的只有文本记录。
+**二进制不过图，图上只过记录**（[ADR-006](./decisions.md#adr-006)）。镜像、安装包、编译产物留在各自的原生仓（docker daemon、包仓），运行时不存 blob、不做 digest 寻址；过图的只有文本记录。
 
 - **记录**：部署节点产出 deploy-record，如实写入产物清单（`digest_or_path`）与对 test-report 的引用；`.meta/*.json` 记录 run/node/attempt/preset 与输入引用集，溯源与其他文件制品同一条路（§13.2）。
 - **镜像**：部署节点在本机 docker 可用时才构建，并打 label `org.dsh-orchestra.run=<runId>`；不可用或不适用就跳过并如实记录。gc 只回收带本产品 label、且 run 已终态或查不到事件日志的镜像（§7.6）。
 - **产物与缓存**：worktree 内的构建产物随 worktree 回收；共享缓存 `~/.dsh-orchestra/caches/` 的限额与回收见 §7.6。
-- **纪律**：docker build 默认不可完全复现，digest 绑定的是这一次构建，要强绑定靠部署 preset 的可复现构建纪律。节点需要 docker 时在 Node Spec 的 `environment` 声明（`requires` 在图加载时查 PATH，`daemons` 在 run 前探活），缺了不等跑到一半。
+- **纪律**：docker build 默认不可完全复现，deploy-record 记录的 digest 只对应这一次构建，要强绑定靠部署 preset 的可复现构建纪律。节点需要 docker 时在 Node Spec 的 `environment` 声明（`requires` 在图加载时查 PATH，`daemons` 在 run 前探活），缺了不等跑到一半。
 
 ---
 
@@ -410,7 +412,7 @@ while run 未终态:
 **条件边求值器（v2，[ADR-007](./decisions.md#adr-007)）**：声明式谓词、封闭词汇、supervisor 内纯函数求值（插件零参与）——
 
 - 路由谓词（`failure_routes[].on`，挂边或挂节点由谓词决定）：`verdict:red`（挂边，引用边 `to` 端交付红 verdict）、`kind:<crash|timeout|contract|budget-exhausted>`（挂节点，升级时刻求值）、`exhausted`（挂节点，重试耗尽）、`conflict`（挂边，v3 起由**消费者派发时的 fan-in 试合并**生产——试合并冲突即触发，消费者不被 spawn、不消耗 attempt；词汇 v2 已预留，图语言零改动）；
-- 出口谓词（正向边 `when`）：`verdict:green|red`，求值于边生产者最新 verdict（**v4 细化，[ADR-009](./decisions.md#adr-009) 决策 9**：有 verdict 事实的成员全体满足、无 verdict 的成员不参与、至少一个成员有 verdict——fan-in 出环边如 `[coding, testing] -> deploy` 中非验证生产者对验证结论没有发言权）；
+- 出口谓词（正向边 `when`）：`verdict:green|red`，求值于边生产者最新 verdict（**v4 细化，[ADR-009](./decisions.md#adr-009) 决策 9**：有 verdict 事实的成员全体满足、无 verdict 的成员不参与、至少一个成员有 verdict——fan-in 出环边如 `[coding, testing] -> deploy` 中非验证生产者对验证结论没有发言权；适用于所有带 when 的边，from 成员无 verdict 路由触发端即加载拒绝，见 §6.2）；
 - 词汇统一：图数据与 `routed` 事件记同一谓词原文（`routed on=verdict:red`）；v1 的 `on: fail` 词汇废除；
 - 反馈预算：成环路由必填 `max`；触发超限 ⇒ goto 节点按升级路由处置（节点作用域路由或诚实地板）；
 - verdict 的执法以路由声明为界（[ADR-026](./decisions.md#adr-026) 决策 2）：图为该节点声明了 verdict 路由，才解析并执法——red 沿路由回修；反馈预算耗尽后按 goto 节点的升级路由处置，没有可用升级路由才 run 终态失败。未声明路由的图不解析 verdict，red 是制品事实，run 照常 delivered，裁决权在发起方。
@@ -425,7 +427,7 @@ while run 未终态:
 | 内环不收敛（token/时间预算耗尽） | 预算上限 | 同上先重试；超限后按 failure_routes 路由到别的节点（如回架构节点），路由携带失败证据 |
 | 升级时刻的失败种类定向 | 重试耗尽或不可重试后查路由表 | `kind:<k>` 路由特异优先于 `exhausted` 泛化路由（[ADR-007](./decisions.md#adr-007)：升级时刻单查表点，不与 retry 白名单竞争） |
 | 反馈环不收敛（路由 max 用尽） | 路由触发次数超图声明预算 | goto 节点按升级路由处置（节点作用域路由）；未声明则 run 终态失败（诚实地板） |
-| 契约验证不过（schema/证据缺失） | 收集时确定性检查 | 视为节点失败，验证错误本身作为证据回路由 |
+| 契约验证不过（输出约定/证据缺失） | 收集时确定性检查 | 视为节点失败，验证错误本身作为证据回路由 |
 | fan-in 合并冲突 | 消费者派发时试合并（`merge --no-commit` + abort，[ADR-008](./decisions.md#adr-008)） | conflict 路由 → 冲突解决节点（冲突现场直送）→ 解决注册回注下游输入 → 重新验证 |
 | 重试耗尽且无路由 | — | **run 级终态失败**：下游全部 cancelled，mainline 不前进，事件日志留下完整归因（哪个节点、第几次尝试、什么证据），给用户可读的失败报告 |
 
@@ -433,7 +435,7 @@ while run 未终态:
 
 ### 10.6 幂等与崩溃恢复
 
-- **单写者由 run 级锁构造性强制（2026-09-10 增补）**：每个 run 至多一个 supervisor 进程——写者入口（run / resume / confirm / confirm --abort）在触碰事件日志前先取 `locks/<run>.lock`（O_EXCL 创建，内容 = 持有者 pid + 时刻）；已存在则 `kill(pid, 0)` 探活：活着 → 诚实拒绝（拒绝信息带 pid 与锁路径），死了 → 接管（unlink 后重建）。防线全在获取侧，正确性不依赖释放（崩溃残留死锁由下次探活自动接管；pid 复用只会误判"活"→ 拒绝，保守方向安全）。先锁后读关死"重放过期快照"窗口：拿到锁 ⇒ 无并发写者 ⇒ 读到的必是终局。多 run 并发不受影响（per-run 锁，R8 语义）。**运行基座口径**：进程管理承诺 POSIX 语义（进程组、信号序列、signal 0 探活）；Windows 原生非 v1–v6 目标（跨平台是 Node 实现的意外事实，不是设计承诺）。
+- **单写者由 run 级锁构造性强制（2026-09-10 增补）**：每个 run 至多一个 supervisor 进程——写者入口（run / resume / confirm / confirm --abort）在触碰事件日志前先取 `locks/<run>.lock`（O_EXCL 创建，内容 = 持有者 pid + 时刻）；已存在则 `kill(pid, 0)` 探活：活着 → 诚实拒绝（拒绝信息带 pid 与锁路径），死了 → 接管（unlink 后重建）。防线全在获取侧，正确性不依赖释放（崩溃残留死锁由下次探活自动接管；pid 复用只会误判"活"→ 拒绝，保守方向安全）。先锁后读关死"重放过期快照"窗口：拿到锁 ⇒ 无并发写者 ⇒ 读到的必是终局。多 run 并发不受影响（per-run 锁，R8 语义）。**运行基座口径**：进程管理承诺 POSIX 语义（进程组、信号序列、signal 0 探活）；v1–v6 未以 Windows 为目标，2026-09-11 起立项，现行方言与权限见 [ADR-020](./decisions.md#adr-020)、[ADR-031](./decisions.md#adr-031)。
 - **stop = Ctrl+C 语义的命令化（2026-09-10 增补）**：`stop` 把终端 Ctrl+C 开放为命令/web 动作——生命周期信号转发，**非写者**（不取写者锁、不落节点事件、不动图与参数）。语义：读锁探活 → 活 supervisor 则发 SIGINT（优雅关闭：终止子进程组、run 驻留非终态）→ 等退出后报告后续动作（resume 续跑 / confirm --abort 放弃）；无 supervisor（终态幂等 / interrupted / 崩溃遗留）则诚实报告状态与下一步。优雅关闭路径落 control 事件 `stop_requested`（"为什么停"从猜测变为日志事实，stop 与 Ctrl+C 同受益）。**中间态对账**：stop 不发明新状态种类——被杀 attempt 留孤儿（resume 收敛）、登记中途停无半登记（CAS 构造）、worktree 驻留非终态（resume 重物化 / gc 保守保留）、死锁探活接管，全部落在既有崩溃恢复收敛面内。与"执行中干预"红线的关系：干预指改冻结图/参数/路由；停止是生命周期动作，不越线（[ADR-011](./decisions.md#adr-011) 决策 3 增补）。
 - 登记以 `(run, node, attempt)` 为键，崩溃重放后已登记的直接跳过；
 - 子进程孤儿在重放时按未完成 attempt 处理；
@@ -495,7 +497,7 @@ while run 未终态:
 1. **验收标准来自需求制品**，不经过编码节点转述——编码节点误解了需求，它自测测不出来，因为它会按同样的误解写测试；只有拿着独立来源的验收标准才拦得住。测试节点**绝不能只重跑生产者的测试套件**——同一种误解只会再绿一次，测试节点只是给偏见盖章。**2026-11-27 增补（[ADR-027](./decisions.md#adr-027)）**：任务原文是上位判据——验收清单是任务原文的翻译，翻译可能漏项或放宽；测试节点先把任务原文逐条对账，再按清单对验。
 2. **检出干净**——不继承生产者的工作区。
 
-验证独立性的三个物理隔离（不同进程、不同工作区、干净基线）由工作区拓扑天然保证（第 7 章）。
+验证独立性的三个物理隔离（不同进程、不同工作区、干净基线）由工作区拓扑天然保证（第 7 章）。不设验证者可靠性认证字段，可靠性只由接线独立性与证据呈现承载。
 
 ### 11.4 错误二分类与拦截
 
@@ -529,7 +531,7 @@ while run 未终态:
 
 ## 13. 契约规范草案
 
-两个契约是方案的胜负手（D2 预算的主要去向）。以下为已确定字段；标注 ⏳ 的为开放项。
+两个契约是方案的胜负手（D2 预算的主要去向）。以下为已确定字段；状态栏写明待裁定的仍是开放项。
 
 ### 13.1 Node Spec（preset 清单）
 
@@ -540,7 +542,7 @@ while run 未终态:
 | `version` | preset 版本（semver 三段）；图中以 `preset@range` 引用（`1.x` / `1.2.3` / 裸名 = 任意） | 已定（2026-08-31，D-6） |
 | `consumes` / `produces` | 接受/产出的制品类型（裸类型名，§8.5） | 已定 |
 | `outputs` 约定 | 各产出制品在工作区中的物化路径（运行时按此收集）；键集 ⊇ produces，可含证据伴随产物。**v6 增补（2026-09-18）**：file 信道可选 `multiple: true`——path 指向目录，类型制品 = 目录顶层常规文件集（≥1、不递归），树地址 `<inst>/<目录名>/<文件名>`；字段缺省 = 单文件语义不变（加法兼容，§13.2/§8.3 2026-09-18 修订）。**思路制品增补（2026-11-12，用户拍板）**：解题型生产者 preset（做「怎么解」判断并产出交付物者——implementer/coder/generalist/ux-dev/arch/conflict-resolver）须声明 `approach` file 输出（`.dsh-outputs/approach.md`，Markdown，不入 produces——人审证据非下游输入）：首行一句话摘要为唯一格式硬约定（报告读侧渲染锚点），正文维度按角色清单（问题理解/方案与理由/已知限制等）、出席义务语义（有则必述，无则不硬凑）；契约执法 = file 存在性（缺即 contract 红，与既有 file 输出同律）；run 报告按登记树统一文件名渲染指针与首行摘要（零硬编码节点名，图不可回读亦有效）。验证/评估者与机械执行节点不产（独立验证角色/无方案选择空间）；composer 例外——`routing-decision.rationale` 即思路同构物。registry 新增解题型 preset 的作者守则同此 | 已定 |
-| `completion_standard` | 内环完成标准——非空自由文本，逐字进 job 文本。**增补（2026-11-27，[ADR-027](./decisions.md#adr-027)）**：验证类 preset 的 test-report 契约字段 = `verdict`（必填，运行时唯一解析的字段）+ `checks` / `reservations`（报而不红的保留项）/ `unverified`（未验证项）（可选，制品内容，运行时不解析、读面上浮）；思路制品正文固定「## 歧义解读」「## 已知限制」两节 | 已定（2026-08-31，D-6） |
+| `completion_standard` | 内环完成标准——非空自由文本，逐字进 job 文本。**增补（2026-11-27，[ADR-027](./decisions.md#adr-027)）**：验证类 preset 的 test-report 契约字段 = `verdict`（必填，图声明 verdict 路由时运行时解析的字段）+ `checks` / `reservations`（报而不红的保留项）/ `unverified`（未验证项）（可选，制品内容，运行时不解析、读面上浮）；思路制品正文固定「## 歧义解读」「## 已知限制」两节 | 已定（2026-08-31，D-6） |
 | `evidence_requirements` | 产出制品必须伴随的证据类型——`evidence: {patch: {requires: test-report}}`，键 ∈ produces、目标 ∈ outputs | 已定（2026-08-31，D-6） |
 | 模型与工具配置 | `model` 是节点默认型号，`model_requires: [vision]` 声明图像输入要求。显式选图后可逐节点覆盖型号、思考深度、token 上限、墙钟秒数。覆盖写入 `run_started`，续跑回放。能力按 dsh 声明判定，发起时检查。 | [ADR-016](./decisions.md#adr-016) 含修订五、[ADR-025](./decisions.md#adr-025) |
 | `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性；v4 增 daemon 存活探测（如 `docker info` 退出码，[ADR-009](./decisions.md#adr-009) 决策 8） | 已定（v4 增补） |
@@ -596,7 +598,7 @@ while run 未终态:
 | 2 | 回收细则 | 成功 run 保留 mainline + artifacts，失败 run 保留最近 5 个；镜像按 label prune；缓存 10 GiB LRU | §7.6、[ADR-009](./decisions.md#adr-009) |
 | 3 | Node Spec / Artifact Contract schema | 完成标准、证据伴随、retry、failure_routes、preset 版本已定；谓词词汇经 v2–v6 扩充（verdict / kind / exhausted、`max`、`when`、`multiple: true`） | §13、[ADR-007](./decisions.md#adr-007)、[ADR-008](./decisions.md#adr-008) |
 | 4 | 图 schema 与静态验证 | 节点 consumes/produces 与 node-spec 对账；边类型兼容与双生产者拒绝；数据流边 DAG，环只由路由边闭合且必填 `max` | §6.2、[ADR-007](./decisions.md#adr-007) |
-| 5 | 薄运行时模块清单 | 进程组 + 信号序列；节点级软着陆 / 硬限 / kill 三层；run 级汇总不执法 | §10、[实现 §2](./implementation.md) |
+| 5 | 薄运行时模块清单 | 进程组 + 信号序列；节点级软着陆 / 硬限 / kill 三层；run 级汇总不执法 | [实现 §4、§6.10](./implementation.md) |
 | 6 | composer 经济决策模型 | 纯模型判断，五信号输入，两段式执行；升级边默认不产 | §6.4、[ADR-010](./decisions.md#adr-010) |
 | 7 | 验证节点可靠性认证 | **不做**：没有认证字段，可靠性来自接线独立性与证据呈现 | §11 |
 | 8 | fanout 轨间可见性与包间构建依赖 | 兄弟轨已提交内容物理可见；纯 preset 纪律：验证借用合法（不进提交）、分支继承非法（一分支一轨贡献） | [ADR-008](./decisions.md#adr-008) 决策 11 |

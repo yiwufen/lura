@@ -37,7 +37,7 @@ https://github.com/user-attachments/assets/76bb2f71-7016-4954-9732-47dc5acf6dd6
 | git | 在 PATH | 项目基座与代码制品信道 |
 | dsh | 在 PATH | 节点智能体的运行底座（要求 ≥ 0.2） |
 | pnpm | 可选 | 节点代理增强模式（插件已随包，pnpm 仅用于 profile 装配）；缺失自动降级黑盒模式，不影响交付 |
-| docker | 可选 | 仅 `gc` 的镜像回收 |
+| docker | 可选 | deploy 节点构建镜像（本机有 daemon 时）与 `gc` 回收镜像 |
 
 ## 安装
 
