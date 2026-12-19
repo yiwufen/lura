@@ -39,6 +39,7 @@
 | ADR-029 | Web 节点失败说明按每次尝试的证据呈现 | 现行 | [#adr-029](#adr-029) |
 | ADR-030 | 在发起处检查运行条件，在失败处给出修复步骤 | 现行 | [#adr-030](#adr-030) |
 | ADR-031 | Git 信道的沙箱能力前提与执行受阻证据 | 现行（修订一）；第 7 项待裁定 | [#adr-031](#adr-031) |
+| ADR-032 | 节点运行时适配器：从 dsh 单底座到多运行时 | 现行 | [#adr-032](#adr-032) |
 
 ## 一、存储基座
 
@@ -370,6 +371,24 @@ Windows 上所有真实图节点统一使用 `danger-full-access`。此项替代
 **理由**　工作目录与 bare 仓的实例索引、对象库、共享引用物理分离，默认沙箱在命令启动前拒绝写额外根；Git 节点会话能正常结束，交付检查另行判定。修订一选择临时全权限是为了让 Windows 原生交付可用；它扩大了节点权限，所以用告知、信任前提与退出条件把风险摆在明处。
 
 **状态**　修订一现行。第 7 项（单根 Git 布局、Linux/WSL2 过渡）待裁定。
+
+<a id="adr-032"></a>
+### ADR-032 · 节点运行时适配器：从 dsh 单底座到多运行时（2026-12-19）
+
+**决策**
+
+1. 节点形态不变。preset（node-spec.yml + node.patch.yml）仍是唯一节点形态；变的是承载节点会话的运行时（harness）：`dsh` 或 `codex`。运行时是 run 级执行基座，不是节点类型，不新增图机制、事件类型或制品信道。
+2. 运行时适配器是薄缝（`src/nodespec/runtime.ts`），只做三件事：探测（安装/版本/增强可用）、模型目录与思考深度词表（读侧与执行同源）、把 job 文本与模型/深度/沙箱映射为 `NodeExecutable`。调度、预算执法、事件折叠、契约登记、制品搬运全部复用，零分叉。
+3. Codex 增强层用桥接进程实现（`@dsh-orchestra/codex-node-runner`，随主包分发）：以 `codex app-server --stdio` 为宿主，实现与 dsh 插件同形的节点代理协议（hello/usage/turn/tool 上行，inject/cancel 下行）。桥接是增强件不是正确性前提：缺席、握手失败或 `--no-plugin` 即 `codex exec` 黑盒（墙钟 + 退出码）。
+4. Codex 黑盒命令固定为 `codex exec -C <worktree> --ephemeral [--add-dir <repoDir>] -s <policy> [-m <model>] [-c model_reasoning_effort=<effort>] [-c developer_instructions=<persona>] --skip-git-repo-check <jobText>`，job 文本仍是单个 argv 元素。Windows 与 [ADR-031 修订一](#win-permissions)同理用 `danger-full-access`（当前执行器下多写根不可用）；POSIX 用 `workspace-write` 加 `--add-dir`，并开 `sandbox_workspace_write.network_access`（网络可用）。
+5. 模型目录：dsh 沿用 profile patch 聚合；Codex 经 `codex app-server` 的 `model/list` 聚合（握手零模型调用），provider 固定 `codex`，复合 id `codex/<model>`，默认档取 `isDefault`。目录不可读 = 诚实空目录（`--node-model` 值域为空并在 `models` 如实呈现），不造假数据。
+6. preset 的 `environment.requires` 只声明节点进程真正依赖的可执行（如 docker），不再声明 harness；harness 在场性由运行时探针在发车处检查。内置 preset 去掉 `requires: [dsh]`。
+7. 会话读面首期诚实降级：Codex 节点会话以 ephemeral 发起（增强路径 `thread/start.ephemeral`、黑盒 `--ephemeral`），不在 `~/.codex/sessions` 落 rollout；Codex 会话档不进 dsh 会话读路径，Web 节点详情标注「Codex 会话读取未支持」，过程看 run 事件与协议行。图工坊（studio）仍只跑 dsh。二者不影响 Codex 运行时发起任务。
+8. `run_started.runtime` 是加法字段；resume/confirm 回放该值，不切换运行时（与节点覆盖同律）。
+
+**理由**　通用性来自「运行时可替换」，不是「节点类型可增加」。差异收在适配器与桥接两处，图/调度/契约/事件零改动；黑盒回退让正确性不依赖增强件。选择桥接而非 `codex exec --json` 的原因是后者只给观测流，不给运行中注入与取消（N1），而预算软着陆依赖它们。
+
+**状态**　现行。
 
 ## 五、Web 用户面与读面
 

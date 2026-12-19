@@ -47,12 +47,24 @@
 
 **验收（E0）**：`npm test` 全绿且零模型调用；golden 逐位复现、FAKE 已知答案全中；9 个种子（5 常规 + 4 该拦）过 `validate`；旗舰 9 个锚点与 M37 资产建出且档位探明；裁决待办清单可执行；真实两个 home 快照零变更；eval 无 src import、无 shell、零新依赖。**gate**：E0 全程零 token；E1 起的真跑在常设日限内（D-22），不再逐批授权。
 
+### 3.27 节点运行时适配器：Codex 作为第二运行时（ADR-032）｜当前状态：已收口（首期）
+
+用户 2026-12-19 提出：产品不能只局限于 DeepSeek harness，Codex 也要能作底层节点 Agent。节点形态不变（preset 仍是唯一形态），运行时成为 run 级执行基座（`dsh` 缺省 / `codex`），决策与边界见 [ADR-032](./decisions.md#adr-032)，模块落点见[实现指南 §2.4](./implementation.md)。
+
+| 关卡 | 已有证据 | 剩余工作与限制 |
+|---|---|---|
+| 文档先行 | ADR-032 八项决策；设计 §3.1/§10.9/§13.1、实现 §2.4/§5/§10.1、节点协议 §2/§6、usage / README 同步；内置 preset 去掉 `requires: [dsh]` | — |
+| 适配器与桥接 | `src/nodespec/runtime.ts`（探测 / 目录 / 深度词表 / argv 映射）；`packages/codex-node-runner`（`codex app-server` 桥接：steer / interrupt、tokenUsage、终态映射；握手失败回退 `codex exec`）；桥接随包（`dist/codex-node-runner/`，pack 清单钉住） | — |
+| 离线回归 | `test/codex-runtime.test.ts`、`test/codex-node-runner.test.ts`、`test/codex-e2e.test.ts`（含中断 → resume 回放 runtime）、web 预检 / API / 表单用例、dist 冒烟；零模型调用 | — |
+| 真机冒烟（一次定点，2026-12-19） | `models --runtime codex` 经真实 app-server 读到目录；桥接直连真实 Codex 极小任务 hello / usage / turn 完整；`codex exec` 真实 argv 被接受；`run --runtime codex` 单节点图 46 s delivered（约 38.6k 输入 + 1k 输出 token，含 Codex 自身系统提示开销） | 真实多节点图（code-loop / dev-flow）未在 Codex 上跑过 |
+| 读面 | run 读面带 runtime；Codex 节点会话页诚实降级 | 见 §8 待排期三项 |
+
 <a id="authorization"></a>
 
 ## 5. 测试与授权
 
 - **离线优先**　桩能验证的场景不调用模型。单元测试和 FAKE_NODE 端到端测试覆盖成功、超时、缺契约、verdict 红和合并冲突。评估层的 golden 日志、已知答案与种子检查也进离线套件。套件禁止调用模型。
-- **普通冒烟（D-5）**　能用桩验证就不调用模型。每阶段一次定点，仅限路线图指定的冒烟点。T3.1 起使用已配凭据、flash 档、单任务级消耗。M31、M37 专项授权已执行。
+- **普通冒烟（D-5）**　能用桩验证就不调用模型。每阶段一次定点，仅限路线图指定的冒烟点。T3.1 起使用已配凭据、flash 档、单任务级消耗。M31、M37 专项授权已执行；ADR-032 首期一次定点已执行（2026-12-19，§3.27）。
 - **评估（D-22）**　E0 全程零 token。E1 起参考档 `glm-5.3-flash`，每日上限 **1 亿原始 token**，各项原样相加，另记 [ADR-017](./decisions.md#adr-017) 折算量。评估器按已用量加预估量准入，连续遭遇 429 或 1310 即熔断暂停。检查的模型起草须另授权，消耗计入同一日限。完整条件见 [ADR-028 决策 9](./decisions.md#adr-028)。
 
 <a id="pending"></a>
@@ -71,5 +83,6 @@
 | M37、ADR-027 | 红回复验强度、需求节点崩溃重试、规格层落点等价性由谁判断，待用户定。服务端 1310 触发条件尚未查明 |
 | M38 | 评估时发现产品侧 code-loop、dist-smoke、single 安装测试的隔离缺口和本机注册表版本落后。处理前重新核实，评估侧不代改 |
 | 已知缺陷 | `status --porcelain`（`src/repo/project.ts`）与 `worktree list --porcelain`（`src/repo/worktree.ts`）未带 `core.quotepath=false`，非 ASCII 路径会带引号八进制转义返回，`materialize.ts` 的 ls-tree 已修同类。修法须收口到 git 调用咽喉，不在两处各补参数 |
+| [ADR-032](./decisions.md#adr-032) | Codex 运行时首期已收口（§3.27）。待排期三项：Codex 会话档回放、图工坊跨运行时、ux-eval 写死的 dsh 视觉型号在 Codex 下的缺省处置；真实多节点图在 Codex 上有交付样本后再立决策 |
 
 已收口的 M0–M37、阶段决策 D-1 至 D-22 与实测底账由 Git 历史保存，不再在仓库内维护副本。

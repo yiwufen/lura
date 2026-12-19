@@ -1,6 +1,6 @@
 # dsh-orchestra 设计文档
 
-> **一句话**：用唯一形态的标准节点（dsh preset）+ 一份制品契约 + 一个薄运行时，把不可靠的智能单元组装成可保证交付质量的图系统。复杂性只花在契约和验证上，一分不花在拓扑上。
+> **一句话**：用唯一形态的标准节点（preset，底下是 dsh 或 Codex 运行时）+ 一份制品契约 + 一个薄运行时，把不可靠的智能单元组装成可保证交付质量的图系统。复杂性只花在契约和验证上，一分不花在拓扑上。
 
 按主题查现行约束，按编号查[架构决策](./decisions.md)。[路线图 §8](./roadmap.md#pending)列出待裁定事项。涉及未裁定的冲突时先报告。
 
@@ -18,7 +18,7 @@
 
 ### 1.1 定位
 
-**dsh-orchestra 是跑在用户本机的 AI 端到端交付运行时。** 它以 dsh preset 为唯一形态的节点、以图为可编排的过程知识载体，用「制品契约 + git 统一基座 + 薄运行时」把不可靠的智能单元组装成可保证交付质量的图系统。
+**dsh-orchestra 是跑在用户本机的 AI 端到端交付运行时。** 它以 preset 为唯一形态的节点（承载会话的运行时可为 dsh 或 Codex，[ADR-032](./decisions.md#adr-032)）、以图为可编排的过程知识载体，用「制品契约 + git 统一基座 + 薄运行时」把不可靠的智能单元组装成可保证交付质量的图系统。
 
 **核心需求**：让 AI 的端到端交付能力在用户本机的 C端环境运行时中出现。
 
@@ -65,14 +65,14 @@
 
 ## 3. 架构决策 D1–D3
 
-### 3.1 D1 · 节点唯一形态 = dsh preset
+### 3.1 D1 · 节点唯一形态 = preset；运行时是 run 级执行基座
 
 节点是 Agent 级执行单元（S=(A,R,E,Π,x) 中的 A）；技能、MCP、插件是节点内部的资源（R），不是节点。
 
 统一形态买到：
 
 - 一份契约（Node Spec 全系统只有一种）；
-- 一种调度（headless spawn：`dsh --profile headless "job"`，dsh 原生支持，全新持久化会话、打印最终答案、退出）；
+- 一个调度缝：每个节点 = 一次 headless spawn，job 文本恒为单个 argv 元素；承载会话的运行时由 run 选择（`dsh` 或 `codex`，[ADR-032](./decisions.md#adr-032)），差异收在运行时适配器——探测、模型目录、argv 映射三件事，调度/预算/事件/契约不分叉；
 - 天然的事件溯源状态；
 - 可分发的目录单元：node-spec.yml + preset.yml + node.patch.yml，`presets install` 整目录拷入 `<home>/presets/`。
 
@@ -464,6 +464,7 @@ while run 未终态:
 - **零决策纪律**：指令内容由 supervisor 决定，读数与原因只陈述事实；插件内没有任何路由或预算判断。
 - **永远不进插件**：契约验证（信任边界在 supervisor 登记时）、图语义、制品搬运、模型路由。
 - **双模式**：事件文件中出现 `hello` 即增强模式；缺席即黑盒模式，墙钟预算、进程组终止、退出码判定。降级只降经济性与归因，不降正确性。
+- **增强件按运行时实现**：dsh = `orchestra-node` profile 内的 cordis 插件；codex = 随包分发的桥接进程 `@dsh-orchestra/codex-node-runner`（以 `codex app-server --stdio` 为宿主，同一 NDJSON 协议、同一 inject/cancel 下行）。两处都只补 N1–N3，零路由决策；缺席即各自运行时的黑盒形态（[ADR-032](./decisions.md#adr-032)）。
 - **观测流是增强件**：tool 调用等事件上行有会话日志作外部替代，缺席不损任何保证。
 
 契约（env 寻址、NDJSON 上行、`inject` / `cancel` 下行、宽容消费）见[节点协议](./node-protocol.md)；supervisor 侧消费与预算守卫见[实现指南 §6.10](./implementation.md)。
@@ -544,8 +545,8 @@ while run 未终态:
 | `outputs` 约定 | 各产出制品在工作区中的物化路径（运行时按此收集）；键集 ⊇ produces，可含证据伴随产物。**v6 增补（2026-09-18）**：file 信道可选 `multiple: true`——path 指向目录，类型制品 = 目录顶层常规文件集（≥1、不递归），树地址 `<inst>/<目录名>/<文件名>`；字段缺省 = 单文件语义不变（加法兼容，§13.2/§8.3 2026-09-18 修订）。**思路制品增补（2026-11-12，用户拍板）**：解题型生产者 preset（做「怎么解」判断并产出交付物者——implementer/coder/generalist/ux-dev/arch/conflict-resolver）须声明 `approach` file 输出（`.dsh-outputs/approach.md`，Markdown，不入 produces——人审证据非下游输入）：首行一句话摘要为唯一格式硬约定（报告读侧渲染锚点），正文维度按角色清单（问题理解/方案与理由/已知限制等）、出席义务语义（有则必述，无则不硬凑）；契约执法 = file 存在性（缺即 contract 红，与既有 file 输出同律）；run 报告按登记树统一文件名渲染指针与首行摘要（零硬编码节点名，图不可回读亦有效）。验证/评估者与机械执行节点不产（独立验证角色/无方案选择空间）；composer 例外——`routing-decision.rationale` 即思路同构物。registry 新增解题型 preset 的作者守则同此 | 已定 |
 | `completion_standard` | 内环完成标准——非空自由文本，逐字进 job 文本。**增补（2026-11-27，[ADR-027](./decisions.md#adr-027)）**：验证类 preset 的 test-report 契约字段 = `verdict`（必填，图声明 verdict 路由时运行时解析的字段）+ `checks` / `reservations`（报而不红的保留项）/ `unverified`（未验证项）（可选，制品内容，运行时不解析、读面上浮）；思路制品正文固定「## 歧义解读」「## 已知限制」两节 | 已定（2026-08-31，D-6） |
 | `evidence_requirements` | 产出制品必须伴随的证据类型——`evidence: {patch: {requires: test-report}}`，键 ∈ produces、目标 ∈ outputs | 已定（2026-08-31，D-6） |
-| 模型与工具配置 | `model` 是节点默认型号，`model_requires: [vision]` 声明图像输入要求。显式选图后可逐节点覆盖型号、思考深度、token 上限、墙钟秒数。覆盖写入 `run_started`，续跑回放。能力按 dsh 声明判定，发起时检查。 | [ADR-016](./decisions.md#adr-016) 含修订五、[ADR-025](./decisions.md#adr-025) |
-| `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性；v4 增 daemon 存活探测（如 `docker info` 退出码，[ADR-009](./decisions.md#adr-009) 决策 8） | 已定（v4 增补） |
+| 模型与工具配置 | `model` 是节点默认型号，`model_requires: [vision]` 声明图像输入要求。显式选图后可逐节点覆盖型号、思考深度、token 上限、墙钟秒数。覆盖写入 `run_started`，续跑回放。能力按所选运行时的模型目录声明判定（dsh = profile patch 聚合；codex = `model/list`，[ADR-032](./decisions.md#adr-032)），发起时检查。 | [ADR-016](./decisions.md#adr-016) 含修订五、[ADR-025](./decisions.md#adr-025)、[ADR-032](./decisions.md#adr-032) |
+| `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性；v4 增 daemon 存活探测（如 `docker info` 退出码，[ADR-009](./decisions.md#adr-009) 决策 8）。只声明节点进程真正依赖的可执行；harness（dsh/codex）在场性由运行时探针在发车处检查（[ADR-032](./decisions.md#adr-032) 决策 6） | 已定（v4 增补，ADR-032 修订） |
 | 权限边界 | Windows 上每个真实图节点均请求 dsh 全权限，worktree 只隔离工作文件，不限制进程对其他目录的访问。见 [ADR-031 修订一](./decisions.md#win-permissions) | 长期布局待裁定（[ADR-031](./decisions.md#adr-031) 第 7 项） |
 | 成本档位 | `budget` 必填正数 `wall_clock_s`，可选 `max_attempts`、正整数 `max_tokens`。重试以图为准。增强模式用量按未命中输入、输出、缓存写全计，缓存读乘 0.1，默认 80% 时注入一次收尾指令，硬限取消，宽限后终止。黑盒以墙钟兜底。run 预算只汇总展示、供 composer 参考。显式图可覆盖节点墙钟与 token 上限，续跑回放。同类连续失败退避从 30 秒起，指数增长至 5 分钟，契约失败不退避。 | [ADR-009 及主链档位修订](./decisions.md#adr-009)、[ADR-016](./decisions.md#adr-016)、[ADR-017](./decisions.md#adr-017)。各节点数值见 [preset 清单](../presets/) |
 
