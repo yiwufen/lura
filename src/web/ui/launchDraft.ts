@@ -5,6 +5,8 @@
  * 纯函数 parse 供 node:test 直测；storage 经 globalThis 结构化探测（不写裸 localStorage 标识符，
  * 非 DOM lib 的类型环境与 node:test 环境都零成本降级，容错语义同 projectArchive.ts）。
  */
+import type { RuntimeId } from '../../nodespec/runtime.ts';
+
 export const LAUNCH_DRAFT_KEY = 'dsh-orchestra:launchDraft';
 
 /** 发起表单草稿快照：字段值 = 表单控件原文（空串 = 该项未填/被清空，原样回填） */
@@ -14,6 +16,8 @@ export interface LaunchDraft {
   graph: string;
   base: string;
   budget: string;
+  /** 节点运行时（ADR-032）；旧草稿无此字段 = dsh */
+  runtime: RuntimeId;
 }
 
 const FIELDS: readonly (keyof LaunchDraft)[] = ['task', 'slug', 'graph', 'base', 'budget'];
@@ -30,6 +34,10 @@ export function parseLaunchDraft(raw: string | null): LaunchDraft | null {
       if (typeof rec[k] !== 'string') return null;
       out[k] = rec[k] as string;
     }
+    // 运行时：旧草稿缺席 = dsh；出现即须在闭集内（未知值整份弃用，不静默回落）
+    if (rec.runtime === undefined) out.runtime = 'dsh';
+    else if (rec.runtime === 'dsh' || rec.runtime === 'codex') out.runtime = rec.runtime;
+    else return null;
     return out;
   } catch {
     return null;

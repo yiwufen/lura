@@ -1,4 +1,5 @@
 import type { LaunchCheck } from '../launch-check.ts';
+import type { RuntimeId } from '../../nodespec/runtime.ts';
 import { api, LaunchBlocked } from './api.ts';
 import { el } from './util.ts';
 
@@ -6,6 +7,8 @@ type Step = string | { command: string };
 type Guide = { title: string; steps: Step[] };
 
 const install = { command: 'npm install -g @deepseek-ai/dsh@latest' };
+const installCodex = { command: 'npm install -g @openai/codex' };
+const loginCodex = { command: 'codex login' };
 const sync = { command: 'dsh-orchestra doctor --fix' };
 const doctor = { command: 'dsh-orchestra doctor' };
 const openModels: Step[] = [
@@ -38,6 +41,7 @@ export function launchGuide(check: LaunchCheck | null, studio = false): Guide | 
     const keys = w.includes('credentials-unconfirmed');
     const legacy = w.includes('legacy-settings');
     const elsewhere = w.includes('config-elsewhere');
+    const codexAuth = w.includes('codex-auth-unconfirmed');
     if (keys) steps.push('未找到本地凭据文件。如果已通过环境变量提供密钥，可以直接发起。');
     if (legacy) steps.push('新版 dsh 不再使用旧配置，请确认要用的模型。');
     if (elsewhere) steps.push('第三方模型配置可能尚未同步。不使用第三方模型可跳过同步。');
@@ -45,6 +49,7 @@ export function launchGuide(check: LaunchCheck | null, studio = false): Guide | 
     else if (legacy || elsewhere) steps.push(...openModels);
     if (legacy || elsewhere) steps.push(...syncSteps);
     if (w.includes('version-unknown')) steps.push('找到了 dsh，但无法确认版本。', '需要 dsh 0.2 或更高版本。若不确定，可在终端更新：', install);
+    if (codexAuth) steps.push('未确认 Codex 登录状态。已用 ChatGPT 或 API 密钥登录的话可以直接发起；尚未登录请在本机终端运行：', loginCodex);
     const title = steps.shift();
     return typeof title === 'string' ? { title, steps } : null;
   }
@@ -57,6 +62,12 @@ export function launchGuide(check: LaunchCheck | null, studio = false): Guide | 
     case 'version-unsupported':
       return { title: `dsh ${b.version} 版本过低，需要 0.2 或更高版本。`, steps: [
         '在本机终端升级 dsh：', install, '如果版本没有变化，在终端查看实际使用的安装位置：', doctor,
+      ] };
+    case 'runtime-missing':
+      return { title: `找不到 ${b.runtime === 'codex' ? 'Codex 命令行工具' : '节点运行时'}，暂时无法用该运行时发起。`, steps: [
+        '在本机终端安装 Codex CLI。已经安装的话，请确认启动网页服务的终端能运行 codex，然后重启网页服务。',
+        installCodex,
+        '也可以把运行时切回 dsh 继续发起。',
       ] };
     case 'graph-unavailable':
       return { title: '无法读取所选流程。', steps: ['请从图库重新选择流程，或检查该流程是否已删除、重名或文件损坏。'] };
@@ -113,7 +124,7 @@ export function setupDetails(label: string, steps: Step[], check?: LaunchCheck):
   return details;
 }
 
-export function launchNotice(opts: { update: () => void; refresh?: () => void; studio?: boolean }) {
+export function launchNotice(opts: { update: () => void; refresh?: () => void; studio?: boolean; runtime?: () => RuntimeId }) {
   const node = el('div', { class: 'launchNotice', 'aria-live': 'polite' });
   let generation = 0;
   let graph = '';
@@ -156,7 +167,7 @@ export function launchNotice(opts: { update: () => void; refresh?: () => void; s
     }, 500);
     let check: LaunchCheck | null;
     try {
-      check = await api.launchCheck(id, opts.studio);
+      check = await api.launchCheck(id, opts.studio, opts.runtime?.());
     } catch {
       check = null;
     } finally {

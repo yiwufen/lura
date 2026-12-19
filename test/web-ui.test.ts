@@ -685,10 +685,16 @@ test('web-ui 图库归档偏好：存储键/事件与项目归档互不冲突（
 });
 
 test('web-ui 发起表单草稿：parseLaunchDraft 往返 + 容错（坏 JSON/非对象/字段非字符串整份弃用）', () => {
-  const draft = { task: '交付一个图', slug: 'bkit', graph: 'single@*', base: 'main', budget: '800000' };
+  const draft = { task: '交付一个图', slug: 'bkit', graph: 'single@*', base: 'main', budget: '800000', runtime: 'dsh' };
   assert.deepEqual(parseLaunchDraft(JSON.stringify({ ...draft, jobs: '8' })), draft, '旧草稿只丢弃并发设置');
   assert.deepEqual(parseLaunchDraft(JSON.stringify(draft)), draft, '合法草稿原样往返');
   assert.deepEqual(parseLaunchDraft(JSON.stringify({ ...draft, extra: 'x' })), draft, '未知字段丢弃');
+  // 运行时（ADR-032）：旧草稿无此字段 = dsh；codex 往返；未知值整份弃用（不静默回落）
+  const { runtime: _omit, ...legacy } = draft;
+  assert.deepEqual(parseLaunchDraft(JSON.stringify(legacy)), draft, '旧草稿（无 runtime）= dsh');
+  assert.deepEqual(parseLaunchDraft(JSON.stringify({ ...draft, runtime: 'codex' })), { ...draft, runtime: 'codex' });
+  assert.equal(parseLaunchDraft(JSON.stringify({ ...draft, runtime: 'claude' })), null, '未知运行时 = 整份弃用');
+  assert.equal(parseLaunchDraft(JSON.stringify({ ...draft, runtime: 7 })), null, '非字符串运行时 = 整份弃用');
   assert.deepEqual(parseLaunchDraft(JSON.stringify({ ...draft, budget: '' })), { ...draft, budget: '' }, '空串字段原样保留（= 该项未填）');
   assert.equal(parseLaunchDraft(null), null);
   assert.equal(parseLaunchDraft('not-json'), null, '坏 JSON = 无草稿');
@@ -696,6 +702,29 @@ test('web-ui 发起表单草稿：parseLaunchDraft 往返 + 容错（坏 JSON/�
   assert.equal(parseLaunchDraft('"task"'), null, '字符串根 = 无草稿');
   assert.equal(parseLaunchDraft('{"task":1}'), null, '字段非字符串整份弃用（草稿由 saveLaunchDraft 原子写，残缺 = 被篡改/异构，不部分回收）');
   assert.equal(parseLaunchDraft('{}'), null, '缺字段 = 无草稿');
+});
+
+test('web-ui 预检文案（ADR-032）：Codex 运行时缺席给安装命令；登录未确认提示 codex login；studio 不涉及运行时', () => {
+  const missing = launchGuide({ runtime: 'codex', block: { kind: 'runtime-missing', runtime: 'codex' }, warnings: [] })!;
+  assert.match(missing.title, /Codex 命令行工具/);
+  const json = JSON.stringify(missing);
+  assert.match(json, /npm install -g @openai\/codex/);
+  assert.match(json, /切回 dsh/);
+  assert.doesNotMatch(json, /@deepseek-ai\/dsh/, '运行时缺席不误导去装 dsh');
+  // 登录未确认：不阻断，只给 codex login
+  const auth = launchGuide({ runtime: 'codex', warnings: ['codex-auth-unconfirmed'] })!;
+  assert.match(auth.title, /Codex 登录状态/);
+  assert.match(JSON.stringify(auth), /codex login/);
+  assert.doesNotMatch(JSON.stringify(auth), /dsh web|credentials/, 'codex 不引导去 dsh 的模型设置');
+  // 与全权限提示并存：两者都在
+  const both = launchGuide({ runtime: 'codex', warnings: ['windows-full-access', 'codex-auth-unconfirmed'] })!;
+  const bothJson = JSON.stringify(both);
+  assert.match(bothJson, /全权限/);
+  assert.match(bothJson, /codex login/);
+  // dsh 预检文案不被 codex 分支污染
+  const dshMissing = launchGuide({ runtime: 'dsh', block: { kind: 'dsh-missing' }, warnings: [] })!;
+  assert.match(dshMissing.title, /找不到 dsh/);
+  assert.doesNotMatch(JSON.stringify(dshMissing), /codex/i);
 });
 
 test('web-ui 图配置面板（ADR-016 修订二）：effectiveModel 覆盖（复合）> 节点默认型号；shortModel 缩写', () => {

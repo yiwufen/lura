@@ -25,6 +25,8 @@ export interface RunStartedEvent {
   node_budgets?: Record<string, number>;
   /** run 发起的节点级墙钟覆盖（v6 ADR-016 修订三）：节点名 → wall_clock_s（正整数秒） */
   node_times?: Record<string, number>;
+  /** 节点运行时（ADR-032）：dsh | codex；resume/confirm 回放，不切换。缺省（旧版本日志）= dsh */
+  runtime?: 'dsh' | 'codex';
 }
 export interface NodeReadyEvent {
   type: 'node_ready';

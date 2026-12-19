@@ -14,12 +14,11 @@ import { defaultHome, initProject, syncMirror, classifySource } from './repo/pro
 import { git, gitOk, identityArgs, GitError } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
-import { installPresets, missingNodePatch, REASONING_EFFORTS, agentBaseModel, renderAgentDefaultModelPatch } from './nodespec/install.ts';
+import { installPresets, missingNodePatch, agentBaseModel, renderAgentDefaultModelPatch } from './nodespec/install.ts';
 import {
   catalogIds,
   checkVisionRequirement,
   readModelCatalog,
-  splitComposite,
   dshVersionInfo,
   dshEnvIssues,
   describeDshEnvIssues,
@@ -28,7 +27,9 @@ import {
   findPiAiDataDir,
   syncProviderConfigFromProfiles,
 } from './nodespec/dshmodels.ts';
-import { enhancedProfileReady, setupOrchestraProfile, credentialFile, orchestraProfileDir } from './nodespec/profile.ts';
+import { getRuntime, parseRuntimeId, type RuntimeId } from './nodespec/runtime.ts';
+import { codexLoggedIn } from './nodespec/codexmodels.ts';
+import { setupOrchestraProfile, credentialFile, orchestraProfileDir } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
 import { builtinGraphNames, loadNamedGraph, registeredGraphDir, graphCatalog } from './graph/resolve.ts';
@@ -131,16 +132,16 @@ function parseInject(spec: string): Record<string, string> {
 
 /** --node-model coder=zai-coding-cn/glm-4.7 → { coder: 'zai-coding-cn/glm-4.7', ... }
  *  （ADR-016 修订二：值 = <provider>/<型号> 复合，值域 = dsh 环境聚合目录；仅显式 --graph 可用） */
-function parseNodeModels(spec: string): Record<string, string> {
+function parseNodeModels(spec: string, runtime: RuntimeId = 'dsh'): Record<string, string> {
   const out: Record<string, string> = {};
-  const known = catalogIds(readModelCatalog());
+  const known = catalogIds(getRuntime(runtime).modelCatalog());
   for (const part of spec.split(',')) {
     const m = /^([a-z0-9-]+)=(.+)$/.exec(part.trim());
     if (!m) throw new Error(`bad --node-model spec '${part}' (expect node=provider/model)`);
     const model = m[2]!;
     if (!known.includes(model)) {
       throw new Error(
-        `--node-model 未知模型 '${model}'（值域 = <provider>/<型号>，已知：${known.join(', ')}）`,
+        `--node-model 未知模型 '${model}'（运行时 ${runtime}，值域 = <provider>/<型号>，已知：${known.join(', ')}）`,
       );
     }
     out[m[1]!] = model;
@@ -149,14 +150,15 @@ function parseNodeModels(spec: string): Record<string, string> {
 }
 
 /** --node-effort coder=off,testing=max → { coder: 'off', ... }（ADR-016 修订：思考深度，dsh reasoningEffort 词汇） */
-function parseNodeEfforts(spec: string): Record<string, string> {
+function parseNodeEfforts(spec: string, runtime: RuntimeId = 'dsh'): Record<string, string> {
   const out: Record<string, string> = {};
+  const efforts = getRuntime(runtime).efforts();
   for (const part of spec.split(',')) {
     const m = /^([a-z0-9-]+)=([a-z0-9-]+)$/.exec(part.trim());
     if (!m) throw new Error(`bad --node-effort spec '${part}' (expect node=effort)`);
     const effort = m[2]!;
-    if (!REASONING_EFFORTS.includes(effort)) {
-      throw new Error(`--node-effort 未知思考深度 '${effort}'（已知：${REASONING_EFFORTS.join(', ')}）`);
+    if (!efforts.includes(effort)) {
+      throw new Error(`--node-effort 未知思考深度 '${effort}'（运行时 ${runtime}，已知：${efforts.join(', ')}）`);
     }
     out[m[1]!] = effort;
   }
@@ -207,15 +209,25 @@ function nodePermissionWarning(): string | undefined {
  *  （fail-fast，优于派发中途失败）。版本 <0.2 = 拒（orchestra 仅支持 dsh ≥0.2）；
  *  配置在别处 = 警告不拒——覆盖值已有目录值域校验兜底（glm 不在目录即拒绝 --node-model），
  *  不会静默跑错档；拒跑会误伤「配了第三方但本次任务用 deepseek」的机器。 */
-function checkRealAssets(home: string, registry: Registry, graph: FrozenGraph): void {
-  const issues = dshEnvIssues();
-  const unsupported = issues.filter((it) => it.kind === 'version-unsupported');
-  if (unsupported.length > 0) {
-    throw new Error(`dsh 环境检查未过：\n- ${describeDshEnvIssues(unsupported).split('\n').join('\n- ')}`);
-  }
-  for (const w of issues) {
-    if (w.kind !== 'version-unsupported') {
-      process.stderr.write(`警告: ${describeDshEnvIssues([w])}\n`);
+function checkRealAssets(home: string, registry: Registry, graph: FrozenGraph, runtime: RuntimeId = 'dsh'): void {
+  if (runtime === 'codex') {
+    const probe = getRuntime('codex').probe();
+    if (!probe.installed) {
+      throw new Error('codex 环境检查未过：未定位到 codex 命令，codex 运行时的真节点无法启动');
+    }
+    if (probe.version === null) process.stderr.write('警告: 已找到 codex 命令，但无法核实版本。\n');
+    // 登录态只作发起处提示（不读密钥、不代登录）——与 web 预检同口径
+    if (!codexLoggedIn()) process.stderr.write('警告: codex 未登录（codex login status 未通过）——发起前先 codex login\n');
+  } else {
+    const issues = dshEnvIssues();
+    const unsupported = issues.filter((it) => it.kind === 'version-unsupported');
+    if (unsupported.length > 0) {
+      throw new Error(`dsh 环境检查未过：\n- ${describeDshEnvIssues(unsupported).split('\n').join('\n- ')}`);
+    }
+    for (const w of issues) {
+      if (w.kind !== 'version-unsupported') {
+        process.stderr.write(`警告: ${describeDshEnvIssues([w])}\n`);
+      }
     }
   }
   for (const n of graph.nodes) {
@@ -285,7 +297,7 @@ async function cmdRun(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const task = args.flags.get('task');
   if (!slug || !task) {
-    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<off|high|max>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
+    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
   const home = args.flags.get('home') ?? defaultHome();
@@ -317,6 +329,7 @@ async function cmdRun(args: Args): Promise<number> {
   }
   process.stdout?.write?.(`base: ${baseRef}@${base.slice(0, 10)}\n`);
 
+  const runtime = parseRuntimeId(args.flags.get('runtime'));
   const presetsDir = args.flags.get('presets');
   // 注册表默认与 --home 同根（一个 home 一个布局）；显式 --presets 仍可指到任意目录
   const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
@@ -338,8 +351,8 @@ async function cmdRun(args: Args): Promise<number> {
   ) {
     throw new Error('--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph（缺省路径由 composer 现场构图，节点在发起时未定）');
   }
-  const nodeModels = nodeModelArg !== undefined ? parseNodeModels(nodeModelArg) : undefined;
-  const nodeEfforts = nodeEffortArg !== undefined ? parseNodeEfforts(nodeEffortArg) : undefined;
+  const nodeModels = nodeModelArg !== undefined ? parseNodeModels(nodeModelArg, runtime) : undefined;
+  const nodeEfforts = nodeEffortArg !== undefined ? parseNodeEfforts(nodeEffortArg, runtime) : undefined;
   const nodeBudgets = nodeBudgetArg !== undefined ? parseNodeBudgets(nodeBudgetArg) : undefined;
   const nodeTimes = nodeTimeArg !== undefined ? parseNodeTimes(nodeTimeArg) : undefined;
   if (nodeModels !== undefined || nodeEfforts !== undefined || nodeBudgets !== undefined || nodeTimes !== undefined) {
@@ -359,8 +372,8 @@ async function cmdRun(args: Args): Promise<number> {
   const vision = checkVisionRequirement(
     graph.nodes.map((n) => ({ name: n.name, spec: n.spec })),
     nodeModels,
-    readModelCatalog(),
-    agentBaseModel(),
+    getRuntime(runtime).modelCatalog(),
+    getRuntime(runtime).baseModel(),
   );
   if (vision.errors.length > 0) {
     throw new Error(`模型能力拦截（model_requires）：\n- ${vision.errors.join('\n- ')}`);
@@ -369,14 +382,19 @@ async function cmdRun(args: Args): Promise<number> {
     process.stdout?.write?.(`提示: ${w}\n`);
   }
   if (!fake) {
-    checkRealAssets(home, registry, graph);
+    checkRealAssets(home, registry, graph, runtime);
     const daemonErr = await checkDaemonsAlive(graph.nodes.map((n) => n.spec));
     if (daemonErr !== null) throw new Error(daemonErr);
-    const enhanced = !noPlugin && enhancedProfileReady();
+    const adapter = getRuntime(runtime);
+    const enhanced = !noPlugin && adapter.probe().enhanced;
     process.stdout?.write?.(
       enhanced
-        ? '增强模式：orchestra-node profile（节点代理协议——hello/用量/终态归因）\n'
-        : '黑盒模式：墙钟预算 + 退出码判定（v1 语义）\n',
+        ? runtime === 'codex'
+          ? '增强模式：codex 桥接（节点代理协议——hello/用量/终态归因）\n'
+          : '增强模式：orchestra-node profile（节点代理协议——hello/用量/终态归因）\n'
+        : runtime === 'codex'
+          ? '黑盒模式：codex exec（墙钟预算 + 退出码判定）\n'
+          : '黑盒模式：墙钟预算 + 退出码判定（v1 语义）\n',
     );
   }
 
@@ -398,6 +416,7 @@ async function cmdRun(args: Args): Promise<number> {
       home,
       presetsDir: registry.dir,
       noPlugin,
+      runtime,
       registry,
       ...(runBudgetTokens !== undefined ? { runBudgetTokens } : {}),
       ...(nodeModels !== undefined && Object.keys(nodeModels).length > 0 ? { nodeModels } : {}),
@@ -472,7 +491,7 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
   const fake = resolveRunFake(args, state.run.fake);
   const noPlugin = args.flags.has('no-plugin');
   if (!fake) {
-    checkRealAssets(home, registry, graph);
+    checkRealAssets(home, registry, graph, state.run.runtime ?? 'dsh');
     const daemonErr = await checkDaemonsAlive(graph.nodes.map((n) => n.spec));
     if (daemonErr !== null) throw new Error(daemonErr);
   }
@@ -767,8 +786,10 @@ function cmdPresetsInstall(args: Args): number {
   });
   // v1.5：顺带装配 orchestra-node profile（协议实现插件）；失败仅警告，保持黑盒模式
   const profile = setupOrchestraProfile();
+  const codex = getRuntime('codex').probe();
   process.stdout?.write?.(
     `installed: ${r.installed.join(', ')}\npresets: ${r.presetsDir}\nmodel profile patch: ${profilePatchPath()}\nnode profile: ${profile.message}\n` +
+      `codex runtime: ${codex.installed ? `${codex.version ?? 'codex（版本未知）'}${codex.enhanced ? ' · 桥接随包' : ' · 桥接未构建（黑盒回退）'}` : '未安装（可选运行时）'}\n` +
       (r.migratedFrom !== null ? `migrated: 旧全局档 ${r.migratedFrom} → profile patch（原文件改名 .migrated 留档）\n` : '') +
       (r.sync.updatedProviders.length > 0 || r.sync.filledDefaultModel !== null
         ? `synced: llm-pi-ai ${r.sync.updatedProviders.join(', ')}${r.sync.filledDefaultModel !== null ? ` + 全局档 ${r.sync.filledDefaultModel.provider}/${r.sync.filledDefaultModel.model}` : ''}（源：${r.sync.sources.length} 个 profile patch）\n`
@@ -1387,9 +1408,20 @@ async function cmdGraphs(args: Args): Promise<number> {
  * entry，坏形回落冒烟档）。发车前节点级细调的取值面（web GET /api/models 的 CLI 对偶）。
  */
 function cmdModels(args: Args): number {
-  const base = agentBaseModel();
+  const runtime = parseRuntimeId(args.flags.get('runtime'));
+  const adapter = getRuntime(runtime);
+  const base = adapter.baseModel();
   const defaultId = `${base.provider}/${base.model}`;
-  for (const g of readModelCatalog().groups) {
+  const catalog = adapter.modelCatalog();
+  if (catalog.groups.length === 0) {
+    process.stdout?.write?.(
+      runtime === 'codex'
+        ? '模型目录: （空）——codex app-server 不可达或未安装；本运行时不提供型号覆盖值域\n'
+        : '模型目录: （空）——dsh 环境无可用 provider 目录\n',
+    );
+    return 0;
+  }
+  for (const g of catalog.groups) {
     process.stdout?.write?.(`${g.provider}\n`);
     for (const m of g.models) {
       const vision = m.inputModalities.includes('image') ? '  · vision' : '';
@@ -1428,6 +1460,17 @@ function cmdDoctor(args: Args): number {
   const warning = nodePermissionWarning();
   if (warning) say(`! ${warning}`);
   say('- Git 提交能力尚未验证。');
+
+  // codex 运行时体检（ADR-032）：在场/版本/桥接/登录态——与 dsh 并列，不替代 dsh 段
+  const codex = getRuntime('codex').probe();
+  if (!codex.installed) {
+    say('codex: 未定位到 codex 命令（可选运行时；dsh 运行时不受影响）');
+  } else {
+    say(`codex: ${codex.version ?? '已安装（版本未知）'}${codex.enhanced ? ' · 桥接随包就绪' : ''}`);
+    if (!codex.enhanced) say('! codex 桥接未构建——codex 运行时将回退 codex exec 黑盒');
+    if (!codexLoggedIn()) say('- codex 未登录（codex login status 未通过）——codex 运行时发起前需完成登录');
+    if (codex.version === null) say('! 已找到 codex 命令，但无法核实版本。');
+  }
 
   const patch = profilePatchPath();
   const entries = readProfilePatch(patch);
@@ -1596,8 +1639,8 @@ const SUBCOMMANDS: readonly (readonly [string, string])[] = [
   ['gc', '回收 worktree / ref / 缓存 / 镜像（--dry-run 先行）'],
   ['presets', 'preset 安装（presets install）'],
   ['graphs', '图注册处（list / register / save）'],
-  ['models', '列出 dsh 环境聚合模型目录（--node-model 值域）'],
-  ['doctor', 'dsh 集成面体检（--verify / --fix）'],
+  ['models', '列出模型目录（--runtime dsh|codex；--node-model 值域）'],
+  ['doctor', '运行时集成面体检（dsh / codex；--verify / --fix）'],
   ['web', '起本机 web 界面（默认 127.0.0.1:8787）'],
 ];
 
@@ -1634,7 +1677,7 @@ const COMMAND_HELP: Record<string, string> = {
     'usage: projects [--home <dir>]\n' +
     '只读，列全部已注册项目（slug、源、run 数、最近 run 状态），按最近活跃排序。\n',
   run:
-    'usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<off|high|max>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n' +
+    'usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n' +
     '发起一次交付 run。缺省走 compose 两段式构图（composer 制订初始计划）；--graph 显式选图。\n' +
     '--fake = 桩跑（不调模型）；节点级覆盖（--node-*）仅显式 --graph 可用。\n',
   resume:
@@ -1682,12 +1725,14 @@ const COMMAND_HELP: Record<string, string> = {
     '（过与运行时相同的静态验证，内置名保留、同 id 拒重名）；save 把 run 采纳图制品沉淀为命名资产。\n' +
     '删除 = 删文件。\n',
   models:
-    'usage: models [--home <dir>]\n' +
-    '只读，列 dsh 环境聚合模型目录（--node-model 的值域）：按 provider 分组的 <provider>/<型号> 复合 id，\n' +
-    '标注全局缺省档与 vision（image 输入声明）。\n',
+    'usage: models [--runtime <dsh|codex>] [--home <dir>]\n' +
+    '只读，列所选运行时的模型目录（--node-model 的值域；缺省 dsh，--runtime codex 列 Codex 的 codex/<型号>）：\n' +
+    '按 provider 分组的 <provider>/<型号> 复合 id，标注全局缺省档与 vision（image 输入声明）。\n' +
+    '目录不可读时如实列空。\n',
   doctor:
     'usage: doctor [--verify] [--fix] [--home <dir>]\n' +
-    'dsh 集成面体检：版本窗口 / profile patch / 模型目录 / 配置矛盾 / 凭据 / pi-ai 数据源。\n' +
+    'dsh 集成面体检：版本窗口 / profile patch / 模型目录 / 配置矛盾 / 凭据 / pi-ai 数据源；\n' +
+    '并列出 Codex 运行时（可选）状态：在场 / 版本 / 桥接 / 登录态。\n' +
     '--verify 追加换档 patch 生效核验（dsh --dump-config 文本级）；--fix 执行配置同步。红项退出码 1。\n',
   web:
     'usage: web [--port <n>] [--home <dir>] [--presets <dir>]\n' +

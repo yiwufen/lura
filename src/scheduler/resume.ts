@@ -152,5 +152,7 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     backoffBaseMs: opts.backoffBaseMs,
     signal: opts.signal,
     stopSignalName: opts.stopSignalName,
+    // ADR-032：运行时是 run 的既定事实，续跑回放不切换
+    runtime: state.run.runtime ?? 'dsh',
   });
 }

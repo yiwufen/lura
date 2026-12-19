@@ -1,11 +1,12 @@
 import { join } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ok, strictEqual, deepStrictEqual, throws } from 'node:assert';
 import { fixedSection } from '../src/report/sections.ts';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { builtinGraphPath, loadBuiltinGraph } from '../src/graph/builtin.ts';
+import { loadGraph } from '../src/graph/loader.ts';
 import { repoPresetsDir } from '../src/nodespec/install.ts';
 import { loadV2Graph } from './helpers.ts';
 import { runGraph, type RunResult } from '../src/scheduler/loop.ts';
@@ -261,9 +262,15 @@ test('制品固定小节截取（ADR-027）——按标题取正文到下一个�
 
 test('report: 只读回查不依赖执行工具，仍校验图与 preset，实际启动仍检查 PATH', async t => {
   const dir = tmpRoot(t);
-  const presetsDir = repoPresetsDir();
-  const id = 'verify-single@1.0.0';
-  const graphText = readFileSync(builtinGraphPath(id), 'utf8');
+  // ADR-032：内置 preset 不再声明 harness（dsh / codex 由运行时探针在发车处检查）；
+  // 图加载的 PATH 检查只针对节点进程真正依赖的可执行——用声明了缺失命令的临时 preset 钉住
+  const presetsDir = join(dir, 'presets');
+  mkdirSync(join(presetsDir, 'needs-missing-exe'), { recursive: true });
+  writeFileSync(
+    join(presetsDir, 'needs-missing-exe', 'node-spec.yml'),
+    'id: needs-missing-exe\nversion: 1.0.0\nproduces: [spec]\noutputs: {spec: {channel: file, path: .dsh-outputs/spec.md}}\ncompletion: x\nenvironment: {requires: [definitely-missing-cmd-dsh-test]}\nbudget: {wall_clock_s: 60}\n',
+  );
+  const graphText = 'graph: offline@1.0.0\nnodes:\n  b: { preset: needs-missing-exe, produces: [spec] }\nedges: []\n';
   const opts = { repoDir: dir, runId: 'offline', events: [], graphText, presetsDir };
   const previous = process.env.PATH;
   t.after(() => {
@@ -271,7 +278,7 @@ test('report: 只读回查不依赖执行工具，仍校验图与 preset，实�
     else process.env.PATH = previous;
   });
   process.env.PATH = dir;
-  throws(() => loadBuiltinGraph(id, loadRegistry(presetsDir)), /environment requires/);
+  throws(() => loadGraph(graphText, loadRegistry(presetsDir)), /environment requires/);
   deepStrictEqual(await collectVerdicts(opts), []);
   strictEqual(await collectVerdicts({ ...opts, presetsDir: dir }), null);
   strictEqual(await collectVerdicts({ ...opts, graphText: 'nodes: {}' }), null);

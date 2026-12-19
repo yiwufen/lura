@@ -16,6 +16,4 @@ completion: |-
   各维度有则必述，无则不硬凑。
   这个形态没有兄弟节点、没有独立验证边：任务超出单上下文能力时诚实交付你的最佳结果、
   失败如实退出——误路由的处置是用户按报告建议以显式图重跑（ADR-010 决策 4）。
-environment:
-  requires: [dsh]
 budget: { wall_clock_s: 1800, max_tokens: 1200000 }

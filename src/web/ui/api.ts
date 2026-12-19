@@ -7,6 +7,7 @@ import type { GraphDoc } from '../../graph/schema.ts';
 import type { Integration } from '../../repo/integration.ts';
 import type { ChatRow, SessionHeaderLine } from '../dshsessions.ts';
 import type { LaunchCheck } from '../launch-check.ts';
+import type { RuntimeId } from '../../nodespec/runtime.ts';
 
 export interface RunSummary {
   run: string;
@@ -55,10 +56,14 @@ export interface PresetSpecView {
 /** 全局模型基线 + dsh 环境聚合模型目录（GET /api/models）：未覆盖节点的型号基线 = 全局缺省档；
  *  思考深度基线 = reasoningEffort（缺席 = dsh 侧解析缺省 high）。 */
 export interface ModelEnv {
-  /** 全局缺省型号（settings.yaml agent-default-model.model） */
+  /** 本次目录所属的节点运行时（ADR-032）；旧服务端缺席 = dsh */
+  runtime?: RuntimeId;
+  /** 全局缺省型号（settings.yaml agent-default-model.model；codex = 目录 isDefault 型号） */
   default?: string;
-  /** 全局思考深度基线（agent-default-model.reasoningEffort） */
+  /** 全局思考深度基线（agent-default-model.reasoningEffort）；codex 无全局基线 = 缺席 */
   reasoningEffort?: string;
+  /** 思考深度值域（运行时词表，服务端给出；旧服务端缺席时 UI 用 dsh 基线 off/high/max） */
+  efforts?: string[];
   /** dsh 环境聚合目录（provider 分组，与 dsh web 模型列表同源）；inputModalities = 输入模态
    *  声明（ADR-016 修订四，含 image = vision 型号；缺席视为纯 text） */
   groups: { provider: string; models: { id: string; name?: string; inputModalities?: string[] }[] }[];
@@ -80,6 +85,8 @@ export interface RunDetail {
     nodeEfforts?: Record<string, string>;
     nodeBudgets?: Record<string, number>;
     nodeTimes?: Record<string, number>;
+    /** run 发起的节点运行时（run_started 推导；旧日志缺席 = dsh） */
+    runtime?: RuntimeId;
   } | null;
   adopted: { graph: string; inst: string; path: string } | null;
   decision: unknown;
@@ -137,6 +144,8 @@ export interface ArtifactsResp {
 
 export interface PostRunBody {
   task: string;
+  /** 节点运行时（ADR-032）：dsh | codex；缺省 dsh */
+  runtime?: RuntimeId;
   graph?: string;
   /** 起点分支（ADR-015 --base；省略时 CLI 使用 main） */
   base?: string;
@@ -288,14 +297,17 @@ export const artifactUrl = (slug: string, runId: string, path: string): string =
   `${runBase(slug, runId)}/artifacts/${path.split('/').map(encodeURIComponent).join('/')}`;
 
 export const api = {
-  launchCheck: (graph: string, studio = false) =>
-    request<LaunchCheck>(`/api/launch-check?${studio ? 'studio=1' : 'graph=' + encodeURIComponent(graph)}`, {
+  /** 运行时预检（ADR-032）：studio 恒 dsh，不带 runtime 参数 */
+  launchCheck: (graph: string, studio = false, runtime?: RuntimeId) => {
+    const params = studio ? ['studio=1'] : [`graph=${encodeURIComponent(graph)}`, `runtime=${runtime ?? 'dsh'}`];
+    return request<LaunchCheck>(`/api/launch-check?${params.join('&')}`, {
       cache: 'no-store', signal: AbortSignal.timeout(5000),
-    }),
+    });
+  },
   projects: () => request<ProjectsResp>('/api/projects'),
   graphs: () => request<GraphsResp>('/api/graphs'),
   presets: () => request<{ dir: string; presets: PresetSpecView[] }>('/api/presets'),
-  models: () => request<ModelEnv>('/api/models'),
+  models: (runtime: RuntimeId = 'dsh') => request<ModelEnv>(`/api/models?runtime=${runtime}`),
   runs: (slug: string) =>
     request<{ slug: string; runs: RunSummary[] }>(`/api/projects/${encodeURIComponent(slug)}/runs`),
   postRun: (slug: string, body: PostRunBody) =>

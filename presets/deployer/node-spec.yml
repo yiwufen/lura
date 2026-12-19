@@ -16,6 +16,4 @@ completion: |-
       "verification": "对 test-report 的引用与结论", "notes": "补充说明"}
   交付 = 把文件写进 .dsh-outputs/ 即完成，不要执行 git commit——收集与登记由运行时负责，
   沙箱也不允许写 git 元数据（worktree 的 .git 指向检出之外），commit 必然失败，失败后的排查是纯浪费。
-environment:
-  requires: [dsh]
 budget: { wall_clock_s: 1800, max_tokens: 1000000 }

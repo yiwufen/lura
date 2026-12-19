@@ -22,6 +22,9 @@
 | `preset '<id>' not installed (looked in <dir>)` | 图引用的 preset 不在注册表里。跑 `presets install`，或者用 `--presets` 指到正确的目录 |
 | `graph <名>@<版本> rejected (N errors): …` | 图没过校验，错误会全列出来，带节点和边的位置：类型接不上（`type break — …`）、成环（`cycle in edges …`）、路由缺 `max`、preset 版本对不上等。照着清单改 |
 | `environment requires 'dsh' not found on PATH` | 找不到 dsh。回到[环境与安装](#环境与安装)装好再来 |
+| `codex 环境检查未过：未定位到 codex 命令…` | 带了 `--runtime codex` 但 Codex CLI 不在 PATH。按[装 Codex](#装-codex可选第二运行时)装好，或者去掉 `--runtime` 用 dsh 跑 |
+| `unknown runtime '<值>'（已知：dsh, codex）` | `--runtime` 只认 `dsh` 和 `codex`，检查拼写。不会静默回落到 dsh |
+| `codex 运行时不提供 provider '<provider>'（型号 '…'）…` | 这个节点的型号属于别的运行时（preset 写死的 dsh 型号，或 `--node-model` 没带前缀）。用 `--node-model <节点>=codex/<型号>` 换成 Codex 这边的型号 |
 | `environment daemons '<exe>' not alive ('<exe> info' failed) — 启动守护进程后重试` | 图里要求的守护进程没在跑 |
 | `project '<slug>' not initialized at …; pass --source <git-url\|path> or run init first` | 先 `init`，或者 run 时带 `--source` |
 | `no event log for run '<id>' at <path>` | 这个 run id 不属于该项目。用 `status --project <slug>` 查所有的 run id |
@@ -36,7 +39,8 @@
 | `节点 '<node>' 第 N 次尝试失败（<kind>）… 按诚实地板判 run 终态失败` | 重试次数用完，图里也没声明接下来的路由。看 `report` 的失败归因，修任务或者图以后重跑 |
 | `--budget 须为正整数 token 数…` | 参数写错了，见 usage 行 |
 | `--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph…` | 逐节点覆盖只在显式选图时可用。不选图时由 composer 现场构图，发起时节点还没定 |
-| `未知模型 '<模型>'` / `未知思考深度 '<深度>'` | 模型写成 `<provider>/<型号>`，可选的见 `models`；深度只有 off、high、max。检查拼写 |
+| `未知模型 '<模型>'` / `未知思考深度 '<深度>'` | 模型写成 `<provider>/<型号>`，可选的见 `models`（值域随 `--runtime`：Codex 要写 `codex/<型号>`）；深度 dsh 是 off、high、max，Codex 以报错里列出的值为准。检查拼写 |
+| 网页：「找不到 Codex 命令行工具」/「未确认 Codex 登录状态」 | 发起表单的「运行时」选了 Codex。前者按[装 Codex](#装-codex可选第二运行时)装好后点「重新检查」；后者在终端 `codex login` 登录后再检查。不想折腾就把运行时切回 dsh |
 | `节点 '<node>' 声明的默认型号 '…' 不在模型清单…重跑 presets install` | 旧 home 里的 preset 没刷新。重跑 `presets install` |
 | `节点覆盖引用了图中不存在的节点 '<node>'` | 覆盖的键是图里的节点名，检查拼写。在发起表单里点图选节点不会出这个错 |
 | `git <args> failed (exit N): …` | git 命令失败了，后面跟着 stderr 的最后几行，多半是源仓库的状态有问题 |

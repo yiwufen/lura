@@ -18,7 +18,7 @@ import { artifactsRef, instBranch, mainlineBranch, revParse } from '../repo/refs
 import { mergeBranches } from '../repo/merge.ts';
 import { materialize } from '../repo/artifacts/materialize.ts';
 import { registerArtifacts } from '../repo/artifacts/registry.ts';
-import { graphNodePermissionMode, launchNode, type Launched, type NodeExecutable } from './process.ts';
+import { launchNode, type Launched, type NodeExecutable } from './process.ts';
 import type { SpawnResult } from './process.ts';
 import { agentCtrlPath } from '../ipc.ts';
 import { NodeEventTail, refineFailureKind } from './nodeevents.ts';
@@ -35,10 +35,8 @@ import {
   verdictOutputOf,
   verdictRouteOf,
 } from './routing.ts';
-import { realNodeExecutable } from './exec.ts';
-import { REASONING_EFFORTS, writeNodeModelOverride } from '../nodespec/install.ts';
-import { catalogIds, readModelCatalog, splitComposite } from '../nodespec/dshmodels.ts';
-import { enhancedProfileReady } from '../nodespec/profile.ts';
+import { getRuntime, resolveRuntimeModel, type RuntimeId } from '../nodespec/runtime.ts';
+import { splitComposite } from '../nodespec/dshmodels.ts';
 import { validateContract } from '../contract/validate.ts';
 import { composeJob, type JobInput } from '../job/compose.ts';
 import type { FakePlan, FakePluginPlan } from '../fake/plan.ts';
@@ -91,6 +89,8 @@ export interface RunGraphOptions {
   /** run 发起的节点级墙钟覆盖（v6 ADR-016 修订三）：节点名 → wall_clock_s（正整数秒）；
    * 只替换 launchNode 墙钟参数，超时序列不变 */
   nodeTimes?: Record<string, number>;
+  /** 节点运行时（ADR-032）：dsh | codex；缺省 dsh。resume/confirm 从日志回放（prior 优先） */
+  runtime?: RuntimeId;
   /** 优雅关闭（implementation §4）：abort 后停派发、SIGTERM 全部在跑进程组后返回 interrupted；
    * 不落任何节点事件——被终止的 attempt 保持孤儿态（spawned 无 exited），
    * 与 kill -9 同路径，由 resume 统一收敛，run 不终态。
@@ -449,6 +449,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   const nodeEfforts = prior?.nodeEfforts ?? opts.nodeEfforts;
   const nodeBudgets = prior?.nodeBudgets ?? opts.nodeBudgets;
   const nodeTimes = prior?.nodeTimes ?? opts.nodeTimes;
+  // ADR-032：运行时是 run 的既定事实——续跑回放日志值，不因 CLI 参数切换
+  const runtime: RuntimeId = prior?.runtime ?? opts.runtime ?? 'dsh';
   if (!prior) {
     // 启动期校验（仅新 run；resume 的覆盖键对采纳图可能惰性——不因 inert 键阻断续跑）
     const hasOverrides =
@@ -461,18 +463,20 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
           if (!names.has(name)) throw new Error(`runGraph: 节点覆盖引用了图中不存在的节点 '${name}'（graph ${g.id}）`);
         }
       }
-      const known = catalogIds(readModelCatalog());
+      const adapter = getRuntime(runtime);
+      const known = adapter.modelCatalog().groups.flatMap((g) => g.models.map((m) => `${g.provider}/${m.id}`));
       for (const m of new Set(Object.values(nodeModels ?? {}))) {
         if (splitComposite(m) === null) {
           throw new Error(`runGraph: 模型覆盖 '${m}' 须为 <provider>/<型号> 复合形态（已知：${known.join(', ')}）`);
         }
         if (!known.includes(m)) {
-          throw new Error(`runGraph: 未知模型 '${m}'（已知：${known.join(', ')}）`);
+          throw new Error(`runGraph: 未知模型 '${m}'（运行时 ${runtime}，已知：${known.join(', ')}）`);
         }
       }
+      const efforts = adapter.efforts();
       for (const e of new Set(Object.values(nodeEfforts ?? {}))) {
-        if (!REASONING_EFFORTS.includes(e)) {
-          throw new Error(`runGraph: 未知思考深度 '${e}'（已知：${REASONING_EFFORTS.join(', ')}）`);
+        if (!efforts.includes(e)) {
+          throw new Error(`runGraph: 未知思考深度 '${e}'（运行时 ${runtime}，已知：${efforts.join(', ')}）`);
         }
       }
     }
@@ -489,6 +493,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       ...(nodeEfforts !== undefined && Object.keys(nodeEfforts).length > 0 ? { node_efforts: nodeEfforts } : {}),
       ...(nodeBudgets !== undefined && Object.keys(nodeBudgets).length > 0 ? { node_budgets: nodeBudgets } : {}),
       ...(nodeTimes !== undefined && Object.keys(nodeTimes).length > 0 ? { node_times: nodeTimes } : {}),
+      runtime,
     });
   }
 
@@ -887,23 +892,16 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       exe = { file: process.execPath, args: [FAKE_SCRIPT] };
       env = { FAKE_NODE_PLAN: JSON.stringify(plan) };
     } else {
-      // ORCH_NODE 恒注入（防递归闸 1，implementation §10.2）：真节点本身是 dsh 会话，节点侧 delegate 见此即不注册
-      // 早期 headless 不识别 --permission-mode。权限只在真实节点的子进程环境中设置。
-      const permissionMode = graphNodePermissionMode();
-      env = { ORCH_NODE: '1', ...(permissionMode ? { DSH_PERMISSION_MODE: permissionMode } : {}) };
-      // T3.4 真节点：dsh headless + 双 --patch；env 继承父环境（R5：编排变量不走 .env 走进程 env）
-      // v1.5 增强探测：协议实现已在 orchestra-node profile 装配即切换（认协议不认包，缺席即黑盒）
-      // 模型覆盖（ADR-016 修订 → ADR-025）：run 覆盖 > spec 声明的节点默认型号；spawn 期恒生成
-      // agent-default-model patch（写进 .node-agent/，随 worktree GC 自清）——无覆盖时 = base 档
-      // 原样，黑盒回退（--profile headless）读不到 orchestra-node patch 的全局档，恒注入使
-      // 读面（models/拦截，读 orchestra-node patch）与运行时（黑盒/增强两路）同源同档
+      // T3.4 真节点：运行时适配器（ADR-032）把 job 文本与模型/深度/沙箱映射为可执行体——
+      // dsh = headless + 双 --patch（含 orchestra-node 增强探测）；codex = 桥接或 codex exec 黑盒。
+      // env 继承父环境（R5：编排变量不走 .env 走进程 env）；ORCH_NODE 恒注入由适配器承担。
+      // 模型覆盖（ADR-016 修订 → ADR-025）：run 覆盖 > spec 声明的节点默认型号；覆盖链末端
+      // = 运行时缺省档（dsh 恒生成 agent-default-model patch；codex 无覆盖时不传 -m）
       const ovModel = nodeModels?.[node.name] ?? node.spec.model;
       const ovEffort = nodeEfforts?.[node.name];
       mkdirSync(agentDir, { recursive: true });
-      const overridePatch = writeNodeModelOverride(agentDir, {
-        ...(ovModel !== undefined ? { model: ovModel } : {}),
-        ...(ovEffort !== undefined ? { effort: ovEffort } : {}),
-      });
+      const adapter = getRuntime(runtime);
+      const model = ovModel === undefined ? undefined : resolveRuntimeModel(runtime, ovModel);
       // ADR-023（B 形态）：已安装副本与安装清单对账，漂移 = 一句警告——检测、警告、
       // 不阻塞、零新事件（init 脏状态警告同型）。无清单（存量安装）= 无基线，跳过。
       if (!driftWarned.has(node.spec.id)) {
@@ -916,14 +914,19 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
           );
         }
       }
-      exe = realNodeExecutable({
+      const rt = adapter.executable({
         presetsDir: opts.presetsDir ?? defaultPresetsDir(),
         presetId: node.spec.id,
         jobText: job.text,
-        profile: !opts.noPlugin && enhancedProfileReady() ? 'orchestra-node' : 'headless',
-        overridePatch,
+        cwd: wtPath,
+        enhanced: !opts.noPlugin && adapter.probe().enhanced,
+        ...(model !== undefined ? { model } : {}),
+        ...(ovEffort !== undefined ? { effort: ovEffort } : {}),
+        agentDir,
         workspace: { spec: node.spec, repoDir: opts.repoDir },
       });
+      exe = rt.exe;
+      env = rt.env;
     }
     // fanout 命名空间注入（ADR-008 决策 9）：并行实例的端口等固定资源按 index 错开
     if (s.slot !== undefined) {

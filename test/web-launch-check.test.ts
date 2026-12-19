@@ -7,6 +7,11 @@ import { EventLog } from '../src/events/log.ts';
 import type { RunDetail } from '../src/web/ui/api.ts';
 import { repoPresetsDir } from '../src/nodespec/install.ts';
 import { setPlatformDialectOverride } from '../src/scheduler/process.ts';
+import {
+  setCodexAuthOverride,
+  setCodexModelCatalogOverride,
+  setCodexVersionOverride,
+} from '../src/nodespec/codexmodels.ts';
 import { checkLaunch, type LaunchCheck } from '../src/web/launch-check.ts';
 import { startWebServer } from '../src/web/server.ts';
 
@@ -170,4 +175,117 @@ test('web 续跑：恢复和放行按当前宿主提示权限，旧日志按真�
       }
     }
   }
+});
+
+test('web 预检（ADR-032）：Codex 运行时——命令缺席阻断、安装后不阻断、登录未确认只提示、studio 恒 dsh', t => {
+  const { opts, install } = fixture(t);
+  install();
+  const bin = join(opts.home, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'codex'), '');
+  writeFileSync(join(bin, 'codex.cmd'), '');
+  setCodexVersionOverride({ version: '0.179.0' });
+  t.after(() => { setCodexVersionOverride(undefined); setCodexAuthOverride(undefined); });
+  const run = (extra: Record<string, unknown> = {}) => checkLaunch({ ...opts, runtime: 'codex', pathEnv: '', ...extra });
+  assert.deepEqual(run().block, { kind: 'runtime-missing', runtime: 'codex' }, 'codex 不在 PATH = 阻断，不回落去查 dsh');
+  assert.equal(run().runtime, 'codex');
+  // dsh 缺席不影响 codex 运行时
+  assert.equal(run({ pathEnv: bin }).block, undefined);
+  setCodexAuthOverride(true);
+  assert.deepEqual(run({ pathEnv: bin }).warnings, [], '已登录 + linux 平台 = 无提示');
+  setCodexAuthOverride(false);
+  assert.deepEqual(run({ pathEnv: bin }).warnings, ['codex-auth-unconfirmed']);
+  const broken = join(opts.home, 'broken-presets');
+  mkdirSync(join(broken, 'composer'), { recursive: true });
+  assert.deepEqual(run({ pathEnv: bin, presetsDir: broken }).block, { kind: 'registry-unreadable' }, '模板检查与运行时无关、照常');
+  setPlatformDialectOverride('win32');
+  assert.deepEqual(run({ pathEnv: bin }).warnings, ['windows-full-access', 'codex-auth-unconfirmed']);
+  setPlatformDialectOverride('linux');
+  assert.equal(run({ pathEnv: bin, studio: true }).runtime, 'dsh', 'studio 是 dsh 专属会话机制');
+  assert.equal(run({ pathEnv: bin, studio: true }).block?.kind, 'dsh-missing', 'studio 不因 codex 在场而放行 dsh 缺席');
+});
+
+test('web API（ADR-032）：launch-check/models 带 runtime；未知运行时 400；POST run 缺 codex 阻断；run 读面带 runtime、会话诚实降级', async t => {
+  const { opts, version, install } = fixture(t);
+  install();
+  version('0.2.2-rc.1');
+  const bin = join(opts.home, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'codex'), '');
+  writeFileSync(join(bin, 'codex.cmd'), '');
+  const oldPath = process.env.PATH;
+  process.env.PATH = bin;
+  setCodexVersionOverride({ version: '0.179.0' });
+  setCodexAuthOverride(true);
+  setCodexModelCatalogOverride({
+    groups: [{ provider: 'codex', models: [{ id: 'gpt-x', inputModalities: ['text'], reasoningEfforts: ['low', 'ultra'], isDefault: true }] }],
+  });
+  t.after(() => {
+    process.env.PATH = oldPath;
+    setCodexVersionOverride(undefined);
+    setCodexAuthOverride(undefined);
+    setCodexModelCatalogOverride(null);
+  });
+  const project = join(opts.home, 'projects', 'demo');
+  mkdirSync(join(project, 'repo.git'), { recursive: true });
+  mkdirSync(join(project, 'events'));
+  const { port, close } = await startWebServer({ home: opts.home, dshHome: opts.dshHome, port: 0 });
+  t.after(() => close());
+  const url = `http://127.0.0.1:${port}/api`;
+
+  // GET launch-check：runtime 参数决定运行时；未知值 400；studio 忽略 runtime
+  const codexCheck = await getJson<LaunchCheck>(url + '/launch-check?runtime=codex');
+  assert.equal(codexCheck.runtime, 'codex');
+  assert.equal(codexCheck.block, undefined);
+  assert.deepEqual(codexCheck.warnings, []);
+  assert.equal((await fetch(url + '/launch-check?runtime=claude')).status, 400);
+  const studio = await getJson<LaunchCheck>(url + '/launch-check?studio=1&runtime=codex');
+  assert.equal(studio.runtime, 'dsh');
+
+  // GET models：按运行时给目录 + 深度词表（UI 下拉同源）
+  const codexModels = await getJson<{ runtime: string; default?: string; efforts: string[]; groups: { provider: string; models: { id: string }[] }[] }>(url + '/models?runtime=codex');
+  assert.equal(codexModels.runtime, 'codex');
+  assert.equal(codexModels.default, 'gpt-x');
+  assert.deepEqual(codexModels.groups.map((g) => g.provider), ['codex']);
+  assert.deepEqual(codexModels.efforts.slice(-1), ['ultra'], '基线词表 ∪ 目录声明');
+  assert.ok(codexModels.efforts.includes('high'));
+  const dshModels = await getJson<{ runtime: string; efforts: string[]; groups: { provider: string }[] }>(url + '/models?runtime=dsh');
+  assert.equal(dshModels.runtime, 'dsh');
+  assert.deepEqual(dshModels.efforts, ['off', 'high', 'max']);
+  assert.ok(dshModels.groups.some((g) => g.provider !== 'codex'), 'dsh 目录不含 codex 分组');
+
+  // POST runs：codex 缺席 → 400 + check.block（不创建任务）；未知运行时 → 400
+  process.env.PATH = '';
+  for (const body of [{ runtime: 'codex' }, { runtime: 'claude' }]) {
+    const response = await fetch(url + '/projects/demo/runs', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task: 'test', ...body }),
+    });
+    assert.equal(response.status, 400);
+    const got = await response.json() as { error?: string; check?: LaunchCheck; pid?: number };
+    assert.equal(got.pid, undefined);
+    if (body.runtime === 'codex') assert.deepEqual(got.check?.block, { kind: 'runtime-missing', runtime: 'codex' });
+    else assert.match(got.error ?? '', /unknown runtime 'claude'/);
+  }
+  assert.ok(!existsSync(join(project, 'events', 'r-codex.jsonl')));
+
+  // run 读面：run_started.runtime 透出；codex 节点会话诚实降级（unsupported-runtime）
+  const log = new EventLog(join(project, 'events', 'r-codex.jsonl'));
+  log.append({ type: 'run_started', run: 'r-codex', graph: 'g@1', base: 'base', runtime: 'codex' });
+  log.append({ type: 'node_ready', node: 'requirement', inst: 'requirement-1', attempt: 1 });
+  log.append({ type: 'worktree_added', inst: 'requirement-1', path: join(project, 'worktrees', 'requirement-1'), branch: 'run/r-codex/requirement' });
+  const detail = await getJson<RunDetail>(url + '/projects/demo/runs/r-codex');
+  assert.equal(detail.run?.runtime, 'codex');
+  const session = await getJson<{ available: boolean; reason?: string }>(url + '/projects/demo/runs/r-codex/insts/requirement-1/session');
+  assert.equal(session.available, false);
+  assert.match(session.reason ?? '', /^unsupported-runtime：.*Codex/);
+  // 旧日志（无 runtime）读面 = dsh，会话按 dsh 路径处理（此处无档 = session-not-found）
+  const old = new EventLog(join(project, 'events', 'r-old.jsonl'));
+  old.append({ type: 'run_started', run: 'r-old', graph: 'g@1', base: 'base' });
+  old.append({ type: 'node_ready', node: 'requirement', inst: 'requirement-1', attempt: 1 });
+  old.append({ type: 'worktree_added', inst: 'requirement-1', path: join(project, 'worktrees', 'old'), branch: 'run/r-old/requirement' });
+  const oldDetail = await getJson<RunDetail>(url + '/projects/demo/runs/r-old');
+  assert.equal(oldDetail.run?.runtime, undefined, '旧日志不造假');
+  const oldSession = await getJson<{ available: boolean; reason?: string }>(url + '/projects/demo/runs/r-old/insts/requirement-1/session');
+  assert.match(oldSession.reason ?? '', /^session-not-found：/);
 });

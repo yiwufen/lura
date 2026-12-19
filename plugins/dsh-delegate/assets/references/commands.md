@@ -50,7 +50,7 @@ usage: presets install [--home <dir>] [--presets <src-dir>]
 ### run
 
 ```
-usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<off|high|max>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
+usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
 ```
 
 | 选项 | 说明 |
@@ -59,9 +59,10 @@ usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>
 | `--source` | 项目还没注册时，用这个本地路径顺手注册。 |
 | `--graph` | 用哪张图，见下。不填就是现场构图（内置的 `compose`）。 |
 | `--base` | 起点分支或 commit，默认 main，也可以写 `run/<id>/mainline`。解析结果会打在启动行里（`base: <ref>@<sha10>`）；镜像里没有 main 又没指定时报错。每次 run 启动前会先从源同步镜像，所以本地路径源直接写你当前的分支名，就能拿到最新的提交。基线 commit 记在 `run_started` 事件里，之后分支再动，不影响 resume 和 confirm。 |
+| `--runtime` | 节点运行时：`dsh`（缺省）或 `codex`。整个 run 的所有节点都在它上面跑，记进 `run_started`，resume 和 confirm 自动沿用，不切换。图工坊（聊天构图，`#/studio`）恒为 dsh。Codex 要先装好并登录，见[装 Codex](#装-codex可选第二运行时)；不认识的值直接报错，不会静默回落到 dsh。 |
 | `--budget` | 正整数，单位 token。只是 composer 决定结构时的一个参考，运行时不会拿它卡任何节点。真正卡节点的是 preset 的预算，见[花费与预算](#花费与预算)。 |
-| `--node-model` | 给单个节点换模型：`<节点>=<provider>/<型号>[,...]`，比如 `zai-coding-cn/glm-4.7`。型号必须在 `models` 列出来的目录里，不在会报「未知模型」并列出你能选的。没写的节点用它 preset 里的默认型号，preset 也没写就用全局缺省。还有一个限制：preset 声明了 `model_requires: [vision]` 的节点（比如 ux-eval），选的型号没有声明支持图片输入时，发起时就会拒绝。要用它，发起时得用 `--graph` 选定一张图；节点名不在图里会报错。覆盖会记进 `run_started`，resume 和 confirm 时自动沿用。 |
-| `--node-effort` | 单个节点的思考深度：`<节点>=<off\|high\|max>[,...]`，默认 high。其余和 `--node-model` 一样。 |
+| `--node-model` | 给单个节点换模型：`<节点>=<provider>/<型号>[,...]`，比如 `zai-coding-cn/glm-4.7`。型号必须在所选运行时的 `models` 目录里（`models --runtime <运行时>`；Codex 的型号形如 `codex/<型号>`），不在会报「未知模型」并列出你能选的。没写的节点用它 preset 里的默认型号，preset 也没写就用全局缺省。还有一个限制：preset 声明了 `model_requires: [vision]` 的节点（比如 ux-eval），选的型号没有声明支持图片输入时，发起时就会拒绝。要用它，发起时得用 `--graph` 选定一张图；节点名不在图里会报错。覆盖会记进 `run_started`，resume 和 confirm 时自动沿用。 |
+| `--node-effort` | 单个节点的思考深度：`<节点>=<深度>[,...]`。值域随运行时：dsh 是 `off\|high\|max`，默认 high；Codex 是 `none\|minimal\|low\|medium\|high\|xhigh`（型号目录里声明了别的档位也认），不写就用 Codex 自己的缺省。其余和 `--node-model` 一样。 |
 | `--node-budget` | 单个节点的 token 上限：`<节点>=<正整数>[,...]`，替换 preset 里的 `budget.max_tokens`（用到 80% 时提醒收尾，到上限取消这个实例）。重试次数不归它管。其余和 `--node-model` 一样。 |
 | `--node-time` | 单个节点的时限，单位秒：`<节点>=<正整数>[,...]`，替换 preset 里的 `budget.wall_clock_s`。任务难的时候可以单独放宽，比如 `dev=3600`。其余和 `--node-model` 一样。 |
 | `--jobs` | 并发数，默认 `max(1, min(8, 总内存/2/300MB, CPU数-1))`。 |
@@ -203,10 +204,10 @@ usage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]
 ### models
 
 ```
-usage: models [--home <dir>]
+usage: models [--runtime <dsh|codex>] [--home <dir>]
 ```
 
-列出你能用的全部型号，按 provider 分组，每行是 `<provider>/<型号>`，也就是 `--node-model` 要写的样子。会标出哪个是全局缺省、哪些支持图片输入：
+列出你能用的全部型号，按 provider 分组，每行是 `<provider>/<型号>`，也就是 `--node-model` 要写的样子。会标出哪个是全局缺省、哪些支持图片输入。缺省列 dsh 运行时的目录；`--runtime codex` 列 Codex 的，每行是 `codex/<型号>`（Codex 自己配置的缺省型号同样标出来）：
 
 ```
 deepseek-official
@@ -220,6 +221,7 @@ zai-coding-cn
 - 目录来自两处：orchestra-node profile 的 patch（`~/.dsh/profiles/orchestra-node/cordis.patch.yml` 里的 `llm-pi-ai`、`llm-deepseek`）和 dsh 包里内置的数据。在 dsh web 里配的第三方模型属于 web profile，这里看不到，`doctor` 会提醒。
 - 全局缺省是同一个 patch 里的 `agent-default-model`；没写或者写坏了，就是 `deepseek-official/deepseek-v4-flash`。
 - `· vision` 只在明确声明了图片输入时才标，没声明的一律当纯文本。想让某个视觉型号被认出来，在 patch 里给它声明 `inputModalities` 或 `input`（和 dsh web 设置里是同一个字段）。
+- `--runtime codex`：目录来自 `codex app-server` 的 `model/list`，由随包桥接去问（零模型调用，和节点真正启动时走同一条路）。没装 Codex、没登录或 app-server 起不来时如实列空并说明原因，不会拿 dsh 的目录顶上；空目录意味着这时不能做型号覆盖，节点会用 Codex 自己的缺省型号。
 
 换模型的做法见[模型与凭据](#模型与凭据)。
 
@@ -231,10 +233,11 @@ zai-coding-cn
 usage: doctor [--verify] [--fix] [--home <dir>]
 ```
 
-检查 dsh 这边配好没有。装完先跑一次，几秒钟跑完，不花 token。查的是：找不找得到 dsh、版本是不是 0.2 以上；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。
+检查 dsh 这边配好没有，顺带报告 Codex 运行时（可选）的状态。装完先跑一次，几秒钟跑完，不花 token。查的是：找不找得到 dsh、版本是不是 0.2 以上；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。
 
 - `--verify`：再跑一次 `dsh --dump-config`，核对上面那些模型配置真的被注进去了。
 - `--fix`：把别的 profile（主要是 dsh web）里的 `llm-pi-ai` 配置抄进 orchestra-node 的 patch。provider 合并，同名的以源为准，orchestra 自己有的保留，源里删掉的不跟着删；全局缺省只补空缺，不覆盖已有值。`presets install` 也会做同样的同步，所以在 dsh web 里改过模型配置以后，跑一次 `doctor --fix` 就行。
+- Codex 段：Codex CLI 在不在 PATH、版本、随包桥接在不在、`codex login status` 过没过。没装 Codex 不算红项（dsh 运行时不受影响）；装了但没登录只是提示——真要用 `--runtime codex` 发起前先 `codex login`。
 
 ### web
 

@@ -173,6 +173,7 @@ function unavailableSession(reason: string): string {
   if (reason.startsWith('no-worktree：')) return '缺少查找这次会话所需的信息。';
   if (reason.startsWith('session-not-found：')) return '未找到会话记录，可能未生成或已清理。';
   if (reason.startsWith('unsupported-version：')) return '当前版本不支持这种会话格式。';
+  if (reason.startsWith('unsupported-runtime：')) return '这个节点由 Codex 运行时执行，本版本不提供会话回放。工具调用与用量见运行记录。';
   if (reason.startsWith('unreadable：')) return '已找到会话记录，但无法读取。';
   return '无法读取会话记录，暂时无法确认原因。';
 }

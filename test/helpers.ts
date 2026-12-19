@@ -17,7 +17,8 @@ export const IDENTITY: readonly string[] = [
 /** 每个测试独占的临时根目录，测试结束整树删除 */
 export function tmpRoot(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-m0-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // 子进程 cwd 占用（Windows 上 kill 异步、句柄随退出释放）→ 有界重试，不把时序噪声带进断言
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   return dir;
 }
 

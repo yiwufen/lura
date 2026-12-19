@@ -34,6 +34,4 @@ completion: |-
   交付 = 把两件文件写进 .dsh-outputs/ 即完成，不要 git commit——收集与登记由运行时负责。
 evidence:
   graph: { requires: routing-decision }
-environment:
-  requires: [dsh]
 budget: { wall_clock_s: 1800, max_tokens: 1000000 }  # 1M（ADR-017：默认路径第一跳，旧 800k 系旧口径校准）

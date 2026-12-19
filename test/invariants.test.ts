@@ -38,7 +38,7 @@ const EVENT_KINDS_FROZEN = [
 const DEV_DEPENDENCIES_FROZEN = ['@types/node', 'esbuild', 'typescript', 'yaml'];
 
 /** 无 shell 的扫描面：运行时、插件与评估器都不许有（git 与子进程一律 execFile / spawn + argv） */
-const NO_SHELL_ROOTS = ['src', 'packages/node-plugin/src', 'packages/delegate/src', 'eval'];
+const NO_SHELL_ROOTS = ['src', 'packages/node-plugin/src', 'packages/delegate/src', 'packages/codex-node-runner/src', 'eval'];
 
 /**
  * 禁令只锁「shell 解释器形态」——exec/execSync 的语义就是交给 shell 解释命令串。
@@ -137,8 +137,10 @@ test('守护：插件内零路由决策词汇', () => {
 test('守护：扫描面自检——防止 walker 失明令禁令空转', () => {
   const main = sourceFiles('src');
   const plugin = sourceFiles('packages/node-plugin/src');
+  const codexRunner = sourceFiles('packages/codex-node-runner/src');
   ok(main.length > 50, `src 扫描面异常：${main.length} 个文件`);
   ok(plugin.length >= 2, `插件扫描面异常：${plugin.length} 个文件`);
+  ok(codexRunner.length >= 4, `codex 桥接扫描面异常：${codexRunner.length} 个文件`);
   ok(main.includes('src/events/types.ts'), 'src 扫描面漏掉事件 schema');
   ok(main.includes('src/repo/git.ts'), 'git 调用点不在扫描面内');
   ok(main.every((f) => !f.includes('node_modules')), '扫描面混入 node_modules');

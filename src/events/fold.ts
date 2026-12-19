@@ -67,6 +67,8 @@ export interface FoldState {
     nodeBudgets?: Record<string, number>;
     /** run 发起的节点级墙钟覆盖（ADR-016 修订三）：节点名 → wall_clock_s（秒） */
     nodeTimes?: Record<string, number>;
+    /** 节点运行时（ADR-032）：dsh | codex；缺省（旧版本日志）= dsh */
+    runtime?: 'dsh' | 'codex';
   } | null;
   insts: Map<string, InstState>;
   /** spawned 但无 exited：重放时按未完成 attempt 处理（design §10.6） */
@@ -124,6 +126,7 @@ export function fold(events: Envelope[]): FoldState {
           ...(ev.node_efforts !== undefined ? { nodeEfforts: ev.node_efforts } : {}),
           ...(ev.node_budgets !== undefined ? { nodeBudgets: ev.node_budgets } : {}),
           ...(ev.node_times !== undefined ? { nodeTimes: ev.node_times } : {}),
+          ...(ev.runtime !== undefined ? { runtime: ev.runtime } : {}),
         };
         break;
       case 'node_ready':
