@@ -56,7 +56,7 @@
 | 文档先行 | ADR-032 八项决策；设计 §3.1/§10.9/§13.1、实现 §2.4/§5/§10.1、节点协议 §2/§6、usage / README 同步；内置 preset 去掉 `requires: [dsh]` | — |
 | 适配器与桥接 | `src/nodespec/runtime.ts`（探测 / 目录 / 深度词表 / argv 映射）；`packages/codex-node-runner`（`codex app-server` 桥接：steer / interrupt、tokenUsage、终态映射；握手失败回退 `codex exec`）；桥接随包（`dist/codex-node-runner/`，pack 清单钉住） | — |
 | 离线回归 | `test/codex-runtime.test.ts`、`test/codex-node-runner.test.ts`、`test/codex-e2e.test.ts`（含中断 → resume 回放 runtime）、web 预检 / API / 表单用例、dist 冒烟；零模型调用 | — |
-| 真机冒烟（一次定点，2026-12-19） | `models --runtime codex` 经真实 app-server 读到目录；桥接直连真实 Codex 极小任务 hello / usage / turn 完整；`codex exec` 真实 argv 被接受；`run --runtime codex` 单节点图 46 s delivered（约 38.6k 输入 + 1k 输出 token，含 Codex 自身系统提示开销） | 真实多节点图（code-loop / dev-flow）未在 Codex 上跑过 |
+| 真机冒烟（一次定点，2026-12-19） | `models --runtime codex` 经真实 app-server 读到目录；桥接直连真实 Codex 极小任务 hello / usage / turn 完整；`codex exec` 真实 argv 被接受；`run --runtime codex` 单节点图 46 s delivered（约 38.6k 输入 + 1k 输出 token，含 Codex 自身系统提示开销）；桥接的 RPC 参数名与通知形态对照 `codex app-server generate-json-schema` 导出的协议 schema 逐项核对（零模型调用） | 真实多节点图（code-loop / dev-flow）未在 Codex 上跑过；POSIX 的 `workspace-write` 写根配置只经桩验证 |
 | 读面 | run 读面带 runtime；Codex 节点会话页诚实降级 | 见 §8 待排期三项 |
 
 <a id="authorization"></a>
