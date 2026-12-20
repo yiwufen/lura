@@ -275,7 +275,9 @@ export async function buildRunReport(opts: {
     // 重跑建议（T18.2，ADR-010 决策 4 + D-9）：升级边默认不产、M17 对账复用挂起——
     // composer 选中单节点图后终态失败，显式图重跑是误路由唯一补救
     if (state.adopted && decision?.form === 'single-node') {
-      const cmd = `dsh-orchestra run ${opts.slug !== undefined ? `--project ${opts.slug} ` : ''}--task "${state.run?.task ?? ''}" --graph dev-flow`;
+      // 带上该 run 实际用的运行时：Codex-only 用户照抄建议不再回落到缺省 dsh 而 ENOENT
+      const runtimeArg = state.run?.runtime === 'codex' ? ' --runtime codex' : '';
+      const cmd = `dsh-orchestra run ${opts.slug !== undefined ? `--project ${opts.slug} ` : ''}--task "${state.run?.task ?? ''}" --graph dev-flow${runtimeArg}`;
       out.push(`  重跑建议：单节点图诚实失败（无升级边、无对账复用）——误路由唯一补救 = 以显式图重跑：${cmd}`);
     }
     out.push('');

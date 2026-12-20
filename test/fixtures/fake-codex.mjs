@@ -13,7 +13,7 @@ const modes = new Set((process.env.FAKE_CODEX_MODE ?? '').split(',').filter(Bool
 
 // 探测子命令（在场 / 版本 / 登录态经 PATH 假体走到的三条探测）
 if (sub === '--version') {
-  process.stdout.write('codex-cli 0.0.0-fake\n');
+  process.stdout.write(process.env.FAKE_CODEX_VERSION_TEXT ?? 'codex-cli 0.0.0-fake\n');
   process.exit(0);
 }
 if (sub === 'login') process.exit(process.argv[3] === 'status' ? (process.env.FAKE_CODEX_LOGGED_OUT ? 1 : 0) : 2);

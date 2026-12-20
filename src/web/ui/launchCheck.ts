@@ -48,16 +48,20 @@ export function launchGuide(check: LaunchCheck | null, studio = false): Guide | 
     if (keys) steps.push(...credentialSteps);
     else if (legacy || elsewhere) steps.push(...openModels);
     if (legacy || elsewhere) steps.push(...syncSteps);
-    if (w.includes('version-unknown')) steps.push('找到了 dsh，但无法确认版本。', '需要 dsh 0.2 或更高版本。若不确定，可在终端更新：', install);
+    if (w.includes('version-unknown')) {
+      if (check.runtime === 'codex') steps.push('找到了 Codex 命令行工具，但无法确认版本。Codex 没有钉死的版本窗口，可以继续发起；若发起失败，请升级 Codex CLI 后重启网页服务。');
+      else steps.push('找到了 dsh，但无法确认版本。', '需要 dsh 0.2 或更高版本。若不确定，可在终端更新：', install);
+    }
     if (codexAuth) steps.push('未确认 Codex 登录状态。已用 ChatGPT 或 API 密钥登录的话可以直接发起；尚未登录请在本机终端运行：', loginCodex);
     const title = steps.shift();
     return typeof title === 'string' ? { title, steps } : null;
   }
   switch (b.kind) {
     case 'dsh-missing':
-      return { title: '找不到 dsh，暂时无法启动。', steps: [
+      return { title: '找不到 dsh，当前运行时暂时无法启动。', steps: [
         '在本机终端安装 dsh。如果已经安装，请确认启动网页服务的终端可以运行 dsh。', install,
         '如果安装后仍找不到，请用能运行 dsh 的终端重启网页服务。',
+        '如果本机已安装 Codex CLI，也可以把运行时切到 Codex 继续发起（图工坊只支持 dsh）。',
       ] };
     case 'version-unsupported':
       return { title: `dsh ${b.version} 版本过低，需要 0.2 或更高版本。`, steps: [
@@ -67,7 +71,7 @@ export function launchGuide(check: LaunchCheck | null, studio = false): Guide | 
       return { title: `找不到 ${b.runtime === 'codex' ? 'Codex 命令行工具' : '节点运行时'}，暂时无法用该运行时发起。`, steps: [
         '在本机终端安装 Codex CLI。已经安装的话，请确认启动网页服务的终端能运行 codex，然后重启网页服务。',
         installCodex,
-        '也可以把运行时切回 dsh 继续发起。',
+        '如果本机装有 dsh，也可以把运行时切回 dsh 继续发起。',
       ] };
     case 'graph-unavailable':
       return { title: '无法读取所选流程。', steps: ['请从图库重新选择流程，或检查该流程是否已删除、重名或文件损坏。'] };
@@ -118,7 +122,8 @@ export function setupDetails(label: string, steps: Step[], check?: LaunchCheck):
     if (check.customPresets) details.append(el('p', {}, ['模板目录：', el('code', {}, [check.customPresets])]));
     else if (check.customHome) details.append(el('p', {}, ['编排目录：', el('code', {}, [check.customHome])]));
   }
-  if (check?.customDshHome && (!check.block || 'preset' in check.block)) {
+  // DSH_HOME 提示只对 dsh 运行时有意义（codex 运行时的工作目录与会话不经 dsh profile）
+  if (check?.customDshHome && check.runtime !== 'codex' && (!check.block || 'preset' in check.block)) {
     details.append(el('p', {}, ['终端须使用相同的 DSH_HOME：', el('code', {}, [check.customDshHome])]));
   }
   return details;

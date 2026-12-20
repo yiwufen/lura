@@ -145,10 +145,10 @@ export function codexVersionInfo(pathEnv?: string): CodexVersionInfo | null {
       windowsHide: true,
       ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
-    const m = /codex-cli\s+(\S+)/i.exec(out) ?? /(\d+\.\d+\.\d+[^\s]*)/.exec(out);
-    // 空输出（占位脚本/静默 shim）≠ 版本可读：版本缺席 = 不可判定，由 probe 如实报 supported:false
-    const version = m?.[1] ?? out.trim();
-    versionCache = version.length > 0 ? { version } : null;
+    const m = /codex-cli\s+(\S+)/i.exec(out) ?? /(?<!\S)(\d+\.\d+\.\d+[^\s]*)/.exec(out);
+    // 只有形如版本号的输出才算可读：空输出（占位脚本/静默 shim）或警告行等任意文本 ≠ 版本——
+    // 版本缺席 = 不可判定，由 probe 如实报 supported:false，doctor / 发车处给「无法核实版本」
+    versionCache = m === null ? null : { version: m[1]! };
   } catch {
     versionCache = null;
   }
