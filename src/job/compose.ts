@@ -68,6 +68,12 @@ export function rosterLines(roster: readonly RosterEntry[]): string[] {
   ];
 }
 
+/** 失败种类标签：与调度器 kindLabel 同词（枚举原文并列，便于与事件日志互查） */
+function failureKindLabel(kind: 'crash' | 'timeout' | 'contract' | 'budget-exhausted'): string {
+  const map = { crash: '进程崩溃', timeout: '超时', contract: '产物契约不符', 'budget-exhausted': '预算耗尽' } as const;
+  return `${map[kind]} ${kind}`;
+}
+
 export function graphCatalogLines(catalog: readonly GraphCatalogEntry[]): string[] {
   return [
     '可用图（「某内置图」形态的候选，注册图与内置图同列；任一文件全文即图文档的合格示例，可按需读取——合法性以静态验证为准）：',
@@ -106,6 +112,8 @@ export function composeJob(opts: {
   fanout?: { index: number; total: number; sourceTreePath: string };
   /** 冲突解决节点的剩余合并清单（v3，ADR-008 决策 5）：现场直送覆盖到首个冲突为止 */
   mergeQueue?: string[];
+  /** 上一次尝试的失败事实（ADR-010 决策 12）：fold 从 attempt_failed.detail 推导，重试反馈行 */
+  priorFailure?: { attempt: number; kind: 'crash' | 'timeout' | 'contract' | 'budget-exhausted'; detail: string };
   /** Node Spec 清单 + 可用图清单 + 机器事实（ADR-010 决策 3 + 2026-09-19 增补）：产 graph 制品的节点（composer）的输入面 */
   roster?: readonly RosterEntry[];
   graphCatalog?: readonly GraphCatalogEntry[];
@@ -138,6 +146,12 @@ export function composeJob(opts: {
     lines.push(
       `- 合并任务：本目录已带合并中的冲突现场，解决冲突后提交合并；` +
         `随后逐一合并剩余分支：${opts.mergeQueue.join('、')}（每遇冲突就地解决再提交，全部合并完成后才算交付）`,
+    );
+  }
+  if (opts.priorFailure !== undefined) {
+    lines.push(
+      `- 上一次尝试（第 ${opts.priorFailure.attempt} 次）未通过：${failureKindLabel(opts.priorFailure.kind)}：` +
+        `${opts.priorFailure.detail}（本次是重试，针对原因修正；工作区全新，上一次的产物不在场）`,
     );
   }
   if (opts.roster !== undefined) lines.push(...rosterLines(opts.roster));

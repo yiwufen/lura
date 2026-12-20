@@ -18,6 +18,9 @@ export interface OutputConvention {
   /** file 信道可选（design §13.1 v6 增补 2026-09-18）：path 指向目录，类型制品 = 顶层常规文件集
    *  （≥1、不递归），树地址 <inst>/<目录名>/<文件名>；缺省 = 单文件语义 */
   multiple?: boolean;
+  /** file 信道可选（design §13.1 可选输出增补 2026-12-20，ADR-010 决策 11）：制品缺席合法，
+   *  契约不判缺失；证据伴随随主制品在场才要求（规划节点的拒绝出口） */
+  optional?: boolean;
 }
 
 /** 证据伴随（design §8.3）：键 ∈ produces，目标 ∈ outputs 键集 */
@@ -138,8 +141,8 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
         outputs[name] = { channel: 'git' };
       } else if (raw.channel === 'file') {
         for (const key of Object.keys(raw)) {
-          if (!['channel', 'path', 'multiple'].includes(key)) {
-            errors.push(`outputs.${name}: unknown field '${key}' (allowed: channel, path, multiple)`);
+          if (!['channel', 'path', 'multiple', 'optional'].includes(key)) {
+            errors.push(`outputs.${name}: unknown field '${key}' (allowed: channel, path, multiple, optional)`);
           }
         }
         if (typeof raw.path !== 'string' || raw.path.length === 0) {
@@ -154,10 +157,14 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
         if (raw.multiple !== undefined && raw.multiple !== true) {
           errors.push(`outputs.${name}: multiple must be true if present (directory-form output, design §13.1)`);
         }
+        if (raw.optional !== undefined && raw.optional !== true) {
+          errors.push(`outputs.${name}: optional must be true if present (absent artifact is legal, design §13.1)`);
+        }
         outputs[name] = {
           channel: 'file',
           path: typeof raw.path === 'string' ? raw.path : undefined,
           ...(raw.multiple === true ? { multiple: true } : {}),
+          ...(raw.optional === true ? { optional: true } : {}),
         };
       } else {
         errors.push(`outputs.${name}: channel must be 'git' or 'file'`);

@@ -26,6 +26,8 @@ export interface InstState {
   /** 本 attempt 的失败种类与时刻（attempt_failed 推导，v4 重试退避的求值源） */
   failedKind?: 'crash' | 'timeout' | 'contract' | 'budget-exhausted';
   failedAt?: string;
+  /** 失败详情原文（attempt_failed.detail 推导，ADR-010 决策 12 重试反馈的求值源） */
+  failedDetail?: string;
 }
 
 export interface Registration {
@@ -192,6 +194,7 @@ export function fold(events: Envelope[]): FoldState {
           inst.phase = 'failed';
           inst.failedKind = ev.kind;
           inst.failedAt = ev.t;
+          if (ev.detail !== undefined) inst.failedDetail = ev.detail;
         }
         break;
       case 'interrupt_fired':

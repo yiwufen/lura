@@ -27,6 +27,11 @@ function fileOutputProblems(o: OutputConvention, worktree: string): string[] {
   return items.length > 0 ? [] : [`directory ${p} is empty (multiple output requires at least one file)`];
 }
 
+/** 可选输出缺席判定（design §13.1 可选输出增补）：缺席合法，契约不判缺失 */
+function optionalAbsent(o: OutputConvention, worktree: string): boolean {
+  return o.optional === true && o.path !== undefined && !existsSync(join(worktree, o.path));
+}
+
 export interface ContractInput {
   spec: NodeSpec;
   worktree: string;
@@ -53,7 +58,7 @@ export async function validateContract(repoDir: string, input: ContractInput): P
     if (o.channel === 'file') {
       if (!o.path) {
         problems.push(`outputs.${name}: file channel requires path`);
-      } else {
+      } else if (!optionalAbsent(o, input.worktree)) {
         problems.push(...fileOutputProblems(o, input.worktree).map((m) => `outputs.${name}: ${m}`));
       }
     } else if (input.branch === null) {
@@ -74,6 +79,9 @@ export async function validateContract(repoDir: string, input: ContractInput): P
     if (!target) {
       problems.push(`evidence.${type}: requires '${rule.requires}' which is not an output`);
     } else if (target.channel === 'file' && target.path) {
+      // 主制品是可选输出且缺席时，伴随要求不成立（design §13.1 可选输出增补）
+      const main = spec.outputs[type];
+      if (main !== undefined && optionalAbsent(main, input.worktree)) continue;
       problems.push(
         ...fileOutputProblems(target, input.worktree).map((m) => `evidence.${type}: companion '${rule.requires}' ${m}`),
       );

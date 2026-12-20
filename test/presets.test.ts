@@ -117,6 +117,17 @@ test('presets: install 复制模板（不再物化 <home>/dsh 模型资产——
   for (const id of ['composer', 'deployer', 'req-analyst', 'tester', 'ux-eval', 'verifier']) {
     strictEqual(registry.specs.get(id)?.outputs.approach, undefined, `${id} 不产思路制品`);
   }
+  // ADR-010 决策 10/11/12：composer@1.3.0——graph 可选输出（拒绝出口）+ 四维决策记录 + 需求成立性先行
+  const composerSpec = registry.specs.get('composer')!;
+  strictEqual(composerSpec.version, '1.3.0');
+  strictEqual(composerSpec.outputs['graph']?.optional, true, 'graph 为可选输出（不产图时只写决策记录）');
+  ok(composerSpec.completion.includes('需求成立性'), '完成标准含需求成立性检查');
+  ok(composerSpec.completion.includes('"交付充分性"'), '决策记录四维');
+  ok(composerSpec.completion.includes('"form": "rejected"'), '拒绝形态写入完成标准');
+  const composerPatch = readFileSync(join(r.presetsDir, 'composer', 'node.patch.yml'), 'utf8');
+  ok(composerPatch.includes('form: rejected'), '人格含拒绝出口');
+  const composerPreset = readFileSync(join(r.presetsDir, 'composer', 'preset.yml'), 'utf8');
+  ok(composerPreset.includes('v1.3.0') && !composerPreset.includes('ADR-'), '模板描述与 v1.3.0 人格一致、不含 ADR 编号');
   // v5 默认路径第一跳：compose@1 与 composer 模板同批通过（ADR-010 决策 6）
   const compose = loadBuiltinGraph('compose', registry, { checkEnv: () => [] });
   strictEqual(compose.id, 'compose@1.0.0');

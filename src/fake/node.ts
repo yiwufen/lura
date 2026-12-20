@@ -44,19 +44,38 @@ function composeGraphOf(plan: FakePlan): string {
   return COMPOSE_SINGLE_GRAPH;
 }
 
-/** composer 桩的决策记录（ADR-010：三维理由 + 否决项——审计锚点制品） */
+/** compose-echo-job 的上次失败行：从 job 文本提取「上一次尝试（第 … 次）未通过：…」整行（ADR-010 决策 12） */
+function priorFailureLineOf(plan: FakePlan): string {
+  return (plan.jobText ?? '').split('\n').find((l) => l.includes('上一次尝试（第')) ?? '';
+}
+
+/** composer 桩的决策记录（ADR-010：四维理由 + 否决项——审计锚点制品） */
 function composeDecisionOf(plan: FakePlan): string {
   const flow = plan.mode === 'compose-flow';
+  const tag = `fake ${plan.node}#${plan.attempt}`;
+  if (plan.mode === 'compose-reject') {
+    return `${JSON.stringify(
+      { form: 'rejected', reason: `${tag}：验收条件自相矛盾，需要用户澄清后重新发起` },
+      null,
+      2,
+    )}\n`;
+  }
+  // 次轮起四维理由各 = job 文本里的上次失败行（重试反馈回写）；首轮缺「交付充分性」= 形式检查打回样本
+  const echo = plan.mode === 'compose-echo-job' && plan.attempt >= 2 ? priorFailureLineOf(plan) : null;
+  const rationale = echo !== null
+    ? { 交付充分性: echo, token成本: echo, 失败面: echo, 归因难度: echo }
+    : {
+        token成本: `${tag} 权衡`,
+        失败面: `${tag} 权衡`,
+        归因难度: `${tag} 权衡`,
+        ...(plan.mode === 'compose-echo-job' ? {} : { 交付充分性: `${tag} 权衡` }),
+      };
   return `${JSON.stringify(
     {
       form: flow ? 'builtin-graph' : 'single-node',
       graph: flow ? 'flow@1.1.0' : 'single@1.0.0',
-      rationale: {
-        token成本: `fake ${plan.node}#${plan.attempt} 权衡`,
-        失败面: `fake ${plan.node}#${plan.attempt} 权衡`,
-        归因难度: `fake ${plan.node}#${plan.attempt} 权衡`,
-      },
-      rejected: [{ form: flow ? 'single-node' : 'builtin-graph', why: `fake ${plan.node}#${plan.attempt} 否决理由` }],
+      rationale,
+      rejected: [{ form: flow ? 'single-node' : 'builtin-graph', why: `${tag} 否决理由` }],
     },
     null,
     2,
@@ -246,8 +265,10 @@ async function main(): Promise<void> {
   const skip = plan.mode === 'contract-missing' && fileOuts.length > 0
     ? fileOuts[fileOuts.length - 1][0]
     : null;
+  // 拒绝出口与不产图桩：只写决策记录，graph 可选输出缺席（ADR-010 决策 11）
+  const noGraph = plan.mode === 'compose-reject' || plan.mode === 'compose-no-graph';
   for (const [name, o] of fileOuts) {
-    if (name === skip) continue;
+    if (name === skip || (noGraph && name === 'graph')) continue;
     if (o.multiple) {
       // multiple 目录输出（design §8.3 2026-09-18）：桩侧写 2 个文件——登记/回带/读面按集校验
       const dir = join(process.cwd(), o.path as string);
