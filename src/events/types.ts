@@ -138,6 +138,9 @@ export interface NodeInjectedEvent {
   inst: string;
   /** soft = 软线收尾注入（inject，轮次边界生效）；hard = 硬限优雅中止（cancel） */
   level: 'soft' | 'hard';
+  /** 注入来源（加法字段，ADR-009 决策 10）：缺省/旧日志 = tokens；wall-clock = 墙钟软目标
+   *  收尾，此时 used/max 单位为秒 */
+  scope?: 'tokens' | 'wall-clock';
   used: number;
   max: number;
   /** 协议下行投递事实（§6.14 刀 A）：false = sendCommand 未送达（下行缺席/超时/黑盒降级）。

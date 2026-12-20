@@ -108,6 +108,10 @@ export function launchNode(
     env?: Record<string, string | undefined>;
     wallClockS: number;
     graceS?: number;
+    /** 墙钟软目标（ADR-009 决策 10）：0 < S < H 时到点调用一次 onSoftTarget；进程退出或
+     *  spawn 失败即清定时器，不触发 */
+    softTargetS?: number;
+    onSoftTarget?: () => void;
     /** 节点代理协议下行端点（win32 优雅收尾段用：墙钟超时先 inject 收尾指令再树杀） */
     ctrlEndpoint?: string;
     /** 墙钟超时触发时平台无执法原语的审计回调（§6.14 刀 A）——kill 发生在 done promise
@@ -136,6 +140,7 @@ export function launchNode(
     let timedOut = false;
     let settled = false;
     let graceTimer: object | undefined;
+    let softTimer: object | undefined;
     const killGroup = (sig: 'SIGTERM' | 'SIGKILL'): void => {
       try {
         process.kill(-child.pid!, sig);
@@ -169,12 +174,17 @@ export function launchNode(
       graceTimer = setTimeout(() => killGroup('SIGKILL'), opts.graceS ?? 2000);
     }, opts.wallClockS * 1000);
 
+    if (opts.softTargetS !== undefined && opts.softTargetS > 0 && opts.softTargetS < opts.wallClockS) {
+      softTimer = setTimeout(() => void opts.onSoftTarget?.(), opts.softTargetS * 1000);
+    }
+
     // spawn 本身失败（ENOENT/EINVAL 等）：Node 只发 error 不发 exit——不挂 done 即 run 挂死
     child.on('error', (e: Error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       if (graceTimer) clearTimeout(graceTimer);
+      if (softTimer) clearTimeout(softTimer);
       resolve({ code: null, signal: null, wallS: (Date.now() - t0) / 1000, timedOut, spawnError: e.message });
     });
 
@@ -183,6 +193,7 @@ export function launchNode(
       settled = true;
       clearTimeout(timer);
       if (graceTimer) clearTimeout(graceTimer);
+      if (softTimer) clearTimeout(softTimer);
       resolve({ code, signal, wallS: (Date.now() - t0) / 1000, timedOut });
     });
   });

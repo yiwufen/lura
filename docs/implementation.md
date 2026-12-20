@@ -171,6 +171,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **双模式切换**：`orchestra-node` 专有 profile（bundles = dsh-base + dsh-headless + node-runner，`presets install` 顺带 pnpm link 装配，失败仅警告）；spawn 探测该 profile 即切换，`--no-plugin` 强制黑盒。
 - **安装资产**：`src/nodespec/profile.ts`——DSH_HOME 解析（$DSH_HOME > ~/.dsh）、profile 目录/探测/装配。
 - **预算执行（M6 增补）**：`src/scheduler/budget.ts` BudgetGuard——node-spec `budget.max_tokens`（design §13.1）声明时启用；软线 80% 经协议 `inject` 收尾（幂等一次）、硬限 `cancel`；guard 驱动挂在 tail 回调与 handleExit flush 终读（审计兜底）；supervisor 主动 cancel 的退出归因 budget-exhausted。时序语义：注入只在轮次边界生效，打不断当前轮，单轮超支只能靠 cancel 或墙钟止损；硬限 cancel 发出后节点仍合格交付时判 delivered；cancel 追不上已完成轮是常态。实测底账在 Git 历史。（2026-09-11 增补：`node_injected` 增可选 `delivered` 字段记录协议下行投递事实，见 §6.14。）
+- **墙钟软目标（2026-12-20 增补，[ADR-009](./decisions.md#adr-009) 决策 10）**：`src/scheduler/budget.ts` `softTargetOf(H)` 纯函数（S = H − min(max(900, 0.25·H), 0.5·H)）；`launchNode` opts 增 `softTargetS` 与 `onSoftTarget`，到 S 调用一次（进程已退即不触发，S ≥ H 不设）；`loop.ts` 派发处做注入决策：已 cancel 跳过、`BudgetGuard.didInject` 为真跳过（token 软线已注入），否则 `markInjected()` 后经 `sendCommand` 投递含剩余秒数的收尾指令，落 `node_injected { level:'soft', scope:'wall-clock', used:S, max:H, delivered }`。到 H 的终止序列零改动；`node_injected.scope` 为加法字段，缺省 = token 软线。回归：`softTargetOf` 单元 + FAKE obey/defy/覆盖/黑盒四例。
 
 ### 6.11 run 级单写者锁（2026-09-10）
 

@@ -23,7 +23,7 @@ import { launchNode, type Launched, type NodeExecutable } from './process.ts';
 import type { SpawnResult } from './process.ts';
 import { agentCtrlPath } from '../ipc.ts';
 import { NodeEventTail, pluginTurnText, refineFailureKind } from './nodeevents.ts';
-import { BudgetGuard, budgetTokens } from './budget.ts';
+import { BudgetGuard, budgetTokens, sendCommand, softTargetOf, wallClockWrapupText } from './budget.ts';
 import {
   conflictBlocked,
   conflictOverride,
@@ -981,11 +981,37 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     // ORCH_RUN（v4，ADR-009 决策 8）：节点构建镜像时打 org.dsh-orchestra.run=<runId> label 的数据源（回收契约）
     env = { ...env, NODE_AGENT_EVENTS_FILE: eventsFile, NODE_AGENT_CTRL_SOCKET: sockPath, ORCH_RUN: run };
 
+    // 墙钟覆盖（ADR-016 修订三）：替换值进同一执法序列，机制不动
+    const wallClockS = nodeTimes?.[node.name] ?? node.spec.budget.wall_clock_s;
+    // 墙钟软目标（ADR-009 决策 10）：S 注入收尾指令，H 才终止；覆盖值即 H，不另行延期
+    const softTargetS = softTargetOf(wallClockS);
+    let guard: BudgetGuard | null = null;
     const launched = launchNode(exe, {
       cwd: wtPath,
       env,
-      // 墙钟覆盖（ADR-016 修订三）：替换值进同一执法序列，机制不动
-      wallClockS: nodeTimes?.[node.name] ?? node.spec.budget.wall_clock_s,
+      wallClockS,
+      softTargetS,
+      // 软目标注入决策：已 cancel 或 token 软线已注入（共用一次标志）即跳过；黑盒无下行
+      // 端点时 sendCommand 返 false，事件照落不伪称送达（ADR-009 决策 10）
+      onSoftTarget: () => {
+        if (guard?.didCancel || guard?.didInject) return;
+        guard?.markInjected();
+        void (async () => {
+          const delivered = await sendCommand(
+            sockPath,
+            JSON.stringify({ cmd: 'inject', text: wallClockWrapupText(wallClockS - softTargetS, wallClockS) }),
+          );
+          log.append({
+            type: 'node_injected',
+            inst: instName,
+            level: 'soft',
+            scope: 'wall-clock',
+            used: softTargetS,
+            max: wallClockS,
+            delivered,
+          });
+        })();
+      },
       // 协议下行端点（ADR-020 win32 优雅收尾段：墙钟超时先 inject 收尾再树杀）
       ctrlEndpoint: sockPath,
       // 执法原语缺席（§6.14 刀 A）：墙钟触发而无执法可用时落审计缺口，不发无效信号
@@ -995,9 +1021,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     });
     // token 上限（ADR-016）：run 覆盖替换 spec 声明——执法机制（80% 软着陆/100% cancel）不变
     const maxTokens = nodeBudgets?.[node.name] ?? node.spec.budget.max_tokens;
-    const guard = maxTokens
-      ? new BudgetGuard(sockPath, maxTokens, instName)
-      : null;
+    guard = maxTokens ? new BudgetGuard(sockPath, maxTokens, instName) : null;
     const tail = new NodeEventTail(eventsFile, instName);
     tail.start(async (events) => {
       for (const ev of events) {
