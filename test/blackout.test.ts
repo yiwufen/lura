@@ -40,6 +40,8 @@ edges:
 retry:
   coding: { max: 2, on: [crash] }
   architecture: { max: 1, on: [crash] }
+  # kill 落在 testing spawn 之后时其 attempt 成孤儿 → 收敛 crash；不给重试则 run 合法地 failed，用例就成了赌 kill 时机
+  testing: { max: 1, on: [crash] }
 `;
 
 interface Proj {
