@@ -385,6 +385,8 @@ Windows 上所有真实图节点统一使用 `danger-full-access`。此项替代
 6. preset 的 `environment.requires` 只声明节点进程真正依赖的可执行（如 docker），不再声明 harness；harness 在场性由运行时探针在发车处检查。内置 preset 去掉 `requires: [dsh]`。
 7. 会话读面首期诚实降级：Codex 节点会话以 ephemeral 发起（增强路径 `thread/start.ephemeral`、黑盒 `--ephemeral`），不在 `~/.codex/sessions` 落 rollout；Codex 会话档不进 dsh 会话读路径，Web 节点详情标注「Codex 会话读取未支持」，过程看 run 事件与协议行。图工坊（studio）仍只跑 dsh。二者不影响 Codex 运行时发起任务。
 8. `run_started.runtime` 是加法字段；resume/confirm 回放该值，不切换运行时（与节点覆盖同律）。
+9. 修订一（2026-12-20，真机验证后）：桥接在失败终态把宿主错误文本（401 / 限额 / 模型拒绝）随协议 turn 行落盘并透出到 `exited.detail.message` 与归因文案——Codex 会话是 ephemeral，不随行落盘就再也看不到；下行投递事实只认 `{"ok":true}` 回复（`{ok:false}` 不再被记成已投递）。二者均为加法，词表与事件类型不变（[节点协议 §3/§4](./node-protocol.md)）。
+10. 修订二（2026-12-20，扩大验证后）：① CLI `status` 的列表行与头行、Web run 列表带 runtime（旧日志缺 `run_started.runtime` 的按 dsh 呈现，不补写事件）；② 子命令位的 `-h`/`--help` 只打印该命令帮助并以 0 退出，不执行命令本身（含会落盘的 `presets install`）；③ 桥接的 turn.reason 归类收窄——只有输出上限与上下文窗口类的宿主文本记 `max-tokens`，鉴权、限额、配额类记 `error`（词表不变，归因更准）。
 
 **理由**　通用性来自「运行时可替换」，不是「节点类型可增加」。差异收在适配器与桥接两处，图/调度/契约/事件零改动；黑盒回退让正确性不依赖增强件。选择桥接而非 `codex exec --json` 的原因是后者只给观测流，不给运行中注入与取消（N1），而预算软着陆依赖它们。
 

@@ -210,9 +210,11 @@ test('codex 运行时 e2e：宿主 turn failed（token 语义）→ exited.detai
   });
   assert.equal(result.status, 'failed');
   const ev = readEvents(proj.root, result.runId);
-  const exited = ev.find((e) => e.type === 'exited') as { code: number; detail?: { reason?: string } };
+  const exited = ev.find((e) => e.type === 'exited') as { code: number; detail?: { reason?: string; message?: string } };
   assert.equal(exited.code, 1);
   assert.equal(exited.detail?.reason, 'max-tokens');
+  assert.equal(exited.detail?.message, 'token limit reached', '宿主错误文本透出到 exited.detail.message（读面不丢事实）');
+  assert.ok(result.why.includes('reason=max-tokens：token limit reached'), `归因文案带宿主错误文本：${result.why}`);
   const failed = ev.find((e) => e.type === 'attempt_failed') as { kind: string; retry: boolean };
   assert.equal(failed.kind, 'budget-exhausted', 'dsh 同一终态分类：max-tokens 细化为预算耗尽');
   assert.equal((ev.find((e) => e.type === 'run_terminal') as { status: string }).status, 'failed');

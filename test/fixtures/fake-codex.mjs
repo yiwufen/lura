@@ -73,7 +73,14 @@ function handle(msg) {
         id: msg.id,
         result: { userAgent: 'fake-codex', codexHome: '/fake', platform: 'test' },
       });
-    case 'model/list':
+    case 'model/list': {
+      record('model/list', msg.params);
+      if (modes.has('model-pages') && msg.params?.cursor === undefined) {
+        return write({ jsonrpc: '2.0', id: msg.id, result: { data: [{ id: 'gpt-fake', displayName: 'Fake GPT', isDefault: true }], nextCursor: 'p2' } });
+      }
+      if (modes.has('model-pages')) {
+        return write({ jsonrpc: '2.0', id: msg.id, result: { data: [{ id: 'gpt-fake-mini', displayName: 'Fake Mini', isDefault: false }], nextCursor: null } });
+      }
       return write({
         jsonrpc: '2.0',
         id: msg.id,
@@ -96,6 +103,7 @@ function handle(msg) {
           ],
         },
       });
+    }
     case 'thread/start': {
       if (modes.has('thread-fail')) {
         return write({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'thread rejected' } });
@@ -178,14 +186,20 @@ function handle(msg) {
                 misalignment: null,
               }
             : null;
-        write({
+        const finalMsg = {
           jsonrpc: '2.0',
           method: 'turn/completed',
           params: {
             threadId: 'th-fake',
             turn: { id: turnId, clientTurnId: null, rootTurnId: null, items: [], itemsView: 'full', status, error, startedAt: 0, completedAt: 1, durationMs: 1 },
           },
-        });
+        };
+        if (modes.has('exit-after-complete')) {
+          // 写尽后立刻退出：父进程的 'exit' 可能先于 stdout 数据到达——钉桥接对 exit/close 竞态的宽限
+          process.stdout.write(`${JSON.stringify(finalMsg)}\n`, () => process.exit(0));
+          return;
+        }
+        write(finalMsg);
       }, 20);
       return;
     }

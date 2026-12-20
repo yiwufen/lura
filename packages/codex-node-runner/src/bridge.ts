@@ -7,8 +7,10 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { closeSync, fsyncSync, mkdirSync, openSync, unlinkSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createServer, type Server, type Socket } from 'node:net';
+import { spawnPlan } from '../../../src/pathenv.ts';
 import { JsonRpc } from './rpc.ts';
 import {
+  clipError,
   codexItemToTool,
   codexTurnReason,
   codexUsageToTokens,
@@ -69,11 +71,15 @@ function upstreamWriter(eventsFile: string | undefined): (line: ProtocolLine) =>
   };
 }
 
+/** 宿主 spawn 经仓库唯一 spawn 方言收口点（pathenv.spawnPlan）：npm 安装的 codex 在 win32 是 .cmd shim，
+ *  裸 spawn 恒 ENOENT / EINVAL——探测走 resolveExecutable 放行，运行期却整体不可用 */
 function defaultSpawnCodex(cmd: CodexCommand, opts: { cwd: string; args: string[] }): ChildProcess {
-  return spawn(cmd.file, [...cmd.preArgs, ...opts.args], {
+  const plan = spawnPlan(cmd.file, [...cmd.preArgs, ...opts.args]);
+  return spawn(plan.file, plan.args, {
     cwd: opts.cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
+    ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
 }
 
@@ -102,10 +108,12 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
     args.push('--skip-git-repo-check', opts.jobText);
     if (opts.execFallback !== undefined) return opts.execFallback(codexCommand, args, cwd);
     return new Promise((resolve) => {
-      const child = spawn(codexCommand.file, [...codexCommand.preArgs, ...args], {
+      const plan = spawnPlan(codexCommand.file, [...codexCommand.preArgs, ...args]);
+      const child = spawn(plan.file, plan.args, {
         cwd,
         stdio: 'ignore',
         windowsHide: true,
+        ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       });
       child.on('error', () => resolve(1));
       child.on('exit', (code) => resolve(code ?? 1));
@@ -126,9 +134,17 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
   const completed = new Promise<TurnCompletion>((resolve) => {
     resolveCompleted = resolve;
   });
-  // 宿主先退（崩溃/被杀）：完成等待不得悬挂——以失败终态收敛
+  // 宿主先退（崩溃/被杀）：完成等待不得悬挂——以失败终态收敛。
+  // 'exit' 时 stdio 可能还有未读尽的 turn/completed（Node 文档）：等 stdout 'end' 或短宽限再判失败，
+  // 否则「写完成通知后立刻退出」的宿主会被记成 error
   const closed = new Promise<TurnCompletion>((resolve) => {
-    child.on('exit', () => resolve({ turn: { status: 'failed', error: { message: 'codex app-server 已退出' } } }));
+    const fail = (): void => resolve({ turn: { status: 'failed', error: { message: 'codex app-server 已退出' } } });
+    child.once('exit', () => {
+      if (child.stdout?.readableEnded) return fail();
+      child.stdout?.once('end', fail);
+      setTimeout(fail, 500).unref();
+    });
+    child.once('error', fail);
   });
 
   const rpc = new JsonRpc(child, (method, params) => {
@@ -162,7 +178,7 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
   } catch (e) {
     log(`codex app-server 握手失败：${(e as Error).message}——回退 codex exec 黑盒`);
     rpc.close();
-    await terminate(child);
+    await terminate(child, rpc.hasExited);
     return fallback();
   }
 
@@ -199,9 +215,8 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
     return fallback();
   }
 
-  emit(helloLine(`@dsh-orchestra/codex-node-runner@${runnerVersion()}`));
-
-  // 下行通道：与 dsh 插件同一物理形态（inject/cancel，请求-回复即完）
+  // 下行通道：与 dsh 插件同一物理形态（inject/cancel，请求-回复即完）。
+  // 监听就绪（或确定失败）后才发 hello——hello 之后 supervisor 即可能发 inject，不得抢在 listen 之前
   const server = startCtrlServer(opts.ctrlSocket, async (raw): Promise<{ ok: boolean; error?: string }> => {
     let cmd: { cmd?: unknown; text?: unknown };
     try {
@@ -235,7 +250,9 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
       }
     }
     return { ok: false, error: 'unknown-command' };
-  });
+  }, log);
+  await server.ready;
+  emit(helloLine(`@dsh-orchestra/codex-node-runner@${runnerVersion()}`));
 
   let exitCode = 1;
   try {
@@ -252,11 +269,14 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
     currentTurnId = typeof turnId === 'string' ? turnId : null;
     const done = await Promise.race([completed, closed]);
     const reason = codexTurnReason(done.turn?.status, done.turn?.error);
-    emit(turnLine(turnCounter, reason));
+    // 宿主错误文本（401 / 限额 / 模型拒绝）只存在于通知流——不随 turn 行落盘就再也看不到
+    const errText = typeof done.turn?.error?.message === 'string' ? clipError(done.turn.error.message) : undefined;
+    emit(turnLine(turnCounter, reason, reason === undefined ? undefined : errText));
     exitCode = done.turn?.status === 'completed' ? 0 : 1;
   } catch (e) {
-    log(`codex turn 失败：${(e as Error).message}`);
-    emit(turnLine(turnCounter, 'error'));
+    const message = clipError((e as Error).message);
+    log(`codex turn 失败：${message ?? ''}`);
+    emit(turnLine(turnCounter, 'error', message));
     exitCode = 1;
   } finally {
     server.close();
@@ -266,9 +286,10 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
   return exitCode;
 }
 
-/** 收尾：kill 后有界等待宿主退出——不留孤儿，Windows 上 cwd 句柄随进程退出释放（不等待 = 目录占用） */
-async function terminate(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return;
+/** 收尾：kill 后有界等待宿主退出——不留孤儿，Windows 上 cwd 句柄随进程退出释放（不等待 = 目录占用）。
+ *  alreadyDead：宿主已退（spawn 失败 / 握手前退出）时不再白等 */
+async function terminate(child: ChildProcess, alreadyDead = false): Promise<void> {
+  if (alreadyDead || child.exitCode !== null || child.signalCode !== null) return;
   await new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, 2_000);
     child.once('exit', () => {
@@ -287,9 +308,14 @@ async function terminate(child: ChildProcess): Promise<void> {
 function startCtrlServer(
   sockPath: string | undefined,
   execute: (raw: string) => Promise<{ ok: boolean; error?: string }>,
-): { close(): void } {
-  if (sockPath === undefined) return { close: () => {} };
+  log: (msg: string) => void,
+): { close(): void; ready: Promise<void> } {
+  if (sockPath === undefined) return { close: () => {}, ready: Promise.resolve() };
   let server: Server;
+  let readyResolve: () => void = () => {};
+  const ready = new Promise<void>((resolve) => {
+    readyResolve = resolve;
+  });
   try {
     // 残留清理仅文件形端点（unix socket）；named pipe 随末句柄关闭自灭
     if (!sockPath.startsWith('\\\\.\\pipe\\')) {
@@ -313,19 +339,25 @@ function startCtrlServer(
         }
       });
     });
-    server.on('error', () => {
+    // 监听失败不拖垮节点：下行全失效（inject/cancel 连接失败 = delivered:false 诚实），诊断落 stderr
+    server.on('error', (e: Error) => {
+      log(`ctrl 监听失败：${e.message}——inject/cancel 不可用`);
+      readyResolve();
       try {
         server.close();
       } catch {
         // 已关
       }
     });
+    server.once('listening', () => readyResolve());
     server.listen(sockPath);
     server.unref();
-  } catch {
-    return { close: () => {} };
+  } catch (e) {
+    log(`ctrl 监听失败：${(e as Error).message}——inject/cancel 不可用`);
+    return { close: () => {}, ready: Promise.resolve() };
   }
   return {
+    ready,
     close: (): void => {
       try {
         server.close();

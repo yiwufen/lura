@@ -10,7 +10,7 @@ import { credentialFile, dshHome } from '../nodespec/profile.ts';
 import { loadRegistry, type Registry } from '../nodespec/registry.ts';
 import { resolveExecutable } from '../pathenv.ts';
 import { defaultHome } from '../repo/project.ts';
-import { codexInstalled, codexLoggedIn } from '../nodespec/codexmodels.ts';
+import { codexInstalled, codexLoggedIn, codexVersionInfo } from '../nodespec/codexmodels.ts';
 import type { RuntimeId } from '../nodespec/runtime.ts';
 
 export type LaunchBlock =
@@ -106,7 +106,9 @@ export function checkLaunch(opts: CheckOptions): LaunchCheck {
   if (block) return { ...result, block };
   if (!opts.studio && graphNodePermissionMode()) result.warnings.push('windows-full-access');
   if (runtime === 'codex') {
-    // studio 恒 dsh，不会走到这里；登录态只作发起处提示（不读密钥、不代登录）
+    // studio 恒 dsh，不会走到这里；登录态只作发起处提示（不读密钥、不代登录）；
+    // 版本不可读与 CLI checkRealAssets 同口径告警
+    if (codexVersionInfo(opts.pathEnv) === null) result.warnings.push('version-unknown');
     if (!codexLoggedIn(opts.pathEnv)) result.warnings.push('codex-auth-unconfirmed');
     return result;
   }

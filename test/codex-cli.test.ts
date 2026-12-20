@@ -95,11 +95,50 @@ test('codex CLI：run --runtime codex 真跑前置检查经假 codex 通过 → 
   assert.equal((events.find((e) => e.type === 'run_started') as { runtime?: string }).runtime, 'codex');
   const hello = events.find((e) => e.type === 'node_hello') as { impl: string };
   assert.match(hello.impl, /^@dsh-orchestra\/codex-node-runner@/);
+  // 读面（设计 §7.5）：status 的 run 头行与项目 run 列表都带 runtime——CLI 文本能区分 dsh run 与 codex run
+  const status = await sh(['status', '--project', 'codex-cli', '--run', runId, '--home', home], env);
+  assert.equal(status.code, 0, status.stderr + status.stdout);
+  assert.ok(status.stdout.includes(`run ${runId} graph codex-cli@1.0.0 runtime codex — delivered`), status.stdout);
+  const list = await sh(['status', '--project', 'codex-cli', '--home', home], env);
+  assert.equal(list.code, 0, list.stderr + list.stdout);
+  assert.ok(list.stdout.includes(`${runId}  codex-cli@1.0.0  codex  delivered  1/1 inst`), list.stdout);
   // 内置 preset 的人格（node.patch.yml system-prompt.persona）经适配器到 thread/start.developerInstructions
   const rec = readFileSync(record, 'utf8').split('\n').filter((l) => l.trim().length > 0).map((l) => JSON.parse(l) as { kind: string; params: unknown });
   const ts = rec.find((r) => r.kind === 'thread/start')!.params as { developerInstructions?: string; approvalPolicy?: string };
   assert.equal(ts.approvalPolicy, 'never');
   assert.ok(typeof ts.developerInstructions === 'string' && ts.developerInstructions.length > 0, '真实 preset 的人格注入 developerInstructions');
+});
+
+test('codex CLI：宿主命令只经 PATH（npm 形态 shim，无 ORCH_CODEX_CMD_JSON）——spawnPlan 方言下 models 与桥接 run 仍通', async (t) => {
+  // npm install -g 的 codex 在 win32 是 codex.cmd：裸 spawn 恒 ENOENT/EINVAL，而探测（resolveExecutable）会放行——
+  // 本用例钉住「探测与执行同一信任链」：去掉显式命令注入，只留 PATH 上的 shim
+  const { home, env } = isolatedEnv(t);
+  delete env['ORCH_CODEX_CMD_JSON'];
+  await installPresets(home, env);
+  const src = join(tmpRoot(t), 'src');
+  await makeSrcRepo(src, { 'README.md': '# codex cli shim\n' });
+  const models = await sh(['models', '--runtime', 'codex', '--home', home], env);
+  assert.equal(models.code, 0, models.stderr + models.stdout);
+  assert.match(models.stdout, /codex\/gpt-fake\s+· vision/, models.stdout);
+  const graphFile = join(home, 'single.yml');
+  writeFileSync(
+    graphFile,
+    'graph: codex-cli-shim@1.0.0\nnodes:\n  requirement: { preset: req-analyst@1.x, produces: [spec] }\nedges: []\n',
+  );
+  const res = await sh(
+    [
+      'run', '--project', 'codex-cli-shim', '--task', '写一份需求规格', '--source', src,
+      '--graph', graphFile, '--runtime', 'codex', '--home', home,
+    ],
+    { ...env, FAKE_CODEX_WRITE: '.dsh-outputs/spec.md' },
+  );
+  assert.equal(res.code, 0, res.stderr + res.stdout);
+  assert.match(res.stdout, /增强模式：codex 桥接/, res.stdout);
+  assert.match(res.stdout, /delivered/, res.stdout);
+  const runId = /run: ([a-z0-9]+)/.exec(res.stdout)![1]!;
+  const events = readFileSync(join(home, 'projects', 'codex-cli-shim', 'events', `${runId}.jsonl`), 'utf8')
+    .split('\n').filter((l) => l.trim().length > 0).map((l) => JSON.parse(l) as { type: string; impl?: string });
+  assert.match((events.find((e) => e.type === 'node_hello') as { impl: string }).impl, /^@dsh-orchestra\/codex-node-runner@/, '桥接经 shim 完成握手');
 });
 
 test('codex CLI：models --runtime codex 列 codex/<型号> 并标缺省档；doctor 的 codex 段在场/版本/桥接/登录态', async (t) => {

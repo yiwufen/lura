@@ -728,7 +728,7 @@ function cmdStatus(args: Args): number {
       const marks =
         `${view.awaitingGate ? '  ⏸门禁待确认' : ''}${view.orphans.length > 0 ? `  ⚠${view.orphans.length} 孤儿待收敛` : ''}`;
       process.stdout?.write?.(
-        `${id}  ${view.graph}  ${view.status}  ${view.done}/${view.total} inst${marks}${task}\n`,
+        `${id}  ${view.graph}  ${view.runtime ?? 'dsh'}  ${view.status}  ${view.done}/${view.total} inst${marks}${task}\n`,
       );
     }
     return 0;
@@ -745,7 +745,7 @@ function cmdStatus(args: Args): number {
     groups: localLiveness.groupsAlive(groupPidsOf(state)),
   });
   const out: string[] = [];
-  out.push(`run ${state.run?.id ?? '?'} graph ${state.run?.graph ?? '?'} — ${view.status}`);
+  out.push(`run ${state.run?.id ?? '?'} graph ${state.run?.graph ?? '?'} runtime ${view.runtime ?? 'dsh'} — ${view.status}`);
   for (const i of view.insts) {
     const wt = i.worktree ? ` [${i.worktree.branch}]` : '';
     const usage = i.usage ? ` 用量 ${fmtTokens(i.usage.tokens)}` : '';
@@ -1740,6 +1740,16 @@ const COMMAND_HELP: Record<string, string> = {
     '发起/门禁/resume/fetch 动作 spawn CLI 子进程（CLI 是唯一写路径）。Ctrl-C 优雅关闭。\n',
 };
 
+/** -h / --help 出现在位置参数位即帮助请求（`presets install -h`）；`--flag` 的值位不算（`--task "-h"` 是任务文本） */
+function helpRequested(rest: readonly string[]): boolean {
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
+    if (a === '-h' || a === '--help') return true;
+    if (a.startsWith('--') && rest[i + 1] !== undefined && !rest[i + 1]!.startsWith('--')) i++;
+  }
+  return false;
+}
+
 async function main(): Promise<void> {
   const [cmd, ...rest] = process.argv.slice(2);
   const args = parseArgs(rest);
@@ -1750,8 +1760,8 @@ async function main(): Promise<void> {
   } else if (cmd === '-h' || cmd === '--help') {
     process.stdout?.write?.(usageText());
     code = 0;
-  } else if (cmd !== undefined && (rest[0] === '-h' || rest[0] === '--help') && COMMAND_HELP[cmd] !== undefined) {
-    // <cmd> -h 单命令帮助：分发前拦截，不影响任何正常调用路径
+  } else if (cmd !== undefined && COMMAND_HELP[cmd] !== undefined && helpRequested(rest)) {
+    // <cmd> -h 单命令帮助（含子命令位，如 `presets install -h`）：分发前拦截，不影响任何正常调用路径
     process.stdout?.write?.(COMMAND_HELP[cmd]!);
     code = 0;
   } else if (cmd === 'init') code = await cmdInit(args);

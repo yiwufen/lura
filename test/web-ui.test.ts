@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHash, hrefGraphsId } from '../src/web/ui/router.ts';
 import { relativeTimeLabel, dotClass } from '../src/web/ui/util.ts';
-import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt, splitUsage, fmtDuration, failureKindLabel } from '../src/web/ui/util.ts';
+import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt, splitUsage, fmtDuration, failureKindLabel, instsStatLabel } from '../src/web/ui/util.ts';
 import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
 import { specOf, outputLine, fmtTokenCap, presetDescLine } from '../src/web/ui/nodeinfo.ts';
 import { effectiveModel, effectiveEffort, shortModel, launchModelTags, runNodeModelTags, overrideBodyFields, visionOverrideWarning } from '../src/web/ui/graphConfig.ts';
@@ -1721,4 +1721,14 @@ test('web-ui Windows 全权限风险在首行可见，保留其他配置指引',
 test('web-ui 预检不可用时仍告知 Windows 全权限风险，独立图工坊不受影响', () => {
   assert.match(launchGuide(null)!.title, /如果.*Windows.*全权限.*工作区外.*可以直接提交/);
   assert.doesNotMatch(launchGuide(null, true)!.title, /Windows|全权限/);
+});
+
+test('web-ui 实例统计：fanout 并行轨按实例计，重试按次尝试计', () => {
+  // 无并行轨：每实例即一次尝试（真机 dev-flow 6 实例的口径）
+  assert.equal(instsStatLabel([{ attempt: 1 }, { attempt: 2 }]), '2 次尝试');
+  // fanout：两轨各一次尝试 → 2 个实例（2 轨并行），不说成「2 次尝试」
+  assert.equal(instsStatLabel([{ attempt: 1, slot: 1 }, { attempt: 1, slot: 2 }]), '2 个实例（2 轨并行）');
+  // 混合：非 fanout 的重试实例与并行轨并存
+  assert.equal(instsStatLabel([{ attempt: 1 }, { attempt: 2 }, { attempt: 1, slot: 1 }]), '3 个实例（1 轨并行）');
+  assert.equal(instsStatLabel([]), '0 次尝试');
 });

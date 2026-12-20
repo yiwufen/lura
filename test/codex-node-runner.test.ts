@@ -5,11 +5,13 @@
  */
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { delimiter, join } from 'node:path';
 import { createConnection, type Socket } from 'node:net';
-import { tmpRoot } from './helpers.ts';
+import { makeFakeBin, tmpRoot } from './helpers.ts';
 import {
   codexItemToTool,
   codexTurnReason,
@@ -77,6 +79,13 @@ test('codex 协议纯函数：终态 reason 映射（completed 无 reason；fail
   assert.equal(codexTurnReason('failed', { message: "You've hit your usage limit" }), 'error', '账号限额不是节点预算语义');
   assert.equal(codexTurnReason('failed', { message: 'Rate limit exceeded for requests' }), 'error', 'rate limit 归 error');
   assert.equal(codexTurnReason('failed', { message: 'quota exceeded' }), 'error');
+  assert.equal(codexTurnReason('failed', { message: '401 Unauthorized: Your token has expired, please re-login' }), 'error', '鉴权失败不是 token 预算语义');
+  assert.equal(codexTurnReason('failed', { message: 'invalid token' }), 'error');
+  assert.equal(codexTurnReason('failed', { message: 'plan limit reached' }), 'error', '账号套餐限额归 error');
+  assert.equal(codexTurnReason('failed', { message: 'You have hit your plan limit' }), 'error');
+  assert.equal(codexTurnReason('failed', { message: 'max_tokens exceeded' }), 'max-tokens');
+  assert.equal(codexTurnReason('failed', { message: 'exceeds the model max output tokens' }), 'max-tokens');
+  assert.equal(codexTurnReason('failed', { message: 'Your input exceeds the context window' }), 'max-tokens');
   assert.equal(codexTurnReason('failed', { message: 42 }), 'error', '非字符串错误文本 = error');
   assert.equal(codexTurnReason('failed', null), 'error');
   assert.equal(codexTurnReason('weird-status', null), 'error', '未知状态 = error');
@@ -92,6 +101,15 @@ test('codex 协议纯函数：ThreadItem → tool 行（工具型映射；非工
   assert.deepEqual(codexItemToTool({ type: 'mcpToolCall', server: 'fs', tool: 'read', arguments: { p: 1 } }), { name: 'mcp:fs/read', summary: '{"p":1}' });
   assert.deepEqual(codexItemToTool({ type: 'dynamicToolCall', tool: 't', arguments: 'x' }), { name: 'dynamic:t', summary: 'x' });
   assert.deepEqual(codexItemToTool({ type: 'webSearch', query: 'q' }), { name: 'web-search', summary: 'q' });
+  assert.deepEqual(
+    codexItemToTool({ type: 'collabAgentToolCall', tool: 'spawn', prompt: 'do x', receiverThreadIds: ['t1'] }),
+    { name: 'collab:spawn', summary: 'do x' },
+  );
+  assert.deepEqual(
+    codexItemToTool({ type: 'imageGeneration', revisedPrompt: 'a cat', savedPath: 'p.png' }),
+    { name: 'image-generation', summary: 'a cat' },
+  );
+  assert.deepEqual(codexItemToTool({ type: 'sleep', durationMs: 1500 }), { name: 'sleep', summary: '1500' });
   assert.equal(codexItemToTool({ type: 'agentMessage', text: 'hi' }), null, '非工具型条目不上行');
   assert.equal(codexItemToTool({ type: 'reasoning' }), null);
   assert.equal(codexItemToTool({}), null);
@@ -178,6 +196,99 @@ test('codex JSON-RPC：跨 chunk 行缓冲拼接、通知分发、响应按 id �
 });
 
 
+test('codex JSON-RPC：宿主 stdin EPIPE（exit 事件未到的窗口）不崩桥接——pending 全部拒绝，后续 send 立即失败', async () => {
+  // 宿主已退但 child 'exit' 尚未派发的窗口：stdin 写入以 error 事件上报；无监听的流会把进程炸掉
+  const fake = new EventEmitter() as unknown as ChildProcess;
+  const stdin = new PassThrough();
+  Object.assign(fake, { stdin, stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, signalCode: null });
+  const rpc = new JsonRpc(fake, () => {});
+  const pending = rpc.request('slow', {}, 2_000);
+  stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+  await assert.rejects(pending, /stdin/);
+  await assert.rejects(rpc.request('after-epipe', {}, 2_000), /stdin/);
+  assert.equal(rpc.hasExited, true, 'stdin EPIPE 视同宿主退出');
+});
+
+test('codex JSON-RPC：服务端请求（id+method，id 与客户端 pending 重叠）不误消费 pending——回 -32601，响应仍按 id 配对', async () => {
+  // 宿主服务端请求 id 从 0 起整数递增，客户端从 1 起：{id:1, method} 若先查 pending 会把 turn/steer 误 resolve 成 undefined
+  const fake = new EventEmitter() as unknown as ChildProcess;
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  Object.assign(fake, { stdin, stdout, stderr: new PassThrough(), exitCode: null, signalCode: null });
+  const notes: string[] = [];
+  const rpc = new JsonRpc(fake, (method) => notes.push(method));
+  const writes: string[] = [];
+  stdin.on('data', (c: Buffer) => writes.push(c.toString('utf8')));
+  const pending = rpc.request('turn/steer', {}, 2_000);
+  await sleep(10);
+  stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'item/tool/requestUserInput', params: { questions: [] } })}\n`);
+  await sleep(20);
+  assert.deepEqual(
+    writes.map((w) => JSON.parse(w) as { id?: unknown; error?: { code?: unknown } }).at(-1),
+    { jsonrpc: '2.0', id: 1, error: { code: -32601, message: 'bridge does not serve server requests' } },
+    '服务端请求得到 -32601 回复，宿主不悬挂',
+  );
+  assert.deepEqual(notes, ['item/tool/requestUserInput'], '服务端请求也进通知处理（零语义）');
+  // pending 仍在：同一 id 的真正响应到达才 resolve
+  stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { ok: true } })}\n`);
+  assert.deepEqual(await pending, { ok: true });
+});
+
+test('codex 桥接：宿主写完 turn/completed 立刻退出——exit 不抢在 stdout 数据之前判失败', async (t) => {
+  const cwd = tmpRoot(t);
+  const lines: ProtocolLine[] = [];
+  const code = await runBridge({
+    jobText: 'j',
+    cwd,
+    sandbox: 'workspace-write',
+    codexCommand: FAKE_CMD,
+    spawnCodex: fakeSpawn('exit-after-complete'),
+    emit: (l) => lines.push(l),
+    log: () => {},
+  });
+  assert.equal(code, 0, JSON.stringify(lines));
+  assert.deepEqual(lines.find((l) => l.type === 'turn'), { type: 'turn', n: 1, reason: undefined }, 'completed 不被记成 error');
+});
+
+test('codex model-list：宿主经 PATH 上的 npm 形态 shim（spawnPlan 方言）握手；分页 nextCursor 续拉到空', async (t) => {
+  const root = tmpRoot(t);
+  const record = join(root, 'model-list.jsonl');
+  const bin = join(root, 'bin');
+  makeFakeBin(
+    bin,
+    'codex',
+    `const { spawnSync } = require('node:child_process');
+const r = spawnSync(process.execPath, [${JSON.stringify(FAKE)}, ...process.argv.slice(2)], { stdio: 'inherit', env: process.env });
+process.exit(r.status === null ? 1 : r.status);
+`,
+  );
+  const out = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+    execFile(
+      process.execPath,
+      [join(import.meta.dirname, '..', 'packages', 'codex-node-runner', 'src', 'model-list.ts')],
+      {
+        env: {
+          ...process.env,
+          PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+          FAKE_CODEX_MODE: 'model-pages',
+          FAKE_CODEX_RECORD: record,
+          ORCH_CODEX_CMD_JSON: '',
+        },
+        timeout: 30_000,
+      },
+      (err, stdout, stderr) =>
+        resolve({ code: err && typeof err.code === 'number' ? err.code : 0, stdout: String(stdout), stderr: String(stderr) }),
+    );
+  });
+  assert.equal(out.code, 0, out.stderr + out.stdout);
+  const models = (JSON.parse(out.stdout) as { models: { id: string }[] }).models.map((m) => m.id);
+  assert.deepEqual(models, ['gpt-fake', 'gpt-fake-mini'], '两页型号都在');
+  const cursors = readRecord(record)
+    .filter((r) => r.kind === 'model/list')
+    .map((r) => (r.params as { cursor?: string }).cursor);
+  assert.deepEqual(cursors, [undefined, 'p2'], '第二页带 nextCursor 续拉，为空即停');
+});
+
 test('codex 桥接主路径：initialize → thread/start → turn/start，usage/tool/turn 上行，退出码 0', async (t: TestContext) => {
   const cwd = tmpRoot(t);
   const record = join(cwd, 'record.jsonl');
@@ -254,10 +365,14 @@ test('codex 桥接终态：failed → 退出 1 + reason（token 语义 = max-tok
   };
   const maxTokens = await run('failed');
   assert.equal(maxTokens.code, 1);
-  assert.deepEqual(maxTokens.last, { type: 'turn', n: 1, reason: 'max-tokens' }, '夹具默认错误 = token limit reached');
+  assert.deepEqual(
+    maxTokens.last,
+    { type: 'turn', n: 1, reason: 'max-tokens', error: 'token limit reached' },
+    '夹具默认错误 = token limit reached；宿主错误文本随 turn 行落盘（否则 ephemeral 会话里再也看不到）',
+  );
   const other = await run('failed', 'network down');
   assert.equal(other.code, 1);
-  assert.deepEqual(other.last, { type: 'turn', n: 1, reason: 'error' });
+  assert.deepEqual(other.last, { type: 'turn', n: 1, reason: 'error', error: 'network down' });
   const interrupted = await run('interrupt');
   assert.equal(interrupted.code, 1);
   assert.deepEqual(interrupted.last, { type: 'turn', n: 1, reason: 'interrupted' });

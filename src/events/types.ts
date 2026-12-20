@@ -53,8 +53,8 @@ export interface ExitedEvent {
   inst: string;
   code: number;
   wall_s: number;
-  /** 节点代理协议归因（增强模式）：实现 id 与最后 turn 的 reason（生产方词汇，原样透传） */
-  detail?: { impl?: string; reason?: string };
+  /** 节点代理协议归因（增强模式）：实现 id、最后 turn 的 reason（生产方词汇，原样透传）与可选宿主错误文本 */
+  detail?: { impl?: string; reason?: string; message?: string };
 }
 export interface ContractCheckedEvent {
   type: 'contract_checked';

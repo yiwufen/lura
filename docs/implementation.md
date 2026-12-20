@@ -288,7 +288,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **N3 终态**：每次 turn/end 追加一行原因；supervisor 折叠尾部并映射失败 kind，崩溃后残留尾部仍可归因。
 - **观测流与 hello 握手是增强件**；契约验证、图语义、制品搬运、模型路由永远不进插件。
 - **安装形态**：`presets install` 顺带装配专有 profile `orchestra-node`（dsh-base + dsh-headless + node-runner），不污染用户 headless profile；装配失败只警告，spawn 探测不到 profile 即走黑盒，`--no-plugin` 强制黑盒。
-- **Codex 同构实现**：`packages/codex-node-runner` 不依赖 dsh，直接以 `codex app-server --stdio` 为宿主实现同一协议（N1 = `turn/steer` / `turn/interrupt`，N2 = `thread/tokenUsage/updated`，N3 = `turn/completed` 的 status/error 映射）。零决策纪律相同：注入文本与取消时机由 supervisor 决定，桥接只翻译事实与执行控制请求。
+- **Codex 同构实现**：`packages/codex-node-runner` 不依赖 dsh，直接以 `codex app-server --stdio` 为宿主实现同一协议（N1 = `turn/steer` / `turn/interrupt`，N2 = `thread/tokenUsage/updated`，N3 = `turn/completed` 的 status/error 映射）。零决策纪律相同：注入文本与取消时机由 supervisor 决定，桥接只翻译事实与执行控制请求。宿主 spawn（桥接、黑盒回退、`model/list`）一律经 `src/pathenv.ts` 的 `spawnPlan`，与运行时探测走同一条信任链——npm 安装形态的 `codex.cmd` 由它直启，不经 shell；桥接的 hello 在下行通道（控制服务器）监听就绪后才发，监听失败即走黑盒回退。`turn/completed` 失败文本的 reason 归类只认输出上限与上下文窗口（`max-tokens`），鉴权、限额、配额类文本归 `error`，文本原样随 turn 行透出。
 - 契约见[节点协议](./node-protocol.md)，supervisor 侧消费落点见 §6.10。
 
 ## 10.2 委托插件（`@dsh-orchestra/delegate`）

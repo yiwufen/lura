@@ -15,7 +15,7 @@ export interface UsageTokens {
 
 export type ProtocolLine =
   | { proto?: number; type: 'hello'; impl: string }
-  | { type: 'turn'; n: number; reason: string | undefined }
+  | { type: 'turn'; n: number; reason: string | undefined; error?: string }
   | { type: 'usage'; turn: number; tokens: UsageTokens }
   | { type: 'tool'; name: string; summary: string };
 
@@ -23,8 +23,15 @@ export function helloLine(impl: string): ProtocolLine {
   return { proto: PROTO_VERSION, type: 'hello', impl };
 }
 
-export function turnLine(n: number, reason: string | undefined): ProtocolLine {
-  return { type: 'turn', n, reason };
+/** error = 宿主给出的错误文本（单行截断），只在失败终态携带；消费方只用于归因呈现 */
+export function turnLine(n: number, reason: string | undefined, error?: string): ProtocolLine {
+  return { type: 'turn', n, reason, ...(error !== undefined ? { error } : {}) };
+}
+
+/** 错误文本收口：折叠空白、单行、240 字截断（事件行与报告都要能放下） */
+export function clipError(text: string): string | undefined {
+  const s = text.replace(/\s+/g, ' ').trim();
+  return s.length === 0 ? undefined : s.length > 240 ? `${s.slice(0, 240)}…` : s;
 }
 
 export function usageLine(turn: number, tokens: UsageTokens): ProtocolLine {
@@ -69,9 +76,16 @@ export function codexTurnReason(
   if (status === 'interrupted') return 'interrupted';
   if (status === 'failed') {
     const msg = typeof error?.message === 'string' ? error.message : '';
-    // 账号侧限额（rate limit / usage limit / quota）不是节点 token 预算语义——归 error
-    if (/rate.?limit|usage limit|quota|too many requests/i.test(msg)) return 'error';
-    return /token|context window|context length|maximum context|too long|limit/i.test(msg) ? 'max-tokens' : 'error';
+    // 鉴权与账号侧（401 / token 过期 / 登录态 / rate limit / usage limit / plan limit / quota）不是节点 token 预算语义——归 error
+    if (/\b401\b|unauthori[sz]ed|invalid token|token (?:has )?expired|re-?login|\blog ?in\b|rate.?limit|usage limit|plan limit|quota|too many requests/i.test(msg)) {
+      return 'error';
+    }
+    // 只有模型自身的输出 / 上下文上限才是 max-tokens（触发 supervisor 的 budget-exhausted 归因）
+    return /token limit|max(?:imum)?[ _]?(?:output[ _]|completion[ _])?tokens?|context (?:window|length)|maximum context|too long|exceeds?\b.{0,24}\btokens?\b/i.test(
+      msg,
+    )
+      ? 'max-tokens'
+      : 'error';
   }
   return 'error';
 }
@@ -99,6 +113,12 @@ export function codexItemToTool(item: { type?: unknown } & Record<string, unknow
       return { name: 'web-search', summary: toolSummary(item['query'] ?? '') };
     case 'imageView':
       return { name: 'image-view', summary: toolSummary(item['path'] ?? '') };
+    case 'collabAgentToolCall':
+      return { name: `collab:${String(item['tool'] ?? '')}`, summary: toolSummary(item['prompt'] ?? item['receiverThreadIds'] ?? '') };
+    case 'imageGeneration':
+      return { name: 'image-generation', summary: toolSummary(item['revisedPrompt'] ?? item['savedPath'] ?? '') };
+    case 'sleep':
+      return { name: 'sleep', summary: toolSummary(item['durationMs'] ?? '') };
     default:
       return null;
   }

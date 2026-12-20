@@ -1,5 +1,5 @@
 import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp, type PresetSpecView, type ModelEnv } from './api.ts';
-import { el, errorBar, keepDetailsOpen, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel } from './util.ts';
+import { el, errorBar, keepDetailsOpen, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel, instsStatLabel } from './util.ts';
 import { planningNote, renderPlanning } from './planning.ts';
 import { iconElement } from './icon.ts';
 import { buildLaunchForm, DEFAULT_BASE } from './launchForm.ts';
@@ -1143,7 +1143,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     }
     const usage = splitUsage(d.tokens.total);
     historyStats.replaceChildren(
-      el('span', {}, [`${d.insts.length} 次尝试`]),
+      el('span', {}, [instsStatLabel(d.insts)]),
       el('span', {}, [fmtDuration(d.durationS)]),
       el('span', { title: `${d.tokens.covered}/${d.tokens.of} 实例上报用量 · ${usage.parts.map((p) => `${p.label} ${p.value}`).join(' · ') || '无细分'}` }, [`${usage.total} token`]),
     );

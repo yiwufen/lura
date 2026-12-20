@@ -166,6 +166,8 @@ interface RunSummary {
   awaitingGate: boolean;
   orphans: number;
   task: string | null;
+  /** run 级运行时（ADR-032）：新日志必有；旧日志缺席 = dsh，不造假补值 */
+  runtime?: RuntimeId;
   updatedAt?: number;
 }
 
@@ -179,6 +181,7 @@ function summarize(runId: string, view: RunView): RunSummary {
     awaitingGate: view.awaitingGate,
     orphans: view.orphans.length,
     task: view.task ?? null,
+    ...(view.runtime !== undefined ? { runtime: view.runtime } : {}),
     ...(view.updatedAt !== undefined ? { updatedAt: view.updatedAt } : {}),
   };
 }

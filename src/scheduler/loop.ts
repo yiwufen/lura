@@ -21,7 +21,7 @@ import { registerArtifacts } from '../repo/artifacts/registry.ts';
 import { launchNode, type Launched, type NodeExecutable } from './process.ts';
 import type { SpawnResult } from './process.ts';
 import { agentCtrlPath } from '../ipc.ts';
-import { NodeEventTail, refineFailureKind } from './nodeevents.ts';
+import { NodeEventTail, pluginTurnText, refineFailureKind } from './nodeevents.ts';
 import { BudgetGuard, budgetTokens } from './budget.ts';
 import {
   conflictBlocked,
@@ -541,7 +541,11 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       code: res.code ?? -1,
       wall_s: Math.round(res.wallS * 1000) / 1000,
       detail: facts.sawHello
-        ? { impl: facts.impl ?? undefined, reason: facts.lastTurn?.reason }
+        ? {
+            impl: facts.impl ?? undefined,
+            reason: facts.lastTurn?.reason,
+            ...(facts.lastTurn?.error !== undefined ? { message: facts.lastTurn.error } : {}),
+          }
         : undefined,
     });
     if (res.timedOut || res.code !== 0) {
@@ -551,9 +555,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         observed === 'crash' && f.guard?.didCancel
           ? ('budget-exhausted' as const)
           : refineFailureKind(observed, facts);
-      const pluginDetail = facts.sawHello
-        ? `；插件 ${facts.impl} 最后 turn reason=${facts.lastTurn?.reason ?? '-'}`
-        : '';
+      const pluginDetail = facts.sawHello ? `；插件 ${facts.impl} 最后 turn ${pluginTurnText(facts)}` : '';
       const spawnNote = res.spawnError ? `；spawn 失败：${res.spawnError}` : '';
       return failAttempt(f, kind, `exit=${res.code} signal=${res.signal ?? '-'}${spawnNote}${pluginDetail}`);
     }

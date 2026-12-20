@@ -329,7 +329,7 @@ export function checkVisionRequirement(
     const entry = catalogEntryOf(catalog, composite);
     if (entry === undefined) {
       warnings.push(
-        `node '${n.name}' 需要 vision（model_requires），有效型号 '${composite}' 不在模型目录内——无能力声明事实，放行（运行时由 dsh 请求期拒图兜底）`,
+        `node '${n.name}' 需要 vision（model_requires），有效型号 '${composite}' 不在模型目录内——无能力声明事实，放行（运行时请求期拒图兜底）`,
       );
     } else if (!entry.inputModalities.includes('image')) {
       errors.push(

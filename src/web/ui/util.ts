@@ -197,6 +197,12 @@ export function fmtDuration(s: number): string {
   return hm === 0 ? `${h}h` : `${h}h${hm}m`;
 }
 
+/** run 级实例统计文案：含并行轨时按「实例」计（轨数单列），否则即「次尝试」 */
+export function instsStatLabel(insts: readonly { slot?: number }[]): string {
+  const tracks = insts.filter((i) => i.slot !== undefined).length;
+  return tracks > 0 ? `${insts.length} 个实例（${tracks} 轨并行）` : `${insts.length} 次尝试`;
+}
+
 /** git 引用的人读短形：去 refs/heads/ 前缀；`ref@sha` 的 sha 截 8 位（全文留在 title） */
 export function shortRef(ref: string): string {
   const at = ref.lastIndexOf('@');

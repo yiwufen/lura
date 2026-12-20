@@ -37,13 +37,13 @@
 ```jsonc
 {"t":"…","proto":1,"type":"hello","impl":"@dsh-orchestra/node-runner@0.1.0","dsh":"0.1.1-rc.2"}
 {"t":"…","type":"turn","n":3,"reason":"max-tokens"}
-{"t":"…","type":"usage","turn":3,"tokens":{"uncachedInput":123,"output":456,"cacheRead":0,"cacheWrite":0}}
+{"t":"…","type":"usage","turn":3,"tokens":{"uncachedInputTokens":123,"outputTokens":456,"cacheReadTokens":0,"cacheWriteTokens":0}}
 {"t":"…","type":"tool","name":"bash","summary":"npm test"}
 ```
 
 - **hello**：协议实现激活后立即发出；`proto` 为协议版本（正整数，当前 1）。消费方见到 hello 即切换增强模式，缺席即黑盒模式——不设窗口，事件驱动。
-- **turn**：每次 turn/end 一行，`n` 为 turn 序号。**`reason` 语义由生产方定义、原样透传**——协议不做中立化改写（改写即信息损失 + 双倍翻译）。dsh 实现的值域 = `TurnEndReason.kind`（`completed`/`error`/`max-tokens`/`aborted`/`blocked`/`interrupted`）；映射为编排概念（如 `max-tokens → budget-exhausted`）是消费方 adapter 的职责，与协议无关。
-- **usage**：`tokens` 为数字字典，字段名与口径由生产方定义（dsh 实现 = token-meter 累计投影：uncachedInput/output/cacheRead/cacheWrite）；消费方容忍未知字段。
+- **turn**：每次 turn/end 一行，`n` 为 turn 序号。**`reason` 语义由生产方定义、原样透传**——协议不做中立化改写（改写即信息损失 + 双倍翻译）。dsh 实现的值域 = `TurnEndReason.kind`（`completed`/`error`/`max-tokens`/`aborted`/`blocked`/`interrupted`）；映射为编排概念（如 `max-tokens → budget-exhausted`）是消费方 adapter 的职责，与协议无关。失败终态可带 `error`（可选）：宿主给出的错误文本（如 401、限额、模型拒绝），生产方折叠为单行并截断；消费方只把它呈现进归因文案（`exited.detail.message`），不做语义判断。
+- **usage**：`tokens` 为数字字典，字段名与口径由生产方定义（dsh 实现 = token-meter 累计投影：`uncachedInputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`；codex 实现同名同形）；消费方容忍未知字段。
 - **tool**：观测流（增强件）；`summary` 为短摘要文本。**指针纪律**：协议永不内联制品内容。
 
 扩词规则：新增 `type` 须经 §1 公理 1 审查，且 `proto` 递增。
@@ -60,7 +60,7 @@
 ```
 
 - `inject` = 投递一条消息的物理动作（dsh 实现为 `agent.followup`，轮次边界生效）；`cancel` = 请求中止当前活动（dsh 实现为 `agent.cancel` + 结构化退出）。**命令集封闭**：编排语义（"预算将尽请收尾"）只活在 `text` 里，协议不认识它。
-- 节点侧回复（可选）：`{"ok":true}` / `{"ok":false,"error":"…"}`。
+- 节点侧回复：`{"ok":true}` / `{"ok":false,"error":"…"}`。消费方以 `ok === true` 判定投递事实（`node_injected.delivered`）；`ok:false`、坏回复、无回复一律记为未投递——事实不伪称。
 
 ---
 

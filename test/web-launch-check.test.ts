@@ -193,6 +193,9 @@ test('web 预检（ADR-032）：Codex 运行时——命令缺席阻断、安装
   assert.equal(run({ pathEnv: bin }).block, undefined);
   setCodexAuthOverride(true);
   assert.deepEqual(run({ pathEnv: bin }).warnings, [], '已登录 + linux 平台 = 无提示');
+  setCodexVersionOverride(null);
+  assert.deepEqual(run({ pathEnv: bin }).warnings, ['version-unknown'], '版本不可读与 CLI checkRealAssets 同口径告警');
+  setCodexVersionOverride({ version: '0.179.0' });
   setCodexAuthOverride(false);
   assert.deepEqual(run({ pathEnv: bin }).warnings, ['codex-auth-unconfirmed']);
   const broken = join(opts.home, 'broken-presets');
@@ -286,6 +289,10 @@ test('web API（ADR-032）：launch-check/models 带 runtime；未知运行时 4
   old.append({ type: 'worktree_added', inst: 'requirement-1', path: join(project, 'worktrees', 'old'), branch: 'run/r-old/requirement' });
   const oldDetail = await getJson<RunDetail>(url + '/projects/demo/runs/r-old');
   assert.equal(oldDetail.run?.runtime, undefined, '旧日志不造假');
+  // run 列表读面同样带 runtime（设计 §7.5）：新日志原样、旧日志缺席
+  const list = await getJson<{ runs: { run: string; runtime?: string }[] }>(url + '/projects/demo/runs');
+  assert.equal(list.runs.find((r) => r.run === 'r-codex')?.runtime, 'codex');
+  assert.equal(list.runs.find((r) => r.run === 'r-old')?.runtime, undefined, '列表读面旧日志同样不造假');
   const oldSession = await getJson<{ available: boolean; reason?: string }>(url + '/projects/demo/runs/r-old/insts/requirement-1/session');
   assert.match(oldSession.reason ?? '', /^session-not-found：/);
 });
