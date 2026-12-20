@@ -2,7 +2,7 @@
 
 ## 命令参考
 
-下面的 `usage:` 行和命令自己的帮助文本一致。`-v` 看版本，`-h` 看全部子命令，`<cmd> -h` 看单个命令，它们的退出码都是 0。不带参数、命令拼错或者缺必填参数时，会打印用法并以退出码 2 退出。
+下面的 `usage:` 行和命令自己的帮助文本一致。`-v` 看版本，`-h` 看全部子命令，`<cmd> -h` 看单个命令，它们的退出码都是 0。`-h` 只打帮助、不执行命令本身，连会落盘的 `presets install -h` 也一样。不带参数、命令拼错或者缺必填参数时，会打印用法并以退出码 2 退出。
 
 ### init
 
@@ -110,13 +110,15 @@ usage: status --project <slug> [--run <id>] [--home <dir>]
 不带 `--run`：列出项目全部 run，新的在前，每行是：
 
 ```
-<run-id>  <图>  <状态>  <完成>/<总数> inst  [⏸门禁待确认][⚠N 在跑未收敛]  「任务截断24字」
+<run-id>  <图>  <运行时>  <状态>  <完成>/<总数> inst  [⏸门禁待确认][⚠N 孤儿待收敛]  「任务截断24字」
 ```
+
+`<运行时>` 是这个 run 发起时选的节点执行基座（`dsh` 或 `codex`）；旧日志里没记运行时的 run 按 `dsh` 显示。
 
 带 `--run`：每个实例一行（状态、第几次尝试、分支、用量），后面是 token 合计、路由记录、门禁记录和终态。例：
 
 ```
-run rmtmgg0ou1kyp graph single@1.0.0 — delivered
+run rmtmgg0ou1kyp graph single@1.0.0 runtime dsh — delivered
   compose-1: succeeded (attempt 1) [run/rmtmgg0ou1kyp/compose-1]
   deliver-1: succeeded (attempt 1) [run/rmtmgg0ou1kyp/deliver-1]
 terminal: delivered — 图 single@1.0.0 全部 1 个节点成功交付

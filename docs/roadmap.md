@@ -56,8 +56,10 @@
 | 文档先行 | ADR-032 八项决策；设计 §3.1/§10.9/§13.1、实现 §2.4/§5/§10.1、节点协议 §2/§6、usage / README 同步；内置 preset 去掉 `requires: [dsh]` | — |
 | 适配器与桥接 | `src/nodespec/runtime.ts`（探测 / 目录 / 深度词表 / argv 映射）；`packages/codex-node-runner`（`codex app-server` 桥接：steer / interrupt、tokenUsage、终态映射；握手失败回退 `codex exec`）；桥接随包（`dist/codex-node-runner/`，pack 清单钉住） | — |
 | 离线回归 | `test/codex-runtime.test.ts`、`test/codex-node-runner.test.ts`、`test/codex-e2e.test.ts`（含中断 → resume 回放 runtime）、web 预检 / API / 表单用例、dist 冒烟；零模型调用 | — |
-| 真机冒烟（一次定点，2026-12-19） | `models --runtime codex` 经真实 app-server 读到目录；桥接直连真实 Codex 极小任务 hello / usage / turn 完整；`codex exec` 真实 argv 被接受；`run --runtime codex` 单节点图 46 s delivered（约 38.6k 输入 + 1k 输出 token，含 Codex 自身系统提示开销）；桥接的 RPC 参数名与通知形态对照 `codex app-server generate-json-schema` 导出的协议 schema 逐项核对（零模型调用） | 真实多节点图（code-loop / dev-flow）未在 Codex 上跑过；POSIX 的 `workspace-write` 写根配置只经桩验证 |
-| 读面 | run 读面带 runtime；Codex 节点会话页诚实降级；网页发起表单「运行时」chip 与预检在真实浏览器核验（切到 Codex 后预检重跑，本机无 Codex 告警，缺模板阻断照常显示） | 见 §8 待排期三项 |
+| 真机冒烟（首期一次定点，2026-12-19） | `models --runtime codex` 经真实 app-server 读到目录；桥接直连真实 Codex 极小任务 hello / usage / turn 完整；`codex exec` 真实 argv 被接受；`run --runtime codex` 单节点图 46 s delivered（约 38.6k 输入 + 1k 输出 token，含 Codex 自身系统提示开销）；桥接的 RPC 参数名与通知形态对照 `codex app-server generate-json-schema` 导出的协议 schema 逐项核对（零模型调用） | — |
+| 扩大真机验证（用户 2026-12-20 授权，§5；七路独立验证） | **多节点图**：code-single 99 s / 56.5k tok；code-loop 三节点 633 s / 333.3k；dev-flow 到门禁 1496 s + confirm 275 s / 654.4k（deploy-record 产出）；`--no-plugin` 黑盒 73 s；Web POST 发起 48 s / 30.9k——5 run 全 delivered、零重试。**红回环**：口令挑战任务（任务原文规定 README 末尾要有验证方在首轮报告里给出的口令，dev 首轮客观拿不到）确定性触发：verify-1 red（报告逐字给出口令）→ `routed verify → dev on verdict:red with [test-report]` → dev-2 检出带 `inputs/verify-1/test-report.json`、从基线全新物化重新实现（设计 §426：attempt 间零共享状态）→ verify-2 green → delivered，2105 s / 1.1M tok，5 实例全 attempt 1。此前用「cwd 含 verify 则测试失败」的夹具触发，被 tester 按 ADR-027 口径判为环境命名冲突（reservations）而判绿——自然红在强模型下本就罕见（M31 同样 0 自然回环）。**fan-out**：dev-flow 两模块任务，coding 展开 2 轨（`coding-i1a1` / `coding-i2a1`）真并行（spawn → exit 重叠 96.3 s），6 实例全 attempt 1 走桥接，fan-in `merge_checked` ×2 无冲突，门禁 confirm 后 deploy，delivered，1753 s / 1,028.7k tok，独立 `npm test` 8/8。**控制路径**：硬限 24k 注入 `delivered=true` → turn interrupted → budget-exhausted；软着陆 60k 收尾交付；stop → resume 的新尝试仍走桥接；墙钟 45 s 注入发出且 steer `{ok:true}`。**发布态**（`dist/cli.js`，隔离 home）：models 4 型号、doctor Codex 段、单节点 98.6 s、`--node-model codex/glm-5.3-flash --node-effort code=low` 26.2 s；`~/.codex/sessions` 零 `originator=dsh-orchestra` rollout（ephemeral 成立）。**Linux**（WSL fresh clone `0b2b415`）：`npm ci` → build 通过、604 用例 603 过 / 0 败 / 1 skip（win32 专属）；Codex 未登录态：握手 OK、POSIX 写根被真实 app-server 接受、turn 401 → reason=error | POSIX 登录态真机；成本剖面（观察，非门禁）：code-loop ≈ 6×、dev-flow ≈ 12× 于 code-single |
+| 独立审查与修复 | 独立代码审查（高中优先级 3 项 + 低项 10 项）全部处理并补回归：npm 形态 `codex.cmd` 裸 spawn 恒失败 → 宿主 spawn 统一 `spawnPlan`；服务端请求误消费 pending → 按 `method` 分流并回 `-32601`；鉴权 / 限额文本误判 max-tokens → 归类收窄（ADR-032 修订二）；exit 竞态、hello 先于监听、`model/list` 分页、工具条目类型、EPIPE、`version-unknown` 预检。`presets install -h` 曾被当普通调用执行安装 → 子命令位 `-h` 分发前拦截。报告与网页曾把 fan-out 的并行轨数写成「N 次尝试」→ 读侧按实例计（`report` / `web-ui` 回归钉住）。runner 14/14、消费侧 154/154、dist + web 113/114（唯一失败为 main 同样复现的 CRLF 环境项） | — |
+| 读面 | run 读面带 runtime；`status` 列表行与头行、Web run 列表带 runtime（旧日志按 dsh 呈现）；Codex 节点会话页诚实降级；网页发起表单「运行时」chip 与预检在真实浏览器核验（切到 Codex 后预检重跑，本机无 Codex 告警，缺模板阻断照常显示） | 见 §8 |
 
 <a id="authorization"></a>
 
@@ -65,6 +67,7 @@
 
 - **离线优先**　桩能验证的场景不调用模型。单元测试和 FAKE_NODE 端到端测试覆盖成功、超时、缺契约、verdict 红和合并冲突。评估层的 golden 日志、已知答案与种子检查也进离线套件。套件禁止调用模型。
 - **普通冒烟（D-5）**　能用桩验证就不调用模型。每阶段一次定点，仅限路线图指定的冒烟点。T3.1 起使用已配凭据、flash 档、单任务级消耗。M31、M37 专项授权已执行；ADR-032 首期一次定点已执行（2026-12-19，§3.27）。
+- **扩大真机验证（用户 2026-12-20 授权）**　ADR-032 首期定点之后，用户要求交付前做完整、多代理的真机验证：多节点图（code-single / code-loop / dev-flow）、红回环、fan-out、控制路径（硬限 / 软着陆 / stop → resume / 墙钟）、发布态、Linux fresh clone，全部使用已配凭据、单任务级消耗，七路 GLM 子代理独立执行、零付费专家；结论与数字见 §3.27。
 - **评估（D-22）**　E0 全程零 token。E1 起参考档 `glm-5.3-flash`，每日上限 **1 亿原始 token**，各项原样相加，另记 [ADR-017](./decisions.md#adr-017) 折算量。评估器按已用量加预估量准入，连续遭遇 429 或 1310 即熔断暂停。检查的模型起草须另授权，消耗计入同一日限。完整条件见 [ADR-028 决策 9](./decisions.md#adr-028)。
 
 <a id="pending"></a>
@@ -83,6 +86,6 @@
 | M37、ADR-027 | 红回复验强度、需求节点崩溃重试、规格层落点等价性由谁判断，待用户定。服务端 1310 触发条件尚未查明 |
 | M38 | 评估时发现产品侧 code-loop、dist-smoke、single 安装测试的隔离缺口和本机注册表版本落后。处理前重新核实，评估侧不代改 |
 | 已知缺陷 | `status --porcelain`（`src/repo/project.ts`）与 `worktree list --porcelain`（`src/repo/worktree.ts`）未带 `core.quotepath=false`，非 ASCII 路径会带引号八进制转义返回，`materialize.ts` 的 ls-tree 已修同类。修法须收口到 git 调用咽喉，不在两处各补参数 |
-| [ADR-032](./decisions.md#adr-032) | Codex 运行时首期已收口（§3.27）。待排期三项：Codex 会话档回放、图工坊跨运行时、ux-eval 写死的 dsh 视觉型号在 Codex 下的缺省处置；真实多节点图在 Codex 上有交付样本后再立决策 |
+| [ADR-032](./decisions.md#adr-032) | Codex 运行时首期已收口（§3.27）。**待拍板**：① 墙钟 inject 发出且 steer `{ok:true}`，但 `node_injected` 不落事件（ADR-020 既有「注入后不落事件」设计）；② 桥接握手失败回退黑盒后，黑盒进程的协议行不进事件流，读面只见墙钟与退出码。**待排期**：Codex 会话档回放、图工坊跨运行时、ux-eval 写死的 dsh 视觉型号在 Codex 下的缺省处置、POSIX 登录态真机。**既有事实**：`--home` 不隔离 dsh profile patch（`presets install` 装配 `orchestra-node` profile 时写的是用户真实 `~/.dsh`）；Windows 全权限下 dev 节点曾把 `inputs/` 追加进裸仓 `repo.git/info/exclude`（ADR-031 范围内的越出工作树写入，读面可见） |
 
 已收口的 M0–M37、阶段决策 D-1 至 D-22 与实测底账由 Git 历史保存，不再在仓库内维护副本。
