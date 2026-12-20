@@ -1,34 +1,66 @@
 name: npm-release
 
-# 基于 tag 的发布：push v* tag → 版本一致性校验 → 离线测试 → npm publish → GitHub Release（tgz + sha256 清单）。
+# 基于 tag 的发布：push v* tag → 版本一致性校验 → 离线测试 → npm publish（OIDC 可信发布）→ GitHub Release（tgz + sha256 清单）。
 # 触发语义：Actions 取「tag 所指提交」上的本文件——流程变更须先合入基线分支再打 tag 才生效。
+# workflow_dispatch 供补发：输入已存在的 tag，源码与版本校验均取该 tag；流程与权限取触发分支上的本文件。
+# 凭据：npm Trusted Publisher（OIDC）——包设置绑定本仓库 + 本文件名，不配长期 npm 令牌；
+# 不写 registry-url，避免 setup-node 往 .npmrc 写入空 token 占位（会遮蔽 id-token 换取的短期令牌）。
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要补发的 tag（如 v0.7.1），源码与版本校验均取该 tag'
+        required: true
+        type: string
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: 解析发布 tag（push 取触发 ref，手动补发取输入）
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="$INPUT_TAG"
+          [ -n "$TAG" ] || TAG="$GITHUB_REF_NAME"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
 
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
 
-      - name: 校验 tag 与 package.json 版本一致
+      - name: 校验 tag、package.json 版本与发布主体
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          TAG="${GITHUB_REF_NAME#v}"
+          V="${TAG#v}"
           PKG="$(node -p "require('./package.json').version")"
-          if [ "$TAG" != "$PKG" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} 解析为 ${TAG}，package.json 为 ${PKG}——tag 是发布意图的唯一锚点，两者必须一致"
+          if [ "$V" != "$PKG" ]; then
+            echo "::error::tag ${TAG} 解析为 ${V}，package.json 为 ${PKG}——tag 是发布意图的唯一锚点，两者必须一致"
             exit 1
           fi
+          node -e '
+            const url = require("./package.json").repository?.url ?? "";
+            const norm = (s) => { const m = /github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(s); return m ? `${m[1]}/${m[2]}` : ""; };
+            const a = norm(url), b = norm(process.env.GH_REPO);
+            if (!a || a.toLowerCase() !== b.toLowerCase()) {
+              console.error(`::error::package.json repository.url（${url || "缺省"}）须指向 ${process.env.GH_REPO}——npm 按它校验 OIDC 发布主体，不一致即 404`);
+              process.exit(1);
+            }
+          '
 
       - name: 安装依赖
         run: npm ci
@@ -60,24 +92,41 @@ jobs:
 
       # prerelease 版本号（x.y.z-<channel>.n）发同名 dist-tag，latest 只归正式版——
       # 内测/候选版不占 latest，用户 npm install 零影响，仅 @<channel> 可装。
-      - name: 发布到 npm
+      # 凭据走 npm Trusted Publisher（OIDC）：npm CLI 自动用 id-token 换短期发布令牌，不注入 auth token 环境变量。
+      - name: 发布到 npm（OIDC，无长期令牌）
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          V="${GITHUB_REF_NAME#v}"
+          V="${TAG#v}"
+          NAME="$(node -p "require('./package.json').name")"
+          EXISTING="$(npm view "$NAME@$V" version --registry=https://registry.npmjs.org 2>/dev/null || true)"
+          if [ "$EXISTING" = "$V" ]; then
+            echo "::notice::$NAME@$V 已在 npm 上，跳过发布（重跑幂等）"
+            exit 0
+          fi
+          NPMV="$(npm -v)"
+          if [ "$(printf '%s\n' '11.5.1' "$NPMV" | sort -V | head -n1)" != '11.5.1' ]; then
+            echo "::error::npm CLI $NPMV 低于 11.5.1，不支持 OIDC 可信发布"
+            exit 1
+          fi
           if [[ "$V" == *-* ]]; then
             CH="${V#*-}"; CH="${CH%%.*}"
             npm publish --tag "$CH"
           else
             npm publish
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-      - name: GitHub Release（tgz + sha256 清单）
+      - name: GitHub Release（tgz + sha256 清单；已存在则覆盖同名资产）
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
         run: |
           npm pack
           sha256sum *.tgz > SHA256SUMS.txt
           PRE=""
-          if [[ "${GITHUB_REF_NAME#v}" == *-* ]]; then PRE="--prerelease"; fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $PRE --title "$GITHUB_REF_NAME" *.tgz SHA256SUMS.txt
+          if [[ "${TAG#v}" == *-* ]]; then PRE="--prerelease"; fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" *.tgz SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" --verify-tag --generate-notes $PRE --title "$TAG" *.tgz SHA256SUMS.txt
+          fi
