@@ -38,6 +38,9 @@ if (sub !== 'app-server') {
   process.exit(2);
 }
 
+// 宿主进程实际拿到的 env（闸 1 端到端断言用）：随包 runner 不显式传 env，继承面必须把 ORCH_NODE 带到这里
+record('app-server', { argv: process.argv.slice(2), orchNode: process.env.ORCH_NODE ?? null });
+
 let buf = '';
 let turnId = null;
 
