@@ -136,7 +136,7 @@ dsh plugin --profile <profile> add github:yiwufen/dsh-orchestra-plugins#path:plu
 
 dsh 形态把 skill 注册进 dsh 会话目录（`ctx.skills.register`），触发语义与其余宿主同一单源；防递归三道闸（节点 spawn env 恒注入 `ORCH_NODE`、前言红线行、doctor 对账）使 orchestra 节点侧永不触发，详见 [plugins/README.md](plugins/README.md)。
 
-前置：`dsh-orchestra` CLI ≥ 0.7.1（`npm i -g @lihangcz/dsh-orchestra`；skill 发车前会探测并征得同意后安装/升级；与 plugins/README 门槛口径同值）。本仓未公开，`plugins/**` 变更合入 main 即自动同步公开市场仓（workflow：plugins-marketplace）。
+前置：`dsh-orchestra` CLI ≥ 0.8.1（`npm i -g @lihangcz/dsh-orchestra`；skill 发车前会探测并征得同意后安装/升级；与 plugins/README 门槛口径同值）。本仓未公开，`plugins/**` 变更合入 main 即自动同步公开市场仓（workflow：plugins-marketplace）。
 
 ## 文档
 
