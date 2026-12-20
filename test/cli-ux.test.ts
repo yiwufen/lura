@@ -54,8 +54,18 @@ function isolated(t: TestContext): { root: string; home: string; dshHome: string
   return { root, home: join(root, 'home'), dshHome, env: { DSH_HOME: dshHome } };
 }
 
-/** PATH 前插假 codex（在场 / 版本 / 登录态三条探测都落到夹具；FAKE_CODEX_LOGGED_OUT 切未登录） */
-function fakeCodexPath(t: TestContext): string {
+/** PATH 去掉含 dsh / codex 入口的目录（git 等其余工具保留）：doctor 退出码只看「有 codex = 绿」，
+ *  不随本机 dsh 在不在、版本可不可读漂移（CI 的 dsh 桩能被找到但读不到版本 = 红；开发机真 dsh = 绿） */
+function pathWithoutRuntimes(): string {
+  const exts = process.platform === 'win32' ? ['', '.cmd', '.bat', '.exe'] : [''];
+  return (process.env.PATH ?? '')
+    .split(PATH_SEP)
+    .filter((d) => d.length > 0 && !['dsh', 'codex'].some((n) => exts.some((e) => existsSync(join(d, n + e)))))
+    .join(PATH_SEP);
+}
+
+/** PATH 前插假 codex（在场 / 版本 / 登录态三条探测都落到夹具；FAKE_CODEX_LOGGED_OUT 切未登录）；base 缺省为原 PATH */
+function fakeCodexPath(t: TestContext, base: string = process.env.PATH ?? ''): string {
   const dir = join(tmpRoot(t), 'bin');
   makeFakeBin(
     dir,
@@ -65,7 +75,7 @@ const r = spawnSync(process.execPath, [${JSON.stringify(FAKE_CODEX)}, ...process
 process.exit(r.status === null ? 1 : r.status);
 `,
   );
-  return `${dir}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? ''}`;
+  return `${dir}${PATH_SEP}${base}`;
 }
 
 /** 隔离 home 上用产品安装器落注册表（进程内，零 pnpm）；profilePatch / dshHomeDir 一并隔离 */
@@ -172,7 +182,8 @@ test('doctor: 注册表未安装给首次方向；干净副本不报；同版手
 
   // 同版本安装后手改（或来自 --presets 自定义源）：不是升级问题——中性一行，方向里写明重装会覆盖，不替用户决定
   writeFileSync(join(home, 'presets', 'coder', 'node.patch.yml'), '- id: system-prompt\n  config: {persona: 手改}\n');
-  const sameVersion = await sh(['doctor', '--home', home], env);
+  // 退出码断言要在确定的环境里钉：PATH 只留假 codex（dsh 剔除）——「有 codex = 绿」与机器上有没有真 dsh 无关
+  const sameVersion = await sh(['doctor', '--home', home], { ...env, PATH: fakeCodexPath(t, pathWithoutRuntimes()) });
   assert.equal(sameVersion.code, 0, sameVersion.stdout + sameVersion.stderr);
   assert.match(sameVersion.stdout, /- preset 'coder' 与随包版本不一致（node\.patch\.yml（内容不同），由 \d+\.\d+\.\d+ 安装）——来自 --presets 自定义源或手改则属预期；要恢复随包版本重跑 dsh-orchestra presets install（会覆盖该副本）/);
   assert.ok(!/! preset '/.test(sameVersion.stdout), sameVersion.stdout);
