@@ -87,6 +87,10 @@ function withFakeCodex(t: TestContext, env: Record<string, string>): void {
     saved[k] = process.env[k];
     process.env[k] = v;
   }
+
+  // 父环境若带 ORCH_NODE（套件自身跑在节点内），闸 1 断言会被继承面蒙混——先摘掉，能断言到的只能是适配器注入
+  saved['ORCH_NODE'] = process.env['ORCH_NODE'];
+  delete process.env['ORCH_NODE'];
   t.after(() => {
     setCodexModelCatalogOverride(null);
     setCodexVersionOverride(undefined);
@@ -143,6 +147,9 @@ test('codex 运行时 e2e：delivered——run_started.runtime、协议行入事
 
   const rec = readRecord(record);
   assert.ok(rec.some((r) => r.kind === 'write' && r.params === '.dsh-outputs/spec.md'), '宿主 cwd = 物化 worktree');
+
+  const host = rec.find((r) => r.kind === 'app-server')!.params as { orchNode: string | null };
+  assert.equal(host.orchNode, '1', '防递归闸 1 在 codex 路径端到端生效：ORCH_NODE 经随包 runner 继承到达 codex 宿主进程');
   const ts = rec.find((r) => r.kind === 'thread/start')!.params as Record<string, unknown>;
   assert.equal(ts['approvalPolicy'], 'never');
   assert.equal(ts['ephemeral'], true);

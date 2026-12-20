@@ -189,7 +189,8 @@ function sessionIssue(last: NodeError): { message: string; action?: string } | u
   }
 }
 
-function unavailableSession(reason: string): string {
+/** 会话不可用的人话（抽屉/执行记录与节点会话页共用）；生产方的词汇原文只进 title 与执行记录 */
+export function unavailableSession(reason: string): string {
   if (reason.startsWith('no-worktree：')) return '缺少查找这次会话所需的信息。';
   if (reason.startsWith('session-not-found：')) return '未找到会话记录，可能未生成或已清理。';
   if (reason.startsWith('unsupported-version：')) return '当前版本不支持这种会话格式。';

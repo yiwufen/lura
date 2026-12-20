@@ -375,6 +375,7 @@ body.colResizing .frame { transition: none; }
 .wbSessionRow .slot { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; }
 .wbSessionRow .title { margin: 0 6px 0 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; }
 .wbSessionRow .time { margin-left: auto; flex: none; font-size: 12px; line-height: 17px; color: var(--dsw-alias-label-tertiary); }
+.wbSessionRow .wbRunTag { flex: none; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-3); }
 /* 任务行 = 链接 + 贴行右动作按钮（归档/恢复）：按钮不在 <a> 内（嵌套交互元素非法），悬停整行仍高亮 */
 .wbRunRowWrap { display: flex; align-items: center; border-radius: 8px; }
 .wbRunRowWrap .wbSessionRow { flex: 1; min-width: 0; }
@@ -1324,10 +1325,11 @@ pre {
 .runBody > .runHistory { background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 16px 0; }
 .runBody > .runHistory > summary { color: var(--ink-2); width: fit-content; }
 .headTask[hidden] + .sep { display: none; }
-.contentHead .headMain { min-width: 0; max-width: min(100%, 52ch); display: flex; flex-direction: column; gap: 1px; }
+.contentHead .headMain { min-width: 0; max-width: min(100%, 62ch); display: flex; flex-direction: column; gap: 1px; }
 .contentHead .headMain h1 { font-family: var(--font-mono); font-size: 15px; letter-spacing: 0; }
 .contentHead .headMain .headMeta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-3); }
 .contentHead .headMain .headMeta .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.contentHead .headMain .headMeta .headRuntime { flex: 0 0 auto; white-space: nowrap; }
 .headStatus .badge { font-size: 11.5px; }
 .runConclusion {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;

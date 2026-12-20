@@ -1,4 +1,5 @@
 /** 前端工具：纯函数（escapeHtml/truncate/debounce 可 node:test 直测）+ 薄 DOM helper（调用时才触 DOM） */
+import type { RuntimeId } from '../../nodespec/runtime.ts';
 
 export function escapeHtml(s: string): string {
   return s
@@ -11,6 +12,16 @@ export function escapeHtml(s: string): string {
 
 export function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n)}…` : s;
+}
+
+/** 节点运行时的用户面短名（ADR-032）：run 页头行读面；旧日志缺席 = dsh（与 status 读面同口径） */
+export function runtimeLabel(runtime: RuntimeId | undefined): string {
+  return runtime === 'codex' ? 'Codex' : 'dsh';
+}
+
+/** run 列表行的运行时标记：缺省 dsh 不标（与发起表单缺省一致），Codex 标出；旧日志缺席按 dsh */
+export function runtimeTag(runtime: RuntimeId | undefined): string | null {
+  return runtime === 'codex' ? 'Codex' : null;
 }
 
 export function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: number): (...args: A) => void {
