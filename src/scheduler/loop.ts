@@ -39,7 +39,7 @@ import {
 import { getRuntime, resolveRuntimeModel, type RuntimeId } from '../nodespec/runtime.ts';
 import { splitComposite } from '../nodespec/dshmodels.ts';
 import { validateContract } from '../contract/validate.ts';
-import { composeJob, type JobInput } from '../job/compose.ts';
+import { composeJob, rosterEntries, type JobInput } from '../job/compose.ts';
 import type { FakePlan, FakePluginPlan } from '../fake/plan.ts';
 import { parseBehavior } from '../fake/plan.ts';
 import { defaultHome } from '../repo/project.ts';
@@ -876,15 +876,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       ...(priorFailure !== undefined ? { priorFailure } : {}),
       ...(fanoutFact !== undefined ? { fanout: fanoutFact } : {}),
       ...(mergeQueue.length > 0 ? { mergeQueue } : {}),
-      ...(isComposer && opts.registry
-        ? {
-            roster: [...opts.registry.specs.values()].map((sp) => ({
-              preset: `${sp.id}@${sp.version}`,
-              consumes: [...sp.consumes],
-              produces: [...sp.produces],
-            })),
-          }
-        : {}),
+      ...(isComposer && opts.registry ? { roster: rosterEntries(opts.registry) } : {}),
       ...(isComposer ? { graphCatalog: graphCatalog(opts.home ?? defaultHome()) } : {}),
       ...(isComposer
         ? {
