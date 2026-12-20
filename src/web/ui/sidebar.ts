@@ -12,7 +12,7 @@
  */
 import { api, type ProjectsResp, type RunSummary } from './api.ts';
 import { iconElement } from './icon.ts';
-import { el, dotClass, relativeTimeLabel, truncate } from './util.ts';
+import { el, dotClass, relativeTimeLabel, runtimeLabel, runtimeTag, truncate } from './util.ts';
 import { hrefGraphs, hrefRun, hrefStudio, type Route } from './router.ts';
 import { openLaunch } from './launch.ts';
 import { openAddProject } from './addProject.ts';
@@ -102,6 +102,8 @@ function sessionRow(
     titleText: string;
     match: ReturnType<typeof searchExcerpt>;
     timeText: string;
+    /** 运行时标记（非缺省才标；ADR-032 修订二 ①：列表带 runtime） */
+    runtimeText?: string | null;
     actLabel: string | HTMLElement;
     actTip: string;
     onAct: () => void;
@@ -112,11 +114,12 @@ function sessionRow(
   if (parts === undefined) {
     const dot = el('i', {});
     const title = el('span', { class: 'title' }, []);
+    const tag = el('span', { class: 'wbRunTag' }, []);
     const time = el('span', { class: 'time' }, []);
-    const a = el('a', { class: 'wbSessionRow', role: 'link' }, [el('span', { class: 'slot' }, [dot]), title, time]) as HTMLAnchorElement;
+    const a = el('a', { class: 'wbSessionRow', role: 'link' }, [el('span', { class: 'slot' }, [dot]), title, tag, time]) as HTMLAnchorElement;
     const act = el('button', { class: 'wbRunAct', type: 'button' }) as HTMLButtonElement;
     const wrap = el('div', { class: 'wbRunRowWrap' }, [a, act]);
-    parts = { wrap, a, dot, title, time, act };
+    parts = { wrap, a, dot, title, tag, time, act };
     rowCache.set(key, parts);
   }
   parts.a.className = `wbSessionRow${opts.selected ? ' selected' : ''}${opts.match ? ' searchHit' : ''}`;
@@ -126,6 +129,8 @@ function sessionRow(
   parts.dot.className = `dot ${dotClass(opts.status, opts.awaitingGate)}`;
   parts.title.replaceChildren(...highlight(opts.match, opts.titleText));
   parts.time.textContent = opts.timeText;
+  parts.tag.textContent = opts.runtimeText ?? '';
+  parts.tag.hidden = (opts.runtimeText ?? '') === '';
   if (typeof opts.actLabel === 'string') parts.act.textContent = opts.actLabel;
   else parts.act.replaceChildren(opts.actLabel);
   parts.act.title = opts.actTip;
@@ -257,12 +262,13 @@ export function renderSidebar(): SidebarHandle {
         return sessionRow(rowKey, {
           selected,
           href: hrefRun(p.slug, r.run),
-          titleAttr: `${r.task ?? ''} · ${r.run} · ${r.graph}`,
+          titleAttr: `${r.task ?? ''} · ${r.run} · ${r.graph} · 运行时 ${runtimeLabel(r.runtime)}`,
           status: r.status,
           awaitingGate: r.awaitingGate,
           titleText: title(r),
           match: projectHit ? searchExcerpt(r.task ?? '', q) : hits.get(r) ?? null,
           timeText: r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '',
+          runtimeText: runtimeTag(r.runtime),
           actLabel: archivedView ? '恢复' : iconElement('archive', 'icon icon-sm'),
           actTip: archivedView
             ? `恢复 ${p.slug} · ${r.run}（重新显示在任务列表）`
@@ -346,12 +352,13 @@ export function renderSidebar(): SidebarHandle {
             sessionRow(key, {
               selected,
               href: hrefRun(slug, r.run),
-              titleAttr: `${slug} · ${r.task ?? ''} · ${r.run} · ${r.graph}`,
+              titleAttr: `${slug} · ${r.task ?? ''} · ${r.run} · ${r.graph} · 运行时 ${runtimeLabel(r.runtime)}`,
               status: r.status,
               awaitingGate: r.awaitingGate,
               titleText: title(r),
               match: hits.get(r) ?? null,
               timeText: r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '',
+              runtimeText: runtimeTag(r.runtime),
               actLabel: iconElement('archive', 'icon icon-sm'),
               actTip: `归档 ${slug} · ${r.run}（从任务列表隐藏，可在该项目「已归档任务」恢复）`,
               onAct: () => setRunArchived(slug, r.run, true),
