@@ -185,7 +185,7 @@ test('doctor: 注册表未安装给首次方向；干净副本不报；同版手
   // 退出码断言要在确定的环境里钉：PATH 只留假 codex（dsh 剔除）——「有 codex = 绿」与机器上有没有真 dsh 无关
   const sameVersion = await sh(['doctor', '--home', home], { ...env, PATH: fakeCodexPath(t, pathWithoutRuntimes()) });
   assert.equal(sameVersion.code, 0, sameVersion.stdout + sameVersion.stderr);
-  assert.match(sameVersion.stdout, /- preset 'coder' 与随包版本不一致（node\.patch\.yml（内容不同），由 \d+\.\d+\.\d+ 安装）——来自 --presets 自定义源或手改则属预期；要恢复随包版本重跑 dsh-orchestra presets install（会覆盖该副本）/);
+  assert.match(sameVersion.stdout, /- preset 'coder' 与随包版本不一致（node\.patch\.yml（内容不同），由 \d+\.\d+\.\d+(?:-[\w.-]+)? 安装）——来自 --presets 自定义源或手改则属预期；要恢复随包版本重跑 dsh-orchestra presets install（会覆盖该副本）/);
   assert.ok(!/! preset '/.test(sameVersion.stdout), sameVersion.stdout);
 
   // 旧版安装（清单 installed_from 落后于当前版本）：升级信号 = 黄，方向「升级后重跑 presets install」
@@ -193,7 +193,7 @@ test('doctor: 注册表未安装给首次方向；干净副本不报；同版手
   const m = JSON.parse(readFileSync(mf, 'utf8')) as PresetManifest;
   writeFileSync(mf, JSON.stringify({ ...m, installed_from: '0.7.0' }));
   const oldVersion = await sh(['doctor', '--home', home], env);
-  assert.match(oldVersion.stdout, /! preset 'coder' 由 0\.7\.0 安装，与当前 \d+\.\d+\.\d+ 随包版本不一致（node\.patch\.yml（内容不同））——升级后重跑 dsh-orchestra presets install/);
+  assert.match(oldVersion.stdout, /! preset 'coder' 由 0\.7\.0 安装，与当前 \d+\.\d+\.\d+(?:-[\w.-]+)? 随包版本不一致（node\.patch\.yml（内容不同））——升级后重跑 dsh-orchestra presets install/);
 
   // 注册表缺整个 preset 目录：补齐（没有覆盖风险）
   rmSync(join(home, 'presets', 'tester'), { recursive: true, force: true });
