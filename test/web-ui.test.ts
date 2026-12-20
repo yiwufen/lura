@@ -1127,20 +1127,35 @@ test('web-ui 自动规划只概述选择，依据和未选方案原文不混进�
   const id = 't@1.0.0';
   const value = {
     graph: id, form: 'single-node',
-    rationale: { token成本: '用量原文', tokenCost: '重复内容', 失败面: 'fan-in <b>问题</b>', 归因难度: '定位原文' },
+    rationale: {
+      token成本: '用量原文', tokenCost: '重复内容', 失败面: 'fan-in <b>问题</b>',
+      归因难度: '定位原文', 交付充分性: '验收原文',
+    },
     rejected: [{ form: 'builtin-graph', why: '第一段' }, { form: 'composed-graph', why: '第二段' }],
   };
   const note = planningNote(value, id, mkDoc(['one'], []))!;
   assert.match(note.summary!, /一个步骤/);
   assert.doesNotMatch(note.summary!, /[@{}]|single|原文|fan-in|简单|成功|失败|节省/);
-  assert.deepEqual(note.reasons.map(r => r.text), ['用量原文', 'fan-in <b>问题</b>', '定位原文', '第一段', '第二段']);
-  assert.match(note.reasons[3]!.label, /未采用.*内置/);
-  assert.match(note.reasons[4]!.label, /未采用.*单独/);
+  assert.deepEqual(note.reasons.map(r => r.text), ['用量原文', 'fan-in <b>问题</b>', '定位原文', '验收原文', '第一段', '第二段']);
+  assert.equal(note.reasons[3]!.label, '交付充分性');
+  assert.match(note.reasons[4]!.label, /未采用.*内置/);
+  assert.match(note.reasons[5]!.label, /未采用.*单独/);
   assert.match(planningNote({ form: 'builtin-graph' }, id)!.summary!, /内置流程/);
   assert.match(planningNote({ form: 'composed-graph' }, id)!.summary!, /单独设计/);
   assert.equal(planningNote(value, id, mkDoc(['one', 'two'], [])), null);
   assert.equal(planningNote(value, id, { ...mkDoc(['one'], []), version: '2.0.0' }), null);
   assert.equal(planningNote(value, 't@2.0.0'), null);
+});
+
+test('web-ui 规划拒绝记录：summary 说明不该交付，reason 作为拒绝理由', () => {
+  const id = 't@1.0.0';
+  const rejected = planningNote({ form: 'rejected', reason: '当前仓库没有验收基线' }, id)!;
+  assert.match(rejected.summary!, /不该交付/);
+  assert.deepEqual(rejected.reasons, [{ label: '拒绝理由', text: '当前仓库没有验收基线' }]);
+  const empty = planningNote({ form: 'rejected', reason: ' ' }, id)!;
+  assert.match(empty.summary!, /不该交付/);
+  assert.deepEqual(empty.reasons, []);
+  assert.equal(planningNote('{"form":"rejected","reason":"x"}', id), null);
 });
 
 test('web-ui 规划旧字段按维度兼容；缺项不编造，不展示未知结构或序列化原文', () => {

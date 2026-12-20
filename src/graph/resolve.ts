@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import type { Registry } from '../nodespec/registry.ts';
 import { builtinGraphDir, registeredGraphDir } from './locations.ts';
 import { loadGraph, type FrozenGraph, type LoadOptions } from './loader.ts';
@@ -63,6 +64,20 @@ export interface CatalogGraph {
   id: string;
   file: string;
   source: string;
+  /** 图文件根字段 description（非空字符串才带；不可读/解析失败/缺席省略） */
+  description?: string;
+}
+
+/** 图文件根字段 description（ADR-010 决策 9）：非空字符串才带，其余一律省略 */
+function graphDescription(file: string): string | undefined {
+  try {
+    const raw = parseYaml(readFileSync(file, 'utf8'));
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const description = (raw as Record<string, unknown>).description;
+    return typeof description === 'string' && description.length > 0 ? description : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** 可用图清单（composer 第五信号，ADR-010 2026-09-19 增补）：注册处 → 内置并列枚举，
@@ -82,7 +97,9 @@ export function graphCatalog(home: string): CatalogGraph[] {
     for (const f of files) {
       const stem = f.slice(0, -'.yml'.length);
       if (!/^.+@\d+\.\d+\.\d+$/.test(stem)) continue; // 非版本形文件名跳过（scanGraphDir 同款约定）
-      out.push({ id: stem, file: join(d.dir, f), source: d.source });
+      const file = join(d.dir, f);
+      const description = graphDescription(file);
+      out.push({ id: stem, file, source: d.source, ...(description !== undefined ? { description } : {}) });
     }
   }
   return out;

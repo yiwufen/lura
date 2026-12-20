@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadGraph } from '../graph/loader.ts';
 import { graphCatalog } from '../graph/resolve.ts';
-import { graphCatalogLines, rosterLines, type GraphCatalogEntry } from '../job/compose.ts';
+import { graphCatalogLines, rosterEntries, rosterLines, type GraphCatalogEntry, type RosterEntry } from '../job/compose.ts';
 import { realNodeExecutable } from '../scheduler/exec.ts';
 import { escalateKill } from '../scheduler/process.ts';
 import { spawnPlan } from '../pathenv.ts';
@@ -82,7 +82,7 @@ export function buildTaskText(opts: {
   turn: number;
   userMessage: string;
   composerCompletion: string;
-  roster: readonly { preset: string; consumes: readonly string[]; produces: readonly string[] }[];
+  roster: readonly RosterEntry[];
   catalog: readonly GraphCatalogEntry[];
   facts: string;
   currentGraph: string | null;
@@ -158,7 +158,7 @@ export class StudioSession {
       turn,
       userMessage,
       ...(spec !== undefined ? { composerCompletion: spec.completion } : { composerCompletion: '（composer preset 未安装——完成标准缺失，按图 schema 自行约束）' }),
-      roster: [...this.registry.specs.values()].map((s) => ({ preset: `${s.id}@${s.version}`, consumes: s.consumes, produces: s.produces })),
+      roster: rosterEntries(this.registry),
       catalog: graphCatalog(this.home),
       facts: `本会话离线呈现，并发/内存/预算不设约束`,
       currentGraph: prev.present ? readFileSync(join(this.dir, STUDIO_ARTIFACT), 'utf8') : null,

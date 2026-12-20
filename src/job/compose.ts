@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { FrozenGraph } from '../graph/loader.ts';
+import { readPresetMeta } from '../nodespec/meta.ts';
+import type { Registry } from '../nodespec/registry.ts';
 
 /**
  * job 文本组装（roadmap T2.7 依赖，implementation §6.2）：任务框架 + 输入指针清单 + 完成标准声明。
@@ -16,11 +18,15 @@ export interface JobInput {
   treePaths?: readonly string[];
 }
 
-/** 可用 Node Spec 清单（v5，ADR-010 决策 3）：composer 的构图素材面——注册表数据搬运（指针纪律） */
+/** 可用 Node Spec 清单（v5，ADR-010 决策 3、9）：composer 的构图素材面——注册表数据搬运（指针纪律） */
 export interface RosterEntry {
   preset: string;
   consumes: readonly string[];
   produces: readonly string[];
+  /** preset.yml 的 description（缺席省略） */
+  description?: string;
+  /** node-spec 预算：wall_clock_s 必有、max_tokens 可选 */
+  budget?: { wallClockS: number; maxTokens?: number };
 }
 
 /** 机器事实（v5，ADR-010 决策 3）：并发槽/总内存/run 级预算——输入不是门槛，权衡在 composer 判断 */
@@ -36,23 +42,57 @@ export interface GraphCatalogEntry {
   id: string;
   file: string;
   source: string;
+  /** 图文件根字段 description（非空字符串才带） */
+  description?: string;
+}
+
+/** 预算后缀：只写声明了的项；两项都没有 = 空后缀 */
+function budgetSuffix(budget: RosterEntry['budget']): string {
+  if (budget === undefined) return '';
+  const parts: string[] = [];
+  if (budget.wallClockS !== undefined) parts.push(`${budget.wallClockS}s`);
+  if (budget.maxTokens !== undefined) parts.push(`${budget.maxTokens} tokens`);
+  return parts.length > 0 ? `；预算 ${parts.join(' / ')}` : '';
 }
 
 /** roster/可用图事实行渲染单一实现：run 侧 composeJob 与构图会话首轮（studio）共用，行文单源 */
 export function rosterLines(roster: readonly RosterEntry[]): string[] {
   return [
     '可用 Node Spec（构图素材面，产出图的 preset 引用只允许从中解析）：',
-    ...roster.map(
-      (r) => `- ${r.preset}（consumes [${r.consumes.join(', ')}]，produces [${r.produces.join(', ')}]）`,
-    ),
+    ...roster.map((r) => {
+      const head = r.description !== undefined && r.description.length > 0
+        ? `${r.preset}：${r.description}`
+        : r.preset;
+      return `- ${head}（consumes [${r.consumes.join(', ')}]，produces [${r.produces.join(', ')}]${budgetSuffix(r.budget)}）`;
+    }),
   ];
 }
 
 export function graphCatalogLines(catalog: readonly GraphCatalogEntry[]): string[] {
   return [
     '可用图（「某内置图」形态的候选，注册图与内置图同列；任一文件全文即图文档的合格示例，可按需读取——合法性以静态验证为准）：',
-    ...catalog.map((c) => `- ${c.id}（${c.source}）：${c.file}`),
+    ...catalog.map((c) => {
+      const desc = c.description !== undefined && c.description.length > 0 ? `${c.description}——` : '';
+      return `- ${c.id}（${c.source}）：${desc}${c.file}`;
+    }),
   ];
+}
+
+/** 注册表 → roster 素材面（run 侧与 studio 首轮共用）：preset.yml 元数据与 node-spec 预算搬运，零路由判断 */
+export function rosterEntries(registry: Registry): RosterEntry[] {
+  return [...registry.specs.values()].map((spec) => {
+    const meta = readPresetMeta(registry.dir, spec.id);
+    return {
+      preset: `${spec.id}@${spec.version}`,
+      consumes: [...spec.consumes],
+      produces: [...spec.produces],
+      ...(meta.description !== undefined ? { description: meta.description } : {}),
+      budget: {
+        wallClockS: spec.budget.wall_clock_s,
+        ...(spec.budget.max_tokens !== undefined ? { maxTokens: spec.budget.max_tokens } : {}),
+      },
+    };
+  });
 }
 
 export function composeJob(opts: {
