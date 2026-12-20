@@ -199,23 +199,18 @@ function latestTrackInst(state: FoldState, node: string, slot: number): [string,
   return best;
 }
 
-/** 重试反馈的求值源（ADR-010 决策 12）：同节点（fanout 同轨）最近一次带详情的失败尝试 */
-function priorFailureOf(
+/** 重试反馈的求值源（ADR-010 决策 12）：同节点（fanout 同轨）上一次尝试——仅失败且带详情才作反馈 */
+export function priorFailureOf(
   state: FoldState,
   s: InstState,
 ): { attempt: number; kind: 'crash' | 'timeout' | 'contract' | 'budget-exhausted'; detail: string } | undefined {
   const prior = [...state.insts.values()]
-    .filter(
-      (x): x is InstState & { failedKind: 'crash' | 'timeout' | 'contract' | 'budget-exhausted'; failedDetail: string } =>
-        x.node === s.node &&
-        (x.slot ?? undefined) === (s.slot ?? undefined) &&
-        x.phase === 'failed' &&
-        x.failedKind !== undefined &&
-        x.failedDetail !== undefined &&
-        x.attempt < s.attempt,
-    )
+    .filter((x) => x.node === s.node && (x.slot ?? undefined) === (s.slot ?? undefined) && x.attempt < s.attempt)
     .sort((a, b) => b.attempt - a.attempt)[0];
-  return prior === undefined ? undefined : { attempt: prior.attempt, kind: prior.failedKind, detail: prior.failedDetail };
+  if (prior === undefined || prior.phase !== 'failed' || prior.failedKind === undefined || prior.failedDetail === undefined) {
+    return undefined;
+  }
+  return { attempt: prior.attempt, kind: prior.failedKind, detail: prior.failedDetail };
 }
 
 /**
@@ -343,8 +338,9 @@ export const BACKOFF_CAP_MS = 300_000;
 /** 失败详情上限：事件日志是重试反馈的求值源，过长详情截断保日志可读（ADR-010 决策 12） */
 const ATTEMPT_DETAIL_MAX = 4000;
 
-function truncateDetail(detail: string): string {
-  return detail.length > ATTEMPT_DETAIL_MAX ? `${detail.slice(0, ATTEMPT_DETAIL_MAX)}…` : detail;
+export function truncateDetail(detail: string): string {
+  const cps = [...detail];
+  return cps.length > ATTEMPT_DETAIL_MAX ? `${cps.slice(0, ATTEMPT_DETAIL_MAX).join('')}…` : detail;
 }
 
 /**
@@ -863,8 +859,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     // 任务文本即第一信号）。权衡在 composer，运行时只陈述事实
     const isComposer = node.spec.produces.includes('graph');
     const memGb = Math.round(totalmem() / 1024 ** 3);
-    // 重试反馈（ADR-010 决策 12）：fold 从 attempt_failed.detail 推导同节点最近一次失败——
-    // 带过去的是事件日志里的事实，worktree 仍全新物化
+    // 重试反馈（ADR-010 决策 12）：fold 从 attempt_failed.detail 推导同节点上一次尝试——
+    // 仅当它是失败且带详情；带过去的是事件日志里的事实，worktree 仍全新物化
     const priorFailure = s.attempt > 1 ? priorFailureOf(state, s) : undefined;
     const job = composeJob({
       graph: g,

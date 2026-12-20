@@ -57,3 +57,18 @@ test('graphCatalog：图文件根字段 description 进清单，空/缺席/解�
   assert.equal(pick('z@1.0.0')?.description, undefined);
   assert.equal(pick('bad@1.0.0')?.description, undefined);
 });
+test('rosterLines/graphCatalogLines：多行 description 折叠为单行，不伪造清单行', () => {
+  const roster = rosterLines([
+    { preset: 'multi@1.0.0', consumes: [], produces: ['x'], description: '第一行\n  第二行\r\n\t第三行  ' },
+    { preset: 'blank@1.0.0', consumes: [], produces: ['y'], description: '  \n\t ' },
+  ]);
+  assert.equal(roster[1], '- multi@1.0.0：第一行 第二行 第三行（consumes []，produces [x]）');
+  assert.equal(roster[2], '- blank@1.0.0（consumes []，produces [y]）');
+  assert.ok(!roster[1]!.includes('\n'), 'roster 行内不含换行');
+
+  const catalog = graphCatalogLines([
+    { id: 'g@1.0.0', file: '/h/g.yml', source: 'registered', description: '多行\n描述' },
+  ]);
+  assert.equal(catalog[1], '- g@1.0.0（registered）：多行 描述——/h/g.yml');
+  assert.ok(!catalog[1]!.includes('\n'), '可用图行内不含换行');
+});

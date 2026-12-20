@@ -127,7 +127,7 @@ test('presets: install 复制模板（不再物化 <home>/dsh 模型资产——
   const composerPatch = readFileSync(join(r.presetsDir, 'composer', 'node.patch.yml'), 'utf8');
   ok(composerPatch.includes('form: rejected'), '人格含拒绝出口');
   const composerPreset = readFileSync(join(r.presetsDir, 'composer', 'preset.yml'), 'utf8');
-  ok(composerPreset.includes('v1.3.0') && !composerPreset.includes('ADR-'), '模板描述与 v1.3.0 人格一致、不含 ADR 编号');
+  ok(composerPreset.includes('拒绝记录') && !composerPreset.includes('ADR-') && !composerPreset.includes('v1.3.0'), '模板描述含拒绝出口、不含 ADR 编号，也不重复版本号（版本由 version 字段钉）');
   // v5 默认路径第一跳：compose@1 与 composer 模板同批通过（ADR-010 决策 6）
   const compose = loadBuiltinGraph('compose', registry, { checkEnv: () => [] });
   strictEqual(compose.id, 'compose@1.0.0');

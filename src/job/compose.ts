@@ -55,14 +55,18 @@ function budgetSuffix(budget: RosterEntry['budget']): string {
   return parts.length > 0 ? `；预算 ${parts.join(' / ')}` : '';
 }
 
+/** description 单行化：YAML 块标量可带换行，拼进 job 文本会伪造清单行 */
+function oneLineDescription(description: string): string {
+  return description.replace(/\s+/g, ' ').trim();
+}
+
 /** roster/可用图事实行渲染单一实现：run 侧 composeJob 与构图会话首轮（studio）共用，行文单源 */
 export function rosterLines(roster: readonly RosterEntry[]): string[] {
   return [
     '可用 Node Spec（构图素材面，产出图的 preset 引用只允许从中解析）：',
     ...roster.map((r) => {
-      const head = r.description !== undefined && r.description.length > 0
-        ? `${r.preset}：${r.description}`
-        : r.preset;
+      const desc = r.description === undefined ? '' : oneLineDescription(r.description);
+      const head = desc.length > 0 ? `${r.preset}：${desc}` : r.preset;
       return `- ${head}（consumes [${r.consumes.join(', ')}]，produces [${r.produces.join(', ')}]${budgetSuffix(r.budget)}）`;
     }),
   ];
@@ -78,8 +82,8 @@ export function graphCatalogLines(catalog: readonly GraphCatalogEntry[]): string
   return [
     '可用图（「某内置图」形态的候选，注册图与内置图同列；任一文件全文即图文档的合格示例，可按需读取——合法性以静态验证为准）：',
     ...catalog.map((c) => {
-      const desc = c.description !== undefined && c.description.length > 0 ? `${c.description}——` : '';
-      return `- ${c.id}（${c.source}）：${desc}${c.file}`;
+      const desc = c.description === undefined ? '' : oneLineDescription(c.description);
+      return `- ${c.id}（${c.source}）：${desc.length > 0 ? `${desc}——` : ''}${c.file}`;
     }),
   ];
 }
