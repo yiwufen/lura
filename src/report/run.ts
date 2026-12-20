@@ -93,7 +93,9 @@ export async function buildRunReport(opts: {
   const status = state.terminal?.status ?? state.run?.status ?? 'unknown';
   out.push(`交付报告 · run ${runId}`);
   out.push(`任务：${state.run?.task ?? '(未记录)'}`);
-  out.push(`图：${state.run?.graph ?? '?'}    状态：${status}    总时长：${wall}`);
+  out.push(
+    `图：${state.run?.graph ?? '?'}    运行时：${state.run?.runtime ?? 'dsh'}    状态：${status}    总时长：${wall}`,
+  );
   // v5 两段式（ADR-010）：run 图身份经 graph_adopted 切换——compose 阶段与采纳来源在此可见；
   // 决策记录（唯一审计锚点）从登记树读制品渲染——理由走文件不走事件（指针纪律）
   let decision: RoutingDecision | null = null;

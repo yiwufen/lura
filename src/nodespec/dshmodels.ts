@@ -329,13 +329,13 @@ export function checkVisionRequirement(
     const entry = catalogEntryOf(catalog, composite);
     if (entry === undefined) {
       warnings.push(
-        `node '${n.name}' 需要 vision（model_requires），有效型号 '${composite}' 不在模型目录内——无能力声明事实，放行（运行时请求期拒图兜底）`,
+        `node '${n.name}' 需要 vision（model_requires），有效型号 '${composite}' 不在模型目录内——无能力声明事实，放行（运行时请求期拒图兜底）；若图片被拒，用 --node-model ${n.name}=<provider>/<带 image 声明的型号> 覆盖`,
       );
     } else if (!entry.inputModalities.includes('image')) {
       errors.push(
         `node '${n.name}' 需要 vision（model_requires），有效型号 '${composite}' 无 image 输入声明` +
-          `（inputModalities: [${entry.inputModalities.join(', ')}]）——dsh 将拒绝图片输入；` +
-          `请改选带 image 声明的型号，或在 dsh profile patch 中为该型号声明输入模态`,
+          `（inputModalities: [${entry.inputModalities.join(', ')}]）——运行时将拒绝图片输入；` +
+          `请改选带 image 声明的型号：--node-model ${n.name}=<provider>/<型号>`,
       );
     }
   }

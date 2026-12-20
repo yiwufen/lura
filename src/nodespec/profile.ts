@@ -12,6 +12,20 @@ import { spawnPlan } from '../pathenv.ts';
 
 export const ORCHESTRA_PROFILE = 'orchestra-node';
 
+/** pnpm 失败原因摘要：execFileSync 的 message 前几百字被命令行占满，用户只看得到 ERR_PNPM_PAC——
+ *  取 stderr 的错误码/错误行，取不到再退回末尾几行；Windows 符号链接权限是常见根因，点名并给解法 */
+function pnpmFailureDetail(e: unknown): string {
+  const err = e as { stderr?: unknown; message?: unknown };
+  const stderr = err.stderr instanceof Buffer ? err.stderr.toString('utf8') : String(err.stderr ?? '');
+  const raw = `${stderr}\n${String(err.message ?? '')}`;
+  const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
+  // execFileSync 的 message 已含 stderr：同一错误行会出现两次，去重
+  const key = [...new Set(lines.filter((l) => /^(ERR_PNPM_\w+|Error\b|error\b)/i.test(l)))];
+  const detail = (key.length > 0 ? key : lines.slice(-3)).join(' | ').slice(0, 300);
+  const symlink = /SYMLINK|EPERM|EACCES|拒绝访问/i.test(raw);
+  return `${detail}${symlink && process.platform === 'win32' ? '；Windows 常见原因：无符号链接权限——开启「开发者模式」后重跑 dsh-orchestra presets install，或以管理员身份运行一次' : ''}`;
+}
+
 /** DSH_HOME 解析（dsh-home-paths 约定：$DSH_HOME > ~/.dsh） */
 export function dshHome(): string {
   return process.env.DSH_HOME ?? join(homedir(), '.dsh');
@@ -93,11 +107,7 @@ export function setupOrchestraProfile(): ProfileSetupResult {
       ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
   } catch (e) {
-    return {
-      ok: false,
-      dir,
-      message: `profile 装配失败（pnpm：${(e as Error).message.slice(0, 200)}）；保持黑盒模式`,
-    };
+    return { ok: false, dir, message: `profile 装配失败（pnpm：${pnpmFailureDetail(e)}）；保持黑盒模式` };
   }
   return enhancedProfileReady()
     ? { ok: true, dir, message: `增强模式就绪（profile ${ORCHESTRA_PROFILE}）` }
