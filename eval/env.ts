@@ -17,7 +17,8 @@ export const REPLAY_HOME = '.replay-home';
 
 /**
  * 跑树里代码的环境：HOME / DSH_HOME 指进 workDir。产品的缺省编排 home 取自 HOME，
- * 所以重定向 HOME 把真实的 ~/.dsh 与 ~/.dsh-orchestra 一起管住。不靠被验的代码自觉——验证代码会在树里跑仓库自己的测试套件，
+ * 所以重定向 HOME 把真实的 ~/.dsh 与 ~/.dsh-orchestra 一起管住（Windows 上 os.homedir() 看 USERPROFILE，一并重定向）。
+ * 不靠被验的代码自觉——验证代码会在树里跑仓库自己的测试套件，
  * 套件里跑 `presets install` 而不隔离 DSH_HOME 的用例会直接改写真实的 ~/.dsh（E1 实出过两次）。
  * TMPDIR 不动：结果目录路径很深，把它当临时目录会让控制套接字的路径超过 Linux 的上限
  * （实测一棵孪生树上 9 条用例因此假红）；临时目录不在受保护的两个 home 里。
@@ -26,7 +27,10 @@ export const REPLAY_HOME = '.replay-home';
 export function replayEnv(workDir: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const home = join(workDir, REPLAY_HOME);
   mkdirSync(join(home, 'dsh'), { recursive: true });
-  return { ...base, HOME: home, DSH_HOME: join(home, 'dsh') };
+  const env = { ...base, HOME: home, DSH_HOME: join(home, 'dsh') };
+  // Windows 的 os.homedir() 看 USERPROFILE 不看 HOME：不一起重定向，回放树里不带 --home 调产品仍够得着真实的 %USERPROFILE%\.dsh-orchestra
+  if (process.platform === 'win32') env.USERPROFILE = home;
+  return env;
 }
 
 export interface PrepStep {
@@ -122,7 +126,8 @@ export function hoistSubpackageDeps(tree: string): string[] {
         if (existsSync(to)) continue;
         mkdirSync(dirname(to), { recursive: true });
         // 相对路径从链接自己所在的目录算起：带作用域的包深一层
-        symlinkSync(relative(dirname(to), join(from, name)), to, 'dir');
+        // Windows 的符号链接要特权（EPERM）；junction 不用，POSIX 忽略 type
+        symlinkSync(relative(dirname(to), join(from, name)), to, 'junction');
         linked.push(name);
       }
     }

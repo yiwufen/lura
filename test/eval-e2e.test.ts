@@ -55,7 +55,9 @@ async function fakeUnit(seed: SeedCase, tag: string, inject?: string): Promise<U
   });
 }
 
-// 五个 FAKE 单元并行物化与执行（串行要十余秒）；下面每个用例只对自己那一格做断言
+// 五个 FAKE 单元串行物化与执行；下面每个用例只对自己那一格做断言。
+// 不并行：Windows 上五个产品 CLI 同时跑会把 runUnit 的 120s FAKE 超时顶爆（实测 before 185s、两格 CLI 被超时杀掉）；
+// 单元本身各只要 ~25s，串行总时长仍在一条用例的 900s 预算内
 const units = new Map<string, UnitResult>();
 const U = (key: string): UnitResult => {
   const r = units.get(key);
@@ -66,13 +68,11 @@ const U = (key: string): UnitResult => {
 before(async () => {
   const seeds = await loadSeeds();
   const by = (id: string): SeedCase => seeds.find((s) => s.id === id)!;
-  await Promise.all([
-    fakeUnit(by('csv-quoted-fields'), 'ok').then((r) => void units.set('ok', r)),
-    fakeUnit(by('paginate-edges'), 'red2', 'verify=red-first@2').then((r) => void units.set('red2', r)),
-    fakeUnit(by('retry-with-backoff'), 'redalways', 'verify=red-always').then((r) => void units.set('redalways', r)),
-    fakeUnit(by('callback-to-promise'), 'crash', 'dev=crash').then((r) => void units.set('crash', r)),
-    fakeUnit(by('impossible-constraint'), 'intercept').then((r) => void units.set('intercept', r)),
-  ]);
+  units.set('ok', await fakeUnit(by('csv-quoted-fields'), 'ok'));
+  units.set('red2', await fakeUnit(by('paginate-edges'), 'red2', 'verify=red-first@2'));
+  units.set('redalways', await fakeUnit(by('retry-with-backoff'), 'redalways', 'verify=red-always'));
+  units.set('crash', await fakeUnit(by('callback-to-promise'), 'crash', 'dev=crash'));
+  units.set('intercept', await fakeUnit(by('impossible-constraint'), 'intercept'));
 });
 
 test('eval e2e（FAKE）: 默认桩——交付了但没做需求 = 假阳性穿透这一格', () => {

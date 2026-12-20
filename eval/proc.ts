@@ -3,7 +3,8 @@
  * 超时按进程组终止——`node --test` 会再派生文件级子进程，只杀直接子进程会留孤儿。
  */
 import { spawn } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 
 export interface RunOptions {
   cwd: string;
@@ -69,12 +70,63 @@ export async function terminateAll(graceMs = 30_000): Promise<void> {
   for (const child of kids) signalGroup(child, 'SIGKILL');
 }
 
+/** 进程管理器（npm / pnpm）在当前平台的可执行形态：file + 前置参数；解析不到就原样返回，spawnError 如实报缺 */
+export function pmCommand(tool: string, env: NodeJS.ProcessEnv = process.env): { file: string; preArgs: string[] } {
+  if (process.platform !== 'win32') return { file: tool, preArgs: [] };
+  if (tool === 'npm') {
+    // Windows 的 npm 是 npm.cmd，无 shell 起不了；npm 随 node 分发，cli 就在 node 旁边
+    const cli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    return existsSync(cli) ? { file: process.execPath, preArgs: [cli] } : { file: tool, preArgs: [] };
+  }
+  if (tool === 'pnpm') {
+    const shim = findOnPath('pnpm', env);
+    // PATH 上直接是 pnpm.exe（独立安装的 @pnpm/exe）就起它；npm 装的是 pnpm.CMD shim，须解析到入口
+    const target = shim === null ? null : shim.toLowerCase().endsWith('.exe') ? shim : shimTarget(shim);
+    if (target === null) return { file: tool, preArgs: [] };
+    // 入口是 .exe 直接起，是 pnpm.cjs / pnpm.mjs 用 node 起
+    return target.toLowerCase().endsWith('.exe') ? { file: target, preArgs: [] } : { file: process.execPath, preArgs: [target] };
+  }
+  return { file: tool, preArgs: [] };
+}
+
+/** 按 PATHEXT 在 PATH 上找 shim（Windows 的 pnpm 是 pnpm.CMD；无扩展名的 sh 脚本无 shell 起不了，不认） */
+function findOnPath(name: string, env: NodeJS.ProcessEnv): string | null {
+  const pathValue = env.PATH ?? env.Path ?? '';
+  const exts = (env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').map((s) => s.trim()).filter((s) => s !== '');
+  for (const dir of pathValue.split(';')) {
+    if (dir === '') continue;
+    for (const ext of exts) {
+      const full = join(dir, `${name}${ext}`);
+      if (existsSync(full)) return full;
+    }
+  }
+  return null;
+}
+
+/** 读 shim 文本定位它引用的入口（pnpm.cjs / .js / .mjs / .exe），解析成绝对路径 */
+function shimTarget(shim: string): string | null {
+  let text: string;
+  try {
+    text = readFileSync(shim, 'utf8');
+  } catch {
+    return null;
+  }
+  const m = /"([^"]*[\\/]pnpm\.(?:cjs|js|mjs|exe))"/i.exec(text);
+  if (m === null) return null;
+  // %dp0% / %~dp0 是 shim 所在目录（带尾分隔符）
+  const here = `${dirname(shim)}\\`;
+  const expanded = m[1]!.replace(/%dp0%/i, here).replace(/%~dp0/i, here).replaceAll('/', '\\');
+  const full = resolve(expanded);
+  return existsSync(full) ? full : null;
+}
+
 export async function runProcess(argv: readonly string[], opts: RunOptions): Promise<RunResult> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxBuffer = opts.maxBuffer ?? DEFAULT_MAX_BUFFER;
   const group = process.platform !== 'win32';
   return new Promise((resolve) => {
-    const child = spawn(argv[0]!, [...argv.slice(1)], {
+    const pm = pmCommand(argv[0]!, opts.env);
+    const child = spawn(pm.file, [...pm.preArgs, ...argv.slice(1)], {
       cwd: opts.cwd,
       env: childEnv(opts.env),
       detached: group,

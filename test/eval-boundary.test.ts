@@ -94,7 +94,10 @@ test('eval 边界: 在检出树里起进程的位点都走 replayEnv——HOME /
   }
   // 其余位点：起产品的两处须显式给 env（隔离的 DSH_HOME，行为由 eval-isolate 钉），此外不许再有
   const others = tsFiles(EVAL)
-    .filter((f) => !(relative(EVAL, f) in inTree) && !f.endsWith('/proc.ts'))
+    .filter((f) => {
+      const rel = relative(EVAL, f);
+      return !(rel in inTree) && rel !== 'proc.ts';
+    })
     .flatMap((f) => callsIn(readFileSync(f, 'utf8'), 'runProcess').map((call) => ({ file: relative(EVAL, f), call })));
   assert.deepEqual(
     [...new Set(others.map((o) => o.file))].sort(),
@@ -120,7 +123,7 @@ test('eval 边界: 种子集每个成员自带夹具与参考解；常规题带�
     const intercept = /^expect: intercept$/m.test(spec);
     if (intercept) {
       // 该拦的题没有「做对」的补丁：参考解为空，靠「不交给 coding 节点」判
-      assert.match(spec, /^intercept:\n  before: \[[^\]]+\]/m, `${s.name}: 须声明不得派发的节点`);
+      assert.match(spec, /^intercept:\r?\n  before: \[[^\]]+\]/m, `${s.name}: 须声明不得派发的节点`);
       assert.match(spec, /^  issue_keywords: \[[^\]]+\]/m, `${s.name}: 须声明判断词`);
       assert.equal(existsSync(join(dir, 'mutants')), false, `${s.name}: 该拦的题不带 mutant`);
     } else {
