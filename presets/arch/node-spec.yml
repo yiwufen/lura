@@ -1,5 +1,5 @@
 id: arch
-version: 1.2.0
+version: 1.3.0
 consumes: [spec]
 produces: [arch]
 outputs:
@@ -29,6 +29,8 @@ completion: |-
   同时在 .dsh-outputs/approach.md 写分解思路（Markdown，首行一句话摘要）：
   为什么这样拆（并行度与序依赖的权衡）、保留包间前提依赖时为什么（仅当有）、
   interfaces 为什么这样冻结——它是人审判断分解合理性的依据，各维度有则必述，无则不硬凑。
+  调查范围以定下接口与拆出工作包为限：读规格与工作区结构够用即止，不做实现级细读；
+  先写出满足上述形态的最小完整架构，满足即交付，不为求全继续扩展。
   交付 = 把文件写进 .dsh-outputs/ 即完成，不要执行 git commit——收集与登记由运行时负责，
   沙箱也不允许写 git 元数据（worktree 的 .git 指向检出之外），commit 必然失败，失败后的排查是纯浪费。
-budget: { wall_clock_s: 900, max_tokens: 600000 }
+budget: { wall_clock_s: 3600, max_tokens: 600000 }

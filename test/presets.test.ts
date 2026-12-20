@@ -103,11 +103,15 @@ test('presets: install 复制模板（不再物化 <home>/dsh 模型资产——
   strictEqual(loop.nodes.length, 3);
   // 纪律修法（ADR-024 决策 6）：tester 伴随输出 verify-code（outputs ⊋ produces 的伴随先例，零类型流变更）
   // 环境事实沉淀纪律（design ADR-023 增补 2026-11-12）：tester@1.2.0
-  // 判据对账纪律（ADR-027 2026-11-27）：tester@1.3.0、req-analyst@1.2.0、implementer@1.2.0
+  // 判据对账纪律（ADR-027 2026-11-27）：tester@1.3.0、implementer@1.2.0
+  // 预算档位修订（ADR-009 决策 10，2026-12-20）：req-analyst@1.3.0、arch@1.3.0，墙钟 900 → 3600
   const tester = registry.specs.get('tester')!;
   strictEqual(tester.version, '1.3.0');
   strictEqual(tester.outputs['verify-code']?.path, '.dsh-outputs/verify-code.test.ts');
-  strictEqual(registry.specs.get('req-analyst')?.version, '1.2.0');
+  strictEqual(registry.specs.get('req-analyst')?.version, '1.3.0');
+  strictEqual(registry.specs.get('req-analyst')?.budget.wall_clock_s, 3600, '需求节点墙钟档位（Codex 下 900 s 曾误杀）');
+  strictEqual(registry.specs.get('arch')?.version, '1.3.0');
+  strictEqual(registry.specs.get('arch')?.budget.wall_clock_s, 3600);
   strictEqual(registry.specs.get('implementer')?.version, '1.2.0');
   // 思路制品增补（design §13.1 2026-11-12）：解题型生产者声明 approach 伴随输出；
   // 验证/评估者与机械执行节点不产（独立验证角色/无方案选择空间）；composer 例外（routing-decision 即思路同构物）
