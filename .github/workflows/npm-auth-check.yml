@@ -1,0 +1,33 @@
+name: npm-release-auth-check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: 检查 npm 身份与包权限（只读）
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set +e
+          echo "npm=$(npm --version) node=$(node --version)"
+          npm whoami
+          WHOAMI=$?
+          npm access list collaborators @lihangcz/dsh-orchestra
+          COLLAB=$?
+          npm access list packages
+          PACKAGES=$?
+          echo "exit_codes whoami=$WHOAMI collaborators=$COLLAB packages=$PACKAGES"
+          if [ "$WHOAMI" -ne 0 ]; then exit "$WHOAMI"; fi
