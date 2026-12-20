@@ -18,6 +18,8 @@ export interface RunSummary {
   awaitingGate: boolean;
   orphans: number;
   task: string | null;
+  /** run 发起的节点运行时（run_started 推导）；旧日志缺席 = dsh，不造假补值 */
+  runtime?: RuntimeId;
   /** 最近事件时间（epoch ms）——侧栏相对时间用；旧日志缺失时缺省 */
   updatedAt?: number;
 }

@@ -1,5 +1,5 @@
 import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp, type PresetSpecView, type ModelEnv } from './api.ts';
-import { el, errorBar, keepDetailsOpen, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel, instsStatLabel } from './util.ts';
+import { el, errorBar, keepDetailsOpen, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel, instsStatLabel, runtimeLabel } from './util.ts';
 import { planningNote, renderPlanning } from './planning.ts';
 import { iconElement } from './icon.ts';
 import { buildLaunchForm, DEFAULT_BASE } from './launchForm.ts';
@@ -68,7 +68,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   const headTitle = el('h1', { class: 'mono', title: runId }, [runId]);
   const headTask = el('span', { class: 'headTask', title: '' }, []);
   const headGraph = el('span', { class: 'mono headGraph' }, []);
-  const headMeta = el('div', { class: 'headMeta' }, [headTask, el('span', { class: 'sep' }, ['·']), headGraph]);
+  const headRuntime = el('span', { class: 'headRuntime' }, []);
+  const headMeta = el('div', { class: 'headMeta' }, [headTask, el('span', { class: 'sep' }, ['·']), headGraph, el('span', { class: 'sep' }, ['·']), headRuntime]);
   const headMain = el('div', { class: 'headMain' }, [headTitle, headMeta]);
   const headStatus = el('span', { class: 'headStatus' }, []);
   const headActions = el('span', { class: 'headActions' }, []);
@@ -560,6 +561,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     }
     headGraph.textContent = d.adopted?.graph ?? d.summary.graph;
     headGraph.title = d.summary.graph;
+    // 这次 run 用的节点运行时：事实在 run_started（旧日志缺席 = dsh），头行如实呈现，不靠发起草稿猜
+    headRuntime.textContent = `运行时 ${runtimeLabel(d.run?.runtime)}`;
     // 一颗状态 pill 说清：等门禁时「等待确认」就是状态本身（interrupted 是内部枚举，不与它并列）
     headStatus.replaceChildren(
       el('span', {
