@@ -85,6 +85,7 @@ jobs:
       # prerelease 版本号（x.y.z-<channel>.n）发同名 dist-tag，latest 只归正式版——
       # 内测/候选版不占 latest，用户 npm install 零影响，仅 @<channel> 可装。
       # 凭据走 npm Trusted Publisher（OIDC）：npm CLI 自动用 id-token 换短期发布令牌，不注入 auth token 环境变量。
+      # --loglevel verbose：OIDC 换令牌失败时 npm 只在该级别记录原因，随后以 ENEEDAUTH 失败（npm/cli#9923）。
       - name: 发布到 npm（OIDC，无长期令牌）
         env:
           TAG: ${{ steps.meta.outputs.tag }}
@@ -103,9 +104,9 @@ jobs:
           fi
           if [[ "$V" == *-* ]]; then
             CH="${V#*-}"; CH="${CH%%.*}"
-            npm publish --tag "$CH"
+            npm publish --loglevel verbose --tag "$CH"
           else
-            npm publish
+            npm publish --loglevel verbose
           fi
 
       - name: GitHub Release（tgz + sha256 清单；已存在则覆盖同名资产）
