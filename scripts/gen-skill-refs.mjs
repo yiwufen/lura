@@ -12,7 +12,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const usage = readFileSync(join(root, 'docs', 'usage.md'), 'utf8');
+// 行尾归一：autocrlf 检出（Windows）读进来是 CRLF，而生成件与索引里的 blob 都是 LF——不归一会在 CRLF 检出上假漂移
+const usage = readFileSync(join(root, 'docs', 'usage.md'), 'utf8').replace(/\r\n/g, '\n');
 
 /** 起止标题切片（起含终不含）；标题缺失 = usage.md 结构变更，硬失败不静默 */
 function section(fromHeading, toHeading) {
@@ -37,7 +38,7 @@ const outDir = join(root, 'plugins', 'dsh-orchestra', 'skills', 'dsh-orchestra',
 if (process.argv.includes('--check')) {
   const drifted = Object.entries(generated).filter(([name, content]) => {
     try {
-      return readFileSync(join(outDir, name), 'utf8') !== content;
+      return readFileSync(join(outDir, name), 'utf8').replace(/\r\n/g, '\n') !== content;
     } catch {
       return true; // 文件缺失 = 漂移
     }
