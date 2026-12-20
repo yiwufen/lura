@@ -12,6 +12,13 @@ import type { Event } from '../events/types.ts';
 
 export const SOFT_LIMIT_RATIO = 0.8;
 
+/** 墙钟软目标（ADR-009 决策 10）：S = H − min(max(900, 0.25·H), 0.5·H)。
+ *  余量下限 900 秒、上限半墙钟——H ≤ 1800 时 S = H/2，H = 3600 时 S = 2700。 */
+export function softTargetOf(wallClockS: number): number {
+  const margin = Math.min(Math.max(900, 0.25 * wallClockS), 0.5 * wallClockS);
+  return wallClockS - margin;
+}
+
 /** 缓存读折算系数（ADR-017）：缓存命中是供应商折价档，实现常量不随定价动态化，修订随实测 */
 export const CACHE_READ_WEIGHT = 0.1;
 
@@ -85,6 +92,14 @@ export function sendCommand(sockPath: string, line: string, timeoutMs = 3000): P
   });
 }
 
+/** 墙钟软目标收尾指令（ADR-009 决策 10）：remainingS = 到 H 的剩余秒数；到 H 的终止序列文案另置 */
+export function wallClockWrapupText(remainingS: number, totalS: number): string {
+  return (
+    `【系统提示】本节点墙钟时间即将用尽（本节点墙钟共约 ${Math.round(totalS)} 秒，剩余约 ${Math.round(remainingS)} 秒）。` +
+    '请立即停止新的探索与扩展：基于已有进展收尾，把当前最佳成果写入约定位置并按完成标准提交，标注未完成的部分，然后结束任务。不要再开启新的分析。'
+  );
+}
+
 const wrapupText = (used: number, max: number): string =>
   `【系统提示】你即将达到本次运行的 token 预算上限（已用约 ${Math.round(used / 1000)}k / 上限 ${Math.round(max / 1000)}k）。` +
   '请立即停止进一步的探索与扩展：基于已获得的信息收尾，把当前最佳成果写入约定位置并按完成标准提交，标注未完成的部分，然后结束任务。不要再开启新的分析。';
@@ -107,6 +122,15 @@ export class BudgetGuard {
     return this.cancelled;
   }
 
+  get didInject(): boolean {
+    return this.injected;
+  }
+
+  /** 墙钟软目标与 token 软线共用一次注入标志（ADR-009 决策 10）：任一已注入即跳过另一侧 */
+  markInjected(): void {
+    this.injected = true;
+  }
+
   /** usage 读数到达；返回应落日志的 observe 事件（无动作返回 null）。delivered = 协议下行
    *  投递事实（§6.14 刀 A）——false 时事件仍落（超限事实不变）但不伪称命令已送达 */
   async onUsage(total: number): Promise<Event | null> {
@@ -114,7 +138,7 @@ export class BudgetGuard {
     if (total >= this.maxTokens) {
       this.cancelled = true;
       const delivered = await sendCommand(this.sockPath, '{"cmd":"cancel"}');
-      return { type: 'node_injected', inst: this.inst, level: 'hard', used: total, max: this.maxTokens, delivered };
+      return { type: 'node_injected', inst: this.inst, level: 'hard', scope: 'tokens', used: total, max: this.maxTokens, delivered };
     }
     if (!this.injected && total >= this.maxTokens * SOFT_LIMIT_RATIO) {
       this.injected = true;
@@ -122,7 +146,7 @@ export class BudgetGuard {
         this.sockPath,
         JSON.stringify({ cmd: 'inject', text: wrapupText(total, this.maxTokens) }),
       );
-      return { type: 'node_injected', inst: this.inst, level: 'soft', used: total, max: this.maxTokens, delivered };
+      return { type: 'node_injected', inst: this.inst, level: 'soft', scope: 'tokens', used: total, max: this.maxTokens, delivered };
     }
     return null;
   }
