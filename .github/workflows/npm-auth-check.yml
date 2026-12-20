@@ -1,6 +1,8 @@
 name: npm-release-auth-check
 
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -31,3 +33,4 @@ jobs:
           PACKAGES=$?
           echo "exit_codes whoami=$WHOAMI collaborators=$COLLAB packages=$PACKAGES"
           if [ "$WHOAMI" -ne 0 ]; then exit "$WHOAMI"; fi
+
