@@ -16,12 +16,18 @@ stubDshOnPath();
 
 const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');
 
+/** 单次 CLI 调用的有界等待：超时 = 杀子进程并以明确错误失败——否则挂起的子进程让整套 node --test 永不结束 */
+const SH_TIMEOUT_MS = 180_000;
 function sh(
   cmd: string,
   args: readonly string[],
 ): Promise<{ code: number; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    execFile(cmd, args, { windowsHide: true }, (err, stdout, stderr) => {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { windowsHide: true, timeout: SH_TIMEOUT_MS }, (err, stdout, stderr) => {
+      if (err && err.killed) {
+        reject(new Error(`code-loop test: ${args.slice(1, 3).join(' ')} 超过 ${SH_TIMEOUT_MS}ms 未退出（疑似挂起）\n${stdout}${stderr}`));
+        return;
+      }
       resolve({ code: err ? (err as NodeJS.ErrnoException & { code?: number }).code ?? 1 : 0, stdout: String(stdout), stderr: String(stderr) });
     });
   });
@@ -50,7 +56,7 @@ test('code-loop: 内置图经同一条 loader 路径通过（3 节点交付环�
   strictEqual(g.nodes.find((n) => n.name === 'verify')?.spec.id, 'tester');
 });
 
-test('code-loop: FAKE 端到端——干净路径 delivered；红回环注入收敛（红 2 轮后绿）', async (t: TestContext) => {
+test('code-loop: FAKE 端到端——干净路径 delivered；红回环注入收敛（红 2 轮后绿）', { timeout: 900_000 }, async (t: TestContext) => {
   const root = tmpRoot(t);
   const src = join(root, 'src');
   await makeSrcRepo(src, { 'README.md': '# code-loop smoke\n' });

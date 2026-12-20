@@ -127,24 +127,55 @@ test('blackout: 断电于物化与 spawn 之间 → 重派发清残留 worktree/
   deepStrictEqual(readdirSync(join(p.root, 'worktrees')), [], '终态后 worktree 全回收');
 });
 
-/** 轮询事件文件直至条件满足（真 SIGKILL 测试的观察窗） */
-async function untilEvent(file: string, cond: (events: Envelope[]) => boolean, ms = 20_000): Promise<Envelope[]> {
-  const t0 = Date.now();
+type CliChild = ReturnType<typeof spawn>;
+interface CliExit {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** CLI 子进程在用例结束（含失败/超时）时先于 tmpRoot 的目录回收被终止并等至退出：
+ *  Windows 上 cwd 句柄随进程退出才释放，残留的 supervisor 会与 rmSync 及后续用例竞争。
+ *  须在 setup(t)（登记 rmSync 的钩子）之前调用——after 钩子按登记顺序执行。 */
+function killOnTeardown(t: TestContext): CliChild[] {
+  const children: CliChild[] = [];
+  t.after(async () => {
+    for (const c of children) {
+      if (c.exitCode !== null || c.signalCode !== null) continue;
+      const gone = new Promise<void>((resolve) => c.once('exit', () => resolve()));
+      c.kill();
+      await Promise.race([gone, new Promise<void>((resolve) => setTimeout(resolve, 5_000))]);
+    }
+  });
+  return children;
+}
+
+/** 观察窗轮询：条件满足即返回当时的事件快照；CLI 先退出 = 窗口不可能再出现，立即带其输出失败。
+ *  不设固定墙钟预算——慢机上到达窗口的时刻不可预知，总预算由用例 timeout 兜底。 */
+async function untilEvent(
+  child: CliChild,
+  exited: Promise<CliExit>,
+  file: string,
+  cond: (events: Envelope[]) => boolean,
+): Promise<Envelope[]> {
   for (;;) {
     if (existsSync(file)) {
       const events = new EventLog(file).readAll();
       if (cond(events)) return events;
     }
-    if (Date.now() - t0 > ms) throw new Error('blackout test: event window not observed in time');
-    await new Promise((r) => setTimeout(r, 3));
+    if (child.exitCode !== null || child.signalCode !== null) {
+      const r = await exited;
+      throw new Error(`blackout test: CLI 先于观察窗口退出（code=${r.code}）：${r.stdout}${r.stderr}`);
+    }
+    await new Promise((r) => setTimeout(r, 10));
   }
 }
 
-function runCli(args: readonly string[]): ReturnType<typeof spawn> {
+function runCli(args: readonly string[]): CliChild {
   return spawn(process.execPath, [CLI, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-function collect(child: ReturnType<typeof spawn>): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function collect(child: CliChild): Promise<CliExit> {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -154,20 +185,23 @@ function collect(child: ReturnType<typeof spawn>): Promise<{ code: number | null
   });
 }
 
-async function newRunFile(p: Proj, dir: string): Promise<{ runId: string; file: string }> {
-  const t0 = Date.now();
+async function newRunFile(child: CliChild, exited: Promise<CliExit>, dir: string): Promise<{ runId: string; file: string }> {
   for (;;) {
     const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.jsonl')) : [];
     if (files.length > 0) {
       const runId = files[0]!.slice(0, -'.jsonl'.length);
       return { runId, file: join(dir, `${runId}.jsonl`) };
     }
-    if (Date.now() - t0 > 20_000) throw new Error('blackout test: run event file not created in time');
-    await new Promise((r) => setTimeout(r, 5));
+    if (child.exitCode !== null || child.signalCode !== null) {
+      const r = await exited;
+      throw new Error(`blackout test: CLI 未创建 run 事件文件即退出（code=${r.code}）：${r.stdout}${r.stderr}`);
+    }
+    await new Promise((r) => setTimeout(r, 10));
   }
 }
 
-test('blackout: 真 SIGKILL fanout 半程（≥2 轨在途）→ CLI resume 收敛 delivered', async (t: TestContext) => {
+test('blackout: 真 SIGKILL fanout 半程（≥2 轨在途）→ CLI resume 收敛 delivered', { timeout: 600_000 }, async (t: TestContext) => {
+  const children = killOnTeardown(t);
   const p = await setup(t);
   const graphFile = join(p.root, 'blackout.yml');
   writeFileSync(graphFile, BLACKOUT_YAML);
@@ -178,14 +212,18 @@ test('blackout: 真 SIGKILL fanout 半程（≥2 轨在途）→ CLI resume 收�
     '--inject', 'architecture=arch-plan@3,coding=fanout-clean',
     '--jobs', '2',
   ]);
-  const { runId, file } = await newRunFile(p, join(p.home, 'projects', 'bo-fanout', 'events'));
+  children.push(child);
+  const exited = collect(child);
+  const { runId, file } = await newRunFile(child, exited, join(p.home, 'projects', 'bo-fanout', 'events'));
   const atKill = await untilEvent(
+    child,
+    exited,
     file,
     (events) => events.filter((e) => e.type === 'spawned' && e.inst.startsWith('coding-')).length >= 2,
   );
   const tracksAtKill = atKill.filter((e) => e.type === 'spawned' && e.inst.startsWith('coding-')).length;
   child.kill('SIGKILL');
-  const killed = await collect(child);
+  const killed = await exited;
   ok(killed.code !== 0, 'SIGKILL 的 supervisor 非零退出（信号）');
 
   const resume = runCli([
@@ -194,6 +232,7 @@ test('blackout: 真 SIGKILL fanout 半程（≥2 轨在途）→ CLI resume 收�
     '--inject', 'architecture=arch-plan@3,coding=fanout-clean',
     '--jobs', '2',
   ]);
+  children.push(resume);
   const done = await collect(resume);
   strictEqual(done.code, 0, done.stderr + done.stdout);
   ok(done.stdout.includes('delivered'), done.stdout);
@@ -205,7 +244,8 @@ test('blackout: 真 SIGKILL fanout 半程（≥2 轨在途）→ CLI resume 收�
   deepStrictEqual(readdirSync(join(p.home, 'projects', 'bo-fanout', 'worktrees')), [], 'worktree 全回收');
 });
 
-test('blackout: 真 SIGKILL 试合并前后（merge_checked 已落）→ CLI resume 收敛 delivered', async (t: TestContext) => {
+test('blackout: 真 SIGKILL 试合并前后（merge_checked 已落）→ CLI resume 收敛 delivered', { timeout: 600_000 }, async (t: TestContext) => {
+  const children = killOnTeardown(t);
   const p = await setup(t);
   const graphFile = join(p.root, 'blackout.yml');
   writeFileSync(graphFile, BLACKOUT_YAML);
@@ -216,15 +256,19 @@ test('blackout: 真 SIGKILL 试合并前后（merge_checked 已落）→ CLI res
     '--inject', 'architecture=arch-plan@3,coding=fanout-clean',
     '--jobs', '4',
   ]);
-  const { runId, file } = await newRunFile(p, join(p.home, 'projects', 'bo-merge', 'events'));
+  children.push(child);
+  const exited = collect(child);
+  const { runId, file } = await newRunFile(child, exited, join(p.home, 'projects', 'bo-merge', 'events'));
   await untilEvent(
+    child,
+    exited,
     file,
     (events) =>
       events.some((e) => e.type === 'merge_checked') ||
       events.some((e) => e.type === 'spawned' && e.inst.startsWith('testing-')),
   );
   child.kill('SIGKILL');
-  await collect(child);
+  await exited;
 
   const resume = runCli([
     'resume', '--project', 'bo-merge', '--run', runId, '--graph', graphFile,
@@ -232,6 +276,7 @@ test('blackout: 真 SIGKILL 试合并前后（merge_checked 已落）→ CLI res
     '--inject', 'architecture=arch-plan@3,coding=fanout-clean',
     '--jobs', '4',
   ]);
+  children.push(resume);
   const done = await collect(resume);
   strictEqual(done.code, 0, done.stderr + done.stdout);
   ok(done.stdout.includes('delivered'), done.stdout);

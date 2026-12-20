@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import { delimiter, join } from 'node:path';
 import { createConnection, type Socket } from 'node:net';
@@ -467,18 +467,31 @@ test('codex 桥接下行：inject → turn/steer（expectedTurnId 对齐）、ca
     : join(cwd, 'ctrl.sock');
   const record = join(cwd, 'record.jsonl');
   const lines: ProtocolLine[] = [];
+  // 宿主句柄由测试持有：断言在 cancel 之前失败时也收尾 hang 模式的假宿主——否则其 stdio
+  // 句柄让测试进程永不退出（整套 node --test 悬挂，失败详情永不落盘）
+  const hosts: ChildProcess[] = [];
+  const host = (mode: string, recordFile: string) => (cmd: CodexCommand, opts: { cwd: string; args: string[] }) => {
+    const child = fakeSpawn(mode, recordFile)(cmd, opts);
+    hosts.push(child);
+    return child;
+  };
+  t.after(() => {
+    for (const h of hosts) {
+      if (h.exitCode === null && h.signalCode === null) h.kill();
+    }
+  });
   const done = runBridge({
     jobText: 'hang 直到被取消',
     cwd,
     ctrlSocket: sock,
     codexCommand: FAKE_CMD,
-    spawnCodex: fakeSpawn('hang', record),
+    spawnCodex: host('hang', record),
     emit: (l) => lines.push(l),
     log: () => {},
   });
   const client = await connectRetry(sock);
   t.after(() => client.destroy());
-  assert.deepEqual(await roundTrip(client, { cmd: 'inject', text: '补充约束：不要动测试' }), { ok: true });
+  assert.deepEqual(await injectOnceTurnReady(client, record, '补充约束：不要动测试'), { ok: true });
   assert.deepEqual(await roundTrip(client, { cmd: 'cancel' }), { ok: true });
   assert.equal(await done, 1);
   assert.deepEqual(lines.at(-1), { type: 'turn', n: 1, reason: 'interrupted' });
@@ -494,18 +507,19 @@ test('codex 桥接下行：inject → turn/steer（expectedTurnId 对齐）、ca
   // steer 被宿主拒绝：ok:false + 原因（supervisor 据此记投递失败，不静默）。
   // 同样 hang：否则 turn 自动完成后桥接即收尾、下行端点随之关闭（与真实取消竞争）
   const sock2 = process.platform === 'win32' ? `\\\\.\\pipe\\dsh-orchestra-codex-test2-${process.pid}` : join(cwd, 'ctrl2.sock');
+  const record2 = join(cwd, 'record2.jsonl');
   const done2 = runBridge({
     jobText: 'hang',
     cwd,
     ctrlSocket: sock2,
     codexCommand: FAKE_CMD,
-    spawnCodex: fakeSpawn('steer-reject,hang'),
+    spawnCodex: host('steer-reject,hang', record2),
     emit: () => {},
     log: () => {},
   });
   const c2 = await connectRetry(sock2);
   t.after(() => c2.destroy());
-  const rejected = await roundTrip(c2, { cmd: 'inject', text: 'x' });
+  const rejected = await injectOnceTurnReady(c2, record2, 'x');
   assert.equal(rejected.ok, false);
   assert.match(String(rejected.error), /steer: .*expectedTurnId mismatch/);
   assert.deepEqual(await roundTrip(c2, { cmd: 'nonsense' }), { ok: false, error: 'unknown-command' });
@@ -515,7 +529,9 @@ test('codex 桥接下行：inject → turn/steer（expectedTurnId 对齐）、ca
 
 async function connectRetry(sock: string): Promise<Socket> {
   let lastErr: unknown = null;
-  for (let i = 0; i < 150; i++) {
+  // 预算而非次数：宿主启动 + 握手 + 监听在慢机上可远超 150×20ms，连接只在监听后成功
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
     try {
       return await new Promise<Socket>((resolve, reject) => {
         const s = createConnection(sock);
@@ -547,4 +563,24 @@ function roundTrip(sock: Socket, payload: unknown): Promise<{ ok: boolean; error
     sock.on('data', onData);
     sock.write(`${JSON.stringify(payload)}\n`);
   });
+}
+
+/**
+ * 下行就绪同步（确定性，零固定 sleep）：ctrl 通道 listening 早于桥接处理 turn/start 应答——在那之前
+ * inject 被桥接如实回 no-turn（currentTurnId 未就位），不是注入失效。先等宿主 records 出现
+ * turn/start（桥接已发出 turn 请求），再以桥接回执为条件轮询：no-turn = 尚未就绪，继续等；
+ * 其余回执 = 就绪后的真实结果。到期限仍 no-turn = 桥接从未进入 turn，如实失败。
+ */
+async function injectOnceTurnReady(sock: Socket, record: string, text: string): Promise<{ ok: boolean; error?: string }> {
+  const deadline = Date.now() + 20_000;
+  while (!existsSync(record) || !readFileSync(record, 'utf8').includes('"kind":"turn/start"')) {
+    if (Date.now() > deadline) throw new Error('ctrl 下行就绪超时：宿主未收到 turn/start');
+    await sleep(10);
+  }
+  for (;;) {
+    const res = await roundTrip(sock, { cmd: 'inject', text });
+    if (res.error !== 'no-turn') return res;
+    if (Date.now() > deadline) throw new Error(`ctrl 下行就绪超时：inject 持续收到 ${JSON.stringify(res)}`);
+    await sleep(10);
+  }
 }

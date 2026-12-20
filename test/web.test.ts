@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dirname, isAbsolute, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { platform } from 'node:os';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
@@ -1086,6 +1087,8 @@ test('web 图工坊端点（M22）：创建/快照/发消息/SSE/定稿 + 只读
   const { id } = (await created.json()) as { id: string };
 
   // 首轮完成：快照 = 拼接 rows + 工件验证绿 + 图文档随附
+  // 回合完成 = 轮进程退出（busy 清除）；档与工件由子进程先于退出落盘——只看 turns/valid 会在
+  // 退出前抢跑（Windows 高负载下进程收尾可达数百毫秒），故完成条件一律带 busy === false
   await until(async () => {
     const snap = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as {
       turns: number;
@@ -1093,8 +1096,9 @@ test('web 图工坊端点（M22）：创建/快照/发消息/SSE/定稿 + 只读
       artifact: { present: boolean; valid: boolean; graphId?: string };
       graph?: { nodes: Record<string, unknown> };
       active: boolean;
+      busy: boolean;
     };
-    return snap.turns === 1 && snap.artifact.valid === true;
+    return snap.turns === 1 && snap.artifact.valid === true && snap.busy === false;
   });
   const snap1 = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as {
     rows: { kind: string; text?: string }[];
@@ -1121,8 +1125,9 @@ test('web 图工坊端点（M22）：创建/快照/发消息/SSE/定稿 + 只读
     const snap = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as {
       turns: number;
       artifact: { valid: boolean; errors?: string };
+      busy: boolean;
     };
-    return snap.turns === 2 && snap.artifact.valid === false;
+    return snap.turns === 2 && snap.artifact.valid === false && snap.busy === false;
   });
   const snap2 = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as { artifact: { errors?: string } };
   assert.ok(snap2.artifact.errors!.includes('rejected'), snap2.artifact.errors);
@@ -1138,8 +1143,8 @@ test('web 图工坊端点（M22）：创建/快照/发消息/SSE/定稿 + 只读
     body: JSON.stringify({ text: '修回来' }),
   });
   await until(async () => {
-    const snap = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as { turns: number; artifact: { valid: boolean } };
-    return snap.turns === 3 && snap.artifact.valid === true;
+    const snap = (await (await j(`${ctx.api}/api/studio/sessions/${id}`)).json()) as { turns: number; artifact: { valid: boolean }; busy: boolean };
+    return snap.turns === 3 && snap.artifact.valid === true && snap.busy === false;
   });
   const fin = await j(`${ctx.api}/api/studio/sessions/${id}/finalize`, { method: 'POST' });
   assert.equal(fin.status, 202);
@@ -1408,7 +1413,8 @@ test('web ADR-022: pr 端点按源形态分流——URL 源项目免 into 直推
   await gitOut(['clone', '--bare', ctx.src, origin]);
   const ghUrl = 'https://github.com/fake-owner/pr-web-fx.git';
   const gitcfg = join(ctx.tmp, 'gitcfg');
-  writeFileSync(gitcfg, `[url "file://${origin}"]\n\tinsteadOf = ${ghUrl}\n`);
+  // file URL 须由 pathToFileURL 生成：反斜杠路径直接拼进 git config 的引号段会被当转义符吃掉
+  writeFileSync(gitcfg, `[url "${pathToFileURL(origin).href}"]\n\tinsteadOf = ${ghUrl}\n`);
   // 假 gh 复刻真 gh 本地事实：带 --repo 也会 shell 到 git 探测上下文——非 git 仓 cwd 同款退出（与 cli.test 夹具同防）
   const fakeGh = makeFakeBin(
     ctx.tmp,
@@ -1827,7 +1833,7 @@ test('web 添加项目 URL 形态（ADR-021）：file:// 全链 spawn init + 服
   };
 
   // file:// 是 URL 分类下的本地传输形态：同一 spawn init 链路端到端可验，无网络依赖
-  const fileUrl = `file:///${ctx.src.split(/[\\/]/).filter(Boolean).join('/')}`;
+  const fileUrl = pathToFileURL(ctx.src).href;
   const okRes = await j(`${ctx.api}/api/projects`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
