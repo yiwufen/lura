@@ -25,7 +25,8 @@
 | `environment requires 'dsh' not found on PATH（随包 preset 已不要求 dsh 在 PATH；若从旧版升级，请重跑 dsh-orchestra presets install）` | 多半是 0.8 以前装的注册表副本（旧 preset 要求 dsh 在 PATH）。先重跑 `presets install`；确实要用 dsh 运行时而没装 dsh，再去[环境与安装](#环境与安装)装，或者发起时带 `--runtime codex` |
 | `! preset '<id>' 注册表副本与随包版本不一致（…，由 <版本> 安装）——重跑 dsh-orchestra presets install`（doctor） | `<home>/presets/` 里的副本和当前 CLI 随包的不一样：升级过、手改过或缺目录。重跑 `presets install`（会整份覆盖，自定义 preset 的耐久做法见[presets install](#presets-install)） |
 | `node '<节点>' 需要 vision（model_requires），有效型号 '…' 无 image 输入声明…--node-model <节点>=<provider>/<型号>` | 这个节点要能看图，它的型号却只声明了文本输入。用 `--node-model` 换成 `models` 里标 `· vision` 的型号，或者改用不带 `model_requires: [vision]` 的 preset |
-| `codex 环境检查未过：未定位到 codex 命令…` | 带了 `--runtime codex` 但 Codex CLI 不在 PATH。按[装 Codex](#装-codex可选第二运行时)装好，或者去掉 `--runtime` 用 dsh 跑 |
+| `codex 环境检查未过：未定位到 codex 命令…` | 带了 `--runtime codex` 但 Codex CLI 不在 PATH。按[装 Codex](#装-codex可选第二运行时)装好；本机装有 dsh 的话也可以去掉 `--runtime` 用 dsh 跑 |
+| `dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到 codex（…）：加 --runtime codex 发起…` | 本机只有 Codex、发起时没带 `--runtime`。加 `--runtime codex`（网页上把运行时选 Codex），或者按[装 dsh 与配模型凭据](#装-dsh-与配模型凭据)装 dsh；提示「codex 也不在 PATH」则是两个都没装，至少装一个 |
 | `unknown runtime '<值>'（已知：dsh, codex）` | `--runtime` 只认 `dsh` 和 `codex`，检查拼写。不会静默回落到 dsh |
 | `codex 运行时不提供 provider '<provider>'（型号 '…'）…` | 这个节点的型号属于别的运行时（preset 写死的 dsh 型号，或 `--node-model` 没带前缀）。用 `--node-model <节点>=codex/<型号>` 换成 Codex 这边的型号 |
 | `environment daemons '<exe>' not alive ('<exe> info' failed) — 启动守护进程后重试` | 图里要求的守护进程没在跑 |
@@ -43,7 +44,7 @@
 | `--budget 须为正整数 token 数…` | 参数写错了，见 usage 行 |
 | `--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph…` | 逐节点覆盖只在显式选图时可用。不选图时由 composer 现场构图，发起时节点还没定 |
 | `未知模型 '<模型>'` / `未知思考深度 '<深度>'` | 模型写成 `<provider>/<型号>`，可选的见 `models`（值域随 `--runtime`：Codex 要写 `codex/<型号>`）；深度 dsh 是 off、high、max，Codex 以报错里列出的值为准。检查拼写 |
-| 网页：「找不到 Codex 命令行工具」/「未确认 Codex 登录状态」 | 发起表单的「运行时」选了 Codex。前者按[装 Codex](#装-codex可选第二运行时)装好后点「重新检查」；后者在终端 `codex login` 登录后再检查。不想折腾就把运行时切回 dsh |
+| 网页：「找不到 Codex 命令行工具」/「未确认 Codex 登录状态」 | 发起表单的「运行时」选了 Codex。前者按[装 Codex](#装-codex可选第二运行时)装好后点「重新检查」；后者在终端 `codex login` 登录后再检查（点「重新检查」即可，不用重启网页服务）。本机装有 dsh 的话也可以把运行时切回 dsh |
 | `节点 '<node>' 声明的默认型号 '…' 不在模型清单…重跑 presets install` | 旧 home 里的 preset 没刷新。重跑 `presets install` |
 | `节点覆盖引用了图中不存在的节点 '<node>'` | 覆盖的键是图里的节点名，检查拼写。在发起表单里点图选节点不会出这个错 |
 | `git <args> failed (exit N): …` | git 命令失败了，后面跟着 stderr 的最后几行，多半是源仓库的状态有问题 |
