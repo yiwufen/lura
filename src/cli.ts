@@ -220,6 +220,15 @@ function checkRealAssets(home: string, registry: Registry, graph: FrozenGraph, r
     // 登录态只作发起处提示（不读密钥、不代登录）——与 web 预检同口径
     if (!codexLoggedIn()) process.stderr.write('警告: codex 未登录（codex login status 未通过）——发起前先 codex login\n');
   } else {
+    // 缺省运行时是 dsh：只装了 Codex 的用户最容易在这里撞墙——发车前拦住并指路，不等 run 创建后 spawn ENOENT
+    if (!resolveExecutable('dsh')) {
+      const codex = getRuntime('codex').probe();
+      throw new Error(
+        codex.installed
+          ? `dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到 codex（${codex.version ?? '版本未知'}）：加 --runtime codex 发起，或安装 dsh（≥0.2）`
+          : 'dsh 环境检查未过：未定位到 dsh 命令，codex 也不在 PATH——节点运行时至少装一个（dsh ≥0.2 或 Codex CLI）',
+      );
+    }
     const issues = dshEnvIssues();
     const unsupported = issues.filter((it) => it.kind === 'version-unsupported');
     if (unsupported.length > 0) {
@@ -791,8 +800,11 @@ function cmdPresetsInstall(args: Args): number {
     home: args.flags.get('home') ?? undefined,
     presetsDir: args.flags.get('presets') ?? undefined,
   });
-  // v1.5：顺带装配 orchestra-node profile（协议实现插件）；失败仅警告，保持黑盒模式
-  const profile = setupOrchestraProfile();
+  // v1.5：顺带装配 orchestra-node profile（协议实现插件）；失败仅警告，保持黑盒模式。
+  // dsh 不在场（Codex-only）就没有 dsh profile 可装配：跳过，不往 ~/.dsh 写一份用不上的目录、不跑 pnpm
+  const profile = resolveExecutable('dsh')
+    ? setupOrchestraProfile()
+    : { ok: false, dir: orchestraProfileDir(), message: '已跳过（dsh 不在场；codex 运行时不依赖 dsh profile）' };
   const codex = getRuntime('codex').probe();
   process.stdout?.write?.(
     `installed: ${r.installed.join(', ')}\npresets: ${r.presetsDir}\nmodel profile patch: ${profilePatchPath()}\nnode profile: ${profile.message}\n` +
@@ -1520,6 +1532,13 @@ function cmdDoctor(args: Args): number {
         say(`- preset '${s.presetId}' 与随包版本不一致（${s.why}，由 ${s.installedFrom ?? '未知版本'} 安装）——来自 --presets 自定义源或手改则属预期；要恢复随包版本重跑 dsh-orchestra presets install（会覆盖该副本）`);
       }
     }
+  }
+
+  // 以下全是 dsh 侧体检（profile patch / 全局档 / 递归闸 / 模型目录 / 凭据 / pi-ai / --fix 同步 / --verify 核验）：
+  // dsh 不在场时逐条报「缺席 / 未定位」是噪声，还会把 Codex-only 用户带去修一个用不上的 dsh
+  if (ver === null && !resolveExecutable('dsh')) {
+    say(`- dsh 侧检查已跳过（profile patch / 全局档 / 模型目录 / 凭据 / pi-ai 数据源${args.flags.has('fix') ? ' / --fix 同步' : ''}${args.flags.has('verify') ? ' / --verify 核验' : ''}）：dsh 不在场；codex 运行时不依赖这些`);
+    return bad > 0 ? 1 : 0;
   }
 
   const patch = profilePatchPath();

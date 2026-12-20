@@ -725,7 +725,9 @@ test('web-ui 预检文案（ADR-032）：Codex 运行时缺席给安装命令；
   // dsh 预检文案不被 codex 分支污染
   const dshMissing = launchGuide({ runtime: 'dsh', block: { kind: 'dsh-missing' }, warnings: [] })!;
   assert.match(dshMissing.title, /找不到 dsh/);
-  assert.doesNotMatch(JSON.stringify(dshMissing), /codex/i);
+  // dsh 缺席不劝去装 / 登录 Codex（那是 codex 分支的事）；只点一句「已装 Codex CLI 可切运行时」（Codex-only 用户撞缺省 dsh 的出路）
+  assert.doesNotMatch(JSON.stringify(dshMissing), /@openai\/codex|codex login|Codex 命令行工具/);
+  assert.match(JSON.stringify(dshMissing), /切到 Codex/);
 });
 
 test('web-ui 图配置面板（ADR-016 修订二）：effectiveModel 覆盖（复合）> 节点默认型号；shortModel 缩写', () => {

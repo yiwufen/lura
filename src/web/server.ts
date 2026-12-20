@@ -27,7 +27,7 @@ import { readPresetMeta } from '../nodespec/meta.ts';
 import { readModelEnv } from './modelenv.ts';
 import { catalogIds, checkVisionRequirement, readModelCatalog, splitComposite, profilePatchPath, profilePatchPathIn } from '../nodespec/dshmodels.ts';
 import { getRuntime, parseRuntimeId, type RuntimeId } from '../nodespec/runtime.ts';
-import { readCodexModelCatalog } from '../nodespec/codexmodels.ts';
+import { readCodexModelCatalog, resetCodexAuthCache, resetCodexModelCatalogCache, resetCodexVersionCache } from '../nodespec/codexmodels.ts';
 import { filePathOf } from '../pathenv.ts';
 import { loadGraph } from '../graph/loader.ts';
 import { packageRoot } from '../pkgroot.ts';
@@ -451,6 +451,11 @@ export function startWebServer(opts: {
       } catch (e) {
         return jsonResponse(res, 400, { error: (e as Error).message });
       }
+      // web 常驻：codex 的版本 / 登录态 / 模型目录探测有进程级缓存——预检是用户主动的「重新检查」，
+      // 重置后再探，装好 / 登录后不必重启网页服务（目录非空时后续 /api/models 仍走缓存，不反复起 app-server）
+      resetCodexVersionCache();
+      resetCodexAuthCache();
+      resetCodexModelCatalogCache();
       return jsonResponse(res, 200, checkLaunch({ ...checkOptions, graph, runtime, studio: url.searchParams.get('studio') === '1' }));
     }
 

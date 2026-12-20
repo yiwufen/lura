@@ -14,6 +14,7 @@ import { EventLog } from '../src/events/log.ts';
 import { buildRunReport } from '../src/report/run.ts';
 import { collectVerdicts } from '../src/report/verdicts.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
+import { setCodexModelCatalogOverride } from '../src/nodespec/codexmodels.ts';
 import type { TestContext } from 'node:test';
 
 /** T4.3：交付报告与失败归因的 C端可读文案（design §7.5/§10.5）。 */
@@ -149,6 +150,26 @@ test('report v5: 采纳单节点图终态失败——失败归因给 --graph dev
   ok(advice.includes('--project demo'), advice);
   ok(advice.includes('--task "误路由演示"'), advice);
   ok(advice.includes('误路由唯一补救'), advice);
+});
+
+test('report v5: Codex 运行时的采纳单节点图失败——重跑建议带 --runtime codex（照抄不再回落缺省 dsh 而 ENOENT）', async (t: TestContext) => {
+  // 不碰本机 codex：目录经测试缝给空（fake 路径不读目录；钉住的是「将来有人读了也不会起外部进程」）
+  setCodexModelCatalogOverride({ groups: [] });
+  t.after(() => setCodexModelCatalogOverride(null));
+  const p = await setup(t);
+  const result = await runGraph({
+    root: p.root, repoDir: p.repoDir, base: p.base,
+    graph: loadBuiltinGraph('compose', registry), task: '误路由演示', runtime: 'codex',
+    fake: { behaviors: { compose: 'compose-single', deliver: 'crash' } }, registry,
+  });
+  strictEqual(result.status, 'failed', result.why);
+
+  const events = new EventLog(join(p.root, 'events', `${result.runId}.jsonl`)).readAll();
+  const text = await buildRunReport({ repoDir: p.repoDir, runId: result.runId, events, slug: 'demo' });
+  ok(text.includes('运行时：codex'), text);
+  const advice = text.split('\n').find((l) => l.includes('重跑建议')) ?? '';
+  ok(advice.includes('--graph dev-flow --runtime codex'), advice);
+  ok(advice.includes('--project demo'), advice);
 });
 
 test('report M24: 验证结论上浮——collectVerdicts 图反查载体 + 登记树 summary + 报告头部一节（D-14）', async (t: TestContext) => {
