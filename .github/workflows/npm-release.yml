@@ -52,15 +52,7 @@ jobs:
             echo "::error::tag ${TAG} 解析为 ${V}，package.json 为 ${PKG}——tag 是发布意图的唯一锚点，两者必须一致"
             exit 1
           fi
-          node -e '
-            const url = require("./package.json").repository?.url ?? "";
-            const norm = (s) => { const m = /github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(s); return m ? `${m[1]}/${m[2]}` : ""; };
-            const a = norm(url), b = norm(process.env.GH_REPO);
-            if (!a || a.toLowerCase() !== b.toLowerCase()) {
-              console.error(`::error::package.json repository.url（${url || "缺省"}）须指向 ${process.env.GH_REPO}——npm 按它校验 OIDC 发布主体，不一致即 404`);
-              process.exit(1);
-            }
-          '
+          node scripts/check-release-binding.mjs "$GH_REPO"
 
       - name: 安装依赖
         run: npm ci
