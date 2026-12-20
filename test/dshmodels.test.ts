@@ -340,7 +340,7 @@ test('dshmodels: 发起期能力判定矩阵——声明事实三态（image 有
   // 覆盖三态
   deepStrictEqual(
     checkVisionRequirement([visionNode], { 'ux-eval': 'deepseek-official/deepseek-v4-flash' }, catalog, base),
-    { errors: ['node \'ux-eval\' 需要 vision（model_requires），有效型号 \'deepseek-official/deepseek-v4-flash\' 无 image 输入声明（inputModalities: [text]）——dsh 将拒绝图片输入；请改选带 image 声明的型号，或在 dsh profile patch 中为该型号声明输入模态'], warnings: [] },
+    { errors: ['node \'ux-eval\' 需要 vision（model_requires），有效型号 \'deepseek-official/deepseek-v4-flash\' 无 image 输入声明（inputModalities: [text]）——运行时将拒绝图片输入；请改选带 image 声明的型号：--node-model ux-eval=<provider>/<型号>'], warnings: [] },
     '覆盖到无 image 声明型号 = error（用户实测场景）',
   );
   deepStrictEqual(

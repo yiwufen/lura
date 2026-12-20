@@ -1380,7 +1380,11 @@ export function startWebServer(opts: {
     );
   }
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    // 端口被占是用户可自助解决的事（换 --port），不该甩一屏 Node 栈
+    server.on('error', (err: NodeJS.ErrnoException) => {
+      reject(err.code === 'EADDRINUSE' ? new Error(`端口 ${opts.port ?? 8787} 已被占用——换一个：--port <n>`) : err);
+    });
     server.listen(opts.port ?? 8787, HOST, () => {
       const addr = server.address();
       const port = typeof addr === 'object' && addr !== null ? addr.port : (opts.port ?? 8787);

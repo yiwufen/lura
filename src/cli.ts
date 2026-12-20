@@ -14,7 +14,8 @@ import { defaultHome, initProject, syncMirror, classifySource } from './repo/pro
 import { git, gitOk, identityArgs, GitError } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
-import { installPresets, missingNodePatch, agentBaseModel, renderAgentDefaultModelPatch } from './nodespec/install.ts';
+import { installPresets, missingNodePatch, agentBaseModel, renderAgentDefaultModelPatch, repoPresetsDir } from './nodespec/install.ts';
+import { registryStaleness } from './nodespec/manifest.ts';
 import {
   catalogIds,
   checkVisionRequirement,
@@ -714,6 +715,10 @@ function cmdStatus(args: Args): number {
   const run = args.flags.get('run');
   if (!run) {
     // 无 --run：列项目全部 run 摘要（T4.1）；状态推导统一走 reconcile（ADR-019）
+    // 未注册项目与「已注册但还没跑过」是两回事：前者给方向（init / run --source），不再冒充空列表
+    if (!existsSync(join(home, 'projects', slug, 'repo.git'))) {
+      throw new Error(`project '${slug}' not initialized at ${join(home, 'projects', slug)}; run init first or pass --source`);
+    }
     if (!existsSync(eventsDir)) {
       process.stdout?.write?.(`no runs for project '${slug}' at ${eventsDir}\n`);
       return 0;
@@ -859,7 +864,7 @@ async function cmdGc(args: Args): Promise<number> {
     dryRun,
     ...(cacheLimitMiB !== undefined ? { limitBytes: Number(cacheLimitMiB) * 1024 * 1024 } : {}),
   });
-  if (c.absent) process.stdout?.write?.('缓存目录未使用（~/.dsh-orchestra/caches/ 不存在）\n');
+  if (c.absent) process.stdout?.write?.(`缓存目录未使用（${join(home, 'caches')} 不存在）\n`);
   else {
     for (const e of c.removed) {
       process.stdout?.write?.(`${verb} 缓存: ${e.name}（${(e.bytes / 1024 / 1024).toFixed(1)} MiB）\n`);
@@ -1429,6 +1434,10 @@ function cmdModels(args: Args): number {
       process.stdout?.write?.(`  ${g.provider}/${m.id}${vision}${mark}\n`);
     }
   }
+  // codex 目录来自内置/宿主型号表，未登录也列得出——登录态单独说，别让「列得出」被读成「能用」
+  if (runtime === 'codex' && !codexLoggedIn()) {
+    process.stdout?.write?.('提示: codex 未登录（codex login）——目录可列，发起前需登录\n');
+  }
   return 0;
 }
 
@@ -1444,9 +1453,18 @@ function cmdDoctor(args: Args): number {
   const say = (s: string): void => { process.stdout?.write?.(`${s}\n`); };
 
   const ver = dshVersionInfo();
+  // codex 探测一次，dsh 段与 codex 段共用：dsh 缺席而 codex 可用时，是「缺省运行时不可用」不是「整机不可用」
+  const codex = getRuntime('codex').probe();
   if (ver === null) {
-    say(resolveExecutable('dsh') ? '✗ 已找到 dsh 命令，但无法核实版本。' : '✗ 未定位到 dsh 命令，真节点无法启动。');
-    bad += 1;
+    if (resolveExecutable('dsh')) {
+      say('✗ 已找到 dsh 命令，但无法核实版本。');
+      bad += 1;
+    } else if (codex.installed && codex.enhanced) {
+      say(`! 未定位到 dsh 命令——dsh 运行时不可用；codex 运行时可用（${codex.version ?? '版本未知'}，发起时加 --runtime codex）`);
+    } else {
+      say('✗ 未定位到 dsh 命令，codex 运行时也不可用——真节点无法启动（dsh 与 Codex 至少装一个）。');
+      bad += 1;
+    }
   } else {
     say(`dsh: ${ver.version}（${ver.root}）`);
     if (!ver.supported) {
@@ -1462,14 +1480,31 @@ function cmdDoctor(args: Args): number {
   say('- Git 提交能力尚未验证。');
 
   // codex 运行时体检（ADR-032）：在场/版本/桥接/登录态——与 dsh 并列，不替代 dsh 段
-  const codex = getRuntime('codex').probe();
   if (!codex.installed) {
     say('codex: 未定位到 codex 命令（可选运行时；dsh 运行时不受影响）');
   } else {
     say(`codex: ${codex.version ?? '已安装（版本未知）'}${codex.enhanced ? ' · 桥接随包就绪' : ''}`);
     if (!codex.enhanced) say('! codex 桥接未构建——codex 运行时将回退 codex exec 黑盒');
-    if (!codexLoggedIn()) say('- codex 未登录（codex login status 未通过）——codex 运行时发起前需完成登录');
+    // 「检查过且通过」要能和「没检查」分清：已登录也打一行；未登录是黄，不是中性备注
+    if (codexLoggedIn()) say('✓ codex 已登录');
+    else say('! codex 未登录（codex login status 未通过）——codex 运行时发起前需完成登录（codex login）');
     if (codex.version === null) say('! 已找到 codex 命令，但无法核实版本。');
+  }
+
+  // 注册表副本对账随包 preset（ADR-023 清单的读面）：旧版安装 / 手改 / 缺目录——只报事实与一句方向，不阻塞。
+  // 升级 0.7→0.8 后旧副本仍声明 requires dsh，会把 Codex-only 用户卡在「environment requires 'dsh'」上
+  const presets = registryStaleness(
+    args.flags.get('presets') ?? join(args.flags.get('home') ?? defaultHome(), 'presets'),
+    repoPresetsDir(),
+  );
+  if (!presets.installed) {
+    say(`- preset 注册表未安装（${presets.dir}）——首次使用先跑 dsh-orchestra presets install`);
+  } else {
+    for (const s of presets.stale) {
+      say(
+        `! preset '${s.presetId}' 注册表副本与随包版本不一致（${s.why}${s.installedFrom !== null ? `，由 ${s.installedFrom} 安装` : ''}）——重跑 dsh-orchestra presets install`,
+      );
+    }
   }
 
   const patch = profilePatchPath();

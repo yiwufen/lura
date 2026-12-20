@@ -16,7 +16,7 @@ if (sub === '--version') {
   process.stdout.write('codex-cli 0.0.0-fake\n');
   process.exit(0);
 }
-if (sub === 'login') process.exit(process.argv[3] === 'status' ? 0 : 2);
+if (sub === 'login') process.exit(process.argv[3] === 'status' ? (process.env.FAKE_CODEX_LOGGED_OUT ? 1 : 0) : 2);
 
 function record(kind, params) {
   const f = process.env.FAKE_CODEX_RECORD;
