@@ -91,6 +91,8 @@ export interface RegistryStalePreset {
   presetId: string;
   /** 安装该副本的包版本（线索字段）；清单缺席/坏形 = null */
   installedFrom: string | null;
+  /** missing = 注册表缺该 preset 目录；differs = 副本缺文件或内容不同；no-manifest = 文件一致但无清单；unreadable = 比对时读不到 */
+  kind: 'missing' | 'differs' | 'no-manifest' | 'unreadable';
   why: string;
 }
 
@@ -119,27 +121,35 @@ export function registryStaleness(presetsDir: string, bundledDir: string): Regis
   }
   for (const name of names) {
     const from = join(bundledDir, name);
-    if (!statSync(from).isDirectory()) continue;
     const to = join(presetsDir, name);
-    if (!existsSync(to)) {
-      stale.push({ presetId: name, installedFrom: null, why: '注册表缺此 preset' });
-      continue;
-    }
-    const m = readManifest(join(to, MANIFEST_FILE));
+    let m: PresetManifest | null = null;
     const diffs: string[] = [];
-    for (const rel of listFiles(from)) {
-      const copy = join(to, rel);
-      if (!existsSync(copy)) diffs.push(`${rel}（副本缺失）`);
-      else if (sha256(join(from, rel)) !== sha256(copy)) diffs.push(`${rel}（内容不同）`);
+    try {
+      if (!statSync(from).isDirectory()) continue;
+      if (!existsSync(to)) {
+        stale.push({ presetId: name, installedFrom: null, kind: 'missing', why: '注册表缺此 preset' });
+        continue;
+      }
+      m = readManifest(join(to, MANIFEST_FILE));
+      for (const rel of listFiles(from)) {
+        const copy = join(to, rel);
+        if (!existsSync(copy)) diffs.push(`${rel}（副本缺失）`);
+        else if (sha256(join(from, rel)) !== sha256(copy)) diffs.push(`${rel}（内容不同）`);
+      }
+    } catch (e) {
+      // 读不到（权限 / 独占锁 / 悬空链接）是「比不了」不是「不一致」：如实报，不冒充漂移
+      stale.push({ presetId: name, installedFrom: null, kind: 'unreadable', why: (e as Error).message.slice(0, 200) });
+      continue;
     }
     if (diffs.length > 0) {
       stale.push({
         presetId: name,
         installedFrom: m?.installed_from ?? null,
+        kind: 'differs',
         why: `${diffs.slice(0, 3).join('、')}${diffs.length > 3 ? ` 等 ${diffs.length} 处` : ''}`,
       });
     } else if (m === null) {
-      stale.push({ presetId: name, installedFrom: null, why: '无安装清单（旧版安装或手改）' });
+      stale.push({ presetId: name, installedFrom: null, kind: 'no-manifest', why: '无安装清单（旧版安装或手改）' });
     }
   }
   return { dir: presetsDir, installed, stale };

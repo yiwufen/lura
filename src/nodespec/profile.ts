@@ -19,7 +19,8 @@ function pnpmFailureDetail(e: unknown): string {
   const stderr = err.stderr instanceof Buffer ? err.stderr.toString('utf8') : String(err.stderr ?? '');
   const raw = `${stderr}\n${String(err.message ?? '')}`;
   const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
-  const key = lines.filter((l) => /^(ERR_PNPM_\w+|Error\b|error\b)/i.test(l));
+  // execFileSync 的 message 已含 stderr：同一错误行会出现两次，去重
+  const key = [...new Set(lines.filter((l) => /^(ERR_PNPM_\w+|Error\b|error\b)/i.test(l)))];
   const detail = (key.length > 0 ? key : lines.slice(-3)).join(' | ').slice(0, 300);
   const symlink = /SYMLINK|EPERM|EACCES|拒绝访问/i.test(raw);
   return `${detail}${symlink && process.platform === 'win32' ? '；Windows 常见原因：无符号链接权限——开启「开发者模式」后重跑 dsh-orchestra presets install，或以管理员身份运行一次' : ''}`;

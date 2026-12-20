@@ -1,15 +1,16 @@
 /**
  * CLI 读面补全（新用户走查 G/B/L 项）：未注册项目 status 给方向、doctor 对账注册表副本、
  * report 头带运行时、models --runtime codex 未登录提示、web 端口占用人话、pnpm 失败原因、
- * gc 缓存路径。断言落在「给人看的那一句及其方向」这一契约层；doctor 退出码受 dsh 在场与否
- * 影响不钉（doctor-delegate.test.ts 同型）。
+ * gc 缓存路径；审阅后补：doctor 无 dsh 有 codex（桥接缺席也只黄不红，ADR-032）、注册表对账按
+ * 「缺副本 / 旧版装 / 同版自定义源 / 比不了」分方向、models 空目录点名未登录、status 方向不含 status 不认的旗标。
+ * 断言落在「给人看的那一句及其方向」这一契约层；doctor 退出码只在「两者都无 = 红」「有 codex = 绿」两处钉。
  * 子进程与进程内写入一律隔离 home / DSH_HOME——不碰本机 ~/.dsh 与 ~/.dsh-orchestra。
  */
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { makeFakeBin, makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
 import { MANIFEST_FILE, registryStaleness, writeManifest, type PresetManifest } from '../src/nodespec/manifest.ts';
 import { installPresets, repoPresetsDir } from '../src/nodespec/install.ts';
@@ -21,19 +22,28 @@ import { initProject } from '../src/repo/project.ts';
 
 stubDshOnPath();
 
-const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');
+const REPO = join(import.meta.dirname, '..');
+const CLI = join(REPO, 'src', 'cli.ts');
+const DIST_CLI = join(REPO, 'dist', 'cli.js');
 const FAKE_CODEX = join(import.meta.dirname, 'fixtures', 'fake-codex.mjs');
+const PATH_SEP = process.platform === 'win32' ? ';' : ':';
+/** 只含 node 的 PATH：win32 全局 npm bin 与 node 同目录（dsh / codex 都在那儿），要排除 dsh 就不能带上；
+ *  假 codex 的 npm 同形入口让 spawnPlan 直启 node（pathenv.ts），不需要 node 在 PATH。POSIX 的 sh shim 要 exec node，须带上 */
+const NO_DSH_PATH = process.platform === 'win32' ? '' : dirname(process.execPath);
 
-function sh(args: readonly string[], env: Record<string, string | undefined>): Promise<{ code: number; stdout: string; stderr: string }> {
+function shAt(cli: string, args: readonly string[], env: Record<string, string | undefined>): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     execFile(
       process.execPath,
-      [CLI, ...args],
+      [cli, ...args],
       { env: { ...process.env, ...env }, timeout: 180_000 },
       (err, stdout, stderr) =>
         resolve({ code: err && typeof err.code === 'number' ? err.code : 0, stdout: String(stdout), stderr: String(stderr) }),
     );
   });
+}
+function sh(args: readonly string[], env: Record<string, string | undefined>): ReturnType<typeof shAt> {
+  return shAt(CLI, args, env);
 }
 
 /** 隔离 home + 隔离 DSH_HOME（doctor 读 profile patch / codex 登录态；presets 相关写入都落夹具） */
@@ -85,7 +95,7 @@ function installCopy(bundled: string, presetsDir: string, id: string, from = '1.
   writeManifest(join(presetsDir, id), from);
 }
 
-test('registryStaleness: 未安装 = installed:false 且零 stale；目录不可读 = 诚实零 stale', (t) => {
+test('registryStaleness: 未安装 = installed:false 且零 stale；随包目录缺席 = 诚实零 stale', (t) => {
   const bundled = makeBundled(t);
   const absent = join(tmpRoot(t), 'nope');
   assert.deepEqual(registryStaleness(absent, bundled), { dir: absent, installed: false, stale: [] });
@@ -104,17 +114,17 @@ test('registryStaleness: 副本与随包逐文件比对——改副本 / 副本�
   // 手改副本：内容不同 + 安装来源线索
   writeFileSync(join(presetsDir, 'alpha', 'node.patch.yml'), '- id: system-prompt\n  config: {persona: 手改}\n');
   const tampered = registryStaleness(presetsDir, bundled).stale;
-  assert.deepEqual(tampered, [{ presetId: 'alpha', installedFrom: '1.2.3', why: 'node.patch.yml（内容不同）' }]);
+  assert.deepEqual(tampered, [{ presetId: 'alpha', installedFrom: '1.2.3', kind: 'differs', why: 'node.patch.yml（内容不同）' }]);
 
   // 副本缺文件
   installCopy(bundled, presetsDir, 'alpha');
   rmSync(join(presetsDir, 'alpha', 'skills', 'craft.md'));
-  assert.deepEqual(registryStaleness(presetsDir, bundled).stale, [{ presetId: 'alpha', installedFrom: '1.2.3', why: 'skills/craft.md（副本缺失）' }]);
+  assert.deepEqual(registryStaleness(presetsDir, bundled).stale, [{ presetId: 'alpha', installedFrom: '1.2.3', kind: 'differs', why: 'skills/craft.md（副本缺失）' }]);
 
   // 升级：随包改了、副本没跟上（B1 场景——清单记录的是旧版内容）
   installCopy(bundled, presetsDir, 'alpha');
   writeFileSync(join(bundled, 'beta', 'node-spec.yml'), 'id: beta\nversion: 1.1.0\n');
-  assert.deepEqual(registryStaleness(presetsDir, bundled).stale, [{ presetId: 'beta', installedFrom: '1.2.3', why: 'node-spec.yml（内容不同）' }]);
+  assert.deepEqual(registryStaleness(presetsDir, bundled).stale, [{ presetId: 'beta', installedFrom: '1.2.3', kind: 'differs', why: 'node-spec.yml（内容不同）' }]);
   writeFileSync(join(bundled, 'beta', 'node-spec.yml'), 'id: beta\nversion: 1.0.0\n');
 
   // sidecar 与清单多条目：副本多了文件、清单多了条目，都不算「副本 ≠ 随包」
@@ -126,9 +136,20 @@ test('registryStaleness: 副本与随包逐文件比对——改副本 / 副本�
 
   // 缺清单（内容一致）= 降级信号；缺目录 = 注册表缺此 preset
   rmSync(join(presetsDir, 'beta', MANIFEST_FILE));
-  assert.deepEqual(registryStaleness(presetsDir, bundled).stale, [{ presetId: 'beta', installedFrom: null, why: '无安装清单（旧版安装或手改）' }]);
+  assert.deepEqual(registryStaleness(presetsDir, bundled).stale, [{ presetId: 'beta', installedFrom: null, kind: 'no-manifest', why: '无安装清单（旧版安装或手改）' }]);
   rmSync(join(presetsDir, 'beta'), { recursive: true, force: true });
-  assert.deepEqual(registryStaleness(presetsDir, bundled).stale, [{ presetId: 'beta', installedFrom: null, why: '注册表缺此 preset' }]);
+  assert.deepEqual(registryStaleness(presetsDir, bundled).stale, [{ presetId: 'beta', installedFrom: null, kind: 'missing', why: '注册表缺此 preset' }]);
+
+  // 比不了（副本文件被目录顶替 → 读文件抛错）= unreadable，不冒充「不一致」也不拖垮 doctor
+  installCopy(bundled, presetsDir, 'beta');
+  rmSync(join(presetsDir, 'beta', 'node-spec.yml'));
+  mkdirSync(join(presetsDir, 'beta', 'node-spec.yml'));
+  const unreadable = registryStaleness(presetsDir, bundled).stale;
+  assert.equal(unreadable.length, 1);
+  assert.equal(unreadable[0]!.presetId, 'beta');
+  assert.equal(unreadable[0]!.kind, 'unreadable');
+  assert.equal(unreadable[0]!.installedFrom, null);
+  assert.ok(unreadable[0]!.why.length > 0);
 });
 test('registryStaleness: 随包 preset 经产品安装器落盘后对自身零 stale（清单与复制口径一致）', (t) => {
   const { home, dshHome } = isolated(t);
@@ -140,7 +161,7 @@ test('registryStaleness: 随包 preset 经产品安装器落盘后对自身零 s
 
 // ---------- doctor：注册表对账读面 ----------
 
-test('doctor: 注册表未安装给首次方向；干净副本不报；手改副本报「与随包版本不一致 + 重跑 presets install + 安装来源」', async (t) => {
+test('doctor: 注册表未安装给首次方向；干净副本不报；同版手改 = 中性 + 写明重装会覆盖；旧版装 = 黄 + 升级后重装；缺副本 = 补齐', async (t) => {
   const { home, dshHome, env } = isolated(t);
   const fresh = await sh(['doctor', '--home', home], env);
   assert.match(fresh.stdout, /- preset 注册表未安装（.*presets）——首次使用先跑 dsh-orchestra presets install/);
@@ -149,19 +170,34 @@ test('doctor: 注册表未安装给首次方向；干净副本不报；手改副
   const clean = await sh(['doctor', '--home', home], env);
   assert.ok(!/! preset '/.test(clean.stdout), clean.stdout);
 
+  // 同版本安装后手改（或来自 --presets 自定义源）：不是升级问题——中性一行，方向里写明重装会覆盖，不替用户决定
   writeFileSync(join(home, 'presets', 'coder', 'node.patch.yml'), '- id: system-prompt\n  config: {persona: 手改}\n');
-  const drifted = await sh(['doctor', '--home', home], env);
-  assert.match(drifted.stdout, /! preset 'coder' 注册表副本与随包版本不一致（node\.patch\.yml（内容不同），由 \d+\.\d+\.\d+ 安装）——重跑 dsh-orchestra presets install/);
-  assert.ok(!/! preset '(?!coder)/.test(drifted.stdout), drifted.stdout);
+  const sameVersion = await sh(['doctor', '--home', home], env);
+  assert.equal(sameVersion.code, 0, sameVersion.stdout + sameVersion.stderr);
+  assert.match(sameVersion.stdout, /- preset 'coder' 与随包版本不一致（node\.patch\.yml（内容不同），由 \d+\.\d+\.\d+ 安装）——来自 --presets 自定义源或手改则属预期；要恢复随包版本重跑 dsh-orchestra presets install（会覆盖该副本）/);
+  assert.ok(!/! preset '/.test(sameVersion.stdout), sameVersion.stdout);
+
+  // 旧版安装（清单 installed_from 落后于当前版本）：升级信号 = 黄，方向「升级后重跑 presets install」
+  const mf = join(home, 'presets', 'coder', MANIFEST_FILE);
+  const m = JSON.parse(readFileSync(mf, 'utf8')) as PresetManifest;
+  writeFileSync(mf, JSON.stringify({ ...m, installed_from: '0.7.0' }));
+  const oldVersion = await sh(['doctor', '--home', home], env);
+  assert.match(oldVersion.stdout, /! preset 'coder' 由 0\.7\.0 安装，与当前 \d+\.\d+\.\d+ 随包版本不一致（node\.patch\.yml（内容不同））——升级后重跑 dsh-orchestra presets install/);
+
+  // 注册表缺整个 preset 目录：补齐（没有覆盖风险）
+  rmSync(join(home, 'presets', 'tester'), { recursive: true, force: true });
+  const missing = await sh(['doctor', '--home', home], env);
+  assert.match(missing.stdout, /- preset 'tester' 注册表缺此副本——重跑 dsh-orchestra presets install 补齐/);
 });
 
 // ---------- status：未注册项目 ----------
 
-test('status: 未注册项目报错给方向（init / --source）而非冒充空列表；已注册无 run 才是 no runs', async (t) => {
+test('status: 未注册项目报错给方向（init 命令行 / run --source），不指向 status 不认的旗标；已注册无 run 才是 no runs', async (t) => {
   const { home, env } = isolated(t);
   const unregistered = await sh(['status', '--project', 'ghost', '--home', home], env);
   assert.equal(unregistered.code, 1);
-  assert.match(unregistered.stdout + unregistered.stderr, /error: project 'ghost' not initialized .*; run init first or pass --source/);
+  assert.match(unregistered.stdout + unregistered.stderr, /error: project 'ghost' not initialized .*; run: dsh-orchestra init <source> --name 'ghost', or start it via run --source <git-url\|path>/);
+  assert.ok(!/pass --source/.test(unregistered.stdout + unregistered.stderr));
 
   mkdirSync(join(home, 'projects', 'quiet', 'repo.git'), { recursive: true });
   const quiet = await sh(['status', '--project', 'quiet', '--home', home], env);
@@ -205,6 +241,44 @@ test('models --runtime codex 未登录：目录照列 + 单独一行提示；doc
   assert.ok(!modelsIn.stdout.includes('codex 未登录'), modelsIn.stdout);
   const doctorIn = await sh(['doctor', '--home', home], loggedIn);
   assert.match(doctorIn.stdout, /^✓ codex 已登录/m);
+});
+
+test('models --runtime codex 空目录：未登录点名未登录（codex login）；已登录只说 app-server 不可达', async (t) => {
+  const { home, env } = isolated(t);
+  const base = { ...env, PATH: fakeCodexPath(t), ORCH_CODEX_CMD_JSON: JSON.stringify([process.execPath, FAKE_CODEX]), FAKE_CODEX_MODE: 'handshake-fail' };
+  const out = await sh(['models', '--runtime', 'codex', '--home', home], { ...base, FAKE_CODEX_LOGGED_OUT: '1' });
+  assert.equal(out.code, 0, out.stderr + out.stdout);
+  assert.match(out.stdout, /^模型目录: （空）——codex 未登录（codex login）或 app-server 不可达；本运行时不提供型号覆盖值域\n$/m);
+  const signedIn = await sh(['models', '--runtime', 'codex', '--home', home], { ...base, FAKE_CODEX_LOGGED_OUT: undefined });
+  assert.match(signedIn.stdout, /^模型目录: （空）——codex app-server 不可达或未安装；本运行时不提供型号覆盖值域\n$/m);
+  assert.ok(!signedIn.stdout.includes('未登录'), signedIn.stdout);
+});
+
+// ---------- doctor：无 dsh 时的运行时判定（dist 形态，桥接可缺席） ----------
+
+test('doctor（dist 形态）: 无 dsh 有 codex 而桥接缺席 = 黄项 + 黑盒回退、退出 0（ADR-032：桥接是增强件不是可用前提）；两者都无才红', { skip: !existsSync(DIST_CLI) && 'dist 未构建（npm run build 后可测安装形态）' }, async (t) => {
+  // 发布物最小副本，故意不带 dist/codex-node-runner：src 态下桥接文件恒在场，探不到这条分支
+  const pkg = join(tmpRoot(t), 'pkg');
+  mkdirSync(join(pkg, 'dist'), { recursive: true });
+  cpSync(DIST_CLI, join(pkg, 'dist', 'cli.js'));
+  cpSync(join(REPO, 'presets'), join(pkg, 'presets'), { recursive: true });
+  writeFileSync(join(pkg, 'package.json'), readFileSync(join(REPO, 'package.json')));
+  assert.equal(existsSync(join(pkg, 'dist', 'codex-node-runner')), false);
+  const distCli = join(pkg, 'dist', 'cli.js');
+  const { home, env } = isolated(t);
+  const fakeBin = fakeCodexPath(t).split(PATH_SEP)[0]!;
+  // PATH 只留假 codex（POSIX 再加 node 目录）：dsh 桩与真 dsh 都不在场 → 「未定位到 dsh」分支
+  const withCodex = await shAt(distCli, ['doctor', '--home', home], { ...env, PATH: [fakeBin, NO_DSH_PATH].filter((p) => p.length > 0).join(PATH_SEP) });
+  assert.equal(withCodex.code, 0, withCodex.stdout + withCodex.stderr);
+  assert.match(withCodex.stdout, /^! 未定位到 dsh 命令——dsh 运行时不可用；codex 运行时可用（[^，\n]*· 黑盒回退，发起时加 --runtime codex）$/m);
+  assert.match(withCodex.stdout, /^! codex 桥接未构建——codex 运行时将回退 codex exec 黑盒$/m);
+  assert.ok(!/✗ 未定位到 dsh 命令，codex 运行时也不可用/.test(withCodex.stdout), withCodex.stdout);
+
+  // 两者都无：红项退出 1；codex 行不再说「dsh 运行时不受影响」（dsh 也不在场）
+  const neither = await shAt(distCli, ['doctor', '--home', home], { ...env, PATH: [join(tmpRoot(t), 'empty-bin')].concat(NO_DSH_PATH.length > 0 ? [NO_DSH_PATH] : []).join(PATH_SEP) });
+  assert.equal(neither.code, 1, neither.stdout);
+  assert.match(neither.stdout, /^✗ 未定位到 dsh 命令，codex 运行时也不可用——真节点无法启动（dsh 与 Codex 至少装一个）。$/m);
+  assert.match(neither.stdout, /^codex: 未定位到 codex 命令（可选运行时）$/m);
 });
 
 // ---------- web：端口占用 ----------

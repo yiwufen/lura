@@ -715,9 +715,11 @@ function cmdStatus(args: Args): number {
   const run = args.flags.get('run');
   if (!run) {
     // 无 --run：列项目全部 run 摘要（T4.1）；状态推导统一走 reconcile（ADR-019）
-    // 未注册项目与「已注册但还没跑过」是两回事：前者给方向（init / run --source），不再冒充空列表
+    // 未注册项目与「已注册但还没跑过」是两回事：前者给方向（init，或用 run --source 顺带注册），不再冒充空列表
     if (!existsSync(join(home, 'projects', slug, 'repo.git'))) {
-      throw new Error(`project '${slug}' not initialized at ${join(home, 'projects', slug)}; run init first or pass --source`);
+      throw new Error(
+        `project '${slug}' not initialized at ${join(home, 'projects', slug)}; run: dsh-orchestra init <source> --name '${slug}', or start it via run --source <git-url|path>`,
+      );
     }
     if (!existsSync(eventsDir)) {
       process.stdout?.write?.(`no runs for project '${slug}' at ${eventsDir}\n`);
@@ -1418,10 +1420,12 @@ function cmdModels(args: Args): number {
   const base = adapter.baseModel();
   const defaultId = `${base.provider}/${base.model}`;
   const catalog = adapter.modelCatalog();
+  // codex 目录来自内置/宿主型号表，未登录也列得出——登录态单独说，别让「列得出」被读成「能用」；空目录时未登录也是候选原因
+  const loggedIn = runtime === 'codex' ? codexLoggedIn() : true;
   if (catalog.groups.length === 0) {
     process.stdout?.write?.(
       runtime === 'codex'
-        ? '模型目录: （空）——codex app-server 不可达或未安装；本运行时不提供型号覆盖值域\n'
+        ? `模型目录: （空）——${loggedIn ? 'codex app-server 不可达或未安装' : 'codex 未登录（codex login）或 app-server 不可达'}；本运行时不提供型号覆盖值域\n`
         : '模型目录: （空）——dsh 环境无可用 provider 目录\n',
     );
     return 0;
@@ -1434,8 +1438,7 @@ function cmdModels(args: Args): number {
       process.stdout?.write?.(`  ${g.provider}/${m.id}${vision}${mark}\n`);
     }
   }
-  // codex 目录来自内置/宿主型号表，未登录也列得出——登录态单独说，别让「列得出」被读成「能用」
-  if (runtime === 'codex' && !codexLoggedIn()) {
+  if (!loggedIn) {
     process.stdout?.write?.('提示: codex 未登录（codex login）——目录可列，发起前需登录\n');
   }
   return 0;
@@ -1459,8 +1462,9 @@ function cmdDoctor(args: Args): number {
     if (resolveExecutable('dsh')) {
       say('✗ 已找到 dsh 命令，但无法核实版本。');
       bad += 1;
-    } else if (codex.installed && codex.enhanced) {
-      say(`! 未定位到 dsh 命令——dsh 运行时不可用；codex 运行时可用（${codex.version ?? '版本未知'}，发起时加 --runtime codex）`);
+    } else if (codex.installed) {
+      // 桥接是增强件不是可用前提（ADR-032）：缺席即 codex exec 黑盒回退，这里不拿 enhanced 判可用
+      say(`! 未定位到 dsh 命令——dsh 运行时不可用；codex 运行时可用（${codex.version ?? '版本未知'}${codex.enhanced ? ' · 桥接随包' : ' · 黑盒回退'}，发起时加 --runtime codex）`);
     } else {
       say('✗ 未定位到 dsh 命令，codex 运行时也不可用——真节点无法启动（dsh 与 Codex 至少装一个）。');
       bad += 1;
@@ -1481,7 +1485,7 @@ function cmdDoctor(args: Args): number {
 
   // codex 运行时体检（ADR-032）：在场/版本/桥接/登录态——与 dsh 并列，不替代 dsh 段
   if (!codex.installed) {
-    say('codex: 未定位到 codex 命令（可选运行时；dsh 运行时不受影响）');
+    say(`codex: 未定位到 codex 命令（可选运行时${ver !== null ? '；dsh 运行时不受影响' : ''}）`);
   } else {
     say(`codex: ${codex.version ?? '已安装（版本未知）'}${codex.enhanced ? ' · 桥接随包就绪' : ''}`);
     if (!codex.enhanced) say('! codex 桥接未构建——codex 运行时将回退 codex exec 黑盒');
@@ -1492,7 +1496,8 @@ function cmdDoctor(args: Args): number {
   }
 
   // 注册表副本对账随包 preset（ADR-023 清单的读面）：旧版安装 / 手改 / 缺目录——只报事实与一句方向，不阻塞。
-  // 升级 0.7→0.8 后旧副本仍声明 requires dsh，会把 Codex-only 用户卡在「environment requires 'dsh'」上
+  // 升级 0.7→0.8 后旧副本仍声明 requires dsh，会把 Codex-only 用户卡在「environment requires 'dsh'」上；
+  // 同版本装的自定义源（presets install --presets <dir>）与手改不算升级问题——方向里写明重装会覆盖，不替用户决定
   const presets = registryStaleness(
     args.flags.get('presets') ?? join(args.flags.get('home') ?? defaultHome(), 'presets'),
     repoPresetsDir(),
@@ -1500,10 +1505,20 @@ function cmdDoctor(args: Args): number {
   if (!presets.installed) {
     say(`- preset 注册表未安装（${presets.dir}）——首次使用先跑 dsh-orchestra presets install`);
   } else {
+    const current = cliVersion();
     for (const s of presets.stale) {
-      say(
-        `! preset '${s.presetId}' 注册表副本与随包版本不一致（${s.why}${s.installedFrom !== null ? `，由 ${s.installedFrom} 安装` : ''}）——重跑 dsh-orchestra presets install`,
-      );
+      // 方向按事实分：缺副本 → 补；旧版装的 → 升级后重装；同版本装的自定义源 / 手改 → 属预期，重装会覆盖，先说清
+      if (s.kind === 'missing') {
+        say(`- preset '${s.presetId}' 注册表缺此副本——重跑 dsh-orchestra presets install 补齐`);
+      } else if (s.kind === 'unreadable') {
+        say(`- preset '${s.presetId}' 注册表副本无法比对（${s.why}）——检查目录权限或符号链接；doctor 不据此判定`);
+      } else if (s.kind === 'no-manifest') {
+        say(`! preset '${s.presetId}' 无安装清单（旧版安装或手改）——重跑 dsh-orchestra presets install 恢复随包版本（会覆盖该副本）`);
+      } else if (s.installedFrom !== null && s.installedFrom !== current) {
+        say(`! preset '${s.presetId}' 由 ${s.installedFrom} 安装，与当前 ${current} 随包版本不一致（${s.why}）——升级后重跑 dsh-orchestra presets install`);
+      } else {
+        say(`- preset '${s.presetId}' 与随包版本不一致（${s.why}，由 ${s.installedFrom ?? '未知版本'} 安装）——来自 --presets 自定义源或手改则属预期；要恢复随包版本重跑 dsh-orchestra presets install（会覆盖该副本）`);
+      }
     }
   }
 
@@ -1765,7 +1780,7 @@ const COMMAND_HELP: Record<string, string> = {
     '按 provider 分组的 <provider>/<型号> 复合 id，标注全局缺省档与 vision（image 输入声明）。\n' +
     '目录不可读时如实列空。\n',
   doctor:
-    'usage: doctor [--verify] [--fix] [--home <dir>]\n' +
+    'usage: doctor [--verify] [--fix] [--home <dir>] [--presets <dir>]\n' +
     'dsh 集成面体检：版本窗口 / profile patch / 模型目录 / 配置矛盾 / 凭据 / pi-ai 数据源；\n' +
     '并列出 Codex 运行时（可选）状态：在场 / 版本 / 桥接 / 登录态。\n' +
     '--verify 追加换档 patch 生效核验（dsh --dump-config 文本级）；--fix 执行配置同步。红项退出码 1。\n',
