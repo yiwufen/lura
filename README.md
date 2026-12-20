@@ -9,7 +9,7 @@ AI 端到端交付运行时：以 preset 为唯一节点形态（底下可以是
 https://github.com/user-attachments/assets/76bb2f71-7016-4954-9732-47dc5acf6dd6
 
 - npm 包：`@lihangcz/dsh-orchestra`，安装后可执行名为 `dsh-orchestra`
-- 当前版本 0.7.x：命令面已稳定，文档见 [docs/usage.md](docs/usage.md)
+- 当前版本 0.8.x：命令面已稳定，文档见 [docs/usage.md](docs/usage.md)
 - 许可证：Apache-2.0（见 [LICENSE](LICENSE)）
 
 ## 什么时候用它
@@ -36,7 +36,7 @@ https://github.com/user-attachments/assets/76bb2f71-7016-4954-9732-47dc5acf6dd6
 | Node.js | ≥ 24 | 运行时 |
 | git | 在 PATH | 项目基座与代码制品信道 |
 | dsh | 在 PATH（与 Codex 至少装一个） | 节点智能体的运行底座之一，缺省运行时（要求 ≥ 0.2） |
-| Codex CLI | 可选，在 PATH | 第二运行时：`run --runtime codex` 把同一套 preset 跑在 Codex 上（`npm install -g @openai/codex` 并 `codex login`；桥接随包，不需 pnpm） |
+| Codex CLI | 在 PATH（与 dsh 至少装一个） | 第二运行时，也可以是唯一的运行时：`run --runtime codex` 把同一套 preset 跑在 Codex 上（`npm install -g @openai/codex` 并 `codex login`；桥接随包，不需 pnpm）。只装 Codex 时 `presets install` / `doctor` 自动跳过 dsh 侧；图工坊仍需 dsh |
 | pnpm | 可选 | 节点代理增强模式（插件已随包，pnpm 仅用于 profile 装配）；缺失自动降级黑盒模式，不影响交付 |
 | docker | 可选 | deploy 节点构建镜像（本机有 daemon 时）与 `gc` 回收镜像 |
 
@@ -59,6 +59,8 @@ dsh-orchestra init /path/to/your-repo --name demo
 dsh-orchestra web
 # web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
 ```
+
+从旧版升级：`npm i -g @lihangcz/dsh-orchestra@latest` 之后重跑一次 `dsh-orchestra presets install`，注册表副本才和随包版本对齐（`doctor` 会报不一致的 preset）。详见[升级](docs/usage.md#升级)。
 
 > **Windows 安全提示**　所有真实任务节点（含规划和验证）都会请求 `danger-full-access`，可用当前账户权限修改工作区外的文件。仅运行可信的任务、仓库和模板。详见[使用手册](docs/usage.md#windows-permissions)。
 

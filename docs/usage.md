@@ -14,6 +14,7 @@
 - 磁盘满了，或者想知道它在硬盘上放了什么：[产物与目录布局](#产物与目录布局)。
 - 自己写图、写 preset：[自建图指南](#自建图指南)、[自建 preset 指南](#自建-preset-指南)。
 - 查某个命令的参数：[命令参考](#命令参考)。
+- 从旧版升级，或者 `doctor` 报 preset 和随包版本不一致：[升级](#升级)。
 
 ## 目录
 
@@ -46,7 +47,7 @@
 - git，在 PATH 里
 - 节点运行时至少装一个，发起时按 run 选（`--runtime`，缺省 dsh）：
   - dsh 0.2 或更高，在 PATH 里。每个节点都是一次 dsh 进程，装法见下一小节。版本太旧会在启动前被拒绝，并提示升级
-  - Codex CLI，在 PATH 里（可选的第二运行时）。装法见[装 Codex](#装-codex可选第二运行时)；没装不影响 dsh 运行时
+  - Codex CLI，在 PATH 里（可选的第二运行时；只装它不装 dsh 也能跑，发起时带 `--runtime codex`）。装法见[装 Codex](#装-codex可选第二运行时)；没装不影响 dsh 运行时
 - 可选：pnpm。装了它，`presets install` 会把节点代理插件接进 dsh（dsh 运行时的增强模式）；没装也能用，只是退回黑盒模式，按退出码和时限判断节点成败，用量归因没那么细。Codex 运行时不用它——桥接随 dsh-orchestra 发布包一起装
 - 可选：docker。deploy 节点构建镜像时用，`gc` 回收镜像时也要用
 
@@ -71,6 +72,8 @@ codex login status   # 应显示已登录
 
 装好以后 dsh-orchestra 就能把同一套 preset 跑在 Codex 上：命令行发起时带 `--runtime codex`，网页上在发起表单的「运行时」里选 Codex。节点还是那些节点（preset、人格、预算、制品契约都不变），换的只是底下执行它的 agent。Codex 侧的桥接（把 `codex app-server` 接进节点代理协议）随 dsh-orchestra 发布包一起装，不需要 pnpm，也不用再跑别的安装命令；`dsh-orchestra doctor` 会报告 Codex 在不在、版本、登录态和桥接状态。模型和凭据都归 Codex CLI 自己管，见[模型与凭据](#模型与凭据)。还有一点和 dsh 不同：Codex 节点的会话是临时会话，不写进 `~/.codex/sessions`，所以网页的节点会话页对 Codex 节点只说明本版本不提供回放，过程看 run 页的事件与协议行。
 
+只装 Codex、不装 dsh 也能用：命令行发起时带 `--runtime codex`，网页上在发起表单的「运行时」里选 Codex。`presets install` 会跳过 dsh profile 的装配（输出 `node profile: 已跳过（dsh 不在场；codex 运行时不依赖 dsh profile）`），`doctor` 把 dsh 侧那几项整段跳过、只看 Codex 段。忘了带 `--runtime` 时缺省仍是 dsh，会在发车前停下并提示加 `--runtime codex`，不会先建任务再失败。图工坊（聊天构图）只支持 dsh。
+
 ### 装 dsh-orchestra
 
 ```bash
@@ -83,6 +86,16 @@ npm install -g @lihangcz/dsh-orchestra
 dsh plugin --profile <profile> add github:yiwufen/dsh-orchestra-plugins#path:plugins/dsh-delegate
 ```
 
+### 升级
+
+```bash
+npm install -g @lihangcz/dsh-orchestra@latest
+dsh-orchestra --version          # 核对版本
+dsh-orchestra presets install    # 升级后必跑：注册表副本与随包版本对齐
+```
+
+升级只换 CLI，不动 `<home>/presets/` 里已装的副本。随包 preset 有变化的版本，旧副本和新 CLI 就对不上：`doctor` 会逐个报 `! preset '<id>' 注册表副本与随包版本不一致（…，由 <旧版本> 安装）——重跑 dsh-orchestra presets install`；发起时撞到 `environment requires 'dsh' not found on PATH` 也是同一回事（0.8 以前的副本要求 dsh 在 PATH，随包 preset 已不要求）。`presets install` 幂等，重跑一次就好。另外 0.7.x 不认识 `--runtime`，带了也不报错、照 dsh 跑；如果你在旧版上带过 `--runtime codex`，那次实际是在 dsh 上跑的——`status --run <id>` 和 `report` 的头部都标运行时，以那里为准。
+
 ## 模型与凭据
 
 API key 由 dsh 管，orchestra 不复制也不代管任何密钥。key 在 `~/.dsh/.credentials.yaml` 里，来源有两种：在 `dsh web` 里登录一次（它会写这个文件），或者在模型配置里用 `apiKeyEnv` 指向一个环境变量，这时启动 orchestra 的终端里要有这个变量。不确定配好没有，跑 `dsh-orchestra doctor`，它会告诉你凭据文件在不在。
@@ -93,11 +106,11 @@ API key 由 dsh 管，orchestra 不复制也不代管任何密钥。key 在 `~/.
 
 只想给某个节点换模型：发起时先选一张具体的图，再逐节点覆盖。网页上是在发起表单的图配置面板里点节点，改模型、思考深度、token 上限或时限；命令行用 `--node-model <节点>=<provider>/<型号>`（另有 `--node-effort`、`--node-budget`、`--node-time`）。不选图的时候节点还没定下来，所以没法逐节点覆盖。
 
-用 Codex 运行时（`--runtime codex`）时，模型和凭据都归 Codex CLI 管：登录靠 `codex login`，型号由 Codex 自己的配置决定，上面 dsh 的 profile、patch 和 `doctor --fix` 都跟它无关。`dsh-orchestra models --runtime codex` 列出 Codex 这边当前能选的型号，每行是 `codex/<型号>`，Codex 自己配置的缺省型号会标出来。给单个节点换型号写 `--node-model <节点>=codex/<型号>`：型号必须带 `codex/` 前缀，dsh 那边的 `deepseek-official/…`、`zai-coding-cn/…` 在 Codex 运行时下会被拒绝，反过来也一样——不会静默换底座。思考深度写 `--node-effort <节点>=<深度>`，值域是 `none | minimal | low | medium | high | xhigh` 再并上型号目录里声明的档位，网页下拉里列的就是当前可选的值。读不到 Codex 的型号目录时（没装、没登录或 `codex app-server` 起不来），`models --runtime codex` 如实列空，这时不能做型号覆盖，节点用 Codex 自己的缺省型号跑。还有一点：preset 里写死型号的节点（目前只有 ux-eval 的视觉型号）在 Codex 运行时下会按 `codex/<那个型号>` 去解析，Codex 目录里没有它时发起期只提示不拦（和 dsh 下目录外型号同口径），到 Codex 那边能不能跑由它自己定——跑 ux-loop 前用 `--node-model` 给它换成 Codex 这边支持图片输入的型号。
+用 Codex 运行时（`--runtime codex`）时，模型和凭据都归 Codex CLI 管：登录靠 `codex login`，型号由 Codex 自己的配置决定，上面 dsh 的 profile、patch 和 `doctor --fix` 都跟它无关。`dsh-orchestra models --runtime codex` 列出 Codex 这边当前能选的型号，每行是 `codex/<型号>`，Codex 自己配置的缺省型号会标出来。给单个节点换型号写 `--node-model <节点>=codex/<型号>`：型号必须带 `codex/` 前缀，dsh 那边的 `deepseek-official/…`、`zai-coding-cn/…` 在 Codex 运行时下会被拒绝，反过来也一样——不会静默换底座。思考深度写 `--node-effort <节点>=<深度>`，值域是 `none | minimal | low | medium | high | xhigh` 再并上型号目录里声明的档位，网页下拉里列的就是当前可选的值。没装 Codex 或 `codex app-server` 起不来时，`models --runtime codex` 如实列空并说明原因，这时不能做型号覆盖，节点用 Codex 自己的缺省型号跑；没登录不影响列目录，只是末尾多一行提示（`codex login`），发起前得先登录。还有一点：preset 里写死型号的节点（目前只有 ux-eval 的视觉型号）在 Codex 运行时下会按 `codex/<那个型号>` 去解析，Codex 目录里没有它时发起期只提示不拦（和 dsh 下目录外型号同口径），到 Codex 那边能不能跑由它自己定——跑 ux-loop 前用 `--node-model` 给它换成 Codex 这边支持图片输入的型号。
 
 ## 快速上手（Web 模式）
 
-下面从 dsh、dsh-orchestra 都装好、模型 key 也配好之后开始，见[环境与安装](#环境与安装)和[模型与凭据](#模型与凭据)。中间的步骤会真的调用模型。
+下面从 dsh、dsh-orchestra 都装好、模型 key 也配好之后开始，见[环境与安装](#环境与安装)和[模型与凭据](#模型与凭据)。中间的步骤会真的调用模型。只装 Codex 不装 dsh 也可以：发起时把运行时选 Codex（命令行加 `--runtime codex`），其余步骤一样，见[装 Codex](#装-codex可选第二运行时)。
 
 ```bash
 dsh-orchestra presets install
@@ -105,6 +118,7 @@ dsh-orchestra presets install
 # presets: ~/.dsh-orchestra/presets
 # model profile patch: ~/.dsh/profiles/orchestra-node/cordis.patch.yml
 # node profile: 增强模式就绪（profile orchestra-node）
+# codex runtime: 0.179.0 · 桥接随包
 
 dsh-orchestra web
 # web: http://127.0.0.1:8787
@@ -168,7 +182,7 @@ git log --oneline main..run/<id>/mainline
 
 ### 真实运行
 
-发起前会先检查两件事，不过就直接报错：`presets install` 跑过没有（每个节点的 `node.patch.yml` 得在），以及所选运行时在不在 PATH 里（缺省 dsh；`--runtime codex` 时是 Codex CLI）、图里要求的守护进程在不在。
+发起前会先检查两件事，不过就直接报错：`presets install` 跑过没有（每个节点的 `node.patch.yml` 得在），以及所选运行时在不在 PATH 里（缺省 dsh；`--runtime codex` 时是 Codex CLI）、图里要求的守护进程在不在。缺省 dsh 而 dsh 不在 PATH 时直接报 `dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到 codex（<版本>）：加 --runtime codex 发起，或安装 dsh（≥0.2）`（Codex 也不在时提示至少装一个）——不会先建任务再在节点启动时失败。
 
 启动时会打一行当前是哪种模式。dsh 运行时装了节点代理插件（需要 pnpm）是增强模式，每个节点的用量和结束原因统计得更细；没装就是黑盒模式，按退出码和时限判断节点成败。Codex 运行时用随包发布的桥接（`codex app-server`）走同一条节点代理协议，是增强模式；桥接文件缺失或带 `--no-plugin` 时回退 `codex exec` 黑盒。各种模式的交付结果一样。
 
@@ -182,7 +196,7 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-
 # run: rmtmggnvcv1r8
 ```
 
-`dev-flow` 是五个节点的流水线：需求、架构、并行编码、验证、部署。跑到部署之前它会停下（退出码 0），等你 `confirm` 放行或者 `confirm --abort` 放弃，见[中断、恢复与人工门禁](#中断恢复与人工门禁)。任务能拆成互不干扰的几块时用它；一般写代码，`code-loop` 就够。
+`dev-flow` 是六个节点的流水线：需求、架构、并行编码、验证、冲突解决、部署。跑到部署之前它会停下（退出码 0），等你 `confirm` 放行或者 `confirm --abort` 放弃，见[中断、恢复与人工门禁](#中断恢复与人工门禁)。任务能拆成互不干扰的几块时用它；一般写代码，`code-loop` 就够。
 
 ### 拆成多次 run（原子图接力）
 
@@ -233,15 +247,15 @@ dsh-orchestra web
 
 只监听本机的 127.0.0.1，没有登录，不要暴露到外网。项目可以在界面上加，也可以用 `init`。
 
-打开发起表单或切换流程时，会检查 dsh 和该流程需要的节点模板。「自动」只检查第一步。图工坊新建会话时也会检查 dsh 和构图模板。检查不启动任务，不调用模型。找不到 dsh、版本过旧或模板不齐时，展开提示，按步骤在终端处理，回来点「重新检查」。输入的任务不会清空。实际提交前还会再检查一次；如果没通过，不会创建任务。
+打开发起表单或切换流程时，会检查所选运行时（发起表单里选的是 Codex 就查 Codex CLI，缺省查 dsh）和该流程需要的节点模板。「自动」只检查第一步。图工坊新建会话时也会检查 dsh 和构图模板（图工坊只支持 dsh）。检查不启动任务，不调用模型。找不到运行时、dsh 版本过旧或模板不齐时，展开提示，按步骤在终端处理，回来点「重新检查」——每次重新检查都会重新探测 Codex 的版本和登录态，在终端 `codex login` 之后回来重查即可，不用重启网页服务。输入的任务不会清空。实际提交前还会再检查一次；如果没通过，不会创建任务。
 
 <a id="windows-permissions"></a>
 
-**Windows 权限提示**　为让节点能在独立工作树中提交 Git 变更，CLI 和 Web 对所有真实任务节点设置子进程环境变量 `DSH_PERMISSION_MODE=danger-full-access`。即使只生成文件、自动规划、测试、重试或续跑，也会使用该模式。节点环境中的同名值会被覆盖，子进程可能继续继承。自定义 dsh 配置可能影响实际权限。全局配置保持不变。按 dsh 内置预设，节点及其命令可用当前账户权限修改工作区以外的文件，包括源仓、其他任务和本地配置。仅运行可信的任务、仓库、图和模板。
+**Windows 权限提示**　为让节点能在独立工作树中提交 Git 变更，CLI 和 Web 对所有真实任务节点设置子进程环境变量 `DSH_PERMISSION_MODE=danger-full-access`（Codex 运行时不用这个变量，改为给 `codex` 传 `-s danger-full-access`，效果相同）。即使只生成文件、自动规划、测试、重试或续跑，也会使用该模式。节点环境中的同名值会被覆盖，子进程可能继续继承。自定义 dsh 配置可能影响实际权限。全局配置保持不变。按 dsh 内置预设，节点及其命令可用当前账户权限修改工作区以外的文件，包括源仓、其他任务和本地配置。仅运行可信的任务、仓库、图和模板。
 
 独立的图工坊会话和模拟运行（`--fake`）不注入此变量。Linux 和 macOS 的权限策略保持不变。历史任务仍按当次执行记录解释权限错误。
 
-配置提示不拦截发起。任务和图工坊都使用 dsh 的凭据。用环境变量提供密钥时，没有凭据文件也可以运行。否则，在终端运行 `dsh web`，打开它显示的网址，在模型设置里选择服务，登录或保存 API 密钥。改过第三方模型配置后，用 `dsh-orchestra doctor --fix` 同步到任务节点。务必和启动 Web 的终端使用同一个 `DSH_HOME`；若更改了环境变量，要从新环境重启 Web。模板装在编排目录，启动时指定过 `--home` 则安装也要用同一目录。详见[模型与凭据](#模型与凭据)。
+配置提示不拦截发起。dsh 运行时的任务和图工坊使用 dsh 的凭据；Codex 运行时的任务用 Codex CLI 自己的登录（`codex login`），这一段的 dsh 凭据与 `DSH_HOME` 提示对它不适用。用环境变量提供密钥时，没有凭据文件也可以运行。否则，在终端运行 `dsh web`，打开它显示的网址，在模型设置里选择服务，登录或保存 API 密钥。改过第三方模型配置后，用 `dsh-orchestra doctor --fix` 同步到任务节点。务必和启动 Web 的终端使用同一个 `DSH_HOME`；若更改了环境变量，要从新环境重启 Web。模板装在编排目录，启动时指定过 `--home` 则安装也要用同一目录。详见[模型与凭据](#模型与凭据)。
 
 界面左边是工作区栏，右边是内容区。地址栏的 hash 可以直接访问、刷新和回退；侧栏能收成一条窄条，收起后留着发起 run、图工坊、图库三个图标。
 
@@ -349,10 +363,10 @@ usage: presets install [--home <dir>] [--presets <src-dir>]
 
 把随包 `presets/` 里的 12 个模板整个复制到 `<home>/presets/`，旧的先清掉，重复执行没问题。另外做两件事：
 
-- 在 `$DSH_HOME/profiles/orchestra-node` 装 orchestra-node profile（用 pnpm link 到随包的插件，最多等 180 秒）。失败只是警告，退回黑盒模式。
+- 在 `$DSH_HOME/profiles/orchestra-node` 装 orchestra-node profile（用 pnpm link 到随包的插件，最多等 180 秒）。失败只是警告（警告里带 pnpm 的错误码；Windows 上常见原因是没有符号链接权限——开「开发者模式」后重跑），退回黑盒模式。本机没装 dsh（只用 Codex）时这一步整个跳过：输出 `node profile: 已跳过（dsh 不在场；codex 运行时不依赖 dsh profile）`，不往 `$DSH_HOME` 写东西，也不跑 pnpm。
 - 把别的 dsh profile（比如 dsh web）里已经配好的模型配置，同步到这个 profile 的 `cordis.patch.yml`。旧版本留在 `<home>/dsh/settings.yaml` 里的全局配置会被一次性迁移过来，原文件改名成 `.migrated` 留着。模型和凭据见[模型与凭据](#模型与凭据)。
 
-`--presets <src-dir>` 换一个安装源目录（默认是随包的 `presets/`）。输出 `installed:`、`presets:`、`model profile patch:`、`node profile:` 四行。
+`--presets <src-dir>` 换一个安装源目录（默认是随包的 `presets/`）。输出 `installed:`、`presets:`、`model profile patch:`、`node profile:`、`codex runtime:` 五行。注册表是整份复制的：CLI 升级后随包 preset 变了，`<home>/presets/` 里的旧副本不会自己更新，重跑一次即可（见[升级](#升级)）；`doctor` 会逐个报出不一致的 preset。
 
 ### run
 
@@ -438,7 +452,7 @@ mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
 usage: report --project <slug> --run <id> [--home <dir>]
 ```
 
-打印一次 run 的报告，只读，不改任何状态。里面有：任务、图、状态、总时长；composer 选结构的记录；规格对账（需求节点把任务原文逐条对了一遍，列出它做的假设，需求节点一跑完就能看，发现理解偏了可以及时停）；解决思路（实现节点写了它怎么想的，还有它标出来的歧义解读和已知限制）；验证结论（每个验证节点的结论和原话，逐条验收的计数、失败明细、保留项和未验证项；带着保留项的 green 不等于全绿）；每个节点每次尝试的结果和制品；token 花费；失败的话还有归因和重跑建议，如果是 composer 选了单节点图之后失败的，会建议用 `--graph code-loop` 重跑。单独发的 `verify-single`，结论也在这里。run 没结束时提示可以 `resume`。
+打印一次 run 的报告，只读，不改任何状态。里面有：任务、图、运行时、状态、总时长；composer 选结构的记录；规格对账（需求节点把任务原文逐条对了一遍，列出它做的假设，需求节点一跑完就能看，发现理解偏了可以及时停）；解决思路（实现节点写了它怎么想的，还有它标出来的歧义解读和已知限制）；验证结论（每个验证节点的结论和原话，逐条验收的计数、失败明细、保留项和未验证项；带着保留项的 green 不等于全绿）；每个节点每次尝试的结果和制品；token 花费；失败的话还有归因和重跑建议，如果是 composer 选了单节点图之后失败的，会建议用 `--graph code-loop` 重跑。单独发的 `verify-single`，结论也在这里。run 没结束时提示可以 `resume`。
 
 ### fetch
 
@@ -530,7 +544,7 @@ zai-coding-cn
 - 目录来自两处：orchestra-node profile 的 patch（`~/.dsh/profiles/orchestra-node/cordis.patch.yml` 里的 `llm-pi-ai`、`llm-deepseek`）和 dsh 包里内置的数据。在 dsh web 里配的第三方模型属于 web profile，这里看不到，`doctor` 会提醒。
 - 全局缺省是同一个 patch 里的 `agent-default-model`；没写或者写坏了，就是 `deepseek-official/deepseek-v4-flash`。
 - `· vision` 只在明确声明了图片输入时才标，没声明的一律当纯文本。想让某个视觉型号被认出来，在 patch 里给它声明 `inputModalities` 或 `input`（和 dsh web 设置里是同一个字段）。
-- `--runtime codex`：目录来自 `codex app-server` 的 `model/list`，由随包桥接去问（零模型调用，和节点真正启动时走同一条路）。没装 Codex、没登录或 app-server 起不来时如实列空并说明原因，不会拿 dsh 的目录顶上；空目录意味着这时不能做型号覆盖，节点会用 Codex 自己的缺省型号。
+- `--runtime codex`：目录来自 `codex app-server` 的 `model/list`，由随包桥接去问（零模型调用，和节点真正启动时走同一条路）。没装 Codex 或 app-server 起不来时如实列空并说明原因，不会拿 dsh 的目录顶上；没登录照列，末尾加一行 `提示: codex 未登录（codex login）`；空目录意味着这时不能做型号覆盖，节点会用 Codex 自己的缺省型号。
 
 换模型的做法见[模型与凭据](#模型与凭据)。
 
@@ -542,11 +556,11 @@ zai-coding-cn
 usage: doctor [--verify] [--fix] [--home <dir>]
 ```
 
-检查 dsh 这边配好没有，顺带报告 Codex 运行时（可选）的状态。装完先跑一次，几秒钟跑完，不花 token。查的是：找不找得到 dsh、版本是不是 0.2 以上；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。
+检查节点运行时配好没有：dsh 这边逐项查，再报告 Codex 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 0.2 以上（没装 dsh 但 Codex 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex`；两个都没有才是红项）；`<home>/presets/` 里的注册表副本和随包版本逐个对账（旧版安装、手改、缺目录都报 `! preset '<id>' 注册表副本与随包版本不一致（…）——重跑 dsh-orchestra presets install`）；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh（只用 Codex）时，dsh 侧那几项整段跳过，只打一行 `- dsh 侧检查已跳过（…）：dsh 不在场；codex 运行时不依赖这些`，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看 Codex 段和注册表对账。
 
 - `--verify`：再跑一次 `dsh --dump-config`，核对上面那些模型配置真的被注进去了。
 - `--fix`：把别的 profile（主要是 dsh web）里的 `llm-pi-ai` 配置抄进 orchestra-node 的 patch。provider 合并，同名的以源为准，orchestra 自己有的保留，源里删掉的不跟着删；全局缺省只补空缺，不覆盖已有值。`presets install` 也会做同样的同步，所以在 dsh web 里改过模型配置以后，跑一次 `doctor --fix` 就行。
-- Codex 段：Codex CLI 在不在 PATH、版本、随包桥接在不在、`codex login status` 过没过。没装 Codex 不算红项（dsh 运行时不受影响）；装了但没登录只是提示——真要用 `--runtime codex` 发起前先 `codex login`。
+- Codex 段：Codex CLI 在不在 PATH、版本、随包桥接在不在、`codex login status` 过没过。没装 Codex 不算红项（本机有 dsh 时 dsh 运行时不受影响）；登录态单独一行：`✓ codex 已登录`，或者 `! codex 未登录`（黄项，不是红项）——真要用 `--runtime codex` 发起前先 `codex login`。
 
 ### web
 
@@ -554,7 +568,7 @@ usage: doctor [--verify] [--fix] [--home <dir>]
 usage: web [--port <n>] [--home <dir>] [--presets <dir>]
 ```
 
-启动网页界面，默认端口 8787，只绑定 127.0.0.1。页面上的数据都是从事件日志算出来的，和 `status`、`report` 一致；发起、放行、恢复和取回交付等操作都调用相应的命令行命令。Ctrl-C 停掉 web 不影响正在跑的 run，重启以后接着看。界面说明见[Web 界面](#web-界面)。
+启动网页界面，默认端口 8787，只绑定 127.0.0.1。端口被占时不启动，直接报 `端口 8787 已被占用——换一个：--port <n>`。页面上的数据都是从事件日志算出来的，和 `status`、`report` 一致；发起、放行、恢复和取回交付等操作都调用相应的命令行命令。Ctrl-C 停掉 web 不影响正在跑的 run，重启以后接着看。界面说明见[Web 界面](#web-界面)。
 
 ## 退出码
 
@@ -626,17 +640,17 @@ verify-single: verify(verifier) → test-report
 | `req-analyst` | 1.3.0 | 需求分析师。按任务需要调查工作区写出需求规格，验收标准是逐条可检查的清单，另附任务原文对账表和歧义假设两节 | 无 / `spec`（file） | 3600s / 600k |
 | `implementer` | 1.2.0 | 交付工程师。按规格实现，用 git 提交交付，附一份测试报告和思路说明（固定写「歧义解读」「已知限制」两节）；验证判红时按报告修 | `spec` / `patch`（git）+ test-report | 3600s / 60M，2 attempts |
 | `arch` | 1.3.0 | 架构师。定下共享接口，拆工作包，并行分工就按它拆的来 | `spec` / `arch`（file） | 3600s / 600k |
-| `coder` | 2.1.0 | 编码工程师。按规格实现，git 提交交付，附一份自己跑的测试报告 | `spec`、`arch` / `patch`（git）+ test-report | 3600s / 60M，2 attempts |
+| `coder` | 2.2.0 | 编码工程师。按规格实现，git 提交交付，附一份自己跑的测试报告 | `spec`、`arch` / `patch`（git）+ test-report | 3600s / 60M，2 attempts |
 | `tester` | 1.3.0 | 测试工程师，独立验证。以任务原文为准，按 spec 的验收清单逐条对验；构建或已有测试跑不过就判 red，其余疑点写进保留项和未验证项。项目里 `.dsh/skills/verify-*.md` 记着这个项目怎么验证，照着做，不重复踩坑；新发现的经验通过 test-report 的 notes 带回来，由你决定要不要写进技能文件 | `spec`、`patch` / `test-report` + `verify-code`（file） | 3600s / 60M |
-| `conflict-resolver` | 1.0.0 | 冲突解决者。在冲突现场解决合并，提交剩下的分支 | `patch` / `patch`（git） | 1800s / 1M |
+| `conflict-resolver` | 1.1.0 | 冲突解决者。在冲突现场解决合并，提交剩下的分支 | `patch` / `patch`（git） | 1800s / 1M |
 | `deployer` | 1.0.0 | 部署工程师。构建、打包、写部署记录；test-report 不是 green 就不部署 | `patch`、`test-report` / `deploy-record`（file） | 1800s / 1M |
 | `composer` | 1.3.0 | 读任务，先确认任务成立，再看结构够不够（谁出规格与验收、谁独立验证、验证不过沿哪条回环），最后比成本，产出图和决策记录；需求不成立时拒绝并带出理由，不产图 | 无 / `graph`、`routing-decision`（file） | 1800s / 1M |
-| `generalist` | 1.0.0 | 通用交付工程师。单节点图里从头做到尾 | 无 / `patch`（git） | 1800s / 1.2M |
+| `generalist` | 1.1.0 | 通用交付工程师。单节点图里从头做到尾 | 无 / `patch`（git） | 1800s / 1.2M |
 | `verifier` | 1.0.0 | 独立验证者。按任务里写的验收标准验证当前检出的代码。和 tester 的区别：tester 读 spec（在图里），verifier 读任务书（单独发） | 无 / `test-report` + `verify-code`（file） | 3600s / 60M |
-| `ux-dev` | 1.0.0 | 前端开发。按视觉验收报告改页面 | 无 / `page`（git） | 3600s / 60M |
+| `ux-dev` | 1.2.0 | 前端开发。按视觉验收报告改页面 | 无 / `page`（git） | 3600s / 60M |
 | `ux-eval` | 1.1.0 | 视觉验收，要用能看图的模型。在浏览器里模拟用户操作、截图验收；`.dsh/skills/` 只由它写 | `page` / `page`（git）+ `ux-report`、`screenshot`（目录） | 1800s / 60M |
 
-所有 preset 都要求 dsh 在 PATH 里。
+随包 preset 都不要求 dsh 在 PATH 里：节点跑在哪个运行时上由发起时的 `--runtime` 决定，在场性由运行时自己检查。0.8 以前装的副本要求 dsh，升级后重跑 `presets install`（见[升级](#升级)）。
 
 token 怎么计：没命中缓存的输入、输出、缓存写全算，缓存读只算十分之一，因为它便宜得多。`status`、`report` 和网页上显示的用量都是这个算法，分项里缓存读一栏仍是原始读数。
 
@@ -890,8 +904,11 @@ refs/run/<id>/artifacts          # 制品树（文件制品 + 溯源，report �
 | `preset '<id>' missing node.patch.yml at …; run 'presets install' first` | 真跑前先 `presets install` |
 | `preset '<id>' not installed (looked in <dir>)` | 图引用的 preset 不在注册表里。跑 `presets install`，或者用 `--presets` 指到正确的目录 |
 | `graph <名>@<版本> rejected (N errors): …` | 图没过校验，错误会全列出来，带节点和边的位置：类型接不上（`type break — …`）、成环（`cycle in edges …`）、路由缺 `max`、preset 版本对不上等。照着清单改 |
-| `environment requires 'dsh' not found on PATH` | 找不到 dsh。回到[环境与安装](#环境与安装)装好再来 |
-| `codex 环境检查未过：未定位到 codex 命令…` | 带了 `--runtime codex` 但 Codex CLI 不在 PATH。按[装 Codex](#装-codex可选第二运行时)装好，或者去掉 `--runtime` 用 dsh 跑 |
+| `environment requires 'dsh' not found on PATH（随包 preset 已不要求 dsh 在 PATH；若从旧版升级，请重跑 dsh-orchestra presets install）` | 多半是 0.8 以前装的注册表副本（旧 preset 要求 dsh 在 PATH）。先重跑 `presets install`；确实要用 dsh 运行时而没装 dsh，再去[环境与安装](#环境与安装)装，或者发起时带 `--runtime codex` |
+| `! preset '<id>' 注册表副本与随包版本不一致（…，由 <版本> 安装）——重跑 dsh-orchestra presets install`（doctor） | `<home>/presets/` 里的副本和当前 CLI 随包的不一样：升级过、手改过或缺目录。重跑 `presets install`（会整份覆盖，自定义 preset 的耐久做法见[presets install](#presets-install)） |
+| `node '<节点>' 需要 vision（model_requires），有效型号 '…' 无 image 输入声明…--node-model <节点>=<provider>/<型号>` | 这个节点要能看图，它的型号却只声明了文本输入。用 `--node-model` 换成 `models` 里标 `· vision` 的型号，或者改用不带 `model_requires: [vision]` 的 preset |
+| `codex 环境检查未过：未定位到 codex 命令…` | 带了 `--runtime codex` 但 Codex CLI 不在 PATH。按[装 Codex](#装-codex可选第二运行时)装好；本机装有 dsh 的话也可以去掉 `--runtime` 用 dsh 跑 |
+| `dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到 codex（…）：加 --runtime codex 发起…` | 本机只有 Codex、发起时没带 `--runtime`。加 `--runtime codex`（网页上把运行时选 Codex），或者按[装 dsh 与配模型凭据](#装-dsh-与配模型凭据)装 dsh；提示「codex 也不在 PATH」则是两个都没装，至少装一个 |
 | `unknown runtime '<值>'（已知：dsh, codex）` | `--runtime` 只认 `dsh` 和 `codex`，检查拼写。不会静默回落到 dsh |
 | `codex 运行时不提供 provider '<provider>'（型号 '…'）…` | 这个节点的型号属于别的运行时（preset 写死的 dsh 型号，或 `--node-model` 没带前缀）。用 `--node-model <节点>=codex/<型号>` 换成 Codex 这边的型号 |
 | `environment daemons '<exe>' not alive ('<exe> info' failed) — 启动守护进程后重试` | 图里要求的守护进程没在跑 |
@@ -909,7 +926,7 @@ refs/run/<id>/artifacts          # 制品树（文件制品 + 溯源，report �
 | `--budget 须为正整数 token 数…` | 参数写错了，见 usage 行 |
 | `--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph…` | 逐节点覆盖只在显式选图时可用。不选图时由 composer 现场构图，发起时节点还没定 |
 | `未知模型 '<模型>'` / `未知思考深度 '<深度>'` | 模型写成 `<provider>/<型号>`，可选的见 `models`（值域随 `--runtime`：Codex 要写 `codex/<型号>`）；深度 dsh 是 off、high、max，Codex 以报错里列出的值为准。检查拼写 |
-| 网页：「找不到 Codex 命令行工具」/「未确认 Codex 登录状态」 | 发起表单的「运行时」选了 Codex。前者按[装 Codex](#装-codex可选第二运行时)装好后点「重新检查」；后者在终端 `codex login` 登录后再检查。不想折腾就把运行时切回 dsh |
+| 网页：「找不到 Codex 命令行工具」/「未确认 Codex 登录状态」 | 发起表单的「运行时」选了 Codex。前者按[装 Codex](#装-codex可选第二运行时)装好后点「重新检查」；后者在终端 `codex login` 登录后再检查（点「重新检查」即可，不用重启网页服务）。本机装有 dsh 的话也可以把运行时切回 dsh |
 | `节点 '<node>' 声明的默认型号 '…' 不在模型清单…重跑 presets install` | 旧 home 里的 preset 没刷新。重跑 `presets install` |
 | `节点覆盖引用了图中不存在的节点 '<node>'` | 覆盖的键是图里的节点名，检查拼写。在发起表单里点图选节点不会出这个错 |
 | `git <args> failed (exit N): …` | git 命令失败了，后面跟着 stderr 的最后几行，多半是源仓库的状态有问题 |

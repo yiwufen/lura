@@ -61,17 +61,17 @@ verify-single: verify(verifier) → test-report
 | `req-analyst` | 1.3.0 | 需求分析师。按任务需要调查工作区写出需求规格，验收标准是逐条可检查的清单，另附任务原文对账表和歧义假设两节 | 无 / `spec`（file） | 3600s / 600k |
 | `implementer` | 1.2.0 | 交付工程师。按规格实现，用 git 提交交付，附一份测试报告和思路说明（固定写「歧义解读」「已知限制」两节）；验证判红时按报告修 | `spec` / `patch`（git）+ test-report | 3600s / 60M，2 attempts |
 | `arch` | 1.3.0 | 架构师。定下共享接口，拆工作包，并行分工就按它拆的来 | `spec` / `arch`（file） | 3600s / 600k |
-| `coder` | 2.1.0 | 编码工程师。按规格实现，git 提交交付，附一份自己跑的测试报告 | `spec`、`arch` / `patch`（git）+ test-report | 3600s / 60M，2 attempts |
+| `coder` | 2.2.0 | 编码工程师。按规格实现，git 提交交付，附一份自己跑的测试报告 | `spec`、`arch` / `patch`（git）+ test-report | 3600s / 60M，2 attempts |
 | `tester` | 1.3.0 | 测试工程师，独立验证。以任务原文为准，按 spec 的验收清单逐条对验；构建或已有测试跑不过就判 red，其余疑点写进保留项和未验证项。项目里 `.dsh/skills/verify-*.md` 记着这个项目怎么验证，照着做，不重复踩坑；新发现的经验通过 test-report 的 notes 带回来，由你决定要不要写进技能文件 | `spec`、`patch` / `test-report` + `verify-code`（file） | 3600s / 60M |
-| `conflict-resolver` | 1.0.0 | 冲突解决者。在冲突现场解决合并，提交剩下的分支 | `patch` / `patch`（git） | 1800s / 1M |
+| `conflict-resolver` | 1.1.0 | 冲突解决者。在冲突现场解决合并，提交剩下的分支 | `patch` / `patch`（git） | 1800s / 1M |
 | `deployer` | 1.0.0 | 部署工程师。构建、打包、写部署记录；test-report 不是 green 就不部署 | `patch`、`test-report` / `deploy-record`（file） | 1800s / 1M |
 | `composer` | 1.3.0 | 读任务，先确认任务成立，再看结构够不够（谁出规格与验收、谁独立验证、验证不过沿哪条回环），最后比成本，产出图和决策记录；需求不成立时拒绝并带出理由，不产图 | 无 / `graph`、`routing-decision`（file） | 1800s / 1M |
-| `generalist` | 1.0.0 | 通用交付工程师。单节点图里从头做到尾 | 无 / `patch`（git） | 1800s / 1.2M |
+| `generalist` | 1.1.0 | 通用交付工程师。单节点图里从头做到尾 | 无 / `patch`（git） | 1800s / 1.2M |
 | `verifier` | 1.0.0 | 独立验证者。按任务里写的验收标准验证当前检出的代码。和 tester 的区别：tester 读 spec（在图里），verifier 读任务书（单独发） | 无 / `test-report` + `verify-code`（file） | 3600s / 60M |
-| `ux-dev` | 1.0.0 | 前端开发。按视觉验收报告改页面 | 无 / `page`（git） | 3600s / 60M |
+| `ux-dev` | 1.2.0 | 前端开发。按视觉验收报告改页面 | 无 / `page`（git） | 3600s / 60M |
 | `ux-eval` | 1.1.0 | 视觉验收，要用能看图的模型。在浏览器里模拟用户操作、截图验收；`.dsh/skills/` 只由它写 | `page` / `page`（git）+ `ux-report`、`screenshot`（目录） | 1800s / 60M |
 
-所有 preset 都要求 dsh 在 PATH 里。
+随包 preset 都不要求 dsh 在 PATH 里：节点跑在哪个运行时上由发起时的 `--runtime` 决定，在场性由运行时自己检查。0.8 以前装的副本要求 dsh，升级后重跑 `presets install`（见[升级](#升级)）。
 
 token 怎么计：没命中缓存的输入、输出、缓存写全算，缓存读只算十分之一，因为它便宜得多。`status`、`report` 和网页上显示的用量都是这个算法，分项里缓存读一栏仍是原始读数。
 
