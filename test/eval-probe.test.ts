@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { main } from '../eval/cli.ts';
 import { fixtureEnv, git } from '../eval/git.ts';
@@ -239,7 +239,7 @@ test('eval probe: 仓库里的清单本身要过体检——19 棵树、预期 1
   const absent = assetPresence(seeds, join(tmpdir(), 'm38-no-such-store'));
   assert.equal(absent.length, 19);
   assert.ok(absent.every((p) => p.problems.length === 2));
-  assert.equal(DEFAULT_ASSET_STORE.endsWith('/.dsh-orchestra-eval/assets'), true);
+  assert.equal(DEFAULT_ASSET_STORE, join(homedir(), '.dsh-orchestra-eval', 'assets'));
 });
 
 test('eval cli: run probe 选不中种子退出 2；assets verify 对不在场的资产库退出 1', async () => {

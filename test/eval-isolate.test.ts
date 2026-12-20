@@ -39,11 +39,11 @@ function existsDir(p: string): boolean {
 test('eval isolate: 产品进程的环境必带隔离 DSH_HOME——调用方的 DSH_HOME 不继承，其余环境原样透传', () => {
   const env = isolatedEnv('/eval/home', { DSH_HOME: '/real/.dsh', PATH: '/bin', KEEP: '1' });
   assert.equal(env.DSH_HOME, dshHomeOf('/eval/home'));
-  assert.equal(env.DSH_HOME, '/eval/home/dsh');
+  assert.equal(env.DSH_HOME, join('/eval/home', 'dsh'));
   assert.equal(env.PATH, '/bin');
   assert.equal(env.KEEP, '1');
   // 缺省基于当前进程环境：同样覆盖
-  assert.equal(isolatedEnv('/eval/home').DSH_HOME, '/eval/home/dsh');
+  assert.equal(isolatedEnv('/eval/home').DSH_HOME, join('/eval/home', 'dsh'));
 });
 
 test('eval isolate: 真实 dsh home 的定位与 dsh、产品同一约定——显式 DSH_HOME 优先，否则 ~/.dsh', () => {
@@ -51,7 +51,7 @@ test('eval isolate: 真实 dsh home 的定位与 dsh、产品同一约定——�
   assert.equal(realDshHome({}), join(homedir(), '.dsh'));
 });
 
-test('eval isolate: provider 配置与凭据只读拷入隔离 dsh home，凭据权限 0600；真实侧缺什么就报什么', (t) => {
+test('eval isolate: provider 配置与凭据只读拷入隔离 dsh home，凭据权限 0600；真实侧缺什么就报什么', async (t) => {
   const dir = workDir(t, 'seed');
   const real = join(dir, 'real');
   const seed = (name: string, skipCredentials = false): ReturnType<typeof seedDshHome> => {
@@ -69,7 +69,9 @@ test('eval isolate: provider 配置与凭据只读拷入隔离 dsh home，凭据
   assert.equal(noPatch.issues.length, 1);
   assert.match(noPatch.issues[0]!, /没有 provider 配置/);
   assert.equal(readFileSync(isoFile('no-patch'), 'utf8'), 'k: v\n');
-  assert.equal(mode(isoFile('no-patch')), 0o600, '拷入的凭据不得沿用真实侧的宽权限');
+  await t.test('凭据权限 0600', { skip: process.platform === 'win32' ? 'win32 的 chmodSync 不改 mode：评估器改用 ACL 收紧凭据时恢复（归属：eval/isolate.ts 的 seedDshHome）' : false }, () => {
+    assert.equal(mode(isoFile('no-patch')), 0o600, '拷入的凭据不得沿用真实侧的宽权限');
+  });
 
   // 两侧都在：零缺口；--skip-credentials 只拷配置
   mkdirSync(join(real, PROFILE), { recursive: true });

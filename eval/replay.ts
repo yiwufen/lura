@@ -43,7 +43,11 @@ export async function replayFile(tree: string, file: string, opts: ReplayOptions
   if (run.spawnError !== null) return { outcome: 'unknown', cases: [], detail: run.spawnError };
   const parsed = parseTap(run.stdout);
   // 文件级包装行不是用例：Node 对「没有任何用例的文件」会报一条以文件名命名的 ok
-  const isWrapper = (c: TapCase): boolean => c.name === basename(file) || c.name.endsWith(`/${basename(file)}`);
+  const isWrapper = (c: TapCase): boolean => {
+    // Windows 的 TAP 用例名带反斜杠（TAP 里再转义成 \\）：归一化后再比
+    const name = c.name.replaceAll('\\\\', '/').replaceAll('\\', '/');
+    return name === basename(file) || name.endsWith(`/${basename(file)}`);
+  };
   const cases = parsed.filter((c) => !isWrapper(c));
   const wrapperFailed = parsed.some((c) => !c.ok && isWrapper(c));
   const passed = cases.filter((c) => c.ok).length;
