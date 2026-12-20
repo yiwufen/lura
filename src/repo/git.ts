@@ -19,8 +19,8 @@ export interface GitRawResult {
 
 /** 提交身份兜底：运行时不依赖全局 git 配置 */
 export const DEFAULT_IDENTITY: Readonly<Record<string, string>> = {
-  'user.name': 'dsh-orchestra',
-  'user.email': 'orchestra@local',
+  'user.name': 'lura',
+  'user.email': 'lura@local',
 };
 
 export function identityArgs(identity: Record<string, string> = {}): string[] {

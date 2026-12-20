@@ -1,5 +1,5 @@
 {
-  "name": "@dsh-orchestra/node-runner",
+  "name": "@lura/node-runner",
   "version": "0.1.0",
   "private": true,
   "description": "节点代理协议的 dsh 参考实现：env 激活静默、NDJSON 上行用量/终态/观测流（docs/node-protocol.md）",

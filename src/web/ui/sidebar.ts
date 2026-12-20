@@ -326,7 +326,7 @@ export function renderSidebar(): SidebarHandle {
       const addBtn = el('button', {
         class: 'wbAddProj',
         type: 'button',
-        title: '添加项目：选择本地 git 仓库目录，自动执行初始化（等价 CLI dsh-orchestra init）',
+        title: '添加项目：选择本地 git 仓库目录，自动执行初始化（等价 CLI lura init）',
         'aria-label': '添加项目',
       }, [iconElement('plus', 'icon icon-sm')]);
       addBtn.addEventListener('click', () => openAddProject({ onAdded: () => void refresh() }));

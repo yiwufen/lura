@@ -23,7 +23,7 @@ function pnpmFailureDetail(e: unknown): string {
   const key = [...new Set(lines.filter((l) => /^(ERR_PNPM_\w+|Error\b|error\b)/i.test(l)))];
   const detail = (key.length > 0 ? key : lines.slice(-3)).join(' | ').slice(0, 300);
   const symlink = /SYMLINK|EPERM|EACCES|拒绝访问/i.test(raw);
-  return `${detail}${symlink && process.platform === 'win32' ? '；Windows 常见原因：无符号链接权限——开启「开发者模式」后重跑 dsh-orchestra presets install，或以管理员身份运行一次' : ''}`;
+  return `${detail}${symlink && process.platform === 'win32' ? '；Windows 常见原因：无符号链接权限——开启「开发者模式」后重跑 lura presets install，或以管理员身份运行一次' : ''}`;
 }
 
 /** DSH_HOME 解析（dsh-home-paths 约定：$DSH_HOME > ~/.dsh） */
@@ -49,7 +49,7 @@ export function repoNodePluginDir(): string {
 /** 探测：协议实现已在 profile 装配（bundles 由 dsh 启动时叠加） */
 export function enhancedProfileReady(): boolean {
   return existsSync(
-    join(orchestraProfileDir(), 'node_modules', '@dsh-orchestra', 'node-runner', 'dist', 'index.js'),
+    join(orchestraProfileDir(), 'node_modules', '@lura', 'node-runner', 'dist', 'index.js'),
   );
 }
 
@@ -83,11 +83,11 @@ export function setupOrchestraProfile(): ProfileSetupResult {
         private: true,
         type: 'module',
         dependencies: {
-          '@dsh-orchestra/node-runner': `link:${pluginDir}`,
+          '@lura/node-runner': `link:${pluginDir}`,
         },
         dsh: {
           profile: {
-            bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless', '@dsh-orchestra/node-runner'],
+            bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless', '@lura/node-runner'],
           },
         },
       },

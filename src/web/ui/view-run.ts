@@ -904,7 +904,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           el('div', { class: 'muted', style: 'margin-top:6px' }, [
             `发起 run 时用 --graph 指向本地文件（显式路径图），内容不进 run 存档；本次图 id：`,
             el('span', { class: 'mono' }, [g.graphId]),
-            `。把它注册进图库（CLI：dsh-orchestra graphs register <文件>）后，之后的 run 即可按 id 回读图结构。${g.reason !== undefined ? `（${g.reason}）` : ''}`,
+            `。把它注册进图库（CLI：lura graphs register <文件>）后，之后的 run 即可按 id 回读图结构。${g.reason !== undefined ? `（${g.reason}）` : ''}`,
           ]),
         ]),
       );

@@ -1,6 +1,6 @@
-# dsh-orchestra plugins
+# Lura plugins
 
-dsh-orchestra 的 agent 插件市场。本仓库是**自动发布的产物仓**（源在私有主仓，每次 sync 提交为当前文件快照，不含源仓历史）——可随时删除重建，请勿在此提交。
+Lura 的 agent 插件市场。本仓库是**自动发布的产物仓**（源在私有主仓，每次 sync 提交为当前文件快照，不含源仓历史）——可随时删除重建，请勿在此提交。
 
 ## 安装
 
@@ -20,9 +20,9 @@ codex plugin marketplace add yiwufen/dsh-orchestra-plugins
 dsh plugin --profile <profile> add github:yiwufen/dsh-orchestra-plugins#path:plugins/dsh-delegate
 ```
 
-dsh 形态：装进哪个 profile，哪个 profile 的会话获得 dsh-orchestra 操作手册 skill；防递归三道闸（节点 spawn env 恒注入 `ORCH_NODE`、前言红线行、doctor 对账红灯）使 orchestra 节点侧永不触发。注意 profile 是组合单元不是安装槽——别为装插件新建裸 profile 当日常会话（全新初始化只含 dsh-base）。
+dsh 形态：装进哪个 profile，哪个 profile 的会话获得 Lura 操作手册 skill；防递归三道闸（节点 spawn env 恒注入 `ORCH_NODE`、前言红线行、doctor 对账红灯）使 Lura 节点侧永不触发。注意 profile 是组合单元不是安装槽——别为装插件新建裸 profile 当日常会话（全新初始化只含 dsh-base）。
 
-前置：`dsh-orchestra` CLI ≥ 0.8.1（`npm i -g @lihangcz/dsh-orchestra`；skill 发车前会探测版本，未装/过旧会征得同意后安装或升级）；真跑还需 `dsh` ≥ 0.2 在 PATH、模型凭据在 `~/.dsh` 原位——环境拿不准跑 `dsh-orchestra doctor` 体检指路（配置在别处时 `doctor --fix` 自动镜像同步）。
+前置：`lura` CLI ≥ 0.8.1（`npm i -g @lihangcz/lura`；skill 发车前会探测版本，未装/过旧会征得同意后安装或升级）；真跑还需 `dsh` ≥ 0.2 在 PATH、模型凭据在 `~/.dsh` 原位——环境拿不准跑 `lura doctor` 体检指路（配置在别处时 `doctor --fix` 自动镜像同步）。
 
 ## ▶ 90s 看懂它
 
@@ -38,12 +38,12 @@ https://github.com/user-attachments/assets/76bb2f71-7016-4954-9732-47dc5acf6dd6
 
 对 agent 说一句话即可（任一形态都会触发）：
 
-> 「把这个任务端到端交付掉，要独立验证」／「交给交付流水线」／直接点名 dsh-orchestra
+> 「把这个任务端到端交付掉，要独立验证」／「交给交付流水线」／直接点名 Lura
 
-或使用插件自带的 `dsh-orchestra` 斜杠命令。agent 按手册走发车单（任务书、图推荐、节点模型、成本量级）经你确认才发车；门禁放行、合并 / 开 PR、装机升级等关键动作永远逐次等你拍板。
+或使用插件自带的 `lura` 斜杠命令。agent 按手册走发车单（任务书、图推荐、节点模型、成本量级）经你确认才发车；门禁放行、合并 / 开 PR、装机升级等关键动作永远逐次等你拍板。
 
 ## 插件内容
 
-**dsh-orchestra**（v0.3.0）——端到端交付运行时的 agent 操作手册 skill：把代码任务委托给多节点流水线（需求 → 实现 ⇄ 独立验证，大型任务走并行流水线），产出经独立验证、可审阅可回退的 mainline 分支。**仅显式委托触发**（点名产品或明确委托语义）；agent 按手册走发车单确认、通知驱动监控、门禁与集成授权全流程。红线：永不代用户确认门禁、永不自动重跑、外发动作逐次征得同意。
+**lura**（v0.4.0）——端到端交付运行时的 agent 操作手册 skill：把代码任务委托给多节点流水线（需求 → 实现 ⇄ 独立验证，大型任务走并行流水线），产出经独立验证、可审阅可回退的 mainline 分支。**仅显式委托触发**（点名产品或明确委托语义）；agent 按手册走发车单确认、通知驱动监控、门禁与集成授权全流程。红线：永不代用户确认门禁、永不自动重跑、外发动作逐次征得同意。
 
-**dsh-delegate**（v0.1.0）——`@dsh-orchestra/delegate` 函数插件（仅 dsh 形态，git `#path:` 安装）：把 dsh-orchestra skill 注册进 dsh 会话目录（`ctx.skills.register`），仅显式委托触发语义与四宿主单源一致；防递归三道闸 = 节点 spawn env 恒注入 `ORCH_NODE` 使节点侧静默失效 + doctor 对账红灯 + 前言红线行。纯产物目录（无构建脚本），随源仓重建发布。
+**dsh-delegate**（v0.1.0）——`@lura/delegate` 函数插件（仅 dsh 形态，git `#path:` 安装）：把 Lura skill 注册进 dsh 会话目录（`ctx.skills.register`），仅显式委托触发语义与四宿主单源一致；防递归三道闸 = 节点 spawn env 恒注入 `ORCH_NODE` 使节点侧静默失效 + doctor 对账红灯 + 前言红线行。纯产物目录（无构建脚本），随源仓重建发布。

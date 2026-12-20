@@ -277,7 +277,7 @@ export async function buildRunReport(opts: {
     if (state.adopted && decision?.form === 'single-node') {
       // 带上该 run 实际用的运行时：Codex-only 用户照抄建议不再回落到缺省 dsh 而 ENOENT
       const runtimeArg = state.run?.runtime === 'codex' ? ' --runtime codex' : '';
-      const cmd = `dsh-orchestra run ${opts.slug !== undefined ? `--project ${opts.slug} ` : ''}--task "${state.run?.task ?? ''}" --graph dev-flow${runtimeArg}`;
+      const cmd = `lura run ${opts.slug !== undefined ? `--project ${opts.slug} ` : ''}--task "${state.run?.task ?? ''}" --graph dev-flow${runtimeArg}`;
       out.push(`  重跑建议：单节点图诚实失败（无升级边、无对账复用）——误路由唯一补救 = 以显式图重跑：${cmd}`);
     }
     out.push('');

@@ -312,7 +312,7 @@ test('codex 桥接主路径：initialize → thread/start → turn/start，usage
     ['hello', 'usage', 'tool', 'turn'],
   );
   const hello = lines[0] as { type: 'hello'; impl: string };
-  assert.match(hello.impl, /^@dsh-orchestra\/codex-node-runner@/);
+  assert.match(hello.impl, /^@lura\/codex-node-runner@/);
   assert.deepEqual((lines[1] as { tokens: unknown }).tokens, {
     uncachedInputTokens: 60,
     outputTokens: 20,
@@ -324,7 +324,7 @@ test('codex 桥接主路径：initialize → thread/start → turn/start，usage
 
   const rec = readRecord(record);
   const init = rec.find((r) => r.kind === 'initialize')!.params as { clientInfo: { name: string } };
-  assert.equal(init.clientInfo.name, 'dsh-orchestra');
+  assert.equal(init.clientInfo.name, 'lura');
   const ts = rec.find((r) => r.kind === 'thread/start')!.params as Record<string, unknown>;
   assert.equal(ts['cwd'], cwd);
   assert.equal(ts['approvalPolicy'], 'never');
@@ -463,7 +463,7 @@ test('codex 桥接回退：握手失败 / thread 失败 → codex exec 黑盒（
 test('codex 桥接下行：inject → turn/steer（expectedTurnId 对齐）、cancel → turn/interrupt；拒绝时如实回错', async (t: TestContext) => {
   const cwd = tmpRoot(t);
   const sock = process.platform === 'win32'
-    ? `\\\\.\\pipe\\dsh-orchestra-codex-test-${process.pid}-${String(process.hrtime.bigint())}`
+    ? `\\\\.\\pipe\\lura-codex-test-${process.pid}-${String(process.hrtime.bigint())}`
     : join(cwd, 'ctrl.sock');
   const record = join(cwd, 'record.jsonl');
   const lines: ProtocolLine[] = [];
@@ -506,7 +506,7 @@ test('codex 桥接下行：inject → turn/steer（expectedTurnId 对齐）、ca
 
   // steer 被宿主拒绝：ok:false + 原因（supervisor 据此记投递失败，不静默）。
   // 同样 hang：否则 turn 自动完成后桥接即收尾、下行端点随之关闭（与真实取消竞争）
-  const sock2 = process.platform === 'win32' ? `\\\\.\\pipe\\dsh-orchestra-codex-test2-${process.pid}` : join(cwd, 'ctrl2.sock');
+  const sock2 = process.platform === 'win32' ? `\\\\.\\pipe\\lura-codex-test2-${process.pid}` : join(cwd, 'ctrl2.sock');
   const record2 = join(cwd, 'record2.jsonl');
   const done2 = runBridge({
     jobText: 'hang',

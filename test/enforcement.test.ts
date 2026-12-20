@@ -49,7 +49,7 @@ const disableEnforcement = (t: TestContext): (() => void) => {
 };
 
 test('BudgetGuard 投递事实：下行不可达 → delivered:false（软硬同形；Linux 插件 listen 降级同 bug 的钉）', async () => {
-  const guard = new BudgetGuard(join(tmpdir(), 'dsh-orchestra-nonexistent-ctrl.sock'), 10_000, 'n1');
+  const guard = new BudgetGuard(join(tmpdir(), 'lura-nonexistent-ctrl.sock'), 10_000, 'n1');
   const soft = injected(await guard.onUsage(8_500));
   strictEqual(soft.level, 'soft');
   strictEqual(soft.delivered, false, '软线 inject 未送达，事件照落但不伪称已投递');
@@ -62,7 +62,7 @@ test('BudgetGuard 投递事实：下行可达应答 → delivered:true', async (
   // 下行端点按平台取形（测试夹具的定向分叉；src 零平台分支——C4 再统夹具体系）
   const path =
     process.platform === 'win32'
-      ? `\\\\.\\pipe\\dsh-orchestra-enforcement-${process.pid}`
+      ? `\\\\.\\pipe\\lura-enforcement-${process.pid}`
       : join(tmpRoot(t), 'ctrl.sock');
   const server = createServer((conn) => {
     conn.on('data', () => conn.end('{"ok":true}\n'));
@@ -165,7 +165,7 @@ const injectWin32Dialect = (t: TestContext, opts?: { taskkillAvailable?: boolean
 /** 下行端点按宿主取形（夹具定向分叉；方言与宿主解耦——sendCommand/connect 两侧同 API） */
 const ctrlEndpointOf = (t: TestContext): string =>
   process.platform === 'win32'
-    ? `\\\\.\\pipe\\dsh-orchestra-enforcement-${process.pid}-${String(process.hrtime.bigint())}`
+    ? `\\\\.\\pipe\\lura-enforcement-${process.pid}-${String(process.hrtime.bigint())}`
     : join(tmpRoot(t), `ctrl-${process.hrtime.bigint()}.sock`);
 
 test('win32 方言墙钟：增强节点先协议 inject 收尾指令 → 宽限 → 树杀（ADR-020 拍板形态）', async (t: TestContext) => {

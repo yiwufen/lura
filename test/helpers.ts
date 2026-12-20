@@ -9,9 +9,9 @@ import type { TestContext } from 'node:test';
 /** 提交身份兜底：测试与运行时都不依赖全局 git 配置 */
 export const IDENTITY: readonly string[] = [
   '-c',
-  'user.name=dsh-orchestra',
+  'user.name=lura',
   '-c',
-  'user.email=orchestra@local',
+  'user.email=lura@local',
 ];
 
 /** 每个测试独占的临时根目录，测试结束整树删除 */
@@ -30,7 +30,7 @@ export function tmpRoot(t: TestContext): string {
  * 写 shebang 假体；PATH 前插分隔符按平台取。
  */
 export function stubDshOnPath(): void {
-  const dir = join(tmpdir(), 'dsh-orchestra-fake-bin');
+  const dir = join(tmpdir(), 'lura-fake-bin');
   mkdirSync(dir, { recursive: true });
   if (process.platform === 'win32') {
     writeFileSync(join(dir, 'dsh.cmd'), '@echo off\r\nexit /b 0\r\n');

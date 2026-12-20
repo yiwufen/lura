@@ -1,5 +1,5 @@
 /**
- * @dsh-orchestra/codex-node-runner：Codex 运行时的节点可执行体（ADR-032）。
+ * @lura/codex-node-runner：Codex 运行时的节点可执行体（ADR-032）。
  * 调用契约：argv[2] = job 文本（单个 argv 元素）；配置经 env（ORCH_CODEX_*）；
  * 上行 NODE_AGENT_EVENTS_FILE、下行 NODE_AGENT_CTRL_SOCKET 与 dsh 插件同形。
  */

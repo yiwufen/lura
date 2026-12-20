@@ -207,7 +207,7 @@ function nodePermissionWarning(): string | undefined {
 }
 
 /** 真跑前置检查（ADR-025）：dsh 版本窗口拒载 + 矛盾提示 + 各节点组装叠加必须已安装
- *  （fail-fast，优于派发中途失败）。版本 <0.2 = 拒（orchestra 仅支持 dsh ≥0.2）；
+ *  （fail-fast，优于派发中途失败）。版本 <0.2 = 拒（Lura 仅支持 dsh ≥0.2）；
  *  配置在别处 = 警告不拒——覆盖值已有目录值域校验兜底（glm 不在目录即拒绝 --node-model），
  *  不会静默跑错档；拒跑会误伤「配了第三方但本次任务用 deepseek」的机器。 */
 function checkRealAssets(home: string, registry: Registry, graph: FrozenGraph, runtime: RuntimeId = 'dsh'): void {
@@ -727,7 +727,7 @@ function cmdStatus(args: Args): number {
     // 未注册项目与「已注册但还没跑过」是两回事：前者给方向（init，或用 run --source 顺带注册），不再冒充空列表
     if (!existsSync(join(home, 'projects', slug, 'repo.git'))) {
       throw new Error(
-        `project '${slug}' not initialized at ${join(home, 'projects', slug)}; run: dsh-orchestra init <source> --name '${slug}', or start it via run --source <git-url|path>`,
+        `project '${slug}' not initialized at ${join(home, 'projects', slug)}; run: lura init <source> --name '${slug}', or start it via run --source <git-url|path>`,
       );
     }
     if (!existsSync(eventsDir)) {
@@ -1051,7 +1051,7 @@ async function mergeIntoTarget(into: string, runId: string, target: string): Pro
   }
   try {
     const out = await git(
-      [...identityArgs(), 'merge', '--no-ff', '-m', `orchestra: merge run ${runId}`, `run/${runId}/mainline`],
+      [...identityArgs(), 'merge', '--no-ff', '-m', `lura: merge run ${runId}`, `run/${runId}/mainline`],
       { cwd: into },
     );
     if (out.includes('Already up to date')) {
@@ -1097,7 +1097,7 @@ async function mergeMainIntoRunBranch(into: string, slug: string, runId: string)
   }
   try {
     const out = await git(
-      [...identityArgs(), 'merge', '--no-ff', '-m', `orchestra: merge main into run ${runId}`, 'main'],
+      [...identityArgs(), 'merge', '--no-ff', '-m', `lura: merge main into run ${runId}`, 'main'],
       { cwd: into },
     );
     if (out.includes('Already up to date')) {
@@ -1228,7 +1228,7 @@ async function prDirect(opts: {
   const task = state.run?.task ?? '';
   const title = `run ${runId}${task.length > 0 ? `: ${task.slice(0, 48)}` : ''}`;
   const sha = await revParse(repoDir, `refs/heads/${ref}`);
-  const body = `dsh-orchestra 交付分支（mainline ${sha?.slice(0, 10) ?? '?'}，集成 = 本 PR merge）。\n任务：${task}\n报告：dsh-orchestra report --project ${slug} --run ${runId}`;
+  const body = `Lura 交付分支（mainline ${sha?.slice(0, 10) ?? '?'}，集成 = 本 PR merge）。\n任务：${task}\n报告：lura report --project ${slug} --run ${runId}`;
   try {
     const url = await runBin(
       ghBin,
@@ -1310,7 +1310,7 @@ async function cmdPr(args: Args): Promise<number> {
   }
   const task = state.run?.task ?? '';
   const title = `run ${runId}${task.length > 0 ? `: ${task.slice(0, 48)}` : ''}`;
-  const body = `dsh-orchestra 交付分支（mainline ${sha.slice(0, 10)}，集成 = 本 PR merge）。\n任务：${task}\n报告：dsh-orchestra report --project ${slug} --run ${runId}`;
+  const body = `Lura 交付分支（mainline ${sha.slice(0, 10)}，集成 = 本 PR merge）。\n任务：${task}\n报告：lura report --project ${slug} --run ${runId}`;
   try {
     const url = await runBin(
       ghBin,
@@ -1515,21 +1515,21 @@ function cmdDoctor(args: Args): number {
     repoPresetsDir(),
   );
   if (!presets.installed) {
-    say(`- preset 注册表未安装（${presets.dir}）——首次使用先跑 dsh-orchestra presets install`);
+    say(`- preset 注册表未安装（${presets.dir}）——首次使用先跑 lura presets install`);
   } else {
     const current = cliVersion();
     for (const s of presets.stale) {
       // 方向按事实分：缺副本 → 补；旧版装的 → 升级后重装；同版本装的自定义源 / 手改 → 属预期，重装会覆盖，先说清
       if (s.kind === 'missing') {
-        say(`- preset '${s.presetId}' 注册表缺此副本——重跑 dsh-orchestra presets install 补齐`);
+        say(`- preset '${s.presetId}' 注册表缺此副本——重跑 lura presets install 补齐`);
       } else if (s.kind === 'unreadable') {
         say(`- preset '${s.presetId}' 注册表副本无法比对（${s.why}）——检查目录权限或符号链接；doctor 不据此判定`);
       } else if (s.kind === 'no-manifest') {
-        say(`! preset '${s.presetId}' 无安装清单（旧版安装或手改）——重跑 dsh-orchestra presets install 恢复随包版本（会覆盖该副本）`);
+        say(`! preset '${s.presetId}' 无安装清单（旧版安装或手改）——重跑 lura presets install 恢复随包版本（会覆盖该副本）`);
       } else if (s.installedFrom !== null && s.installedFrom !== current) {
-        say(`! preset '${s.presetId}' 由 ${s.installedFrom} 安装，与当前 ${current} 随包版本不一致（${s.why}）——升级后重跑 dsh-orchestra presets install`);
+        say(`! preset '${s.presetId}' 由 ${s.installedFrom} 安装，与当前 ${current} 随包版本不一致（${s.why}）——升级后重跑 lura presets install`);
       } else {
-        say(`- preset '${s.presetId}' 与随包版本不一致（${s.why}，由 ${s.installedFrom ?? '未知版本'} 安装）——来自 --presets 自定义源或手改则属预期；要恢复随包版本重跑 dsh-orchestra presets install（会覆盖该副本）`);
+        say(`- preset '${s.presetId}' 与随包版本不一致（${s.why}，由 ${s.installedFrom ?? '未知版本'} 安装）——来自 --presets 自定义源或手改则属预期；要恢复随包版本重跑 lura presets install（会覆盖该副本）`);
       }
     }
   }
@@ -1565,10 +1565,10 @@ function cmdDoctor(args: Args): number {
       const bundles = (
         JSON.parse(readFileSync(profilePkgPath, 'utf8')) as { dsh?: { profile?: { bundles?: unknown } } }
       ).dsh?.profile?.bundles;
-      if (Array.isArray(bundles) && bundles.includes('@dsh-orchestra/delegate')) {
+      if (Array.isArray(bundles) && bundles.includes('@lura/delegate')) {
         say(
-          '✗ orchestra-node profile 误装 @dsh-orchestra/delegate——节点即 dsh 会话，skill 会再次委托发车形成无限递归；' +
-            '卸载：dsh plugin --profile orchestra-node remove @dsh-orchestra/delegate',
+          '✗ orchestra-node profile 误装 @lura/delegate——节点即 dsh 会话，skill 会再次委托发车形成无限递归；' +
+            '卸载：dsh plugin --profile orchestra-node remove @lura/delegate',
         );
         bad += 1;
       }
@@ -1715,21 +1715,21 @@ const SUBCOMMANDS: readonly (readonly [string, string])[] = [
 
 function usageText(): string {
   return [
-    'dsh-orchestra —— AI 端到端交付运行时',
+    'Lura —— AI 端到端交付运行时',
     '',
-    'usage: dsh-orchestra <command> [args]',
+    'usage: lura <command> [args]',
     '',
     'commands:',
     ...SUBCOMMANDS.map(([name, desc]) => `  ${name.padEnd(9)} ${desc}`),
     '',
     'examples:',
-    'dsh-orchestra init <git-url|本地路径> --name my-proj',
-    "dsh-orchestra run --project my-proj --task '修复登录 bug'",
-    'dsh-orchestra status --project my-proj',
-    'dsh-orchestra fetch --project my-proj --into ~/code/my-proj',
+    'lura init <git-url|本地路径> --name my-proj',
+    "lura run --project my-proj --task '修复登录 bug'",
+    'lura status --project my-proj',
+    'lura fetch --project my-proj --into ~/code/my-proj',
     '',
-    'dsh-orchestra -v | --version    打印版本',
-    'dsh-orchestra -h | --help       打印本使用说明',
+    'lura -v | --version    打印版本',
+    'lura -h | --help       打印本使用说明',
     '',
     '<cmd> -h 查看单命令用法',
     '',
@@ -1824,7 +1824,7 @@ async function main(): Promise<void> {
   const args = parseArgs(rest);
   let code: number;
   if (cmd === '--version' || cmd === '-v') {
-    process.stdout?.write?.(`dsh-orchestra ${cliVersion()}\n`);
+    process.stdout?.write?.(`lura ${cliVersion()}\n`);
     code = 0;
   } else if (cmd === '-h' || cmd === '--help') {
     process.stdout?.write?.(usageText());

@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>dsh-orchestra — 把任务交出去，把经过验证的交付收回来</title>
-  <meta name="description" content="一句话任务，dsh-orchestra 自组织一条「需求 → 实现 ⇄ 独立验证」的 AI 交付环：验证不过带着证据回炉重修，交付以 git 提交收回到你的仓库。">
-  <meta property="og:title" content="dsh-orchestra — 把任务交出去，把经过验证的交付收回来">
+  <title>Lura — 把任务交出去，把经过验证的交付收回来</title>
+  <meta name="description" content="一句话任务，Lura 自组织一条「需求 → 实现 ⇄ 独立验证」的 AI 交付环：验证不过带着证据回炉重修，交付以 git 提交收回到你的仓库。">
+  <meta property="og:title" content="Lura — 把任务交出去，把经过验证的交付收回来">
   <meta property="og:description" content="AI 端到端交付运行时，跑在你自己的机器上。">
   <meta property="og:type" content="website">
   <!-- 标题字体：Noto Serif SC 子集（wght 600，内部改名 "Noto Serif SC Web"）；SIL Open Font License 1.1，许可全文在 assets/fonts/LICENSE-NotoSerifSC.txt -->
@@ -24,9 +24,9 @@
 
 <header class="nav" id="nav" data-od-id="nav">
   <div class="wrap nav-inner">
-    <a class="brand" href="#top" aria-label="dsh-orchestra 首页">
+    <a class="brand" href="#top" aria-label="Lura 首页">
       <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M 14 17 L 48 32" fill="none" stroke="var(--track)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M 14 47 L 48 32" fill="none" stroke="var(--track)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="14" cy="17" r="5.2" fill="var(--unit)"/><circle cx="14" cy="47" r="5.2" fill="var(--unit)"/><rect x="41.1" y="25.1" width="13.8" height="13.8" rx="3.9" fill="var(--accent)"/></svg>
-      <span>dsh-orchestra</span>
+      <span>Lura</span>
     </a>
     <nav aria-label="页面分区">
       <ul class="nav-links">
@@ -65,12 +65,12 @@
     <div class="hero-copy">
       <p class="kicker"><span class="track" aria-hidden="true"></span>AI 端到端交付运行时 · 跑在你自己的机器上</p>
       <h1>把任务交出去，<br>把经过验证的<br>交付收回来。</h1>
-      <p class="sub">一句话任务，dsh-orchestra 自组织一条「需求 → 实现 ⇄ 独立验证」的交付环——验证不过带着证据回炉重修，交付以 git 提交收回到你的仓库。</p>
+      <p class="sub">一句话任务，Lura 自组织一条「需求 → 实现 ⇄ 独立验证」的交付环——验证不过带着证据回炉重修，交付以 git 提交收回到你的仓库。</p>
       <div class="cta-row">
         <a class="btn btn-key" href="#demo">看一次真实交付</a>
         <a class="btn btn-ghost" href="docs/usage.html">阅读使用手册</a>
       </div>
-      <div class="cmd"><code>npm install -g @lihangcz/dsh-orchestra</code><button type="button" class="copy" data-copy="npm install -g @lihangcz/dsh-orchestra" aria-label="复制安装命令"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></div>
+      <div class="cmd"><code>npm install -g @lihangcz/lura</code><button type="button" class="copy" data-copy="npm install -g @lihangcz/lura" aria-label="复制安装命令"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></div>
       <p class="ver-note">当前 v0.7.0 · 推荐在 WSL2 中运行</p>
     </div>
 
@@ -328,7 +328,7 @@ retry:
 
     <figure class="term block" data-od-id="term">
       <figcaption class="term-head">code-loop@1.0.0 · 验证红回环自动收敛</figcaption>
-<pre class="code"><code><span class="p">$</span> dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-loop
+<pre class="code"><code><span class="p">$</span> lura run --project demo --task "实现用户登录接口" --graph code-loop
 <span class="c">…requirement 产出 spec（验收清单）→ dev 实现 → verify 独立验证：
 若 verdict red，测试报告作为证据回带 dev 重修（最多 3 轮），无需值守</span>
 <span class="ok">delivered: 图 code-loop@1.0.0 全部 3 个节点成功交付</span>
@@ -378,7 +378,7 @@ run: rmtmggnvcv1r8</code></pre>
           <tbody>
             <tr><td class="mono" data-label="需要">推荐 WSL2</td><td data-label="说明">全程开发与实测的主形态。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险——暂不推荐。</td></tr>
             <tr><td class="mono" data-label="需要">Node.js ≥ 24 · git</td><td data-label="说明">运行时基线</td></tr>
-            <tr><td class="mono" data-label="需要">dsh 在 PATH + 模型凭据</td><td data-label="说明">凭据沿用 <code>~/.dsh</code> 原位，orchestra 不复制、不代管任何密钥</td></tr>
+            <tr><td class="mono" data-label="需要">dsh 在 PATH + 模型凭据</td><td data-label="说明">凭据沿用 <code>~/.dsh</code> 原位，Lura 不复制、不代管任何密钥</td></tr>
             <tr><td data-label="需要">真实 token 成本</td><td data-label="说明"><code>presets install</code> 默认写入冒烟档模型；一次 code-loop 交付环的真实量级：约 160k token（实测）</td></tr>
           </tbody>
         </table>
@@ -386,9 +386,9 @@ run: rmtmggnvcv1r8</code></pre>
     </div>
 
     <ol class="cmds block" data-od-id="cmds" aria-label="三条命令">
-      <li><span class="idx" aria-hidden="true">1</span><div><code class="cmd-text">npm install -g @lihangcz/dsh-orchestra</code><small>安装</small></div><button type="button" class="copy" data-copy="npm install -g @lihangcz/dsh-orchestra" aria-label="复制命令：安装"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></li>
-      <li><span class="idx" aria-hidden="true">2</span><div><code class="cmd-text">dsh-orchestra presets install</code><small>装入内置 preset 与模型配置（幂等；凭据沿用 <code>~/.dsh</code> 原位）</small></div><button type="button" class="copy" data-copy="dsh-orchestra presets install" aria-label="复制命令：装入内置 preset 与模型配置"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></li>
-      <li><span class="idx" aria-hidden="true">3</span><div><code class="cmd-text">dsh-orchestra web</code><small>打开操作面：http://127.0.0.1:8787</small></div><button type="button" class="copy" data-copy="dsh-orchestra web" aria-label="复制命令：打开操作面"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></li>
+      <li><span class="idx" aria-hidden="true">1</span><div><code class="cmd-text">npm install -g @lihangcz/lura</code><small>安装</small></div><button type="button" class="copy" data-copy="npm install -g @lihangcz/lura" aria-label="复制命令：安装"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></li>
+      <li><span class="idx" aria-hidden="true">2</span><div><code class="cmd-text">lura presets install</code><small>装入内置 preset 与模型配置（幂等；凭据沿用 <code>~/.dsh</code> 原位）</small></div><button type="button" class="copy" data-copy="lura presets install" aria-label="复制命令：装入内置 preset 与模型配置"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></li>
+      <li><span class="idx" aria-hidden="true">3</span><div><code class="cmd-text">lura web</code><small>打开操作面：http://127.0.0.1:8787</small></div><button type="button" class="copy" data-copy="lura web" aria-label="复制命令：打开操作面"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></li>
     </ol>
 
     <div class="block" data-od-id="steps">
@@ -400,7 +400,7 @@ run: rmtmggnvcv1r8</code></pre>
         <li><div><b>收敛</b>：验证红回环自动回炉重修（最多 3 轮）——run 直达 delivered，无需值守；点开验证节点看独立结论与验证代码；</div></li>
         <li><div><b>取回</b>：run 页审阅制品树（逐件溯源），delivered 页三选一——同步到本地 / 合并进本地 / 推送并开 PR，交付落回你的仓库。</div></li>
       </ol>
-      <p class="note">习惯命令行？CLI 同样全程可用：<code>init</code> 注册项目，<code>dsh-orchestra run --project demo --task "…" --graph code-loop</code> 直跑同一条交付环——见<a href="docs/usage.html#命令行模式">使用手册 · 命令行模式</a>。</p>
+      <p class="note">习惯命令行？CLI 同样全程可用：<code>init</code> 注册项目，<code>lura run --project demo --task "…" --graph code-loop</code> 直跑同一条交付环——见<a href="docs/usage.html#命令行模式">使用手册 · 命令行模式</a>。</p>
     </div>
 
     <div class="panel" data-od-id="first-task"><p><b>首任务建议：</b>给「一个功能 + 附带测试」量级的任务（如给 CLI 加一个带参数校验的子命令、给页面加一个带校验的表单），让需求、实现、独立验证、红回环都有登场机会；过小的任务在缺省「现场构图」下会被收敛为单节点一杆到底。</p></div>
@@ -413,7 +413,7 @@ run: rmtmggnvcv1r8</code></pre>
     <div class="faq" data-od-id="faq">
       <details>
         <summary>成本与凭据怎么算？<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6"/></svg></summary>
-        <div class="faq-body"><p>模型凭据沿用 <code>~/.dsh</code> 原位配置，orchestra 不复制、不代管任何密钥；token 消耗真实发生、由你的模型账号结算。<code>presets install</code> 默认写入冒烟档模型，控制首次体验成本。</p></div>
+        <div class="faq-body"><p>模型凭据沿用 <code>~/.dsh</code> 原位配置，Lura 不复制、不代管任何密钥；token 消耗真实发生、由你的模型账号结算。<code>presets install</code> 默认写入冒烟档模型，控制首次体验成本。</p></div>
       </details>
       <details>
         <summary>为什么推荐 WSL2，不推荐 Windows 原生？<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6"/></svg></summary>
@@ -425,7 +425,7 @@ run: rmtmggnvcv1r8</code></pre>
       </details>
       <details>
         <summary>web 界面只在本机<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6"/></svg></summary>
-        <div class="faq-body"><p><code>dsh-orchestra web</code> 仅绑定 <code>127.0.0.1</code>，无认证、无远程访问——本机自用形态，不把你的代码暴露到网络上。</p></div>
+        <div class="faq-body"><p><code>lura web</code> 仅绑定 <code>127.0.0.1</code>，无认证、无远程访问——本机自用形态，不把你的代码暴露到网络上。</p></div>
       </details>
       <details>
         <summary>代码不出本机<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6"/></svg></summary>
@@ -441,7 +441,7 @@ run: rmtmggnvcv1r8</code></pre>
     <h2>最后一步不是命令，<br>是打开你的仓库。</h2>
     <p class="lead">一串不是你写的、每个都过了独立验证的 commit，已经交付到你的集成分支。取回三出口就在 delivered run 页——同步到本地 / 合并进本地 / 推送并开 PR，与 CLI <code>fetch</code> / <code>merge</code> / <code>pr</code> 同语义；合并方式永远由你决定，<code>report</code> 可逐件核对制品与溯源。</p>
     <div class="cta-row">
-      <div class="cmd"><code>npm install -g @lihangcz/dsh-orchestra</code><button type="button" class="copy" data-copy="npm install -g @lihangcz/dsh-orchestra" aria-label="复制安装命令"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></div>
+      <div class="cmd"><code>npm install -g @lihangcz/lura</code><button type="button" class="copy" data-copy="npm install -g @lihangcz/lura" aria-label="复制安装命令"><svg class="i i-copy" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg><svg class="i i-check" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12l5 5L20 7"/></svg><span class="copy-label">复制</span></button></div>
       <a class="btn btn-key" href="#start">上手</a>
       <a class="btn btn-ghost" href="docs/usage.html">阅读使用手册</a>
     </div>
@@ -455,7 +455,7 @@ run: rmtmggnvcv1r8</code></pre>
     <div class="footer-brand">
       <a class="brand" href="#top" aria-label="回到页首">
         <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path d="M 14 17 L 48 32" fill="none" stroke="var(--track)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M 14 47 L 48 32" fill="none" stroke="var(--track)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="14" cy="17" r="5.2" fill="var(--unit)"/><circle cx="14" cy="47" r="5.2" fill="var(--unit)"/><rect x="41.1" y="25.1" width="13.8" height="13.8" rx="3.9" fill="var(--accent)"/></svg>
-        <span>dsh-orchestra</span>
+        <span>Lura</span>
       </a>
       <p>把不可靠的智能单元，组装成可保证交付质量的图系统。</p>
     </div>
@@ -466,7 +466,7 @@ run: rmtmggnvcv1r8</code></pre>
       </ul>
       <ul class="flinks">
         <li><a href="docs/usage.html">使用手册</a></li>
-        <li><a href="https://www.npmjs.com/package/@lihangcz/dsh-orchestra" target="_blank" rel="noopener">npm 包</a></li>
+        <li><a href="https://www.npmjs.com/package/@lihangcz/lura" target="_blank" rel="noopener">npm 包</a></li>
       </ul>
     </div>
   </div>

@@ -25,7 +25,7 @@
 | `NODE_AGENT_CTRL_SOCKET` | 下行端点地址（M6 已实现：inject/cancel）。POSIX = unix socket 路径；Windows = named pipe `\\.\pipe\...`（ADR-020，Node net 同 API） | 编排器 → 节点 |
 
 - 缺 `NODE_AGENT_EVENTS_FILE` → 节点侧协议实现完全静默（不写、不听，对宿主零干扰）；
-- 路径与布局归编排器所有（当前约定 `<worktree>/.node-agent/events.jsonl` 与下行端点：POSIX `<worktree>/.node-agent/ctrl.sock`（超长回落临时目录）/ Windows named pipe `\\.\pipe\dsh-orchestra-ctrl-<run>-<inst>`，socket 文件路径进 git exclude），节点侧只知道 env 说了什么。
+- 路径与布局归编排器所有（当前约定 `<worktree>/.node-agent/events.jsonl` 与下行端点：POSIX `<worktree>/.node-agent/ctrl.sock`（超长回落临时目录）/ Windows named pipe `\\.\pipe\lura-ctrl-<run>-<inst>`，socket 文件路径进 git exclude），节点侧只知道 env 说了什么。
 - Codex 桥接（`packages/codex-node-runner/`）同样只认这两个 env；`ORCH_CODEX_*`（型号/深度/沙箱/人格等）是运行时适配器与桥接之间的私有装配参数，不属于本协议。
 
 ---
@@ -35,7 +35,7 @@
 每行一个 JSON 对象，`t`（ISO 时间戳）所有行必带；崩溃后残留可读：
 
 ```jsonc
-{"t":"…","proto":1,"type":"hello","impl":"@dsh-orchestra/node-runner@0.1.0","dsh":"0.1.1-rc.2"}
+{"t":"…","proto":1,"type":"hello","impl":"@lura/node-runner@0.1.0","dsh":"0.1.1-rc.2"}
 {"t":"…","type":"turn","n":3,"reason":"max-tokens"}
 {"t":"…","type":"usage","turn":3,"tokens":{"uncachedInputTokens":123,"outputTokens":456,"cacheReadTokens":0,"cacheWriteTokens":0}}
 {"t":"…","type":"tool","name":"bash","summary":"npm test"}
@@ -74,10 +74,10 @@
 
 ## 6. 参考实现
 
-- 节点侧：`packages/node-plugin/`（`@dsh-orchestra/node-runner`，cordis 函数插件形态）；
+- 节点侧：`packages/node-plugin/`（`@lura/node-runner`，cordis 函数插件形态）；
 - 节点侧（Codex 运行时同构实现）：`packages/codex-node-runner/`（随主包分发的桥接进程，以 `codex app-server --stdio` 为宿主：上行 hello/usage/turn/tool 同形，下行 inject→`turn/steer`、cancel→`turn/interrupt`；零 import dsh。FAKE 夹具 `test/fixtures/fake-codex.mjs` 按同一协议实现）；
 - 编排侧消费：`src/scheduler/nodeevents.ts`（唯一翻译点）；
-- FAKE 桩（orchestra 测试设施）的 plugin 行为按本文档实现——桩与真插件是同一协议的两个实现，**理解漂移只能靠真模型冒烟的实握手对账**。
+- FAKE 桩（Lura 测试设施）的 plugin 行为按本文档实现——桩与真插件是同一协议的两个实现，**理解漂移只能靠真模型冒烟的实握手对账**。
 
 ---
 

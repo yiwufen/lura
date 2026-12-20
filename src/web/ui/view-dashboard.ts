@@ -131,7 +131,7 @@ export function renderDashboard(main: HTMLElement): () => void {
       listBox.replaceChildren(
         el('div', { class: 'welcome' }, [
           brandMarkElement('glyph'),
-          el('h1', {}, ['dsh-orchestra']),
+          el('h1', {}, ['Lura']),
           el('p', {}, ['把一个交付任务交给一张 AI 图执行：过程、产物、失败原因，全程在这里可见。']),
           el('p', {}, ['在上方写下任务即可发起第一个 run。']),
           el('p', { class: 'muted' }, [

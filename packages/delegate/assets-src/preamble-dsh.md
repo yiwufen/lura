@@ -1,5 +1,5 @@
 <!-- dsh 宿主前言（唯一源：packages/delegate/assets-src/preamble-dsh.md）。
-  构建时拼接：本前言在前，plugins/dsh-orchestra/skills/dsh-orchestra/SKILL.md 原文
+  构建时拼接：本前言在前，plugins/lura/skills/lura/SKILL.md 原文
   （含 frontmatter）随后，构成 delegate 注册的 skill content。
   正文其余部分与前言冲突时，以前言为准。 -->
 
@@ -12,7 +12,7 @@ env 有 `ORCH_NODE` 即本 skill 失效，立即自行完成任务（不得发�
 ## dsh 侧装配说明
 
 你已身处 dsh 会话——dsh 本体与 `~/.dsh` 凭据两项前置天然满足、永不触碰；剩余装配 =
-`dsh-orchestra` CLI 版本探测三态处置（照手册「前置与首次装配」节执行）。
+`lura` CLI 版本探测三态处置（照手册「前置与首次装配」节执行）。
 
 ## bash 沙箱宽放申请指引（何时申请 / 申请什么）
 

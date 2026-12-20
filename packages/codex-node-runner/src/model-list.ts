@@ -25,7 +25,7 @@ try {
   const rpc = new JsonRpc(child, () => {});
   await rpc.request(
     'initialize',
-    { clientInfo: { name: 'dsh-orchestra', title: 'dsh-orchestra model list', version: '0.1.0' }, capabilities: null },
+    { clientInfo: { name: 'lura', title: 'lura model list', version: '0.1.0' }, capabilities: null },
     15_000,
   );
   rpc.notify('initialized');

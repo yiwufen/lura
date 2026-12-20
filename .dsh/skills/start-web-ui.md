@@ -1,6 +1,6 @@
 ---
 name: start-web-ui
-description: Use when you need to build, serve, or visually inspect/test this repository's web UI (dsh-orchestra), on Windows or POSIX. Covers install/build/serve, Windows build and detached-server workarounds, stale-artifact checks, verified hash routes and API endpoints, and per-view acceptance points (workbench, run detail, node session, studio, graphs, sidebar, add project, theme, token usage).
+description: Use when you need to build, serve, or visually inspect/test this repository's web UI (Lura), on Windows or POSIX. Covers install/build/serve, Windows build and detached-server workarounds, stale-artifact checks, verified hash routes and API endpoints, and per-view acceptance points (workbench, run detail, node session, studio, graphs, sidebar, add project, theme, token usage).
 invocation:
   modelInvocable: true
   userInvocable: true

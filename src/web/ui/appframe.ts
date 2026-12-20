@@ -59,7 +59,7 @@ export function buildShell(root: HTMLElement): Shell {
   const brand = el(
     'button',
     { class: 'sbBrand', title: '回到工作台' },
-    [brandMarkElement('sbBrandMark'), 'orchestra'],
+    [brandMarkElement('sbBrandMark'), 'Lura'],
   );
   brand.addEventListener('click', () => {
     location.hash = '#/';

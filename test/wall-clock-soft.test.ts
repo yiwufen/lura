@@ -199,7 +199,7 @@ test('与 token 软线去重：token 先注入（scope=tokens）→ 墙钟 S 到
 });
 
 test('BudgetGuard.didInject / markInjected：注入标志一次置位', () => {
-  const guard = new BudgetGuard(join(tmpdir(), 'dsh-orchestra-nonexistent-ctrl.sock'), 10_000, 'n1');
+  const guard = new BudgetGuard(join(tmpdir(), 'lura-nonexistent-ctrl.sock'), 10_000, 'n1');
   strictEqual(guard.didInject, false);
   guard.markInjected();
   strictEqual(guard.didInject, true);

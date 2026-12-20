@@ -1,5 +1,5 @@
 /**
- * dsh-orchestra 评估流水线入口（ADR-028）。不做产品子命令——那会进 dist 发布物。
+ * Lura 评估流水线入口（ADR-028）。不做产品子命令——那会进 dist 发布物。
  * 用法：node eval/cli.ts <command> [args]
  */
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -969,7 +969,7 @@ async function cmdAnchorsWorksheet(args: Args, out: Out): Promise<number> {
   lines.push('');
   lines.push('裁决是唯一带正确性标签的数据。每条先看交付，再给裁决；自动推断的处置只是提案。');
   lines.push('');
-  lines.push('- 看某次交付的报告：`dsh-orchestra report --project <项目> --run <run>`（回放的交付把 `--home` 换成结果目录里的 home）');
+  lines.push('- 看某次交付的报告：`lura report --project <项目> --run <run>`（回放的交付把 `--home` 换成结果目录里的 home）');
   lines.push('- 确认提案：`node eval/cli.ts verdict --run <run> --adopt`');
   lines.push('- 改判：`node eval/cli.ts verdict --run <run> --met yes|partial|no [--defect <类别>:<要点>] [--action <处置>] [--note <说明>]`');
   lines.push(`- 缺陷类别：${DEFECT_CATEGORIES.join(' | ')}；处置：${ACTIONS.join(' | ')}`);

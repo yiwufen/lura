@@ -60,7 +60,7 @@ jobs:
         env:
           DSH_HOME: ${{ runner.temp }}/dsh-canary-home
         run: |
-          node dist/cli.js presets install --home "$RUNNER_TEMP/dsh-canary-orchestra-home"
+          node dist/cli.js presets install --home "$RUNNER_TEMP/lura-canary-home"
           test -f "$DSH_HOME/profiles/orchestra-node/package.json"
           test -f "$DSH_HOME/profiles/orchestra-node/pnpm-workspace.yaml"
 
@@ -74,7 +74,7 @@ jobs:
             const v = process.argv[1];
             const m = /^(\d+)\.(\d+)/.exec(v);
             if (!m || !(Number(m[1]) > 0 || Number(m[2]) >= 2)) {
-              console.error('dsh ' + v + ' 落到窗口外（orchestra 仅支持 >=0.2，ADR-025）');
+              console.error('dsh ' + v + ' 落到窗口外（Lura 仅支持 >=0.2，ADR-025）');
               process.exit(1);
             }
           " "$VER"

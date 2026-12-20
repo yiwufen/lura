@@ -94,7 +94,7 @@ test('codex CLI：run --runtime codex 真跑前置检查经假 codex 通过 → 
     .split('\n').filter((l) => l.trim().length > 0).map((l) => JSON.parse(l) as { type: string; [k: string]: unknown });
   assert.equal((events.find((e) => e.type === 'run_started') as { runtime?: string }).runtime, 'codex');
   const hello = events.find((e) => e.type === 'node_hello') as { impl: string };
-  assert.match(hello.impl, /^@dsh-orchestra\/codex-node-runner@/);
+  assert.match(hello.impl, /^@lura\/codex-node-runner@/);
   // 读面（设计 §7.5）：status 的 run 头行与项目 run 列表都带 runtime——CLI 文本能区分 dsh run 与 codex run
   const status = await sh(['status', '--project', 'codex-cli', '--run', runId, '--home', home], env);
   assert.equal(status.code, 0, status.stderr + status.stdout);
@@ -138,7 +138,7 @@ test('codex CLI：宿主命令只经 PATH（npm 形态 shim，无 ORCH_CODEX_CMD
   const runId = /run: ([a-z0-9]+)/.exec(res.stdout)![1]!;
   const events = readFileSync(join(home, 'projects', 'codex-cli-shim', 'events', `${runId}.jsonl`), 'utf8')
     .split('\n').filter((l) => l.trim().length > 0).map((l) => JSON.parse(l) as { type: string; impl?: string });
-  assert.match((events.find((e) => e.type === 'node_hello') as { impl: string }).impl, /^@dsh-orchestra\/codex-node-runner@/, '桥接经 shim 完成握手');
+  assert.match((events.find((e) => e.type === 'node_hello') as { impl: string }).impl, /^@lura\/codex-node-runner@/, '桥接经 shim 完成握手');
 });
 
 test('codex CLI：models --runtime codex 列 codex/<型号> 并标缺省档；doctor 的 codex 段在场/版本/桥接/登录态', async (t) => {

@@ -1,7 +1,7 @@
 /**
  * dsh 环境的模型目录聚合（ADR-016 修订二 → ADR-025 事实源迁移）：dsh web 的模型选择列表 =
  * 全部 LLM 插件的 provider 目录并集。dsh ≥0.2 废弃 settings.yaml，配置存 active profile 的
- * Cordis patch（cordis.patch.yml，entry id 定位的 config 覆盖数组）——orchestra 读侧主事实源
+ * Cordis patch（cordis.patch.yml，entry id 定位的 config 覆盖数组）——Lura 读侧主事实源
  * = orchestra-node profile patch（spawn 实际消费的同一配置，聚合与执行单源）；pi-ai 内置数据
  * 目录降级为 builtin 目录与能力声明（inputModalities）补充源。
  * 值表示 = `<provider>/<型号>` 复合 id（agent-default-model 需要 provider+model 两元）。
@@ -14,7 +14,7 @@ import { commandEntryCandidates } from '../pathenv.ts';
 import { dshHome, ORCHESTRA_PROFILE } from './profile.ts';
 
 /** deepseek-official 缺省目录（llm-deepseek DEFAULT_MODELS；patch llm-deepseek.models 可覆盖）。
- *  兜底常量不带模态（ADR-016 修订四）：orchestra 不复制插件内部 JS 常量里的能力声明——
+ *  兜底常量不带模态（ADR-016 修订四）：Lura 不复制插件内部 JS 常量里的能力声明——
  *  未声明一律 text，能力事实只认 patch / pi-ai data 的显式声明 */
 const DEEPSEEK_DEFAULT_MODELS = ['deepseek-v4-flash', 'deepseek-v4-pro'];
 
@@ -51,7 +51,7 @@ export function profilePatchPathIn(dshHomeDir: string, profile: string = ORCHEST
   return join(dshHomeDir, 'profiles', profile, 'cordis.patch.yml');
 }
 
-/** orchestra spawn 所用 profile 的 patch 路径（读侧聚合与写侧换档的事实源单点） */
+/** Lura spawn 所用 profile 的 patch 路径（读侧聚合与写侧换档的事实源单点） */
 export function profilePatchPath(profile: string = ORCHESTRA_PROFILE): string {
   return profilePatchPathIn(dshHome(), profile);
 }
@@ -104,7 +104,7 @@ export function agentDefaultModelEntry(
 }
 
 /**
- * 沿 PATH 定位 dsh 包根（真实执行体的包，即 orchestra spawn 的同一信任链）：
+ * 沿 PATH 定位 dsh 包根（真实执行体的包，即 Lura spawn 的同一信任链）：
  * PATH 入口候选（pathenv.commandEntryCandidates：win32 npm shim 真身优先 / realpath
  * 回落——shim 脚本副本上溯不到包，须先抽真身）逐级上溯找 name === '@deepseek-ai/dsh'
  * 的 package.json。找不到（未安装/桩脚本）= null。
@@ -368,14 +368,14 @@ export function dshVersionInfo(pathEnv?: string): DshVersionInfo | null {
 
 /** dsh 环境矛盾清单（ADR-025 决策 4：红灯项）——run 前轻检与 doctor 共用。
  *  「配置在他处」= 迁移痕迹（settings.yaml.imported）或其他 profile patch 有 llm-pi-ai，
- *  而 orchestra-node patch 没有——dsh ≥0.2 配置 per-profile，orchestra 读不到即如实报。 */
+ *  而 orchestra-node patch 没有——dsh ≥0.2 配置 per-profile，Lura 读不到即如实报。 */
 export type DshEnvIssue =
   | { kind: 'version-unsupported'; version: string }
   | { kind: 'legacy-settings'; file: string }
   | { kind: 'config-elsewhere'; found: string[]; profilePatch: string };
 
 /** 矛盾检测（纯读）。legacy-settings = `~/.dsh/settings.yaml` 在场（0.1.x 世界残留，dsh ≥0.2
- *  不再消费）；version-unsupported = 装了 dsh 但 <0.2（orchestra 不支持，ADR-025 决策 1） */
+ *  不再消费）；version-unsupported = 装了 dsh 但 <0.2（Lura 不支持，ADR-025 决策 1） */
 export function dshEnvIssues(
   paths: { profilePatch?: string; dshHomeDir?: string; pathEnv?: string } = {},
   ver = dshVersionInfo(paths.pathEnv),
@@ -416,11 +416,11 @@ export function describeDshEnvIssues(issues: readonly DshEnvIssue[]): string {
   for (const it of issues) {
     if (it.kind === 'version-unsupported') {
       lines.push(
-        `dsh ${it.version} < 0.2：orchestra 仅支持 dsh ≥0.2（0.2 起废弃 settings.yaml，配置改 profile patch）——请升级 dsh（npm install -g @deepseek-ai/dsh@latest）或降级 dsh-orchestra`,
+        `dsh ${it.version} < 0.2：Lura 仅支持 dsh ≥0.2（0.2 起废弃 settings.yaml，配置改 profile patch）——请升级 dsh（npm install -g @deepseek-ai/dsh@latest）或降级 lura`,
       );
     } else if (it.kind === 'legacy-settings') {
       lines.push(
-        `检测到 dsh 0.1.x 时代的 ${it.file}：dsh ≥0.2 不再读取该文件（首次启动会单向迁移走）。orchestra 的模型配置在 ${profilePatchPath()}`,
+        `检测到 dsh 0.1.x 时代的 ${it.file}：dsh ≥0.2 不再读取该文件（首次启动会单向迁移走）。Lura 的模型配置在 ${profilePatchPath()}`,
       );
     } else {
       lines.push(
@@ -443,9 +443,9 @@ export interface ProviderSyncResult {
 
 /**
  * 配置同步（ADR-025 修订决策 7）：llm-pi-ai 的用户事实源 = 其他 profile patch（web 为主阵地，
- * 字母序扫描、web 最后处理最高优先），orchestra 维护 orchestra-node patch 内的镜像。
- * 合并语义：providers 字典合并、源覆盖同名、orchestra 特有 provider 保留（源删不跟删）；
- * agent-default-model 只补缺（已有 = 用户为 orchestra 特意选过档，尊重）；无源不动。
+ * 字母序扫描、web 最后处理最高优先），Lura 维护 orchestra-node patch 内的镜像。
+ * 合并语义：providers 字典合并、源覆盖同名、Lura 特有 provider 保留（源删不跟删）；
+ * agent-default-model 只补缺（已有 = 用户为 Lura 特意选过档，尊重）；无源不动。
  * 写侧动作只发生在 install / doctor --fix 显式命令，run 前置检查保持纯读。
  */
 export function syncProviderConfigFromProfiles(

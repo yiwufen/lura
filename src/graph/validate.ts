@@ -409,7 +409,7 @@ export function validateGraph(
         // 随包 preset 不要求 dsh 在 PATH（节点跑在发起时选的运行时上）——撞到这条多半是旧版注册表副本，给方向
         const hint =
           exe === 'dsh'
-            ? '（随包 preset 已不要求 dsh 在 PATH；若从旧版升级，请重跑 dsh-orchestra presets install）'
+            ? '（随包 preset 已不要求 dsh 在 PATH；若从旧版升级，请重跑 lura presets install）'
             : '';
         errors.push(`node '${name}' (${spec.id}@${spec.version}): environment requires '${exe}' not found on PATH${hint}`);
       }

@@ -1,7 +1,7 @@
 /**
  * preset 安装清单与漂移对账（ADR-023，B 形态）：install 落逐文件 sha256 清单，
  * 派发点对账，漂移 = 一句警告——检测、警告、不阻塞、零新事件（init 脏状态警告同型）。
- * 范围只取节点级（orchestra 安装的 preset 副本）；用户级/项目级技能根不进清单不校验。
+ * 范围只取节点级（Lura 安装的 preset 副本）；用户级/项目级技能根不进清单不校验。
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';

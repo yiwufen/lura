@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * skill references 生成器（M29 T29.3）：从 docs/usage.md 抽取对应节生成
- * plugins/dsh-orchestra/skills/dsh-orchestra/references/ 三件——usage.md 是命令面唯一
+ * plugins/lura/skills/lura/references/ 三件——usage.md 是命令面唯一
  * 真理，生成件防手改双源漂移。改 usage.md 后运行 `npm run skill:refs` 重新生成；
  * `npm run skill:refs:check` 校验磁盘与生成内容零漂移（exit 1 = 提交前忘了生成）。
  * check 在本脚本内对比（M35 修复：原 npm script 的 git diff 路径 skills/ 未随 M30
@@ -33,7 +33,7 @@ const generated = {
   'graphs.md': note('内置图 + 内置 preset 一览') + section('## 内置图', '## 自建图指南') + '\n',
 };
 
-const outDir = join(root, 'plugins', 'dsh-orchestra', 'skills', 'dsh-orchestra', 'references');
+const outDir = join(root, 'plugins', 'lura', 'skills', 'lura', 'references');
 
 if (process.argv.includes('--check')) {
   const drifted = Object.entries(generated).filter(([name, content]) => {
@@ -53,5 +53,5 @@ if (process.argv.includes('--check')) {
   for (const [name, content] of Object.entries(generated)) {
     writeFileSync(join(outDir, name), content);
   }
-  console.log('generated: plugins/dsh-orchestra/skills/dsh-orchestra/references/{commands,errors,graphs}.md');
+  console.log('generated: plugins/lura/skills/lura/references/{commands,errors,graphs}.md');
 }

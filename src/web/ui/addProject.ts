@@ -422,7 +422,7 @@ export function openAddProject(opts: AddProjectOptions = {}): void {
     status.replaceChildren();
     if (error !== null) status.append(errorBar(error));
     else if (!busy && dup !== null) status.append(el('div', { class: 'apNote' }, [dupNote(dup)]));
-    if (busy) status.append(el('div', { class: 'apBusy' }, ['正在初始化…（dsh-orchestra init 运行中，完成后自动刷新列表）']));
+    if (busy) status.append(el('div', { class: 'apBusy' }, ['正在初始化…（lura init 运行中，完成后自动刷新列表）']));
   }
 
   /** URL 形态主体：slug 预览行（空输入 = 前缀与命名规则提示） */

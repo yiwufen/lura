@@ -2,7 +2,7 @@
 import { readFileSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
-var name = "@dsh-orchestra/delegate";
+var name = "@lura/delegate";
 var inject = ["skills"];
 function apply(ctx) {
   try {

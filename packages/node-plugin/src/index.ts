@@ -1,4 +1,4 @@
-// @dsh-orchestra/node-runner：节点代理协议（docs/node-protocol.md）的 dsh 参考实现。
+// @lura/node-runner：节点代理协议（docs/node-protocol.md）的 dsh 参考实现。
 // 形态：cordis 函数插件（named exports: name / inject / apply，无 default export）。
 // 纪律：插件是节点的出口器官——对上只认协议（env + NDJSON + socket），对内才耦合 dsh；
 // 零决策（预算/路由判断在 supervisor）、不打宿主 stdout、一切副作用 try-catch 隔离
@@ -13,7 +13,7 @@ import type { Session, SessionEvent } from '@deepseek-ai/dsh-session';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { helloLine, toolSummary, turnLine, usageLine, type ProtocolLine, type UsageTokens } from './protocol.ts';
 
-export const name = '@dsh-orchestra/node-runner';
+export const name = '@lura/node-runner';
 
 // token-meter 装载时向 sessionProjections 注册 tokenUsage 投影；两者皆 dsh-base 默认装载
 export const inject = ['tokenMeter'];

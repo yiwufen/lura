@@ -318,7 +318,7 @@ test('cli: -v/--version 与 -h/--help 入口（A1–A4/A9）', async () => {
   const pkg = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as { version: string };
   const v1 = await sh(process.execPath, [CLI, '--version']);
   strictEqual(v1.code, 0, v1.stderr);
-  ok(new RegExp(`^dsh-orchestra ${pkg.version}\\n?$`).test(v1.stdout), v1.stdout);
+  ok(new RegExp(`^lura ${pkg.version}\\n?$`).test(v1.stdout), v1.stdout);
   const v2 = await sh(process.execPath, [CLI, '-v']);
   strictEqual(v2.code, 0, v2.stderr);
   strictEqual(v2.stdout, v1.stdout, '-v 与 --version 等价');
@@ -334,7 +334,7 @@ test('cli: -v/--version 与 -h/--help 入口（A1–A4/A9）', async () => {
   ]) {
     ok(help.stdout.includes(c), `帮助含子命令 ${c}`);
   }
-  ok(help.stdout.split('\n').filter((l) => l.startsWith('dsh-orchestra ')).length >= 2, '帮助含示例命令行');
+  ok(help.stdout.split('\n').filter((l) => l.startsWith('lura ')).length >= 2, '帮助含示例命令行');
   ok(help.stdout.includes('<cmd> -h'), '帮助含单命令用法提示');
 });
 
@@ -1044,7 +1044,7 @@ test('cli M27: merge 有 origin 分流正形——方向反转检出 run 分支�
   strictEqual(parents.length, 3, `--no-ff 双亲合并提交：${parents.join(' ')}`);
   strictEqual(
     await q(src, ['log', '-1', '--format=%s', 'HEAD']),
-    `orchestra: merge main into run ${runId}`,
+    `lura: merge main into run ${runId}`,
     '合并提交 message 表达方向（main → run 分支）',
   );
   ok(mergeRes.stdout.includes('git pull --ff-only'), `收尾引导含 main 快进纪律：${mergeRes.stdout}`);
@@ -1158,7 +1158,7 @@ test('cli: --version 打印包版本（M29）', async () => {
   const res = await sh(process.execPath, [CLI, '--version']);
   strictEqual(res.code, 0, res.stderr);
   const pkg = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as { version: string };
-  strictEqual(res.stdout.trim(), `dsh-orchestra ${pkg.version}`);
+  strictEqual(res.stdout.trim(), `lura ${pkg.version}`);
 });
 
 test('cli: projects 空 home 诚实空清单；注册项目概览与最近活跃排序（M29）', async (t: TestContext) => {

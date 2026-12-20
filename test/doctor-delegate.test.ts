@@ -10,7 +10,7 @@ stubDshOnPath();
 
 /**
  * 防递归闸 3（docs/implementation.md §10.6 闸 3）：doctor 对 orchestra-node profile
- * bundles 的对账——误装 @dsh-orchestra/delegate = 红灯 + 递归警告 + 卸载指引。
+ * bundles 的对账——误装 @lura/delegate = 红灯 + 递归警告 + 卸载指引。
  * 断言钉输出文本不钉退出码（doctor 退出码受 dsh 在场与否影响，跨环境不稳）。
  * CLI 子进程模式（cli.test.ts 同款：node 直跑 src/cli.ts 源码形态）。
  */
@@ -48,22 +48,22 @@ function seedProfileBundles(dshHomeDir: string, bundles: string[]): void {
   );
 }
 
-test('doctor 对账：bundles 误含 @dsh-orchestra/delegate——红灯行 + 递归警告 + 卸载指引', async (t: TestContext) => {
+test('doctor 对账：bundles 误含 @lura/delegate——红灯行 + 递归警告 + 卸载指引', async (t: TestContext) => {
   const root = tmpRoot(t);
   const dshHomeDir = join(root, 'dsh-home');
   mkdirSync(dshHomeDir, { recursive: true });
   seedProfileBundles(dshHomeDir, [
     '@deepseek-ai/dsh-base',
     '@deepseek-ai/dsh-headless',
-    '@dsh-orchestra/node-runner',
-    '@dsh-orchestra/delegate',
+    '@lura/node-runner',
+    '@lura/delegate',
   ]);
 
   const res = await sh(process.execPath, [CLI, 'doctor'], { env: { DSH_HOME: dshHomeDir } });
-  ok(res.stdout.includes('@dsh-orchestra/delegate'), res.stdout + res.stderr);
+  ok(res.stdout.includes('@lura/delegate'), res.stdout + res.stderr);
   ok(res.stdout.includes('无限递归'), `递归风险说明应在场：${res.stdout}`);
   ok(
-    res.stdout.includes('dsh plugin --profile orchestra-node remove @dsh-orchestra/delegate'),
+    res.stdout.includes('dsh plugin --profile orchestra-node remove @lura/delegate'),
     `卸载指引命令应在场：${res.stdout}`,
   );
 });
@@ -72,9 +72,9 @@ test('doctor 对账：bundles 不含 delegate——无此报错行', async (t: T
   const root = tmpRoot(t);
   const dshHomeDir = join(root, 'dsh-home');
   mkdirSync(dshHomeDir, { recursive: true });
-  seedProfileBundles(dshHomeDir, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless', '@dsh-orchestra/node-runner']);
+  seedProfileBundles(dshHomeDir, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless', '@lura/node-runner']);
 
   const res = await sh(process.execPath, [CLI, 'doctor'], { env: { DSH_HOME: dshHomeDir } });
-  ok(!res.stdout.includes('@dsh-orchestra/delegate'), `不应报 delegate 误装：${res.stdout}`);
+  ok(!res.stdout.includes('@lura/delegate'), `不应报 delegate 误装：${res.stdout}`);
   ok(!res.stdout.includes('无限递归'), `不应报递归警告：${res.stdout}`);
 });

@@ -169,7 +169,7 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
     await rpc.request(
       'initialize',
       {
-        clientInfo: { name: 'dsh-orchestra', title: 'dsh-orchestra codex node runner', version: runnerVersion() },
+        clientInfo: { name: 'lura', title: 'lura codex node runner', version: runnerVersion() },
         capabilities: null,
       },
       30_000,
@@ -252,7 +252,7 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
     return { ok: false, error: 'unknown-command' };
   }, log);
   await server.ready;
-  emit(helloLine(`@dsh-orchestra/codex-node-runner@${runnerVersion()}`));
+  emit(helloLine(`@lura/codex-node-runner@${runnerVersion()}`));
 
   let exitCode = 1;
   try {

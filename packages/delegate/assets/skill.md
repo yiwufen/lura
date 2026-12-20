@@ -1,5 +1,5 @@
 <!-- dsh 宿主前言（唯一源：packages/delegate/assets-src/preamble-dsh.md）。
-  构建时拼接：本前言在前，plugins/dsh-orchestra/skills/dsh-orchestra/SKILL.md 原文
+  构建时拼接：本前言在前，plugins/lura/skills/lura/SKILL.md 原文
   （含 frontmatter）随后，构成 delegate 注册的 skill content。
   正文其余部分与前言冲突时，以前言为准。 -->
 
@@ -12,7 +12,7 @@ env 有 `ORCH_NODE` 即本 skill 失效，立即自行完成任务（不得发�
 ## dsh 侧装配说明
 
 你已身处 dsh 会话——dsh 本体与 `~/.dsh` 凭据两项前置天然满足、永不触碰；剩余装配 =
-`dsh-orchestra` CLI 版本探测三态处置（照手册「前置与首次装配」节执行）。
+`lura` CLI 版本探测三态处置（照手册「前置与首次装配」节执行）。
 
 ## bash 沙箱宽放申请指引（何时申请 / 申请什么）
 
@@ -38,23 +38,23 @@ dsh 的 bash 工具跑在文件沙箱内（缺省只写会话工作区）。
 5. 被杀 / 中断走手册恢复剧本。
 
 ---
-name: dsh-orchestra
+name: lura
 description: >-
-  dsh-orchestra 端到端交付运行时（CLI）的 agent 操作手册：把代码任务委托给交付环
+  Lura 端到端交付运行时（CLI）的 agent 操作手册：把代码任务委托给交付环
   （需求 → 实现 ⇄ 独立验证红回环），产出经独立验证、可审阅可回退的 mainline 分支。
-  仅当用户显式委托时使用：点名 dsh-orchestra / 交付流水线 / 交付环，或明确表达委托交付
+  仅当用户显式委托时使用：点名 Lura / 交付流水线 / 交付环，或明确表达委托交付
   语义——"把这个任务端到端交付掉，要独立验证"、"交给流水线做"、"走完整交付流水线"。
-  Use only on explicit delegation: the user names dsh-orchestra or explicitly asks for
+  Use only on explicit delegation: the user names Lura or explicitly asks for
   end-to-end delivery with independent verification. 不要在普通编码请求（"实现 X / 修 Y /
   重构 Z"）上自动使用本 skill——是否从"自己写代码"切换为"委托交付"是用户的决策，
   不由触发器猜测。不适用：代码问答/讲解/审阅/调研、非 git 仓库。
 ---
 
-# dsh-orchestra：端到端交付操作手册
+# Lura：端到端交付操作手册
 
 ## 心智模型（先读这个）
 
-用户把一个代码任务委托给 dsh-orchestra，它组织一张**交付环**（需求 → 实现 ⇄ 独立验证
+用户把一个代码任务委托给 Lura，它组织一张**交付环**（需求 → 实现 ⇄ 独立验证
 的红回环，验证不过带着证据回炉重修；改完自检即可的小任务自动收敛为单节点一杆到底；
 大型可分解任务可选 [重型] dev-flow 并行流水线），产出一条**经独立验证的 mainline 分支**。
 
@@ -64,8 +64,8 @@ description: >-
 回退）对一切代码变更成立；任务大小与验证需要只决定形态（composer 先看任务成立与结构
 够不够，改完自检即可的小任务收敛单节点），不决定进不进。
 
-- 命令面：`dsh-orchestra <cmd>`；裸跑打印命令清单（退出码 2）；版本探测
-  `dsh-orchestra --version`
+- 命令面：`lura <cmd>`；裸跑打印命令清单（退出码 2）；版本探测
+  `lura --version`
 - 真跑耗真实 token（旗舰 code-loop 实测约 160k/次；[重型] dev-flow 0.5M–1M 量级）、
   时长 10min–1h+；`web` 起本机图形界面（给人看）
 - 命令参数拿不准 → 读 references/commands.md；报错对照 references/errors.md；
@@ -102,15 +102,15 @@ description: >-
 
 ## 前置与首次装配（每台机一次）
 
-1. 版本探测 `dsh-orchestra --version`，三态处置（本 skill 依赖 ≥ 0.8.1 的读口
+1. 版本探测 `lura --version`，三态处置（本 skill 依赖 ≥ 0.8.1 的读口
    projects / graphs list / models / --version）：
-   - 输出 `dsh-orchestra <版本>` 且 ≥ 0.8.1 → 就绪；
+   - 输出 `lura <版本>` 且 ≥ 0.8.1 → 就绪；
    - 命令不在 PATH（`command -v` 无果）→ 未安装；
    - 裸跑打印命令清单、退出 2（旧版无 `--version` 旗标）或版本 < 0.8.1 → 版本过旧。
    未安装 / 版本过旧**都先向用户呈现检测结果**（现版本、需要的版本、缺的读口），
-   **征得同意后**才执行 `npm install -g @lihangcz/dsh-orchestra@latest`（装机与升级
+   **征得同意后**才执行 `npm install -g @lihangcz/lura@latest`（装机与升级
    同属外发动作，逐次征得同意；网络或权限失败如实转达，不自行换源、不 sudo）。
-2. 真跑前一次性装配：`dsh-orchestra presets install`（幂等；装内置 preset 与模型配置）
+2. 真跑前一次性装配：`lura presets install`（幂等；装内置 preset 与模型配置）
 3. dsh 在 PATH、模型凭据在 `~/.dsh` 原位即可——**你永远不碰、不复制、不要求用户提供
    `~/.dsh` 的内容**
 
@@ -120,7 +120,7 @@ description: >-
 
 ```
 📋 发车单
-- 确认后动作：启动 `dsh-orchestra run`（后台任务，节点由 dsh 真跑、消耗真实 token）
+- 确认后动作：启动 `lura run`（后台任务，节点由 dsh 真跑、消耗真实 token）
 - Windows 真跑权限（在 Windows 上展示）：所有节点均请求 danger-full-access，可用当前账户权限修改源仓和本地配置。仅运行可信任务。
 - 适配评估：🟢 绿灯（或 🟡 一句话提示；🔴 不出现在发车单——红旗在上一节就地处理）
 - 项目：已注册 <slug> ｜ 新注册（克隆为基座仓，节点将执行仓库中的构建配置——需用户同意）
@@ -131,7 +131,7 @@ description: >-
 - 成本量级：<按图给区间或实测数>
 ```
 
-- 图清单现场取：`dsh-orchestra graphs list`（每行 name@version、来源、节点数、⏸门禁
+- 图清单现场取：`lura graphs list`（每行 name@version、来源、节点数、⏸门禁
   标记、description；机制图/重型图带标注）。**不要硬编码图清单**——注册图因用户而异。
 - 推荐规则（随清单标注走）：常规代码交付 → `code-loop`（旗舰交付环，实测约 160k
   token/次——验证不对称任务的首选）；影响面小的明确小改动 → `code-single`（[原子]
@@ -144,20 +144,20 @@ description: >-
   产出 spec（逐条验收清单 + 任务原文对账表 + 歧义与假设，ADR-027）——spec 一登记我读一次
   对账结果再让它往下走（做法见「监控协议」第 5 步）。验收清单是全环唯一判据：它漏了
   或放宽了你的要求，后面全绿也不算数。
-- **节点模型行取值**：跑一次 `dsh-orchestra models`，填带「（全局缺省档）」标注的型号
+- **节点模型行取值**：跑一次 `lura models`，填带「（全局缺省档）」标注的型号
   复合 id（有效模型 = 覆盖 > preset 声明 > 全局缺省档；用户细调过则填收集到的覆盖值）；
   推荐 ux-loop 时视觉评估节点为 preset 声明的 vision 档——发车前无精确读口，按此粒度
   如实说明。
 - **节点级细调（用户要求时）**：仅显式选图可用（现场构图节点未定，如实说明不可覆盖）。
   展开该图逐节点配置表（图节点清单 + 缺省姿态），四个维度**按节点单独**覆盖——模型 /
-  思考深度 / token 上限 / 时限；可选模型以 `dsh-orchestra models` 输出为值域（· vision
+  思考深度 / token 上限 / 时限；可选模型以 `lura models` 输出为值域（· vision
   标注；preset 声明 vision 需求的节点选无标注型号会被发起期拒绝），收集后翻译为
   `--node-model` / `--node-effort` / `--node-budget` / `--node-time` 旗标进发车命令。
   未被点名的节点全部跟随缺省；fanout 并行轨共用节点契约，不可轨级分别配置。
 - 发车前先 `status --project <slug>` 扫一眼：有等门禁的旧 run 先处理再开新的。
-- 新项目注册：`dsh-orchestra init <path|url> --name <slug>`；已注册项目纪律 =
+- 新项目注册：`lura init <path|url> --name <slug>`；已注册项目纪律 =
   **先提交，再发车**（每次 run 启动自动从源仓库同步基线，本地新提交无需手动推送）。
-- 发车：`dsh-orchestra run --project <slug> --task "<任务书>" --graph <name> --base <ref>`。
+- 发车：`lura run --project <slug> --task "<任务书>" --graph <name> --base <ref>`。
 
 ## 对话层编排（多 run，不进运行时）
 
@@ -195,7 +195,7 @@ description: >-
 1. `run` 以后台任务启动（真跑可达小时级，绝不同步等）。
 2. 立刻 `status --project <slug>` 一次抓 run id（列表顶部最新；`run: <id>` 行要命令结束
    才打印，这是中途唯一发现手段）。
-3. 静默等后台任务的退出通知；期间可建议用户开 `dsh-orchestra web` 盯实时图（监督是
+3. 静默等后台任务的退出通知；期间可建议用户开 `lura web` 盯实时图（监督是
    人的注意力活，你只管终态）。
 4. 退出后**读输出尾部文字判态，不认退出码**（delivered / awaiting-confirm / aborted
    都退出 0）：
@@ -259,7 +259,7 @@ description: >-
 
 run 是小时级的，会话大概率活不过它。新会话里一切从命令推导，不追问用户要信息：
 
-1. `dsh-orchestra projects` → 按 source 匹配当前工作目录定位 slug；
+1. `lura projects` → 按 source 匹配当前工作目录定位 slug；
 2. `status --project <slug>` → 找到目标 run（等门禁的、在跑的、最近的都在列）；
 3. 非终态且无进程在跑 → `resume --project <slug> --run <id>`（探活与孤儿收敛 CLI 自己
    处理）。**绝不并行出第二个 supervisor**——resume 前先 status 确认没有活进程。

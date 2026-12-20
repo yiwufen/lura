@@ -1,6 +1,6 @@
 # 官网镜像部署（ghcr + Caddy）
 
-镜像已就绪：`ghcr.io/yiwufen/dsh-orchestra-web`（私有 package，CI 随 main 自动构建）。
+镜像已就绪：`ghcr.io/yiwufen/lura-web`（私有 package，CI 随 main 自动构建）。
 
 | 标签 | 语义 |
 |---|---|
@@ -27,9 +27,9 @@ Caddy 是容器 → 官网容器加入同一 docker 网络，不发布端口，C
 ```yaml
 # docker-compose.yml
 services:
-  dsh-orchestra-web:
-    image: ghcr.io/yiwufen/dsh-orchestra-web:latest
-    container_name: dsh-orchestra-web
+  lura-web:
+    image: ghcr.io/yiwufen/lura-web:latest
+    container_name: lura-web
     restart: unless-stopped
     networks: [caddy]        # ← 改成你环境里 Caddy 所在的网络名
 
@@ -50,7 +50,7 @@ Caddyfile 追加站点（TLS 自动签续，无需任何证书配置）：
 
 ```caddyfile
 your-domain.example {
-    reverse_proxy dsh-orchestra-web:80
+    reverse_proxy lura-web:80
 }
 ```
 
@@ -66,8 +66,8 @@ docker exec <Caddy容器名> caddy reload --config /etc/caddy/Caddyfile
 
 ```yaml
 services:
-  dsh-orchestra-web:
-    image: ghcr.io/yiwufen/dsh-orchestra-web:latest
+  lura-web:
+    image: ghcr.io/yiwufen/lura-web:latest
     restart: unless-stopped
     ports: ["127.0.0.1:8080:80"]
 ```

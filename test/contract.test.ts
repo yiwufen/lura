@@ -177,7 +177,7 @@ test('contract: multiple + optional 目录输出——缺席不判缺失，在�
 
 /** 在 worktree 里做一次提交（git 信道产出存在） */
 function git0(wt: string): Promise<void> {
-  const id = ['-c', 'user.name=dsh-orchestra', '-c', 'user.email=orchestra@local'];
+  const id = ['-c', 'user.name=lura', '-c', 'user.email=lura@local'];
   const run = (args: string[]): Promise<void> =>
     new Promise((resolve, reject) => {
       execFile('git', [...id, ...args], { cwd: wt }, (e) => (e ? reject(e) : resolve()));

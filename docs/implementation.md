@@ -1,4 +1,4 @@
-# dsh-orchestra 实现指南
+# Lura 实现指南
 
 改模块先查 §5，再读对应机制。设计约束见[设计正文](./design.md)和[架构决策](./decisions.md)，进度与未决冲突见[路线图](./roadmap.md)。已收口阶段的实测底账由 Git 历史保存，现行约束只在本文件维护。
 
@@ -235,7 +235,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **launchNode 诚实失败**：child 补挂 `error` 事件——spawn 失败（ENOENT 等）resolve `{code:null, signal:null, timedOut:false, spawnError}`（SpawnResult 可选字段），done 永久 pending（run 挂死）根修；handleExit 对 spawnError 复用 attempt_failed 落败（不新增事件类型）。Linux 净收益（原 ENOENT 同样挂死）。
 - **组杀方言（process.ts 内部）**：私有 `canKillTree()` 收口（POSIX = groupAddressingSupported()；win32 = taskkill 可用性探测一次缓存）——**外部 API 签名全不变**（terminate/ensureGroupDead/probeGroup），loop/resume/reconcile 零改动。win32 原语 = `execFile('taskkill', ['/PID', pid, '/T', '/F'])`（无 shell，错误吞 best-effort）；墙钟回调（§6.14 能力缺席分支的方言化）：`ctrlEndpoint` 在（增强节点）→ sendCommand inject 收尾指令（budget.ts soft 同源 wrapupText）→ 宽限 → taskkill；黑盒直接 taskkill；**POSIX 路径逐字节不变**。probeGroup win32 = probePid(组长) 三态映射。cmdStop win32 = taskkill 树杀 supervisor + awaitPidExit（SIGINT 跨进程不可达；130/stop_requested Windows 如实缺席，恢复由 resume 承接）。launchNode opts 增可选 `ctrlEndpoint`（loop.ts 传 sockPath，变量已在手）。测试缝：killTree 原语注入（internals.platform 先例）。
 - **起始时刻入锁（消 /proc，ADR-019 决策 2 修订）**：runlock writeLock 增 `startMs = Date.now() − process.uptime()×1000`（旧锁缺字段容忍）；judgeSupervisor 阶梯简化 = 无锁→dead / pid 亡→dead / 其余→alive（startMs 审计事实）；procStartMs 删除。Windows 活 run 的 stopped-unknown 误报消除；复用对账语义变化与误判方向分析见 ADR-020 决策 4。
-- **ctrl 端点地址词汇（ipc.ts 新立）**：`agentCtrlPath(run, inst, agentDir)`——win32 = `\\.\pipe\dsh-orchestra-ctrl-<run>-<inst>`（sanitizeSlug 过滤）；POSIX = worktree 内 ctrl.sock + 100 字符护栏回落 tmpdir（原逻辑迁入）；`isPipeEndpoint(path)` 判别。loop.ts 路径决策改消费；插件/FAKE 桩残留 unlink 对 pipe 端点跳过（pipe 随末句柄自灭）；协议词汇零改动（node-protocol.md 措辞同步三处：下行信道按平台双形）。**验收读数 = Windows happy run `delivered:true` + `enforcement_gap` 归零**。
+- **ctrl 端点地址词汇（ipc.ts 新立）**：`agentCtrlPath(run, inst, agentDir)`——win32 = `\\.\pipe\lura-ctrl-<run>-<inst>`（sanitizeSlug 过滤）；POSIX = worktree 内 ctrl.sock + 100 字符护栏回落 tmpdir（原逻辑迁入）；`isPipeEndpoint(path)` 判别。loop.ts 路径决策改消费；插件/FAKE 桩残留 unlink 对 pipe 端点跳过（pipe 随末句柄自灭）；协议词汇零改动（node-protocol.md 措辞同步三处：下行信道按平台双形）。**验收读数 = Windows happy run `delivered:true` + `enforcement_gap` 归零**。
 
 ---
 
@@ -298,13 +298,13 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **Codex 同构实现**：`packages/codex-node-runner` 不依赖 dsh，直接以 `codex app-server --stdio` 为宿主实现同一协议（N1 = `turn/steer` / `turn/interrupt`，N2 = `thread/tokenUsage/updated`，N3 = `turn/completed` 的 status/error 映射）。零决策纪律相同：注入文本与取消时机由 supervisor 决定，桥接只翻译事实与执行控制请求。宿主 spawn（桥接、黑盒回退、`model/list`）一律经 `src/pathenv.ts` 的 `spawnPlan`，与运行时探测走同一条信任链——npm 安装形态的 `codex.cmd` 由它直启，不经 shell；桥接的 hello 在下行通道（控制服务器）监听就绪后才发，监听失败即走黑盒回退。`turn/completed` 失败文本的 reason 归类只认输出上限与上下文窗口（`max-tokens`），鉴权、限额、配额类文本归 `error`，文本原样随 turn 行透出。
 - 契约见[节点协议](./node-protocol.md)，supervisor 侧消费落点见 §6.10。
 
-## 10.2 委托插件（`@dsh-orchestra/delegate`）
+## 10.2 委托插件（`@lura/delegate`）
 
-dsh 宿主的委托操作面出口：以 cordis 函数插件把四宿主单源的 dsh-orchestra skill 注册进用户会话（`ctx.skills.register`），让会话里的 agent 拿到发车与收车手册。它只注册 skill，零预算判断、零终态分类、零 spawn 决策。
+dsh 宿主的委托操作面出口：以 cordis 函数插件把四宿主单源的 lura skill 注册进用户会话（`ctx.skills.register`），让会话里的 agent 拿到发车与收车手册。它只注册 skill，零预算判断、零终态分类、零 spawn 决策。
 
-- **单源**：源包 `packages/delegate/`；skill 正文与 references 原样来自 `plugins/dsh-orchestra/skills/dsh-orchestra/`，dsh 差异全部收敛在 `assets-src/preamble-dsh.md`；description 构建时从四宿主 frontmatter 抽取。`plugins/dsh-delegate/` 是纯产物（无 scripts），CI 校验零漂移（`test/plugins.test.ts`）。
+- **单源**：源包 `packages/delegate/`；skill 正文与 references 原样来自 `plugins/lura/skills/lura/`，dsh 差异全部收敛在 `assets-src/preamble-dsh.md`；description 构建时从四宿主 frontmatter 抽取。`plugins/dsh-delegate/` 是纯产物（无 scripts），CI 校验零漂移（`test/plugins.test.ts`）。
 - **组合不集成**：只认 `ctx.skills` 服务面，宿主缺席即静默不激活；运行时依赖为零，dist 自包含。git `#path:` 安装，不走 npm，不进 marketplace.json。
-- **防递归三道闸**：orchestra 真节点就是 dsh 会话，delegate 若装进节点侧 profile 会让节点任务再次发车。① supervisor 真节点 spawn env 恒注入 `ORCH_NODE=1`（FAKE 不注入），插件探测到即静默不注册；② 前言红线行「env 有 `ORCH_NODE` 即本 skill 失效，立即自行完成任务」兜底手工装配；③ `doctor` 读 `orchestra-node` profile 的 bundles，误含 delegate 即红灯并给卸载指引。
+- **防递归三道闸**：Lura 真节点就是 dsh 会话，delegate 若装进节点侧 profile 会让节点任务再次发车。① supervisor 真节点 spawn env 恒注入 `ORCH_NODE=1`（FAKE 不注入），插件探测到即静默不注册；② 前言红线行「env 有 `ORCH_NODE` 即本 skill 失效，立即自行完成任务」兜底手工装配；③ `doctor` 读 `orchestra-node` profile 的 bundles，误含 delegate 即红灯并给卸载指引。
 - 安装与使用见[插件说明](../plugins/README.md)。
 
 ---

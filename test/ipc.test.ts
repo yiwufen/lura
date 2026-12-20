@@ -11,8 +11,8 @@ import { agentCtrlPath, isPipeEndpoint } from '../src/ipc.ts';
  */
 
 test('isPipeEndpoint：pipe 前缀判别（纯字符串，任意宿主）', () => {
-  strictEqual(isPipeEndpoint('\\\\.\\pipe\\dsh-orchestra-ctrl-r1-req-1'), true);
-  strictEqual(isPipeEndpoint('/tmp/orch-ctrl-r1-req-1.sock'), false);
+  strictEqual(isPipeEndpoint('\\\\.\\pipe\\lura-ctrl-r1-req-1'), true);
+  strictEqual(isPipeEndpoint('/tmp/lura-ctrl-r1-req-1.sock'), false);
   strictEqual(isPipeEndpoint('C:\\wt\\.node-agent\\ctrl.sock'), false);
   strictEqual(isPipeEndpoint('\\\\.\\pipe\\'), true);
 });
@@ -20,10 +20,10 @@ test('isPipeEndpoint：pipe 前缀判别（纯字符串，任意宿主）', () =
 test('agentCtrlPath win32：named pipe 形态 + run/inst sanitize（win32 宿主真锚）', (t: TestContext) => {
   if (process.platform !== 'win32') return;
   const p = agentCtrlPath('rAbc123', 'requirement-1', join(t.tmpdir ?? tmpdir(), 'agent'));
-  strictEqual(p, '\\\\.\\pipe\\dsh-orchestra-ctrl-rAbc123-requirement-1');
+  strictEqual(p, '\\\\.\\pipe\\lura-ctrl-rAbc123-requirement-1');
   // 非法字符经 sanitizeSlug 收敛（pipe 名字符集约束）
   const p2 = agentCtrlPath('r:1', 'a<b>c', 'ignored');
-  strictEqual(p2, '\\\\.\\pipe\\dsh-orchestra-ctrl-r-1-a-b-c');
+  strictEqual(p2, '\\\\.\\pipe\\lura-ctrl-r-1-a-b-c');
 });
 
 test('agentCtrlPath POSIX：短路径随 worktree、超 100 字符回落临时目录（Linux CI 真锚）', (t: TestContext) => {
@@ -32,5 +32,5 @@ test('agentCtrlPath POSIX：短路径随 worktree、超 100 字符回落临时�
   strictEqual(agentCtrlPath('r1', 'req-1', short), join(short, 'ctrl.sock'), '短路径随 worktree（生命周期自包含）');
   const deep = `${tmpdir()}/${'long/'.repeat(30)}.node-agent`;
   const fallback = agentCtrlPath('r2', 'req-2', deep);
-  strictEqual(fallback, join(tmpdir(), 'orch-ctrl-r2-req-2.sock'), '超 sun_path 上限回落临时目录短路径');
+  strictEqual(fallback, join(tmpdir(), 'lura-ctrl-r2-req-2.sock'), '超 sun_path 上限回落临时目录短路径');
 });

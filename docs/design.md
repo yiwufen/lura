@@ -1,4 +1,4 @@
-# dsh-orchestra 设计文档
+# Lura 设计文档
 
 > **一句话**：用唯一形态的标准节点（preset，底下是 dsh 或 Codex 运行时）+ 一份制品契约 + 一个薄运行时，把不可靠的智能单元组装成可保证交付质量的图系统。复杂性只花在契约和验证上，一分不花在拓扑上。
 
@@ -18,7 +18,7 @@
 
 ### 1.1 定位
 
-**dsh-orchestra 是跑在用户本机的 AI 端到端交付运行时。** 它以 preset 为唯一形态的节点（承载会话的运行时可为 dsh 或 Codex，[ADR-032](./decisions.md#adr-032)）、以图为可编排的过程知识载体，用「制品契约 + git 统一基座 + 薄运行时」把不可靠的智能单元组装成可保证交付质量的图系统。
+**Lura 是跑在用户本机的 AI 端到端交付运行时。** 它以 preset 为唯一形态的节点（承载会话的运行时可为 dsh 或 Codex，[ADR-032](./decisions.md#adr-032)）、以图为可编排的过程知识载体，用「制品契约 + git 统一基座 + 薄运行时」把不可靠的智能单元组装成可保证交付质量的图系统。
 
 **核心需求**：让 AI 的端到端交付能力在用户本机的 C端环境运行时中出现。
 
@@ -464,7 +464,7 @@ while run 未终态:
 - **零决策纪律**：指令内容由 supervisor 决定，读数与原因只陈述事实；插件内没有任何路由或预算判断。
 - **永远不进插件**：契约验证（信任边界在 supervisor 登记时）、图语义、制品搬运、模型路由。
 - **双模式**：事件文件中出现 `hello` 即增强模式；缺席即黑盒模式，墙钟预算、进程组终止、退出码判定。降级只降经济性与归因，不降正确性。
-- **增强件按运行时实现**：dsh = `orchestra-node` profile 内的 cordis 插件；codex = 随包分发的桥接进程 `@dsh-orchestra/codex-node-runner`（以 `codex app-server --stdio` 为宿主，同一 NDJSON 协议、同一 inject/cancel 下行）。两处都只补 N1–N3，零路由决策；缺席即各自运行时的黑盒形态（[ADR-032](./decisions.md#adr-032)）。
+- **增强件按运行时实现**：dsh = `orchestra-node` profile 内的 cordis 插件；codex = 随包分发的桥接进程 `@lura/codex-node-runner`（以 `codex app-server --stdio` 为宿主，同一 NDJSON 协议、同一 inject/cancel 下行）。两处都只补 N1–N3，零路由决策；缺席即各自运行时的黑盒形态（[ADR-032](./decisions.md#adr-032)）。
 - **观测流是增强件**：tool 调用等事件上行有会话日志作外部替代，缺席不损任何保证。
 
 契约（env 寻址、NDJSON 上行、`inject` / `cancel` 下行、宽容消费）见[节点协议](./node-protocol.md)；supervisor 侧消费与预算守卫见[实现指南 §6.10](./implementation.md)。
@@ -621,7 +621,7 @@ while run 未终态:
 
 ## 18. web 用户面（v6，[ADR-011](./decisions.md#adr-011)、[ADR-012](./decisions.md#adr-012)）
 
-C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模式（`dsh-orchestra web`）承载监督回路——**读懂**（图可视化 + 执行叠加 + 节点内运行会话）、**判断**（图结构 × 执行事实对照）、**纠偏**（发起 / 门禁 / 重跑）、**沉淀**（图库，M21）。第一性：agent 构图（composer）消解了制图效率问题，用户角色收敛为图的审阅者，体验 = 监督回路闭合——web 把 CLI 的拉模式文本快照升级为推模式的图形交互。
+C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模式（`lura web`）承载监督回路——**读懂**（图可视化 + 执行叠加 + 节点内运行会话）、**判断**（图结构 × 执行事实对照）、**纠偏**（发起 / 门禁 / 重跑）、**沉淀**（图库，M21）。第一性：agent 构图（composer）消解了制图效率问题，用户角色收敛为图的审阅者，体验 = 监督回路闭合——web 把 CLI 的拉模式文本快照升级为推模式的图形交互。
 
 定位与纪律（[ADR-011](./decisions.md#adr-011)，重做后不变）：
 

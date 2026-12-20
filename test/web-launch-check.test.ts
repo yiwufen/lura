@@ -25,7 +25,7 @@ function fixture(t: TestContext) {
   setPlatformDialectOverride('linux');
   t.after(() => setPlatformDialectOverride(undefined));
   const root = tmpRoot(t);
-  const home = join(root, 'orchestra');
+  const home = join(root, 'lura');
   const dshHome = join(root, 'dsh-home');
   const pathEnv = join(root, 'bin');
   mkdirSync(pathEnv);

@@ -1,4 +1,4 @@
-// @dsh-orchestra/delegate：dsh 宿主的委托操作面出口——把 dsh-orchestra skill
+// @lura/delegate：dsh 宿主的委托操作面出口——把 lura skill
 // （四宿主单源正文 + dsh 前言）注册进 dsh 会话目录（docs/implementation.md §10.6）。
 // 形态：cordis 函数插件（named exports: name / apply，无 default export）。
 // 纪律：只注册 skill（组合不集成）——零预算判断、零终态分类、零 spawn 决策；
@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Context } from '@deepseek-ai/cordis';
 
-export const name = '@dsh-orchestra/delegate';
+export const name = '@lura/delegate';
 
 // skills 服务缺席（宿主未装 dsh-skill）时 apply 永不执行 = 静默不激活；
 // cordis 4 无 inject 声明的服务属性读取会抛错，见 apply 内 duck-typed 兜底
@@ -39,7 +39,7 @@ interface SkillManifest {
 
 export function apply(ctx: Context | MinimalCtx): void {
   try {
-    // 闸 1 插件半边（提案 §2）：orchestra 节点会话永不注册，防递归
+    // 闸 1 插件半边（提案 §2）：Lura 节点会话永不注册，防递归
     if (process.env.ORCH_NODE) return;
     const skills = (ctx as MinimalCtx).skills;
     if (typeof skills?.register !== 'function') return;

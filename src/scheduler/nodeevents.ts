@@ -1,6 +1,6 @@
 /**
  * 节点代理协议消费侧——唯一翻译点（docs/node-protocol.md §5）。
- * 协议 NDJSON → orchestra 内部事件与归因事实的映射全部收敛在此；
+ * 协议 NDJSON → Lura 内部事件与归因事实的映射全部收敛在此；
  * 内部 events schema 演进永不牵动协议，协议解析失败只降级经济性与归因（黑盒兜底）。
  * 轮询 stat 增量读（WSL 的 fs.watch 不可靠）；尾部半行不消费，折叠以最后完整行为权威。
  */

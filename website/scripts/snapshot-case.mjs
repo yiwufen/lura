@@ -217,11 +217,11 @@ function shimScript(runId) {
 
 function buildCaseHtml() {
   const distHtml = readFileSync(join(repoRoot, 'dist', 'web', 'index.html'), 'utf8');
-  if (!distHtml.includes('<title>dsh-orchestra</title>')) {
+  if (!distHtml.includes('<title>Lura</title>')) {
     throw new Error('dist/web/index.html 形态与采集器预期不符（缺缺省标题）——bundle 与采集器需同步再生成');
   }
   return distHtml
-    .replace('<title>dsh-orchestra</title>', `<title>案例回放 ${runId} · dsh-orchestra</title>`)
+    .replace('<title>Lura</title>', `<title>案例回放 ${runId} · Lura</title>`)
     .replace('<head>', `<head><script>${shimScript(runId)}</script>`);
 }
 

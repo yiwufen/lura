@@ -262,7 +262,7 @@ test('sendCommand 的 delivered 语义：只认 {"ok":true}；ok:false / 坏回�
   // 协议 §4：收到回复 ≠ 投递成功——node_injected.delivered 不得把 {ok:false} 记成已投递
   const path =
     process.platform === 'win32'
-      ? `\\\\.\\pipe\\orch-budget-test-${process.pid}-${Date.now()}`
+      ? `\\\\.\\pipe\\lura-budget-test-${process.pid}-${Date.now()}`
       : join(tmpRoot(t), 'ctrl.sock');
   type Mode = 'ok' | 'reject' | 'garbage' | 'silent' | 'split';
   let mode: Mode = 'ok';

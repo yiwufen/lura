@@ -9,8 +9,8 @@ type Guide = { title: string; steps: Step[] };
 const install = { command: 'npm install -g @deepseek-ai/dsh@latest' };
 const installCodex = { command: 'npm install -g @openai/codex' };
 const loginCodex = { command: 'codex login' };
-const sync = { command: 'dsh-orchestra doctor --fix' };
-const doctor = { command: 'dsh-orchestra doctor' };
+const sync = { command: 'lura doctor --fix' };
+const doctor = { command: 'lura doctor' };
 const openModels: Step[] = [
   '在本机终端运行以下命令，打开终端显示的网址，进入模型设置。',
   { command: 'dsh web' },
@@ -90,7 +90,7 @@ export function launchGuide(check: LaunchCheck | null, studio = false): Guide | 
             : '如果是自定义模板，请向流程作者获取对应版本。',
         ] };
       }
-      const cmd = 'dsh-orchestra presets install';
+      const cmd = 'lura presets install';
       return { title, steps: [
         '在本机终端安装内置模板。安装会替换同名模板，如有本地修改请先备份。',
         ...(check.customHome ? ['安装时指定启动网页服务所用的编排目录，将下方命令中的“编排目录”换成实际路径。',

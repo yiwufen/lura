@@ -1,6 +1,6 @@
-# dsh-orchestra 用户手册
+# Lura 用户手册
 
-你把一个任务交给 dsh-orchestra，它组织几个智能体分着做完（分析需求、写代码、独立验证；底座可以是 dsh，也可以是 Codex），结果是一条 git 分支，由你取回自己的仓库。第一次用，照[快速上手](#快速上手web-模式)走；其余章节当参考查。命令行和网页界面是同一个程序的两个入口，两边都写。
+你把一个任务交给 Lura，它组织几个智能体分着做完（分析需求、写代码、独立验证；底座可以是 dsh，也可以是 Codex），结果是一条 git 分支，由你取回自己的仓库。第一次用，照[快速上手](#快速上手web-模式)走；其余章节当参考查。命令行和网页界面是同一个程序的两个入口，两边都写。
 
 ## 从哪读起
 
@@ -48,7 +48,7 @@
 - 节点运行时至少装一个，发起时按 run 选（`--runtime`，缺省 dsh）：
   - dsh 0.2 或更高，在 PATH 里。每个节点都是一次 dsh 进程，装法见下一小节。版本太旧会在启动前被拒绝，并提示升级
   - Codex CLI，在 PATH 里（可选的第二运行时；只装它不装 dsh 也能跑，发起时带 `--runtime codex`）。装法见[装 Codex](#装-codex可选第二运行时)；没装不影响 dsh 运行时
-- 可选：pnpm。装了它，`presets install` 会把节点代理插件接进 dsh（dsh 运行时的增强模式）；没装也能用，只是退回黑盒模式，按退出码和时限判断节点成败，用量归因没那么细。Codex 运行时不用它——桥接随 dsh-orchestra 发布包一起装
+- 可选：pnpm。装了它，`presets install` 会把节点代理插件接进 dsh（dsh 运行时的增强模式）；没装也能用，只是退回黑盒模式，按退出码和时限判断节点成败，用量归因没那么细。Codex 运行时不用它——桥接随 Lura 发布包一起装
 - 可选：docker。deploy 节点构建镜像时用，`gc` 回收镜像时也要用
 
 Windows 上推荐用 WSL2。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险，暂不推荐。
@@ -70,17 +70,17 @@ codex --version
 codex login status   # 应显示已登录
 ```
 
-装好以后 dsh-orchestra 就能把同一套 preset 跑在 Codex 上：命令行发起时带 `--runtime codex`，网页上在发起表单的「运行时」里选 Codex。节点还是那些节点（preset、人格、预算、制品契约都不变），换的只是底下执行它的 agent。Codex 侧的桥接（把 `codex app-server` 接进节点代理协议）随 dsh-orchestra 发布包一起装，不需要 pnpm，也不用再跑别的安装命令；`dsh-orchestra doctor` 会报告 Codex 在不在、版本、登录态和桥接状态。模型和凭据都归 Codex CLI 自己管，见[模型与凭据](#模型与凭据)。还有一点和 dsh 不同：Codex 节点的会话是临时会话，不写进 `~/.codex/sessions`，所以网页的节点会话页对 Codex 节点只说明本版本不提供回放，过程看 run 页的事件与协议行。
+装好以后 Lura 就能把同一套 preset 跑在 Codex 上：命令行发起时带 `--runtime codex`，网页上在发起表单的「运行时」里选 Codex。节点还是那些节点（preset、人格、预算、制品契约都不变），换的只是底下执行它的 agent。Codex 侧的桥接（把 `codex app-server` 接进节点代理协议）随 Lura 发布包一起装，不需要 pnpm，也不用再跑别的安装命令；`lura doctor` 会报告 Codex 在不在、版本、登录态和桥接状态。模型和凭据都归 Codex CLI 自己管，见[模型与凭据](#模型与凭据)。还有一点和 dsh 不同：Codex 节点的会话是临时会话，不写进 `~/.codex/sessions`，所以网页的节点会话页对 Codex 节点只说明本版本不提供回放，过程看 run 页的事件与协议行。
 
 只装 Codex、不装 dsh 也能用：命令行发起时带 `--runtime codex`，网页上在发起表单的「运行时」里选 Codex。`presets install` 会跳过 dsh profile 的装配（输出 `node profile: 已跳过（dsh 不在场；codex 运行时不依赖 dsh profile）`），`doctor` 把 dsh 侧那几项整段跳过、只看 Codex 段。忘了带 `--runtime` 时缺省仍是 dsh，会在发车前停下并提示加 `--runtime codex`，不会先建任务再失败。图工坊（聊天构图）只支持 dsh。
 
-### 装 dsh-orchestra
+### 装 Lura
 
 ```bash
-npm install -g @lihangcz/dsh-orchestra
+npm install -g @lihangcz/lura
 ```
 
-想在 dsh 会话里让 agent 也能操作 dsh-orchestra，再装一份它的 skill 插件（`<profile>` 换成你启动 dsh 时用的 profile 名，细节见 [plugins/README.md](../plugins/README.md)）：
+想在 dsh 会话里让 agent 也能操作 Lura，再装一份它的 skill 插件（`<profile>` 换成你启动 dsh 时用的 profile 名，细节见 [plugins/README.md](../plugins/README.md)）：
 
 ```bash
 dsh plugin --profile <profile> add github:yiwufen/dsh-orchestra-plugins#path:plugins/dsh-delegate
@@ -89,38 +89,38 @@ dsh plugin --profile <profile> add github:yiwufen/dsh-orchestra-plugins#path:plu
 ### 升级
 
 ```bash
-npm install -g @lihangcz/dsh-orchestra@latest
-dsh-orchestra --version          # 核对版本
-dsh-orchestra presets install    # 升级后必跑：注册表副本与随包版本对齐
+npm install -g @lihangcz/lura@latest
+lura --version          # 核对版本
+lura presets install    # 升级后必跑：注册表副本与随包版本对齐
 ```
 
-升级只换 CLI，不动 `<home>/presets/` 里已装的副本。随包 preset 有变化的版本，旧副本和新 CLI 就对不上：`doctor` 会逐个报 `! preset '<id>' 注册表副本与随包版本不一致（…，由 <旧版本> 安装）——重跑 dsh-orchestra presets install`；发起时撞到 `environment requires 'dsh' not found on PATH` 也是同一回事（0.8 以前的副本要求 dsh 在 PATH，随包 preset 已不要求）。`presets install` 幂等，重跑一次就好。另外 0.7.x 不认识 `--runtime`，带了也不报错、照 dsh 跑；如果你在旧版上带过 `--runtime codex`，那次实际是在 dsh 上跑的——`status --run <id>` 和 `report` 的头部都标运行时，以那里为准。
+升级只换 CLI，不动 `<home>/presets/` 里已装的副本。随包 preset 有变化的版本，旧副本和新 CLI 就对不上：`doctor` 会逐个报 `! preset '<id>' 注册表副本与随包版本不一致（…，由 <旧版本> 安装）——重跑 lura presets install`；发起时撞到 `environment requires 'dsh' not found on PATH` 也是同一回事（0.8 以前的副本要求 dsh 在 PATH，随包 preset 已不要求）。`presets install` 幂等，重跑一次就好。另外 0.7.x 不认识 `--runtime`，带了也不报错、照 dsh 跑；如果你在旧版上带过 `--runtime codex`，那次实际是在 dsh 上跑的——`status --run <id>` 和 `report` 的头部都标运行时，以那里为准。
 
 ## 模型与凭据
 
-API key 由 dsh 管，orchestra 不复制也不代管任何密钥。key 在 `~/.dsh/.credentials.yaml` 里，来源有两种：在 `dsh web` 里登录一次（它会写这个文件），或者在模型配置里用 `apiKeyEnv` 指向一个环境变量，这时启动 orchestra 的终端里要有这个变量。不确定配好没有，跑 `dsh-orchestra doctor`，它会告诉你凭据文件在不在。
+API key 由 dsh 管，Lura 不复制也不代管任何密钥。key 在 `~/.dsh/.credentials.yaml` 里，来源有两种：在 `dsh web` 里登录一次（它会写这个文件），或者在模型配置里用 `apiKeyEnv` 指向一个环境变量，这时启动 Lura 的终端里要有这个变量。不确定配好没有，跑 `lura doctor`，它会告诉你凭据文件在不在。
 
-没特别配置时，所有节点用 `deepseek-official/deepseek-v4-flash`。全局缺省模型写在 dsh 的 orchestra-node profile 里（`~/.dsh/profiles/orchestra-node/cordis.patch.yml` 的 `agent-default-model`，有 provider、model 和思考深度三个字段），想换就改这一项。`dsh-orchestra models` 列出你这里实际能用的全部型号。
+没特别配置时，所有节点用 `deepseek-official/deepseek-v4-flash`。全局缺省模型写在 dsh 的 orchestra-node profile 里（`~/.dsh/profiles/orchestra-node/cordis.patch.yml` 的 `agent-default-model`，有 provider、model 和思考深度三个字段），想换就改这一项。`lura models` 列出你这里实际能用的全部型号。
 
-想用自己的模型或第三方 API：先在 dsh 里把 provider 配好（在 `dsh web` 的设置里配最方便），再跑 `dsh-orchestra doctor --fix`，它把 dsh web 那边的模型配置抄给 orchestra-node profile（重跑 `presets install` 也会同步）。这一步不能省，在 dsh web 里配的模型属于 web profile，不抄过来 orchestra 读不到；`doctor` 会检查这一点。
+想用自己的模型或第三方 API：先在 dsh 里把 provider 配好（在 `dsh web` 的设置里配最方便），再跑 `lura doctor --fix`，它把 dsh web 那边的模型配置抄给 orchestra-node profile（重跑 `presets install` 也会同步）。这一步不能省，在 dsh web 里配的模型属于 web profile，不抄过来 Lura 读不到；`doctor` 会检查这一点。
 
 只想给某个节点换模型：发起时先选一张具体的图，再逐节点覆盖。网页上是在发起表单的图配置面板里点节点，改模型、思考深度、token 上限或时限；命令行用 `--node-model <节点>=<provider>/<型号>`（另有 `--node-effort`、`--node-budget`、`--node-time`）。不选图的时候节点还没定下来，所以没法逐节点覆盖。
 
-用 Codex 运行时（`--runtime codex`）时，模型和凭据都归 Codex CLI 管：登录靠 `codex login`，型号由 Codex 自己的配置决定，上面 dsh 的 profile、patch 和 `doctor --fix` 都跟它无关。`dsh-orchestra models --runtime codex` 列出 Codex 这边当前能选的型号，每行是 `codex/<型号>`，Codex 自己配置的缺省型号会标出来。给单个节点换型号写 `--node-model <节点>=codex/<型号>`：型号必须带 `codex/` 前缀，dsh 那边的 `deepseek-official/…`、`zai-coding-cn/…` 在 Codex 运行时下会被拒绝，反过来也一样——不会静默换底座。思考深度写 `--node-effort <节点>=<深度>`，值域是 `none | minimal | low | medium | high | xhigh` 再并上型号目录里声明的档位，网页下拉里列的就是当前可选的值。没装 Codex 或 `codex app-server` 起不来时，`models --runtime codex` 如实列空并说明原因，这时不能做型号覆盖，节点用 Codex 自己的缺省型号跑；没登录不影响列目录，只是末尾多一行提示（`codex login`），发起前得先登录。还有一点：preset 里写死型号的节点（目前只有 ux-eval 的视觉型号）在 Codex 运行时下会按 `codex/<那个型号>` 去解析，Codex 目录里没有它时发起期只提示不拦（和 dsh 下目录外型号同口径），到 Codex 那边能不能跑由它自己定——跑 ux-loop 前用 `--node-model` 给它换成 Codex 这边支持图片输入的型号。
+用 Codex 运行时（`--runtime codex`）时，模型和凭据都归 Codex CLI 管：登录靠 `codex login`，型号由 Codex 自己的配置决定，上面 dsh 的 profile、patch 和 `doctor --fix` 都跟它无关。`lura models --runtime codex` 列出 Codex 这边当前能选的型号，每行是 `codex/<型号>`，Codex 自己配置的缺省型号会标出来。给单个节点换型号写 `--node-model <节点>=codex/<型号>`：型号必须带 `codex/` 前缀，dsh 那边的 `deepseek-official/…`、`zai-coding-cn/…` 在 Codex 运行时下会被拒绝，反过来也一样——不会静默换底座。思考深度写 `--node-effort <节点>=<深度>`，值域是 `none | minimal | low | medium | high | xhigh` 再并上型号目录里声明的档位，网页下拉里列的就是当前可选的值。没装 Codex 或 `codex app-server` 起不来时，`models --runtime codex` 如实列空并说明原因，这时不能做型号覆盖，节点用 Codex 自己的缺省型号跑；没登录不影响列目录，只是末尾多一行提示（`codex login`），发起前得先登录。还有一点：preset 里写死型号的节点（目前只有 ux-eval 的视觉型号）在 Codex 运行时下会按 `codex/<那个型号>` 去解析，Codex 目录里没有它时发起期只提示不拦（和 dsh 下目录外型号同口径），到 Codex 那边能不能跑由它自己定——跑 ux-loop 前用 `--node-model` 给它换成 Codex 这边支持图片输入的型号。
 
 ## 快速上手（Web 模式）
 
-下面从 dsh、dsh-orchestra 都装好、模型 key 也配好之后开始，见[环境与安装](#环境与安装)和[模型与凭据](#模型与凭据)。中间的步骤会真的调用模型。只装 Codex 不装 dsh 也可以：发起时把运行时选 Codex（命令行加 `--runtime codex`），其余步骤一样，见[装 Codex](#装-codex可选第二运行时)。
+下面从 dsh、Lura 都装好、模型 key 也配好之后开始，见[环境与安装](#环境与安装)和[模型与凭据](#模型与凭据)。中间的步骤会真的调用模型。只装 Codex 不装 dsh 也可以：发起时把运行时选 Codex（命令行加 `--runtime codex`），其余步骤一样，见[装 Codex](#装-codex可选第二运行时)。
 
 ```bash
-dsh-orchestra presets install
+lura presets install
 # installed: arch, coder, composer, conflict-resolver, deployer, generalist, implementer, req-analyst, tester, ux-dev, ux-eval, verifier
 # presets: ~/.dsh-orchestra/presets
 # model profile patch: ~/.dsh/profiles/orchestra-node/cordis.patch.yml
 # node profile: 增强模式就绪（profile orchestra-node）
 # codex runtime: 0.179.0 · 桥接随包
 
-dsh-orchestra web
+lura web
 # web: http://127.0.0.1:8787
 ```
 
@@ -174,7 +174,7 @@ git log --oneline main..run/<id>/mainline
 |---|---|---|
 | `~/.dsh-orchestra`（`--home` 可覆盖） | 编排运行时 | projects、presets 注册表、图、缓存 |
 | `$DSH_HOME`（默认 `~/.dsh`） | dsh 本体 | 模型凭据与模型配置（orchestra-node profile，见[模型与凭据](#模型与凭据)） |
-| `~/.codex` | Codex 本体（可选运行时） | 登录凭据与模型配置；orchestra 不读不写，只用 `codex login status` 看登录态 |
+| `~/.codex` | Codex 本体（可选运行时） | 登录凭据与模型配置；Lura 不读不写，只用 `codex login status` 看登录态 |
 
 ## 命令行模式
 
@@ -190,7 +190,7 @@ dsh 运行时模型没配的话用的是 `deepseek-official/deepseek-v4-flash`�
 
 ```bash
 # 需求 → 实现 → 独立验证；验证不过带着测试报告回去重修，最多 3 轮
-dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-loop
+lura run --project demo --task "实现用户登录接口" --graph code-loop
 # delivered: 图 code-loop@1.0.0 全部 3 个节点成功交付
 # mainline: refs/heads/run/rmtmggnvcv1r8/mainline@…
 # run: rmtmggnvcv1r8
@@ -205,25 +205,25 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-
 改动很小、范围明确时，可以不用 composer 先去判断，直接一个节点做完：
 
 ```bash
-dsh-orchestra run --project demo --task "把超时从 3s 调到 10s 并补一条用例" --graph code-single
+lura run --project demo --task "把超时从 3s 调到 10s 并补一条用例" --graph code-single
 ```
 
 要独立验证，就接着发第二轮：
 
 ```bash
 # 第一轮：交付
-dsh-orchestra run --project demo --task "实现 X，验收：…逐条可判定…" --graph code-single
+lura run --project demo --task "实现 X，验收：…逐条可判定…" --graph code-single
 # delivered: mainline = run/<id1>/mainline
 
 # 第二轮：对着第一轮的交付做独立验证（待验证的代码经 --base 进工作树；验收标准写进任务）
-dsh-orchestra run --project demo --task "独立验证当前检出的 X 实现。验收标准：…逐条…。
+lura run --project demo --task "独立验证当前检出的 X 实现。验收标准：…逐条…。
   结论必须写入 test-report，red 时逐条列失败要点" --graph verify-single --base run/<id1>/mainline
 
 # 看结论再决定下一步。run 是 delivered 只说明验证跑完了，不代表验证通过：
-dsh-orchestra report --project demo --run <id2>
+lura report --project demo --run <id2>
 #   green → fetch / merge / pr
 #   red   → 再发一轮修复，把报告里的失败要点写进任务：
-dsh-orchestra run --project demo --task "修复 <id2> 报告的失败要点：…（逐条），改完跑通相关测试"
+lura run --project demo --task "修复 <id2> 报告的失败要点：…（逐条），改完跑通相关测试"
   --graph code-single --base run/<id1>/mainline
 ```
 
@@ -241,7 +241,7 @@ dsh-orchestra run --project demo --task "修复 <id2> 报告的失败要点：�
 ## Web 界面
 
 ```bash
-dsh-orchestra web
+lura web
 # web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
 ```
 
@@ -255,7 +255,7 @@ dsh-orchestra web
 
 独立的图工坊会话和模拟运行（`--fake`）不注入此变量。Linux 和 macOS 的权限策略保持不变。历史任务仍按当次执行记录解释权限错误。
 
-配置提示不拦截发起。dsh 运行时的任务和图工坊使用 dsh 的凭据；Codex 运行时的任务用 Codex CLI 自己的登录（`codex login`），这一段的 dsh 凭据与 `DSH_HOME` 提示对它不适用。用环境变量提供密钥时，没有凭据文件也可以运行。否则，在终端运行 `dsh web`，打开它显示的网址，在模型设置里选择服务，登录或保存 API 密钥。改过第三方模型配置后，用 `dsh-orchestra doctor --fix` 同步到任务节点。务必和启动 Web 的终端使用同一个 `DSH_HOME`；若更改了环境变量，要从新环境重启 Web。模板装在编排目录，启动时指定过 `--home` 则安装也要用同一目录。详见[模型与凭据](#模型与凭据)。
+配置提示不拦截发起。dsh 运行时的任务和图工坊使用 dsh 的凭据；Codex 运行时的任务用 Codex CLI 自己的登录（`codex login`），这一段的 dsh 凭据与 `DSH_HOME` 提示对它不适用。用环境变量提供密钥时，没有凭据文件也可以运行。否则，在终端运行 `dsh web`，打开它显示的网址，在模型设置里选择服务，登录或保存 API 密钥。改过第三方模型配置后，用 `lura doctor --fix` 同步到任务节点。务必和启动 Web 的终端使用同一个 `DSH_HOME`；若更改了环境变量，要从新环境重启 Web。模板装在编排目录，启动时指定过 `--home` 则安装也要用同一目录。详见[模型与凭据](#模型与凭据)。
 
 界面左边是工作区栏，右边是内容区。地址栏的 hash 可以直接访问、刷新和回退；侧栏能收成一条窄条，收起后留着发起 run、图工坊、图库三个图标。
 
@@ -335,7 +335,7 @@ usage: init <git-url|本地路径> [--name <slug>] [--home <dir>]
 
 - 输出 `project:`、`repo:`、`base:` 三行，base 是这次交付的起点 commit。
 - 源仓库有未提交的改动时会列出警告，这些改动不参与交付。
-- 基座仓里的提交身份固定是 `dsh-orchestra <orchestra@local>`，不用你的全局 git 配置。
+- 基座仓里的提交身份固定是 `lura <lura@local>`，不用你的全局 git 配置。
 - 以后每次 run 启动前，基座仓都会先从源同步一次，所以本地的新提交、新分支不用手动弄进来。URL 源同步失败时 run 会报错。
 - 不 `init` 也能直接 `run --source <本地路径>`，顺手注册；URL 源必须先 `init`。
 
@@ -473,7 +473,7 @@ usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch
 把 mainline 合进你的仓库。按仓库有没有远程分两种：
 
 - 没有 `origin`：合入目标分支（默认 main，`--branch` 可改）。目标不是当前分支时会先 `git checkout` 过去，再用 `--no-ff` 合并，所以这个合并提交可以整体 `git revert -m 1`。目标分支不存在会报错。
-- 有 `origin`：方向反过来。它检出 `run/<id>/mainline`，把本地 main 合进这条 run 分支（提交信息 `orchestra: merge main into run <id>`，不走网络），让你在 run 分支上测试。你的本地 main 不会被这个命令改写，之后它只通过远程 PR 合入后的 `git pull --ff-only` 更新。不然同一个合并会发生两次，SHA 不同，本地和远程的 main 必然分叉。测试通过后用 `pr` 推送开 PR。本地 main 落后 `origin/main` 时，会提示先 `git pull --ff-only`。没有 main 分支时跳过合并这一步，不挡路。
+- 有 `origin`：方向反过来。它检出 `run/<id>/mainline`，把本地 main 合进这条 run 分支（提交信息 `lura: merge main into run <id>`，不走网络），让你在 run 分支上测试。你的本地 main 不会被这个命令改写，之后它只通过远程 PR 合入后的 `git pull --ff-only` 更新。不然同一个合并会发生两次，SHA 不同，本地和远程的 main 必然分叉。测试通过后用 `pr` 推送开 PR。本地 main 落后 `origin/main` 时，会提示先 `git pull --ff-only`。没有 main 分支时跳过合并这一步，不挡路。
 - 有 `origin`、但你明确写了 `--branch`：按第一种方式做，不过会警告，因为这样本地 main 和 `origin/main` 会分叉。想对齐回去用 `git fetch origin && git reset --hard origin/main`，先把未提交的改动处理掉。
 
 三种情况相同的地方：工作区有未提交的改动挡住了 checkout，就停下并给提示，退出码 1；要合的内容已经在目标分支的历史里，什么都不做，退出码 0；冲突时 `git merge --abort` 回滚，停下来给出手工处理的提示，不会替你决定怎么解。
@@ -556,10 +556,10 @@ zai-coding-cn
 usage: doctor [--verify] [--fix] [--home <dir>]
 ```
 
-检查节点运行时配好没有：dsh 这边逐项查，再报告 Codex 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 0.2 以上（没装 dsh 但 Codex 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex`；两个都没有才是红项）；`<home>/presets/` 里的注册表副本和随包版本逐个对账（旧版安装、手改、缺目录都报 `! preset '<id>' 注册表副本与随包版本不一致（…）——重跑 dsh-orchestra presets install`）；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh（只用 Codex）时，dsh 侧那几项整段跳过，只打一行 `- dsh 侧检查已跳过（…）：dsh 不在场；codex 运行时不依赖这些`，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看 Codex 段和注册表对账。
+检查节点运行时配好没有：dsh 这边逐项查，再报告 Codex 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 0.2 以上（没装 dsh 但 Codex 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex`；两个都没有才是红项）；`<home>/presets/` 里的注册表副本和随包版本逐个对账（旧版安装、手改、缺目录都报 `! preset '<id>' 注册表副本与随包版本不一致（…）——重跑 lura presets install`）；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh（只用 Codex）时，dsh 侧那几项整段跳过，只打一行 `- dsh 侧检查已跳过（…）：dsh 不在场；codex 运行时不依赖这些`，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看 Codex 段和注册表对账。
 
 - `--verify`：再跑一次 `dsh --dump-config`，核对上面那些模型配置真的被注进去了。
-- `--fix`：把别的 profile（主要是 dsh web）里的 `llm-pi-ai` 配置抄进 orchestra-node 的 patch。provider 合并，同名的以源为准，orchestra 自己有的保留，源里删掉的不跟着删；全局缺省只补空缺，不覆盖已有值。`presets install` 也会做同样的同步，所以在 dsh web 里改过模型配置以后，跑一次 `doctor --fix` 就行。
+- `--fix`：把别的 profile（主要是 dsh web）里的 `llm-pi-ai` 配置抄进 orchestra-node 的 patch。provider 合并，同名的以源为准，Lura 自己有的保留，源里删掉的不跟着删；全局缺省只补空缺，不覆盖已有值。`presets install` 也会做同样的同步，所以在 dsh web 里改过模型配置以后，跑一次 `doctor --fix` 就行。
 - Codex 段：Codex CLI 在不在 PATH、版本、随包桥接在不在、`codex login status` 过没过。没装 Codex 不算红项（本机有 dsh 时 dsh 运行时不受影响）；登录态单独一行：`✓ codex 已登录`，或者 `! codex 未登录`（黄项，不是红项）——真要用 `--runtime codex` 发起前先 `codex login`。
 
 ### web
@@ -728,7 +728,7 @@ retry:
 
 和 `code-loop` 相比，这里的环最多只转 1 次，重试多了超时这一类。`implementer` 的 `consumes` 里有 `spec`，所以少了 `requirement` 节点会被校验拒绝，错误清单会逐条告诉你缺什么。`code-loop` 的原图在 `graphs/code-loop@1.0.0.yml`；要并行（`fanout`）参考 `graphs/dev-flow@1.3.0.yml`。
 
-用法：`dsh-orchestra run --graph /path/to/mygraph.yml …`，路径存在就按路径加载。想按名字引用，先 `dsh-orchestra graphs register /path/to/mygraph.yml` 注册进 `<home>/graphs/`，之后 `--graph mygraph` 就行，见 [graphs](#graphs)。
+用法：`lura run --graph /path/to/mygraph.yml …`，路径存在就按路径加载。想按名字引用，先 `lura graphs register /path/to/mygraph.yml` 注册进 `<home>/graphs/`，之后 `--graph mygraph` 就行，见 [graphs](#graphs)。
 
 ## 自建 preset 指南
 
@@ -811,7 +811,7 @@ edges: []
 ```
 
 ```bash
-dsh-orchestra run --project demo --source /path/to/repo --task "写一份项目结构说明" \
+lura run --project demo --source /path/to/repo --task "写一份项目结构说明" \
   --graph /path/to/docs-only.yml --presets <源目录>
 ```
 
@@ -836,7 +836,7 @@ dsh-orchestra run --project demo --source /path/to/repo --task "写一份项目�
 
 ## 中断、恢复与人工门禁
 
-按 Ctrl-C（或者收到 SIGTERM）会停掉正在跑的进程。run 不算结束，退出码 130 或 143；再按一次立刻退出。之后用 `dsh-orchestra resume --project <slug> --run <id>` 接着跑：中断时在跑的实例按崩溃处理，节点有崩溃重试额度就重试。图不用重传，现场构的图、内置图和注册过的自定义图都能自动找回来；只有当时按文件路径加载、又没注册的图要重传 `--graph`。
+按 Ctrl-C（或者收到 SIGTERM）会停掉正在跑的进程。run 不算结束，退出码 130 或 143；再按一次立刻退出。之后用 `lura resume --project <slug> --run <id>` 接着跑：中断时在跑的实例按崩溃处理，节点有崩溃重试额度就重试。图不用重传，现场构的图、内置图和注册过的自定义图都能自动找回来；只有当时按文件路径加载、又没注册的图要重传 `--graph`。
 
 人工门禁是图里声明的一处暂停，只有带部署前确认的图才有，比如 `dev-flow`。run 会打印 `awaiting-confirm`（退出码 0）然后停住，等你 `confirm` 放行，或者 `confirm --abort` 放弃（终态 `aborted`，退出码 0）。网页上这一栏叫「等待确认」，按钮是「放行 / 放弃」。门禁只拦一次，之后验证判红绕回来，不会再停。
 
@@ -886,7 +886,7 @@ refs/run/<id>/artifacts          # 制品树（文件制品 + 溯源，report �
 
 ### 失败之后怎么办
 
-1. 网页上先看执行图。点开节点看验证结论和会话，展开页尾「执行记录」查具体原因。命令行用 `dsh-orchestra report --project <slug> --run <id>` 查看失败归因和重跑建议。
+1. 网页上先看执行图。点开节点看验证结论和会话，展开页尾「执行记录」查具体原因。命令行用 `lura report --project <slug> --run <id>` 查看失败归因和重跑建议。
 2. 它自己会不会重试，看图里 `retry` 字段给这个节点声明了几次，没声明的节点不重试。内置图的额度写在[内置图](#内置图)每张图的细读里，比如 code-loop 的 dev 崩溃重试 1 次、verify 2 次。重试时节点会收到一行「上一次尝试（第 N 次）未通过：<种类>：<详情>」，照着上次的失败原因改；工作区仍是全新的。
 3. 额度用完，图里给这个节点声明了后续路由（`failure_routes`）就转过去；没声明，run 就失败了。
 4. 验证判红（verdict red）不是节点崩溃，是另一条路：带着验证报告回去重修，最多图里声明的轮数（code-loop 是 3 轮）。轮数用完还是红，又没有别的路由，run 同样失败。
@@ -899,13 +899,13 @@ refs/run/<id>/artifacts          # 制品树（文件制品 + 溯源，report �
 
 | 报错 | 怎么办 |
 |---|---|
-| `dsh <版本> < 0.2：orchestra 仅支持 dsh ≥0.2…` | dsh 太旧。升级 dsh（`npm install -g @deepseek-ai/dsh@latest`），或者降级 dsh-orchestra |
+| `dsh <版本> < 0.2：Lura 仅支持 dsh ≥0.2…` | dsh 太旧。升级 dsh（`npm install -g @deepseek-ai/dsh@latest`），或者降级 Lura |
 | `检测到 llm-pi-ai 配置在别处…` / `检测到 dsh 0.1.x 时代的 ~/.dsh/settings.yaml` | dsh 0.2 以后模型配置按 profile 存。跑 `presets install` 或 `doctor --fix`，它会把 dsh web 那边的模型配置抄过来，再跑 `doctor` 确认 |
 | `preset '<id>' missing node.patch.yml at …; run 'presets install' first` | 真跑前先 `presets install` |
 | `preset '<id>' not installed (looked in <dir>)` | 图引用的 preset 不在注册表里。跑 `presets install`，或者用 `--presets` 指到正确的目录 |
 | `graph <名>@<版本> rejected (N errors): …` | 图没过校验，错误会全列出来，带节点和边的位置：类型接不上（`type break — …`）、成环（`cycle in edges …`）、路由缺 `max`、preset 版本对不上等。照着清单改 |
-| `environment requires 'dsh' not found on PATH（随包 preset 已不要求 dsh 在 PATH；若从旧版升级，请重跑 dsh-orchestra presets install）` | 多半是 0.8 以前装的注册表副本（旧 preset 要求 dsh 在 PATH）。先重跑 `presets install`；确实要用 dsh 运行时而没装 dsh，再去[环境与安装](#环境与安装)装，或者发起时带 `--runtime codex` |
-| `! preset '<id>' 注册表副本与随包版本不一致（…，由 <版本> 安装）——重跑 dsh-orchestra presets install`（doctor） | `<home>/presets/` 里的副本和当前 CLI 随包的不一样：升级过、手改过或缺目录。重跑 `presets install`（会整份覆盖，自定义 preset 的耐久做法见[presets install](#presets-install)） |
+| `environment requires 'dsh' not found on PATH（随包 preset 已不要求 dsh 在 PATH；若从旧版升级，请重跑 lura presets install）` | 多半是 0.8 以前装的注册表副本（旧 preset 要求 dsh 在 PATH）。先重跑 `presets install`；确实要用 dsh 运行时而没装 dsh，再去[环境与安装](#环境与安装)装，或者发起时带 `--runtime codex` |
+| `! preset '<id>' 注册表副本与随包版本不一致（…，由 <版本> 安装）——重跑 lura presets install`（doctor） | `<home>/presets/` 里的副本和当前 CLI 随包的不一样：升级过、手改过或缺目录。重跑 `presets install`（会整份覆盖，自定义 preset 的耐久做法见[presets install](#presets-install)） |
 | `node '<节点>' 需要 vision（model_requires），有效型号 '…' 无 image 输入声明…--node-model <节点>=<provider>/<型号>` | 这个节点要能看图，它的型号却只声明了文本输入。用 `--node-model` 换成 `models` 里标 `· vision` 的型号，或者改用不带 `model_requires: [vision]` 的 preset |
 | `codex 环境检查未过：未定位到 codex 命令…` | 带了 `--runtime codex` 但 Codex CLI 不在 PATH。按[装 Codex](#装-codex可选第二运行时)装好；本机装有 dsh 的话也可以去掉 `--runtime` 用 dsh 跑 |
 | `dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到 codex（…）：加 --runtime codex 发起…` | 本机只有 Codex、发起时没带 `--runtime`。加 `--runtime codex`（网页上把运行时选 Codex），或者按[装 dsh 与配模型凭据](#装-dsh-与配模型凭据)装 dsh；提示「codex 也不在 PATH」则是两个都没装，至少装一个 |
@@ -933,6 +933,6 @@ refs/run/<id>/artifacts          # 制品树（文件制品 + 溯源，report �
 
 ## 评估流水线（仓库自带的独立评估器）
 
-这一节写给要给本仓库贡献图或 preset 的开发者：评估器拿一批固定任务去跑图，出质量报告，不参与日常交付。只是拿 dsh-orchestra 干活的话，可以跳过。
+这一节写给要给本仓库贡献图或 preset 的开发者：评估器拿一批固定任务去跑图，出质量报告，不参与日常交付。只是拿 Lura 干活的话，可以跳过。
 
 评估器在 `eval/`，和产品是分开的：它只通过命令行启动产品，只读事件日志和镜像里的 ref，不 import 产品的代码，也不是产品的子命令。入口 `node eval/cli.ts`，不带参数会打印全部用法。命令、回放口径、日限与隔离规矩、首批结果、限制和加题步骤统一见 [eval/README.md](../eval/README.md)；设计见 [ADR-028](./decisions.md#adr-028)。

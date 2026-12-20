@@ -74,7 +74,7 @@ test('spawnPlan 包装形态：win32 .cmd → cmd.exe /d /c verbatim 单参整�
 
 test('launchNode spawn 失败诚实收敛：done resolve 带 spawnError（run 挂死根修）', async () => {
   const launched = launchNode(
-    { file: 'dsh-orchestra-definitely-missing-exe', args: [] },
+    { file: 'lura-definitely-missing-exe', args: [] },
     { cwd: tmpdir(), wallClockS: 30 },
   );
   const res = await launched.done;
