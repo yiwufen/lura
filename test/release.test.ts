@@ -55,3 +55,14 @@ test('release: package.json repository.url 指向源仓（npm 按它校验 OIDC 
   const origin = execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: ROOT, encoding: 'utf8' }).trim();
   strictEqual(ownerRepo(pkg.repository.url), ownerRepo(origin), 'repository.url 须与 origin 指向同一 GitHub 仓库');
 });
+
+test('release: tag 须落在默认分支之上（v0.7.1 打在侧分支 tip，发出去的包缺 Codex 运行时）', () => {
+  const steps = wf.jobs?.publish?.steps ?? [];
+  const checkout = steps.find((s) => String(s.uses ?? '').startsWith('actions/checkout')) as { with?: Record<string, unknown> } | undefined;
+  strictEqual(checkout?.with?.['fetch-depth'], 0, '浅克隆探不到祖先关系，checkout 须取全历史');
+  const verify = steps.find((s) => String(s.name ?? '').includes('校验 tag')) as { run?: string } | undefined;
+  const run = verify?.run ?? '';
+  ok(run.includes('"origin/$DEFAULT_BRANCH" HEAD'), '新 tag（push）须含默认分支全部历史');
+  ok(run.includes('HEAD "origin/$DEFAULT_BRANCH"'), '补发（dispatch）的 tag 须已在默认分支历史之上');
+  ok(run.includes('github.event.repository.default_branch'), '分支名取仓库默认分支，不写死');
+});

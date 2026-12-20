@@ -1,0 +1,38 @@
+name: ci
+
+# PR 门禁（2026-12-20 起）：与 npm-release.yml 的测试段同口径——构建 → 主套件（FAKE 桩离线套件 + dist 形态与
+# pack 清单回归）→ 两插件套件，零模型调用。此前 PR 无自动门禁：#156 的委托产物漂移、v0.7.1 的侧分支 tag 都是
+# 合并后才暴露。发布链路增删测试步骤时两处同步改；发布链路自身的校验（tag/版本/祖先关系）只在 npm-release.yml。
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - run: npm ci
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.23.0 # 与 npm-release.yml 一致
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: npm run build
+
+      - run: npm test
+
+      - run: pnpm -C packages/node-plugin test
+
+      - run: pnpm -C packages/delegate test
