@@ -117,6 +117,17 @@ test('node-spec: outputs multiple 目录语义（design §8.3 2026-09-18 修订�
   );
 });
 
+test('node-spec: outputs optional 可选输出（design §13.1 可选输出增补，ADR-010 决策 11）', () => {
+  const head = 'id: a\nversion: 1.0.0\nproduces: [graph]\ncompletion: c\nbudget: {wall_clock_s: 10}\n';
+  const spec = parseNodeSpec(`${head}outputs: {graph: {channel: file, path: .dsh-outputs/graph.yml, optional: true}}\n`);
+  strictEqual(spec.outputs['graph']?.optional, true, '合法声明解析');
+  throws(() => parseNodeSpec(`${head}outputs: {graph: {channel: file, path: .dsh-outputs/graph.yml, optional: false}}\n`), /optional must be true/);
+  // git 信道无路径制品，optional 无从谈起
+  throws(() => parseNodeSpec(`${head}outputs: {graph: {channel: git, optional: true}}\n`), /git channel takes no optional/);
+  // 条目键白名单仍然闭合
+  throws(() => parseNodeSpec(`${head}outputs: {graph: {channel: file, path: .dsh-outputs/graph.yml, optionall: true}}\n`), /unknown field 'optionall'/);
+});
+
 test('node-spec: evidence 与 environment 校验', () => {
   const head = 'id: a\nversion: 1.0.0\nproduces: [patch]\ncompletion: c\nbudget: {wall_clock_s: 10}\n';
   const outs = 'outputs: {patch: {channel: git}, test-report: {channel: file, path: .dsh-outputs/tr.json}}\n';
