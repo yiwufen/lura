@@ -153,6 +153,18 @@ function render(md) {
 
 // ---------- 自检 ----------
 const isSepLine = (l) => /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(l ?? '') && (l ?? '').includes('-');
+// 一级、二级标题的用字（拿去核对标题字体子集）。手册贴的是真实命令输出，围栏里有以 # 开头的行——那些不是标题。
+function titleChars(md) {
+  let fence = false;
+  const out = [];
+  for (const l of md.split(/\r?\n/)) {
+    if (l.startsWith('```')) { fence = !fence; continue; }
+    if (fence) continue;
+    const h = l.match(/^#{1,2}\s+(\S.*)$/);
+    if (h) out.push(h[1].replace(/[*_`]/g, ''));
+  }
+  return out.join('');
+}
 // markdown 里的块数：围栏代码 / 标题 / 分割线 / 表格 / 引用
 function expected(md) {
   const c = { h1: 0, h2: 0, h3: 0, h4: 0, table: 0, pre: 0, blockquote: 0, hr: 0 };
@@ -293,8 +305,7 @@ for (const p of PAGES) {
   const dangling = [...new Set([...body.matchAll(/\shref="#([^"]+)"/g)].map((m) => m[1]).filter((h) => !ids.has(h)))];
   if (dangling.length) die(`docs/${p.source} 页内链接没有落点：${dangling.join('，')}`);
 
-  const headings = md.split(/\r?\n/).filter((l) => /^#{1,2} /.test(l)).map((l) => l.replace(/^#+ /, '').replace(/[*_`]/g, '')).join('');
-  const missing = [...new Set(shell.display + headings)].filter((ch) => !covered.has(ch));
+  const missing = [...new Set(shell.display + titleChars(md))].filter((ch) => !covered.has(ch));
   if (missing.length) die(`标题用字不在字体子集里：${missing.join('')}——跑 python website/scripts/build-font.py 重建 website/assets/fonts/`);
 
   const out = join(OUT_DIR, p.source.replace(/\.md$/, '.html'));
