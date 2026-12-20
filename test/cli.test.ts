@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { ok, strictEqual, deepStrictEqual } from 'node:assert';
@@ -683,7 +684,8 @@ test('cli ADR-022: pr URL 源直推——免 --into 全链（镜像直推 + gh -
   await gitOut(['clone', '--bare', src, origin]);
   const ghUrl = 'https://github.com/fake-owner/pr-url-fx.git';
   const gitcfg = join(root, 'gitcfg');
-  writeFileSync(gitcfg, `[url "file://${origin}"]\n\tinsteadOf = ${ghUrl}\n`);
+  // file URL 须由 pathToFileURL 生成：反斜杠路径直接拼进 git config 的引号段会被当转义符吃掉
+  writeFileSync(gitcfg, `[url "${pathToFileURL(origin).href}"]\n\tinsteadOf = ${ghUrl}\n`);
   const env = { GIT_CONFIG_GLOBAL: gitcfg };
 
   const initRes = await sh(process.execPath, [CLI, 'init', ghUrl, '--name', 'pr-url', '--home', home], { env });
@@ -728,7 +730,7 @@ test('cli ADR-022: pr URL 源直推——免 --into 全链（镜像直推 + gh -
   ok(badInto.stdout.includes('不接受 --into'), badInto.stdout);
 
   // ③ 非 GitHub 形态（file://）：githubSlug 不适用 → 推送前诚实停摆，托管仓不收分支
-  const fileUrl = `file://${origin}`;
+  const fileUrl = pathToFileURL(origin).href;
   const initFile = await sh(process.execPath, [CLI, 'init', fileUrl, '--name', 'pr-file', '--home', home], { env });
   strictEqual(initFile.code, 0, initFile.stdout + initFile.stderr);
   const runFile = await sh(process.execPath, [
