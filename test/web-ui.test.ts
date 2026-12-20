@@ -1158,6 +1158,16 @@ test('web-ui 规划拒绝记录：summary 说明不该交付，reason 作为拒�
   assert.equal(planningNote('{"form":"rejected","reason":"x"}', id), null);
 });
 
+test('web-ui 规划维度取文与采纳检查同口径：键名忽略空白，用户面标签当键只在读侧容忍', () => {
+  const id = 't@1.0.0';
+  const spaced = planningNote({ form: 'single-node', rationale: { 'token 成本': 'a', 'failure Surface': 'b', '归因 难度': 'c', '交付充分性 ': 'd' } }, id)!;
+  assert.deepEqual(spaced.reasons.map(r => r.text), ['a', 'b', 'c', 'd']);
+  const labelled = planningNote({ form: 'single-node', rationale: { 预计用量: 'a', 可能遇到的问题: 'b', 定位问题的难易程度: 'c', 交付充分性: 'd' } }, id)!;
+  assert.deepEqual(labelled.reasons.map(r => r.text), ['a', 'b', 'c', 'd']);
+  // 空白别名跳过、按别名次序取第一个非空——与采纳检查同一函数
+  assert.equal(planningNote({ form: 'single-node', rationale: { token成本: ' ', tokenCost: 'e' } }, id)!.reasons[0]!.text, 'e');
+});
+
 test('web-ui 规划旧字段按维度兼容；缺项不编造，不展示未知结构或序列化原文', () => {
   const id = 't@1.0.0';
   const old = planningNote({ graph: 't', form: 'single',

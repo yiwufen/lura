@@ -55,12 +55,17 @@ function nonempty(v: unknown): v is string {
   return typeof v === 'string' && v.trim().length > 0;
 }
 
-/** 某一维度的理由原文（任一别名命中即取；缺该维度 = undefined） */
+/** 某一维度的理由原文（任一别名命中即取；缺该维度 = undefined）。键名比对忽略空白：正文写「token 成本」与模板键「token成本」同义 */
 export function dimensionText(decision: RoutingDecision, dim: DecisionDimension): string | undefined {
   if (!isRecord(decision.rationale)) return undefined;
-  for (const key of dim.aliases) {
-    const v = decision.rationale[key];
-    if (nonempty(v)) return v;
+  const keys = Object.keys(decision.rationale);
+  for (const alias of dim.aliases) {
+    const want = alias.replace(/\s+/g, '');
+    for (const key of keys) {
+      if (key.replace(/\s+/g, '') !== want) continue;
+      const v = decision.rationale[key];
+      if (nonempty(v)) return v;
+    }
   }
   return undefined;
 }
@@ -100,8 +105,7 @@ export function decisionProblems(decision: RoutingDecision, adopted?: { id: stri
     }
   }
   if (adopted !== undefined) {
-    const bare = adopted.id.split('@')[0];
-    if (decision.graph !== adopted.id && decision.graph !== bare) {
+    if (decision.graph !== adopted.id) {
       problems.push(`记录的 graph（${String(decision.graph)}）与采纳图 ${adopted.id} 不一致`);
     }
     if (form === 'single-node' && adopted.nodeCount !== 1) {

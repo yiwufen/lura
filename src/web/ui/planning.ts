@@ -1,8 +1,6 @@
-import { DECISION_DIMENSIONS } from '../../graph/decision.ts';
+import { DECISION_DIMENSIONS, dimensionText, type RoutingDecision } from '../../graph/decision.ts';
 import type { GraphDoc } from '../../graph/schema.ts';
 import { el, type keepDetailsOpen } from './util.ts';
-
-const axes = DECISION_DIMENSIONS.map((dim) => [dim.label, ...dim.aliases] as const);
 
 function choice(form: unknown): { summary: string; alternative?: string; single?: boolean } | undefined {
   switch (form) {
@@ -31,11 +29,13 @@ export function planningNote(value: unknown, graphId: string, graph?: GraphDoc) 
   if (selected?.single && graph && Object.keys(graph.nodes).length !== 1) return null;
   const summary = selected?.summary;
   const reasons: { label: string; text: string }[] = [];
-  const rationale = value.rationale;
-  if (record(rationale)) {
-    for (const [label, ...keys] of axes) {
-      const text = keys.map(k => rationale[k]).find(nonempty);
-      if (text) reasons.push({ label, text });
+  // 维度取文与采纳检查同一咽喉（键名忽略空白）；读侧额外容忍用户面标签当键——只影响呈现，不是执法词汇
+  if (record(value.rationale)) {
+    const rationale = value.rationale;
+    for (const dim of DECISION_DIMENSIONS) {
+      const labelled = rationale[dim.label];
+      const text = dimensionText(value as RoutingDecision, dim) ?? (nonempty(labelled) ? labelled : undefined);
+      if (text) reasons.push({ label: dim.label, text });
     }
   }
   if (value.form === 'rejected' && nonempty(value.reason)) {
