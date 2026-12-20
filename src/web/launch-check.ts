@@ -8,19 +8,30 @@ import { graphNodePermissionMode } from '../scheduler/process.ts';
 import { missingNodePatch, repoPresetsDir } from '../nodespec/install.ts';
 import { credentialFile, dshHome } from '../nodespec/profile.ts';
 import { loadRegistry, type Registry } from '../nodespec/registry.ts';
-import { firstOnPath, resolveExecutable } from '../pathenv.ts';
+import { resolveExecutable } from '../pathenv.ts';
 import { defaultHome } from '../repo/project.ts';
+import { codexInstalled, codexLoggedIn, codexVersionInfo } from '../nodespec/codexmodels.ts';
+import type { RuntimeId } from '../nodespec/runtime.ts';
 
 export type LaunchBlock =
   | { kind: 'dsh-missing' }
+  | { kind: 'runtime-missing'; runtime: RuntimeId }
   | { kind: 'graph-unavailable' }
   | { kind: 'registry-unreadable' }
   | { kind: 'version-unsupported'; version: string }
   | { kind: 'preset-missing' | 'preset-version' | 'patch-missing'; preset: string; bundled: boolean };
-export type LaunchWarning = 'windows-full-access' | 'version-unknown' | 'legacy-settings' | 'config-elsewhere' | 'credentials-unconfirmed';
+export type LaunchWarning =
+  | 'windows-full-access'
+  | 'version-unknown'
+  | 'legacy-settings'
+  | 'config-elsewhere'
+  | 'credentials-unconfirmed'
+  | 'codex-auth-unconfirmed';
 export interface LaunchCheck {
   block?: LaunchBlock;
   warnings: LaunchWarning[];
+  /** 本次检查的节点运行时（ADR-032）；图工坊恒为 dsh */
+  runtime: RuntimeId;
   customHome?: string;
   customPresets?: string;
   customDshHome?: string;
@@ -34,6 +45,7 @@ interface CheckOptions {
   studio?: boolean;
   graph?: string;
   allowFile?: boolean;
+  runtime?: RuntimeId;
 }
 
 function requiredPresets(opts: CheckOptions): PresetRef[] {
@@ -65,36 +77,49 @@ function checkTemplates(opts: CheckOptions): LaunchBlock | undefined {
   }
   for (const ref of refs) {
     const { spec, problem } = resolvePreset(registry, ref);
-    if (spec?.environment.requires.includes('dsh') && !firstOnPath('dsh', opts.pathEnv)) {
-      return { kind: 'dsh-missing' };
-    }
     const kind = problem ?? (missingNodePatch(dir, ref.id) ? 'patch-missing' : undefined);
     if (kind) {
       const bundled = existsSync(join(repoPresetsDir(), ref.id, 'node-spec.yml'));
       return { kind, preset: ref.raw, bundled };
     }
   }
+  return undefined;
 }
 
 /** 与 doctor 一样只检查文件；不可将 profile 内容或密钥返回浏览器。 */
 export function checkLaunch(opts: CheckOptions): LaunchCheck {
+  // 图工坊（studio）是 dsh 专属会话机制（ADR-013），运行时恒为 dsh
+  const runtime: RuntimeId = opts.studio ? 'dsh' : (opts.runtime ?? 'dsh');
   const home = opts.dshHome ?? dshHome();
-  const result: LaunchCheck = { warnings: [] };
+  const result: LaunchCheck = { warnings: [], runtime };
   if (opts.dshHome !== undefined || process.env.DSH_HOME) result.customDshHome = resolve(home);
   if (resolve(opts.home) !== resolve(defaultHome())) result.customHome = resolve(opts.home);
   if (opts.presetsDir !== undefined) result.customPresets = resolve(opts.presetsDir);
-  if (!resolveExecutable('dsh', { pathEnv: opts.pathEnv })) return { ...result, block: { kind: 'dsh-missing' } };
-  const ver = dshVersionInfo(opts.pathEnv);
-  if (ver && !ver.supported) return { ...result, block: { kind: 'version-unsupported', version: ver.version } };
+  if (runtime === 'codex') {
+    if (!codexInstalled(opts.pathEnv)) return { ...result, block: { kind: 'runtime-missing', runtime: 'codex' } };
+  } else {
+    if (!resolveExecutable('dsh', { pathEnv: opts.pathEnv })) return { ...result, block: { kind: 'dsh-missing' } };
+    const ver = dshVersionInfo(opts.pathEnv);
+    if (ver && !ver.supported) return { ...result, block: { kind: 'version-unsupported', version: ver.version } };
+  }
   const block = checkTemplates(opts);
   if (block) return { ...result, block };
+  if (!opts.studio && graphNodePermissionMode()) result.warnings.push('windows-full-access');
+  if (runtime === 'codex') {
+    // studio 恒 dsh，不会走到这里；登录态只作发起处提示（不读密钥、不代登录）；
+    // 版本不可读与 CLI checkRealAssets 同口径告警
+    if (codexVersionInfo(opts.pathEnv) === null) result.warnings.push('version-unknown');
+    if (!codexLoggedIn(opts.pathEnv)) result.warnings.push('codex-auth-unconfirmed');
+    return result;
+  }
+  const ver = dshVersionInfo(opts.pathEnv);
   if (!opts.studio) {
-    if (graphNodePermissionMode()) result.warnings.push('windows-full-access');
     const issues = dshEnvIssues({ profilePatch: profilePatchPathIn(home), dshHomeDir: home }, ver);
     for (const issue of issues) {
       if (issue.kind !== 'version-unsupported') result.warnings.push(issue.kind);
     }
   }
+  // 凭据与版本可判定性对 studio（dsh 会话）同样成立——与运行时拆分前的口径一致
   if (!credentialFile(home).present) result.warnings.push('credentials-unconfirmed');
   if (!ver) result.warnings.push('version-unknown');
   return result;

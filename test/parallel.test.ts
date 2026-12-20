@@ -12,6 +12,7 @@ import { resumeRun } from '../src/scheduler/resume.ts';
 import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
 import { revParse } from '../src/repo/refs.ts';
+import { buildRunReport } from '../src/report/run.ts';
 import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
 import type { Envelope } from '../src/events/types.ts';
@@ -162,6 +163,12 @@ test('e2e v3: 3 实例并行 → fan-in 干净合并 → 验证 delivered（§1 
 
   // worktree 全回收
   deepStrictEqual(readdirSync(join(p.root, 'worktrees')), []);
+
+  // 报告读面：fanout 节点按实例计，不把并行轨数说成「次尝试」（真机 fanout 2 轨曾被写成「coding（2 次尝试）」）
+  const report = await buildRunReport({ repoDir: p.repoDir, runId: result.runId, events });
+  ok(report.includes('coding（3 个并行实例）'), report);
+  ok(!report.includes('coding（3 次尝试）'), report);
+  ok(report.includes('coding-i2a1 #1 ✓'), report);
 });
 
 test('e2e v3: 注入合并冲突 → conflict 路由 → 解决节点现场直送+完成全部合并 → 回注重验证 delivered', async (t: TestContext) => {

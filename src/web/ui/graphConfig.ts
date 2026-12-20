@@ -9,6 +9,7 @@
  * 型号解析/标注/body 组装为纯函数，node:test 直测（零 DOM）。
  */
 import type { GraphDoc, GraphNodeDecl } from '../../graph/schema.ts';
+import type { RuntimeId } from '../../nodespec/runtime.ts';
 import type { ModelEnv, PostRunBody, PresetSpecView } from './api.ts';
 import { api, type GraphResp } from './api.ts';
 import { graphSVG, type NodeModelTags } from './graph.ts';
@@ -140,13 +141,15 @@ export interface GraphConfigHandle {
   node: HTMLElement;
   /** 图选择变化：null/'' = 现场构图（面板隐藏、覆盖清空）；换图 = 覆盖清空重选 */
   setGraph(graphId: string | null): void;
+  /** 运行时切换（ADR-032）：型号目录与深度词表随运行时重载；型号覆盖绑定目录，换运行时即清空 */
+  setRuntime(runtime: RuntimeId): void;
   refreshAssets(): void;
   /** 提交时读取覆盖快照 */
   overrides(): NodeOverrides;
   dispose(): void;
 }
 
-export function buildGraphConfig(): GraphConfigHandle {
+export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfigHandle {
   const root = el('div', { class: 'launchGraphPanel', 'aria-label': '图与节点配置' });
   const svgHolder = el('div', { class: 'gsvg-wrap launchGraphSvg' });
   const cfgBox = el('div', { class: 'launchNodeCfg' });
@@ -163,11 +166,12 @@ export function buildGraphConfig(): GraphConfigHandle {
   let models: ModelEnv | null = null;
   let selected: string | null = null;
   let overrides: NodeOverrides = {};
+  let runtime: RuntimeId = initialRuntime;
 
   let assetsRequest = 0;
   async function loadAssets(): Promise<void> {
     const request = ++assetsRequest;
-    const values = await Promise.all([loadSpecs(), loadModels()]);
+    const values = await Promise.all([loadSpecs(), loadModels(runtime)]);
     if (request !== assetsRequest) return;
     [specs, models] = values;
     renderGraph();
@@ -289,12 +293,13 @@ export function buildGraphConfig(): GraphConfigHandle {
     });
     updateVisionWarn();
 
-    // 思考深度下拉：default（全局基线）/ off / high / max
+    // 思考深度下拉：default（全局基线；codex 无全局基线 = 运行时缺省）/ 运行时词表（服务端给出；旧服务端缺席 = dsh 基线）
     const effortSel = el('select') as HTMLSelectElement;
-    const effortFollow = el('option', {}, [`default (${models?.reasoningEffort ?? 'high'})`]);
+    const followEffort = models?.reasoningEffort ?? (runtime === 'codex' ? '运行时缺省' : 'high');
+    const effortFollow = el('option', {}, [`default (${followEffort})`]);
     effortFollow.value = '';
     effortSel.append(effortFollow);
-    for (const e of ['off', 'high', 'max']) {
+    for (const e of models?.efforts ?? ['off', 'high', 'max']) {
       const o = el('option', {}, [e]);
       o.value = e;
       effortSel.append(o);
@@ -392,6 +397,13 @@ export function buildGraphConfig(): GraphConfigHandle {
           resp = { available: false, graphId: next, reason: e.message };
           renderGraph();
         });
+    },
+    setRuntime(next: RuntimeId): void {
+      if (next === runtime) return;
+      runtime = next;
+      overrides = {}; // 型号覆盖绑定运行时目录（dsh 的 <provider>/<型号> 在 codex 目录下不存在）
+      resetModelAndPresetCache();
+      void loadAssets();
     },
     overrides: (): NodeOverrides => overrides,
     dispose(): void {

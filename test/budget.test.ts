@@ -7,7 +7,8 @@ import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph, type RunResult } from '../src/scheduler/loop.ts';
 import { EventLog } from '../src/events/log.ts';
-import { SOFT_LIMIT_RATIO } from '../src/scheduler/budget.ts';
+import { SOFT_LIMIT_RATIO, sendCommand } from '../src/scheduler/budget.ts';
+import { createServer } from 'node:net';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
 import type { Envelope } from '../src/events/types.ts';
@@ -255,4 +256,39 @@ test('纯缓存读失控仍被硬限接住（ADR-017 不剔除）：cacheRead 15
   const events = eventsOf(p, result);
   const fail = events.find((e) => e.type === 'attempt_failed')!;
   strictEqual(fail.kind, 'budget-exhausted', '折算后仍超硬限：护栏不因口径修订失效');
+});
+
+test('sendCommand 的 delivered 语义：只认 {"ok":true}；ok:false / 坏回复 / 无回复 / 端点不存在 = false；分片回复拼得出', async (t: TestContext) => {
+  // 协议 §4：收到回复 ≠ 投递成功——node_injected.delivered 不得把 {ok:false} 记成已投递
+  const path =
+    process.platform === 'win32'
+      ? `\\\\.\\pipe\\orch-budget-test-${process.pid}-${Date.now()}`
+      : join(tmpRoot(t), 'ctrl.sock');
+  type Mode = 'ok' | 'reject' | 'garbage' | 'silent' | 'split';
+  let mode: Mode = 'ok';
+  const server = createServer((conn) => {
+    conn.on('error', () => {});
+    conn.on('data', () => {
+      if (mode === 'silent') return;
+      const reply =
+        mode === 'reject' ? '{"ok":false,"error":"no-turn"}\n' : mode === 'garbage' ? 'not json\n' : '{"ok":true}\n';
+      if (mode === 'split') {
+        conn.write(reply.slice(0, 5));
+        setTimeout(() => conn.end(reply.slice(5)), 30);
+        return;
+      }
+      conn.end(reply);
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(path, () => resolve());
+  });
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  for (const [m, expected] of [['ok', true], ['reject', false], ['garbage', false], ['silent', false], ['split', true]] as const) {
+    mode = m;
+    const got = await sendCommand(path, '{"cmd":"cancel"}', m === 'silent' ? 300 : 3_000);
+    strictEqual(got, expected, `mode=${m}`);
+  }
+  strictEqual(await sendCommand(`${path}-absent`, '{"cmd":"cancel"}', 500), false, '端点不存在 = false');
 });

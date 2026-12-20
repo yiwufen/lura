@@ -25,6 +25,8 @@ export interface RunStartedEvent {
   node_budgets?: Record<string, number>;
   /** run 发起的节点级墙钟覆盖（v6 ADR-016 修订三）：节点名 → wall_clock_s（正整数秒） */
   node_times?: Record<string, number>;
+  /** 节点运行时（ADR-032）：dsh | codex；resume/confirm 回放，不切换。缺省（旧版本日志）= dsh */
+  runtime?: 'dsh' | 'codex';
 }
 export interface NodeReadyEvent {
   type: 'node_ready';
@@ -51,8 +53,8 @@ export interface ExitedEvent {
   inst: string;
   code: number;
   wall_s: number;
-  /** 节点代理协议归因（增强模式）：实现 id 与最后 turn 的 reason（生产方词汇，原样透传） */
-  detail?: { impl?: string; reason?: string };
+  /** 节点代理协议归因（增强模式）：实现 id、最后 turn 的 reason（生产方词汇，原样透传）与可选宿主错误文本 */
+  detail?: { impl?: string; reason?: string; message?: string };
 }
 export interface ContractCheckedEvent {
   type: 'contract_checked';

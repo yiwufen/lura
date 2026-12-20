@@ -25,8 +25,9 @@ import { builtinGraphDir, registeredGraphDir, resolveGraphFile, loadNamedGraph }
 import { loadRegistry } from '../nodespec/registry.ts';
 import { readPresetMeta } from '../nodespec/meta.ts';
 import { readModelEnv } from './modelenv.ts';
-import { REASONING_EFFORTS, agentBaseModel } from '../nodespec/install.ts';
 import { catalogIds, checkVisionRequirement, readModelCatalog, splitComposite, profilePatchPath, profilePatchPathIn } from '../nodespec/dshmodels.ts';
+import { getRuntime, parseRuntimeId, type RuntimeId } from '../nodespec/runtime.ts';
+import { readCodexModelCatalog } from '../nodespec/codexmodels.ts';
 import { filePathOf } from '../pathenv.ts';
 import { loadGraph } from '../graph/loader.ts';
 import { packageRoot } from '../pkgroot.ts';
@@ -91,17 +92,20 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
  * 深度 ∈ REASONING_EFFORTS、预算为正整数 tokens、时限为正整数秒；键合法性（节点名 ∈ 图）由 CLI 在图解析后判 */
 function parseNodeOverrides(
   b: Record<string, unknown>,
+  runtime: RuntimeId,
   profilePatch: string,
 ): { ok: true; models: Map<string, string>; efforts: Map<string, string>; budgets: Map<string, number>; times: Map<string, number> } | { ok: false; error: string } {
   const models = new Map<string, string>();
   const efforts = new Map<string, string>();
   const budgets = new Map<string, number>();
   const times = new Map<string, number>();
+  const catalog = runtime === 'codex' ? readCodexModelCatalog() : readModelCatalog({ profilePatch });
+  const known = catalogIds(catalog);
+  const knownEfforts = getRuntime(runtime).efforts();
   if (b.nodeModels !== undefined) {
     if (typeof b.nodeModels !== 'object' || b.nodeModels === null || Array.isArray(b.nodeModels)) {
       return { ok: false, error: 'nodeModels must be an object of node → model' };
     }
-    const known = catalogIds(readModelCatalog({ profilePatch }));
     for (const [node, model] of Object.entries(b.nodeModels as Record<string, unknown>)) {
       if (typeof model !== 'string') return { ok: false, error: `nodeModels.${node} must be a provider/model string` };
       if (splitComposite(model) === null || !known.includes(model)) {
@@ -116,8 +120,8 @@ function parseNodeOverrides(
     }
     for (const [node, effort] of Object.entries(b.nodeEfforts as Record<string, unknown>)) {
       if (typeof effort !== 'string') return { ok: false, error: `nodeEfforts.${node} must be an effort string` };
-      if (!REASONING_EFFORTS.includes(effort)) {
-        return { ok: false, error: `nodeEfforts.${node} 未知思考深度 '${effort}'（已知：${REASONING_EFFORTS.join(', ')}）` };
+      if (!knownEfforts.includes(effort)) {
+        return { ok: false, error: `nodeEfforts.${node} 未知思考深度 '${effort}'（运行时 ${runtime}，已知：${knownEfforts.join(', ')}）` };
       }
       efforts.set(node, effort);
     }
@@ -162,6 +166,8 @@ interface RunSummary {
   awaitingGate: boolean;
   orphans: number;
   task: string | null;
+  /** run 级运行时（ADR-032）：新日志必有；旧日志缺席 = dsh，不造假补值 */
+  runtime?: RuntimeId;
   updatedAt?: number;
 }
 
@@ -175,6 +181,7 @@ function summarize(runId: string, view: RunView): RunSummary {
     awaitingGate: view.awaitingGate,
     orphans: view.orphans.length,
     task: view.task ?? null,
+    ...(view.runtime !== undefined ? { runtime: view.runtime } : {}),
     ...(view.updatedAt !== undefined ? { updatedAt: view.updatedAt } : {}),
   };
 }
@@ -425,7 +432,13 @@ export function startWebServer(opts: {
         return jsonResponse(res, 400, { error: '请选择图库中的流程。' });
       }
       res.setHeader('Cache-Control', 'no-store');
-      return jsonResponse(res, 200, checkLaunch({ ...checkOptions, graph, studio: url.searchParams.get('studio') === '1' }));
+      let runtime: RuntimeId;
+      try {
+        runtime = parseRuntimeId(url.searchParams.get('runtime') ?? undefined);
+      } catch (e) {
+        return jsonResponse(res, 400, { error: (e as Error).message });
+      }
+      return jsonResponse(res, 200, checkLaunch({ ...checkOptions, graph, runtime, studio: url.searchParams.get('studio') === '1' }));
     }
 
     // /api/projects —— GET = 项目清单；POST = 添加项目（目录选择或 Git URL → spawn CLI init，动作面纪律）
@@ -700,12 +713,29 @@ export function startWebServer(opts: {
     // GET /api/models —— 全局缺省档（settings.yaml agent-default-model：缺省型号 + 思考深度基线）
     // 与 dsh 环境聚合模型目录（provider 分组）：发起面板节点配置卡的下拉数据源
     if (req.method === 'GET' && parts.length === 2 && parts[1] === 'models') {
+      let runtime: RuntimeId;
+      try {
+        runtime = parseRuntimeId(url.searchParams.get('runtime') ?? undefined);
+      } catch (e) {
+        return jsonResponse(res, 400, { error: (e as Error).message });
+      }
+      const profilePatch = opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath();
+      if (runtime === 'codex') {
+        const catalog = readCodexModelCatalog();
+        const def = catalog.groups.find((g) => g.provider === 'codex')?.models.find((m) => m.isDefault);
+        return jsonResponse(res, 200, {
+          runtime,
+          ...(def !== undefined ? { default: def.id } : {}),
+          efforts: [...getRuntime(runtime).efforts()],
+          groups: catalog.groups,
+        });
+      }
       const env = readModelEnv({ profilePatch: opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : undefined });
       return jsonResponse(res, 200, {
         ...env,
-        groups: readModelCatalog({
-          profilePatch: opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
-        }).groups,
+        runtime,
+        efforts: [...getRuntime(runtime).efforts()],
+        groups: readModelCatalog({ profilePatch }).groups,
       });
     }
 
@@ -775,7 +805,13 @@ export function startWebServer(opts: {
         const b = body as Record<string, unknown>;
         const task = typeof b.task === 'string' ? b.task.trim() : '';
         if (task.length === 0) return jsonResponse(res, 400, { error: 'task required' });
-        const args = ['run', '--project', slug, '--task', task, '--home', home];
+        let runtime: RuntimeId;
+        try {
+          runtime = parseRuntimeId(typeof b.runtime === 'string' ? b.runtime : undefined);
+        } catch (e) {
+          return jsonResponse(res, 400, { error: (e as Error).message });
+        }
+        const args = ['run', '--project', slug, '--task', task, '--home', home, '--runtime', runtime];
         if (typeof b.graph === 'string' && b.graph.length > 0) args.push('--graph', b.graph);
         if (typeof b.base === 'string' && b.base.length > 0) args.push('--base', b.base);
         if (b.fake === true) args.push('--fake');
@@ -788,7 +824,11 @@ export function startWebServer(opts: {
         }
         // 节点级覆盖（ADR-016 修订）：服务端封闭集合校验（诚实 400，优于 CLI 子进程秒死）；
         // 仅显式 graph 的 run 可带（与 CLI 同判）
-        const overrides = parseNodeOverrides(b, opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath());
+        const overrides = parseNodeOverrides(
+          b,
+          runtime,
+          opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
+        );
         if (!overrides.ok) return jsonResponse(res, 400, { error: overrides.error });
         if (
           (overrides.models.size > 0 || overrides.efforts.size > 0 || overrides.budgets.size > 0 || overrides.times.size > 0) &&
@@ -800,7 +840,7 @@ export function startWebServer(opts: {
         }
         if (b.fake !== true) {
           const graph = typeof b.graph === 'string' ? b.graph : undefined;
-          const check = checkLaunch({ ...checkOptions, graph, allowFile: true });
+          const check = checkLaunch({ ...checkOptions, graph, runtime, allowFile: true });
           if (check.block) return jsonResponse(res, 400, { error: '任务尚未发起，请检查运行环境。', check });
         }
         // 能力拦截预检（ADR-016 修订四）：与 CLI 同一纯函数（权威拦截在 CLI，此处即时 400）；
@@ -814,10 +854,12 @@ export function startWebServer(opts: {
             const vision = checkVisionRequirement(
               frozen.nodes.map((n) => ({ name: n.name, spec: n.spec })),
               Object.fromEntries(overrides.models),
-              readModelCatalog({
-                profilePatch: opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
-              }),
-              agentBaseModel(),
+              runtime === 'codex'
+                ? readCodexModelCatalog()
+                : readModelCatalog({
+                    profilePatch: opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
+                  }),
+              getRuntime(runtime).baseModel(),
             );
             if (vision.errors.length > 0) {
               return jsonResponse(res, 400, { error: `模型能力拦截（model_requires）：${vision.errors.join('；')}` });
@@ -1040,6 +1082,10 @@ export function startWebServer(opts: {
           if (s === undefined) return jsonResponse(res, 404, { error: `no inst '${instName}' in run '${runId}'` });
           const wt = s.worktree?.path;
           if (wt === undefined) return degrade('no-worktree：实例未物化或事件日志无 worktree 记录');
+          // ADR-032 决策 7：Codex 节点会话默认 ephemeral，rollout 不进 dsh 会话读路径——诚实降级
+          if (state.run?.runtime === 'codex') {
+            return degrade('unsupported-runtime：Codex 运行时的节点会话读取未支持（本版本）；节点工具与用量见运行时事件');
+          }
           const found = findSessionArchive(sessionsDir, wt);
           if (!found) {
             // 读面不假设只查档：fake run 从不产生会话档，此处的缺失原因按 run 身份给足

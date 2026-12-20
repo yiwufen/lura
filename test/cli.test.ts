@@ -355,6 +355,22 @@ test('cli: <cmd> -h 单命令帮助（A7/A9）', async () => {
   ok(graphs.stdout.includes('list') && graphs.stdout.includes('register') && graphs.stdout.includes('save'), graphs.stdout);
 });
 
+test('cli: 子命令位的 -h 只打用法、不执行（`presets install -h` 不得安装）', async (t) => {
+  const home = join(tmpRoot(t), 'home');
+  const res = await sh(process.execPath, [CLI, 'presets', 'install', '-h', '--home', home]);
+  strictEqual(res.code, 0, `${res.stderr}${res.stdout}`);
+  ok(res.stdout.startsWith('usage: presets install'), res.stdout);
+  for (const sub of ['list', 'register', 'save']) {
+    const r = await sh(process.execPath, [CLI, 'graphs', sub, '--help', '--home', home]);
+    strictEqual(r.code, 0, `${r.stderr}${r.stdout}`);
+    ok(r.stdout.startsWith('usage: graphs'), r.stdout);
+  }
+  ok(!existsSync(home), '帮助请求不得落盘');
+  // --flag 的值位不是帮助请求：`--project -h` 的 -h 是项目名
+  const valued = await sh(process.execPath, [CLI, 'status', '--project', '-h', '--home', home]);
+  ok(!valued.stdout.startsWith('usage: status'), valued.stdout);
+});
+
 test('cli: SIGINT 中断 → resume 命令续跑 delivered（T4.2 端到端）', async (t: TestContext) => {
   if (process.platform === 'win32') return; // SIGINT 跨进程不可达（TerminateProcess）——语义如实缺席（ADR-020），resume 收敛由孤儿用例覆盖
   const root = tmpRoot(t);

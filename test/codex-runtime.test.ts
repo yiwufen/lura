@@ -1,0 +1,259 @@
+/**
+ * 节点运行时适配器（ADR-032）离线验证：run 级运行时解析、codex 探测（安装/版本/增强件）、
+ * 思考深度词表、model/list 目录归一、黑盒 `codex exec` argv（双平台方言）、增强件可执行体与 env、
+ * persona → developerInstructions、非 codex provider 型号 fail-loud、读侧型号解析；dsh 适配器回归。零模型调用。
+ */
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpRoot } from './helpers.ts';
+import {
+  RUNTIME_IDS,
+  getRuntime,
+  parseRuntimeId,
+  resolveRuntimeModel,
+  runtimeBaseModelLabel,
+  runtimeModelIds,
+} from '../src/nodespec/runtime.ts';
+import {
+  CODEX_EFFORTS_BASE,
+  CODEX_PROVIDER,
+  codexEfforts,
+  codexInstalled,
+  codexRunnerEntry,
+  codexVersionInfo,
+  normalizeCodexModels,
+  resetCodexAuthCache,
+  resetCodexModelCatalogCache,
+  resetCodexVersionCache,
+  setCodexAuthOverride,
+  setCodexModelCatalogOverride,
+  setCodexVersionOverride,
+} from '../src/nodespec/codexmodels.ts';
+import { readPresetPersona } from '../src/nodespec/persona.ts';
+import { setPlatformDialectOverride } from '../src/scheduler/process.ts';
+import { repoPresetsDir } from '../src/nodespec/install.ts';
+import { resolveModelComposite } from '../src/nodespec/dshmodels.ts';
+
+const FAKE_CATALOG = {
+  groups: [
+    {
+      provider: CODEX_PROVIDER,
+      models: [
+        { id: 'gpt-fake', name: 'Fake GPT', inputModalities: ['text', 'image'], reasoningEfforts: ['low', 'high', 'ultra'], isDefault: true },
+        { id: 'gpt-fake-mini', inputModalities: ['text'], reasoningEfforts: ['medium'] },
+      ],
+    },
+  ],
+};
+
+function isolated(t: TestContext): void {
+  setCodexModelCatalogOverride(FAKE_CATALOG);
+  resetCodexVersionCache();
+  resetCodexAuthCache();
+  setPlatformDialectOverride('linux');
+  t.after(() => {
+    setCodexModelCatalogOverride(null);
+    setCodexVersionOverride(undefined);
+    setCodexAuthOverride(undefined);
+    resetCodexVersionCache();
+    resetCodexAuthCache();
+    resetCodexModelCatalogCache();
+    setPlatformDialectOverride(undefined);
+  });
+}
+
+/** 假 codex 落 PATH（win32 需 PATHEXT 后缀，posix 需裸名） */
+function fakeCodexOnPath(root: string): string {
+  const bin = join(root, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'codex'), '');
+  writeFileSync(join(bin, 'codex.cmd'), '');
+  return bin;
+}
+
+test('运行时解析：缺省 dsh；闭集 dsh/codex；未知值 fail-loud 不回落', () => {
+  assert.deepEqual([...RUNTIME_IDS], ['dsh', 'codex']);
+  assert.equal(parseRuntimeId(undefined), 'dsh');
+  assert.equal(parseRuntimeId('dsh'), 'dsh');
+  assert.equal(parseRuntimeId('codex'), 'codex');
+  assert.throws(() => parseRuntimeId('claude'), /unknown runtime 'claude'.*dsh, codex/);
+  assert.throws(() => parseRuntimeId(''), /unknown runtime ''/);
+  assert.equal(getRuntime('dsh').id, 'dsh');
+  assert.equal(getRuntime('codex').id, 'codex');
+});
+
+test('codex 探测：命令缺席 = 未装且不可判定；在场 + 版本可读 = supported；增强件在场', (t) => {
+  isolated(t);
+  const root = tmpRoot(t);
+  const bin = fakeCodexOnPath(root);
+  const missing = getRuntime('codex').probe({ pathEnv: '' });
+  assert.deepEqual(missing, { id: 'codex', installed: false, version: null, supported: false, enhanced: true }, '随包桥接在场 → enhanced');
+  assert.equal(codexInstalled(''), false);
+  const found = getRuntime('codex').probe({ pathEnv: bin });
+  assert.equal(found.installed, true);
+  assert.equal(found.version, null, '空占位文件不可执行 → 版本不可读，诚实 null');
+  assert.equal(found.supported, false, '装了但版本不可读 = 不可判定 supported:false（不假装兼容）');
+  setCodexVersionOverride({ version: '0.179.0-alpha.5.1' });
+  const known = getRuntime('codex').probe({ pathEnv: bin });
+  assert.deepEqual(known, { id: 'codex', installed: true, version: '0.179.0-alpha.5.1', supported: true, enhanced: true });
+  assert.equal(codexInstalled(bin), true);
+  assert.ok(existsRunner(), '桥接入口存在于开发态路径');
+});
+
+function existsRunner(): boolean {
+  try {
+    readFileSync(codexRunnerEntry('runner'));
+    readFileSync(codexRunnerEntry('model-list'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test('codex 思考深度：基线词表 ∪ 目录型号声明（去重、顺序稳定）；目录缺席仍可用', (t) => {
+  isolated(t);
+  assert.deepEqual([...codexEfforts()], [...CODEX_EFFORTS_BASE, 'ultra'], '目录的 low/high 已在基线，ultra 追加');
+  setCodexModelCatalogOverride({ groups: [] });
+  assert.deepEqual([...getRuntime('codex').efforts()], [...CODEX_EFFORTS_BASE], '空目录 = 基线词表');
+  assert.deepEqual([...getRuntime('dsh').efforts()], ['off', 'high', 'max'], 'dsh 词表不变');
+});
+
+test('model/list 线形归一：坏条目丢弃、模态与深度过滤、isDefault 保留、空 = 诚实空目录', () => {
+  const cat = normalizeCodexModels([
+    { id: 'a', displayName: 'A', inputModalities: ['text', 42, 'image'], supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { effort: 'medium' }, 'high', { nope: 1 }], isDefault: true },
+    { id: '' }, { id: 7 }, null, 'str', { displayName: 'no id' },
+    { id: 'b', supportedReasoningEfforts: 'not-array' },
+  ]);
+  assert.deepEqual(cat, {
+    groups: [
+      {
+        provider: 'codex',
+        models: [
+          { id: 'a', name: 'A', inputModalities: ['text', 'image'], reasoningEfforts: ['low', 'medium', 'high'], isDefault: true },
+          { id: 'b', inputModalities: [] },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(normalizeCodexModels(undefined), { groups: [] });
+  assert.deepEqual(normalizeCodexModels({ data: [] }), { groups: [] }, '非数组 = 空目录');
+});
+
+test('codex 黑盒可执行体：`codex exec` argv 事实（POSIX：workspace-write + --add-dir；win32：全权限、无 --add-dir）', (t) => {
+  isolated(t);
+  const root = tmpRoot(t);
+  const presets = repoPresetsDir();
+  const cwd = join(root, 'wt');
+  const base = { presetsDir: presets, presetId: 'coder', jobText: 'job 文本（含 空格与"引号"）', cwd, enhanced: false, agentDir: join(root, 'agent') };
+  const linux = getRuntime('codex').executable({ ...base, model: 'codex/gpt-fake', effort: 'high', workspace: { spec: { outputs: {} } as never, repoDir: '/repo/x' } });
+  assert.equal(linux.exe.file, 'codex');
+  assert.deepEqual(linux.exe.args, [
+    'exec', '-C', cwd, '--ephemeral',
+    '--add-dir', '/repo/x', '-c', 'sandbox_workspace_write.network_access=true',
+    '-s', 'workspace-write',
+    '-m', 'gpt-fake',
+    '-c', 'model_reasoning_effort=high',
+    '-c', `developer_instructions=${readPresetPersona(presets, 'coder')}`,
+    '--skip-git-repo-check', 'job 文本（含 空格与"引号"）',
+  ]);
+  assert.deepEqual(linux.env, { ORCH_NODE: '1' }, '黑盒只需防递归闸');
+  // 无额外写根 / 无型号 / 无深度：对应参数缺席（跟运行时自身缺省）
+  const bare = getRuntime('codex').executable(base);
+  assert.deepEqual(bare.exe.args, ['exec', '-C', cwd, '--ephemeral', '-s', 'workspace-write', '-c', `developer_instructions=${readPresetPersona(presets, 'coder')}`, '--skip-git-repo-check', 'job 文本（含 空格与"引号"）']);
+  // 无人格的 preset：不传 developer_instructions
+  const noPersona = getRuntime('codex').executable({ ...base, presetId: 'no-such-preset' });
+  assert.ok(!noPersona.exe.args.some((a) => String(a).startsWith('developer_instructions=')));
+  // win32（ADR-031 修订一）：全权限、省 --add-dir 与 network 配置
+  setPlatformDialectOverride('win32');
+  const win = getRuntime('codex').executable({ ...base, model: 'codex/gpt-fake', workspace: { spec: { outputs: {} } as never, repoDir: '/repo/x' } });
+  assert.deepEqual(win.exe.args, ['exec', '-C', cwd, '--ephemeral', '-s', 'danger-full-access', '-m', 'gpt-fake', '-c', `developer_instructions=${readPresetPersona(presets, 'coder')}`, '--skip-git-repo-check', 'job 文本（含 空格与"引号"）']);
+});
+
+test('codex 增强件可执行体：随包 runner + env 配置（型号/深度/沙箱/写根/人格）；写根只在 workspace-write 下传', (t) => {
+  isolated(t);
+  const root = tmpRoot(t);
+  const presets = repoPresetsDir();
+  const cwd = join(root, 'wt');
+  const persona = readPresetPersona(presets, 'coder');
+  const run = (extra: Record<string, unknown>) =>
+    getRuntime('codex').executable({ presetsDir: presets, presetId: 'coder', jobText: 'j', cwd, enhanced: true, agentDir: join(root, 'agent'), ...extra });
+  const full = run({ model: 'codex/gpt-fake', effort: 'xhigh', workspace: { spec: { outputs: {} } as never, repoDir: '/repo/x' } });
+  assert.equal(full.exe.file, process.execPath, '以当前 node 直启随包 runner（与 FAKE_SCRIPT 同型）');
+  assert.deepEqual(full.exe.args, [codexRunnerEntry('runner'), 'j'], 'job 文本恒为单个 argv 元素');
+  assert.deepEqual(full.env, {
+    ORCH_NODE: '1',
+    ORCH_CODEX_MODEL: 'gpt-fake',
+    ORCH_CODEX_EFFORT: 'xhigh',
+    ORCH_CODEX_SANDBOX: 'workspace-write',
+    ORCH_CODEX_REPO_DIR: '/repo/x',
+    ORCH_CODEX_PERSONA: persona,
+  });
+  const bare = run({});
+  assert.deepEqual(bare.env, { ORCH_NODE: '1', ORCH_CODEX_SANDBOX: 'workspace-write', ORCH_CODEX_PERSONA: persona }, '型号/深度缺席 = 运行时自身缺省');
+  setPlatformDialectOverride('win32');
+  const win = run({ workspace: { spec: { outputs: {} } as never, repoDir: '/repo/x' } });
+  assert.equal(win.env['ORCH_CODEX_SANDBOX'], 'danger-full-access');
+  assert.equal(win.env['ORCH_CODEX_REPO_DIR'], undefined, '全权限下写根无意义，不传');
+});
+
+test('codex 运行时型号纪律：非 codex provider / 非复合形态 fail-loud（不静默换底座）', (t) => {
+  isolated(t);
+  const root = tmpRoot(t);
+  const base = { presetsDir: repoPresetsDir(), presetId: 'coder', jobText: 'j', cwd: root, enhanced: true, agentDir: join(root, 'agent') };
+  assert.throws(() => getRuntime('codex').executable({ ...base, model: 'deepseek-official/deepseek-v4-pro' }), /codex 运行时不提供 provider 'deepseek-official'/);
+  assert.throws(() => getRuntime('codex').executable({ ...base, model: 'gpt-fake' }), /须为 <provider>\/<型号> 复合形态/);
+  // 黑盒形态同一纪律
+  assert.throws(() => getRuntime('codex').executable({ ...base, enhanced: false, model: 'zai-coding-cn/glm-4.7' }), /不提供 provider 'zai-coding-cn'/);
+});
+
+test('读侧与执行同源：型号解析到运行时目录（裸 id → codex provider）；基线档标注', (t) => {
+  isolated(t);
+  assert.deepEqual(runtimeModelIds('codex'), ['codex/gpt-fake', 'codex/gpt-fake-mini']);
+  assert.equal(resolveRuntimeModel('codex', 'gpt-fake-mini'), 'codex/gpt-fake-mini');
+  assert.equal(resolveRuntimeModel('codex', 'codex/gpt-fake'), 'codex/gpt-fake');
+  assert.equal(runtimeBaseModelLabel('codex'), 'codex/gpt-fake', '目录 isDefault 型号 = 运行时缺省档');
+  setCodexModelCatalogOverride({ groups: [] });
+  assert.equal(runtimeBaseModelLabel('codex'), 'codex/', '无目录 = 空型号诚实降级');
+  // 目录外裸 id：按运行时 provider 补前缀（目录具建议性；能力拦截另判）
+  assert.equal(resolveModelComposite('nope-model', getRuntime('codex').modelCatalog(), CODEX_PROVIDER), 'codex/nope-model');
+});
+
+test('dsh 适配器回归：词表/基线/可执行体形态不变（运行时抽象不改动 dsh 路径）', (t) => {
+  isolated(t);
+  const root = tmpRoot(t);
+  mkdirSync(join(root, 'agent'));
+  const dsh = getRuntime('dsh');
+  assert.deepEqual([...dsh.efforts()], ['off', 'high', 'max']);
+  const exe = dsh.executable({
+    presetsDir: repoPresetsDir(), presetId: 'coder', jobText: 'j', cwd: root, enhanced: false, agentDir: join(root, 'agent'),
+    model: 'deepseek-official/deepseek-v4-pro', effort: 'high',
+  });
+  assert.equal(exe.env['ORCH_NODE'], '1', '防递归闸恒注入');
+  assert.ok(exe.exe.args.length > 0);
+  // 覆盖 patch 随 agentDir 落地（ADR-016/025：spawn 期单 entry patch）
+  const patch = readFileSync(join(root, 'agent', 'model.patch.yaml'), 'utf8');
+  assert.match(patch, /deepseek-v4-pro/);
+  assert.match(patch, /high/);
+});
+
+test('persona 抽取：system-prompt.config.persona；缺席/坏形/非数组 = undefined', (t) => {
+  const root = tmpRoot(t);
+  const dir = join(root, 'presets');
+  mkdirSync(join(dir, 'p1'), { recursive: true });
+  writeFileSync(join(dir, 'p1', 'node.patch.yml'), '- id: tool-web\n  disabled: true\n- id: system-prompt\n  config:\n    persona: "  你是评审  "\n- id: other\n  config:\n    persona: "不是首个"\n');
+  assert.equal(readPresetPersona(dir, 'p1'), '  你是评审  ', '原样透传（不裁剪）');
+  mkdirSync(join(dir, 'p2'), { recursive: true });
+  writeFileSync(join(dir, 'p2', 'node.patch.yml'), '- id: system-prompt\n  config:\n    persona: "   "\n');
+  assert.equal(readPresetPersona(dir, 'p2'), undefined, '空白人格 = 无');
+  writeFileSync(join(dir, 'p2', 'node.patch.yml'), 'id: system-prompt\nconfig:\n  persona: x\n');
+  assert.equal(readPresetPersona(dir, 'p2'), undefined, '非数组文档 = 无');
+  writeFileSync(join(dir, 'p2', 'node.patch.yml'), '- id: system-prompt\n  config: [1, 2]\n');
+  assert.equal(readPresetPersona(dir, 'p2'), undefined, 'config 非对象 = 无');
+  writeFileSync(join(dir, 'p2', 'node.patch.yml'), '- [unclosed\n');
+  assert.equal(readPresetPersona(dir, 'p2'), undefined, '坏 YAML = 无');
+  assert.equal(readPresetPersona(dir, 'missing'), undefined, '无 patch 文件 = 无');
+  // 发包 preset：coder 有人格，generalist 等 person 都能读
+  assert.ok((readPresetPersona(repoPresetsDir(), 'coder') ?? '').includes('编码工程师'));
+});

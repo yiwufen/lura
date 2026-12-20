@@ -49,6 +49,8 @@ export interface RunView {
   /** 真孤儿（fold running ∧ 组确死），inst id 列表——count = length */
   orphans: string[];
   task?: string;
+  /** run 级运行时（ADR-032）：新日志必有；旧日志缺席 = dsh（fold 约定），读面呈现时补缺省 */
+  runtime?: 'dsh' | 'codex';
   insts: InstView[];
   /** 最近事件时刻（ms epoch；侧栏相对时间） */
   updatedAt?: number;
@@ -136,6 +138,7 @@ export function reconcile(state: FoldState, facts: LivenessSnapshot): RunView {
     total: insts.length,
     orphans: insts.filter((i) => i.phase === 'orphan').map((i) => i.inst),
     ...(state.run?.task !== undefined ? { task: state.run.task } : {}),
+    ...(state.run?.runtime !== undefined ? { runtime: state.run.runtime } : {}),
     insts,
   };
 }

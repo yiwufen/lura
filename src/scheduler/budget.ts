@@ -25,7 +25,19 @@ export function budgetTokens(tokens: Record<string, number>): number {
   );
 }
 
-/** 向协议下行 socket 发一条命令（fire-and-forget：有回复即 true，超时/失败 false） */
+/** 协议 §4 回复形态：{"ok":true} / {"ok":false,"error":"…"}。收到回复 ≠ 投递成功——只有 ok===true
+ *  才算 delivered；ok:false / 坏回复 / 无回复一律 false。回复尚不完整 = null（继续等到超时） */
+function replyOk(buf: string): boolean | null {
+  const text = buf.trim();
+  if (text === '') return null;
+  try {
+    return (JSON.parse(text) as { ok?: unknown }).ok === true;
+  } catch {
+    return buf.includes('\n') ? false : null;
+  }
+}
+
+/** 向协议下行 socket 发一条命令：回复 ok===true 即 true；超时 / 连接失败 / ok:false / 坏回复 false */
 export function sendCommand(sockPath: string, line: string, timeoutMs = 3000): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false;
@@ -42,16 +54,30 @@ export function sendCommand(sockPath: string, line: string, timeoutMs = 3000): P
       done(false);
       return;
     }
+    let buf = '';
     const timer = setTimeout(() => {
       conn.destroy();
       done(false);
     }, timeoutMs);
-    conn.on('connect', () => conn.write(`${line}\n`));
-    conn.on('data', () => {
+    const settle = (final: boolean): void => {
+      const verdict = replyOk(buf);
+      if (verdict === null) {
+        if (final) {
+          clearTimeout(timer);
+          done(false);
+        }
+        return;
+      }
       clearTimeout(timer);
       conn.end();
-      done(true);
+      done(verdict);
+    };
+    conn.on('connect', () => conn.write(`${line}\n`));
+    conn.on('data', (chunk: Buffer) => {
+      buf += chunk.toString('utf8');
+      settle(false);
     });
+    conn.on('end', () => settle(true));
     conn.on('error', () => {
       clearTimeout(timer);
       done(false);

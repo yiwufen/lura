@@ -1,5 +1,5 @@
 import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp, type PresetSpecView, type ModelEnv } from './api.ts';
-import { el, errorBar, keepDetailsOpen, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel } from './util.ts';
+import { el, errorBar, keepDetailsOpen, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel, instsStatLabel } from './util.ts';
 import { planningNote, renderPlanning } from './planning.ts';
 import { iconElement } from './icon.ts';
 import { buildLaunchForm, DEFAULT_BASE } from './launchForm.ts';
@@ -12,6 +12,7 @@ import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG, type NodeModelTags } from './graph.ts';
 import { fmtTokenCap, loadModels, loadSpecs, renderNodeInfo, specOf } from './nodeinfo.ts';
 import { runNodeModelTags } from './graphConfig.ts';
+import type { RuntimeId } from '../../nodespec/runtime.ts';
 import { hrefGraphsId, hrefSession } from './router.ts';
 import { renderMarkdown } from './markdown.ts';
 import { integrationChips, deliveryAction, exitLabels, type ExitKind } from './integration.ts';
@@ -78,7 +79,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   // 图可能已先画过（当时数据未到、无模型标注），统一补一次带标注的幂等重绘（renderGraph innerHTML 幂等）
   let specs: PresetSpecView[] | null = null;
   let models: ModelEnv | null = null;
-  void Promise.all([loadSpecs(), loadModels()]).then(([s, m]) => {
+  let modelsRuntime: RuntimeId = 'dsh';
+  void Promise.all([loadSpecs(), loadModels(modelsRuntime)]).then(([s, m]) => {
     specs = s;
     models = m;
     if (lastD !== null && lastG !== null) {
@@ -784,7 +786,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     retryDialog = dialog;
     const close = (): void => dialog.close();
     const form = buildLaunchForm({
-      retryTask: task, retryWasFake: lastD?.run?.fake, prefillSlug: slug, heading: '重新发起', onCancel: close, onNavigate: close,
+      retryTask: task, retryWasFake: lastD?.run?.fake, retryRuntime: lastD?.run?.runtime, prefillSlug: slug, heading: '重新发起', onCancel: close, onNavigate: close,
     });
     dialog.addEventListener('close', () => {
       form.dispose();
@@ -832,7 +834,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         i.exit ? `code=${i.exit.code} · ${i.exit.wallS}s` : '',
         i.retry === false ? '未安排重试' : i.retry ? '已安排重试' : '',
         evidence && 'reason' in evidence ? '会话不可用 · ' +
-          (/^(no-worktree|session-not-found|unsupported-version|unreadable)\b/.exec(evidence.reason)?.[1] ?? '读取失败') : '',
+          (/^(no-worktree|session-not-found|unsupported-version|unsupported-runtime|unreadable)\b/.exec(evidence.reason)?.[1] ?? '读取失败') : '',
         ...(evidence && 'toolFailures' in evidence ? toolFailureLines(evidence.toolFailures) : []),
       ].filter(Boolean);
       if (!fields.length) return [];
@@ -1141,7 +1143,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     }
     const usage = splitUsage(d.tokens.total);
     historyStats.replaceChildren(
-      el('span', {}, [`${d.insts.length} 次尝试`]),
+      el('span', {}, [instsStatLabel(d.insts)]),
       el('span', {}, [fmtDuration(d.durationS)]),
       el('span', { title: `${d.tokens.covered}/${d.tokens.of} 实例上报用量 · ${usage.parts.map((p) => `${p.label} ${p.value}`).join(' · ') || '无细分'}` }, [`${usage.total} token`]),
     );
@@ -1368,6 +1370,19 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       lastD = d;
       lastG = g;
       lastLib = lib;
+      // ADR-032：run 的运行时决定型号目录（codex 型号在 dsh 目录下不存在，用错目录 = 全图标注缺席）
+      const runRuntime = d.run?.runtime ?? 'dsh';
+      if (runRuntime !== modelsRuntime) {
+        modelsRuntime = runRuntime;
+        void loadModels(runRuntime).then((m) => {
+          if (!alive || modelsRuntime !== runRuntime) return;
+          models = m;
+          if (lastD !== null && lastG !== null) {
+            renderGraph(lastD, lastG);
+            if (selectedNode !== null) renderDrawer(lastD, lastG);
+          }
+        });
+      }
       ensureNodeErrors(d); // 失败实例的节点自报错误（懒拉一次，缓存）
       renderHead(d);
       renderArchBar();

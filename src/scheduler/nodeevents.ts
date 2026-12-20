@@ -16,6 +16,8 @@ export interface NodeProtocolLine {
   dsh?: string;
   n?: number;
   reason?: string;
+  /** 失败终态的宿主错误文本（协议 turn.error，可选） */
+  error?: string;
   turn?: number;
   tokens?: Record<string, number>;
 }
@@ -24,7 +26,7 @@ export interface NodeProtocolLine {
 export interface TailFacts {
   sawHello: boolean;
   impl: string | null;
-  lastTurn: { n: number; reason: string | undefined } | null;
+  lastTurn: { n: number; reason: string | undefined; error?: string } | null;
 }
 
 /** 容错解析：坏行丢弃、未知 type 忽略（协议公理 4：消费宽容） */
@@ -49,10 +51,17 @@ export function foldFacts(lines: readonly NodeProtocolLine[]): TailFacts {
       facts.sawHello = true;
       if (typeof l.impl === 'string') facts.impl = l.impl;
     } else if (l.type === 'turn') {
-      facts.lastTurn = { n: typeof l.n === 'number' ? l.n : 0, reason: l.reason };
+      const error = typeof l.error === 'string' ? l.error.trim() : '';
+      facts.lastTurn = { n: typeof l.n === 'number' ? l.n : 0, reason: l.reason, ...(error !== '' ? { error } : {}) };
     }
   }
   return facts;
+}
+
+/** 归因文案里的插件终态：reason 词 + 可选宿主错误文本（协议 turn.error，生产方已截断） */
+export function pluginTurnText(facts: TailFacts): string {
+  const reason = facts.lastTurn?.reason ?? '-';
+  return facts.lastTurn?.error !== undefined ? `reason=${reason}：${facts.lastTurn.error}` : `reason=${reason}`;
 }
 
 /** 协议行 → 内部事件；turn/tool 行不落日志（归因/观测缓存即可，克制事件量） */

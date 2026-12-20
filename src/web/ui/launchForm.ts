@@ -5,11 +5,12 @@
  * M26（ADR-016）hero 重做：前置条件 chip 化（项目/图/起点分支）+ 任务输入卡主角 + 底部控件行
  * （蓝本 = dsh 新建会话：单卡、选择器做小 chip、次要项收折叠）；选图后内嵌图配置面板
  * （graphConfig：可视化 + 节点点击覆盖模型档/token 上限），自动模式时隐藏。
- * 输入草稿（launchDraft）：任务/项目/图/起点分支/预算随填随存 localStorage，
+ * 输入草稿（launchDraft）：任务/项目/图/起点分支/预算/运行时随填随存 localStorage，
  * 关闭、刷新、重开都回填；显式预选（prefillSlug/prefillGraphId）优先于草稿；run 确认创建后清空。
  */
 import { automaticGraph, graphChoices } from './graphChoices.ts';
 import { api, type GraphsResp, type PostRunBody, type SpawnStatus } from './api.ts';
+import type { RuntimeId } from '../../nodespec/runtime.ts';
 import { launchNotice } from './launchCheck.ts';
 import { el, errorBar } from './util.ts';
 import { hrefRun } from './router.ts';
@@ -51,6 +52,8 @@ export function buildLaunchForm(opts: {
   onNavigate?: () => void;
   /** 工作台内嵌紧凑形态：chip 行 + 任务 + 单行底部（控制落地页首屏高度；图配置折叠为 details） */
   compact?: boolean;
+  /** 从失败页重开时沿用原 run 的节点运行时（ADR-032）；缺省读草稿 */
+  retryRuntime?: RuntimeId;
 } = {}): LaunchFormHandle {
   const { prefillSlug, prefillGraphId, heading, onCancel, onNavigate, compact } = opts;
   // 上次输入草稿（launchDraft）：打开即回填；显式预选仍优先（如侧栏「新建任务」的项目意图）
@@ -61,6 +64,12 @@ export function buildLaunchForm(opts: {
   const task = el('textarea', { placeholder: '描述你要交付的任务…' }) as HTMLTextAreaElement;
   const graphSel = el('select') as HTMLSelectElement;
   const baseSel = el('select') as HTMLSelectElement;
+  // 运行时 chip（ADR-032）：dsh 缺省；Codex 走 codex exec / app-server 桥接（节点形态不变，执行基座可换）
+  const runtimeSel = el('select', { 'aria-label': '节点运行时' }) as HTMLSelectElement;
+  for (const [value, label] of [['dsh', 'dsh（DeepSeek harness）'], ['codex', 'Codex']] as const) {
+    runtimeSel.append(el('option', { value }, [label]));
+  }
+  runtimeSel.value = draft?.runtime ?? opts.retryRuntime ?? 'dsh';
   const budget = el('input', { type: 'number', min: '1', 'aria-label': '任务预算（token）', placeholder: '留空使用默认值' }) as HTMLInputElement;
   budget.value = '800000'; // run 级 token 预算默认 0.8M（800000 token）
   const status = el('div', { class: 'launchStatus' }, []);
@@ -84,6 +93,7 @@ export function buildLaunchForm(opts: {
       graph: graphSel.value,
       base: pendingBase ?? baseSel.value,
       budget: budget.value,
+      runtime: runtimeSel.value as RuntimeId,
     });
   };
   for (const [node, ev] of [
@@ -91,6 +101,7 @@ export function buildLaunchForm(opts: {
     [graphSel, 'change'],
     [baseSel, 'change'],
     [budget, 'input'],
+    [runtimeSel, 'change'],
   ] as const) {
     node.addEventListener(ev, persistDraft);
   }
@@ -114,13 +125,23 @@ export function buildLaunchForm(opts: {
     chip('项目', slugSel),
     chip('图', graphSel),
     chip('起点分支', baseSel),
+    chip('运行时', runtimeSel),
   ]);
 
   // 图配置面板（M26）：选图后可视化 + 节点覆盖；紧凑形态折叠为 details（首屏高度），选图自动展开。
   // 未选图（缺省 = 自动）时整块隐藏——「节点配置」入口只在显式选图后有意义
-  const graphCfg = buildGraphConfig();
+  const graphCfg = buildGraphConfig(runtimeSel.value as RuntimeId);
   let submitting = false;
-  const env = launchNotice({ update: syncSubmit, refresh: graphCfg.refreshAssets });
+  const env = launchNotice({
+    update: syncSubmit,
+    refresh: graphCfg.refreshAssets,
+    runtime: () => runtimeSel.value as RuntimeId,
+  });
+  // 运行时切换：目录/深度词表随运行时重载，预检按新运行时重做
+  runtimeSel.addEventListener('change', () => {
+    graphCfg.setRuntime(runtimeSel.value as RuntimeId);
+    void env.inspect(graphSel.value);
+  });
   function syncSubmit(): void {
     submit.disabled = submitting || env.disabled() || baseSel.disabled || !!baseSel.selectedOptions[0]?.disabled;
   }
@@ -181,6 +202,7 @@ export function buildLaunchForm(opts: {
   slugSel.addEventListener('change', clearValidation);
   graphSel.addEventListener('change', clearValidation);
   baseSel.addEventListener('change', clearValidation);
+  runtimeSel.addEventListener('change', clearValidation);
 
   // 起点分支（ADR-014 --base）：随所选项目加载（端点先做源同步，选项即 run 实际可解析的基线）
   let branchRequest = 0;
@@ -352,7 +374,7 @@ export function buildLaunchForm(opts: {
     baseSel.disabled = true;
     syncSubmit();
     status.replaceChildren(el('span', {}, ['正在发起…']));
-    const body: PostRunBody = { task: task.value };
+    const body: PostRunBody = { task: task.value, runtime: runtimeSel.value as RuntimeId };
     if (graphSel.value !== '') body.graph = graphSel.value;
     if (baseSel.value !== '') body.base = baseSel.value;
     if (budget.value !== '') body.budget = Number(budget.value);

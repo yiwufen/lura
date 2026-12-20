@@ -4,11 +4,11 @@
 
 ## 1. 运行边界
 
-一个 supervisor 调度一份冻结图。每次尝试在独立 worktree 内运行 dsh 子进程，文件和 Git 提交承担交付。登记时核验契约、记录来源。事件日志经 fold 推导调度态，读面再结合进程存活信息呈现。进程中断后从同一份日志恢复。节点插件仅经协议提供增强能力，黑盒执行保留完整回退语义。
+一个 supervisor 调度一份冻结图。每次尝试在独立 worktree 内运行节点子进程（dsh 或 codex，[ADR-032](./decisions.md#adr-032)），文件和 Git 提交承担交付。登记时核验契约、记录来源。事件日志经 fold 推导调度态，读面再结合进程存活信息呈现。进程中断后从同一份日志恢复。节点插件仅经协议提供增强能力，黑盒执行保留完整回退语义。
 
-## 2. dsh 集成
+## 2. 节点运行时集成
 
-### 2.1 执行与回退
+### 2.1 dsh 运行时
 
 dsh 要求 ≥0.2，运行前检查版本窗口。增强路径使用 `orchestra-node`，黑盒路径使用 `headless`。插件缺席或指定 `--no-plugin` 时仍按退出事实、文件和分支收集。stdout 只供诊断。版本检查、配置和凭据规则见 [ADR-025](./decisions.md#adr-025)，节点协议见 §6.10。
 
@@ -21,6 +21,14 @@ dsh 要求 ≥0.2，运行前检查版本窗口。增强路径使用 `orchestra-
 ### 2.3 会话与审计
 
 dsh 管理会话存档，Web 只读回放。运行时独立维护事件、制品树与分支，回收不清理 dsh 会话。会话档格式随 dsh 演进，读取侧对档缺失、格式版本不识别一律诚实降级（设计 §18）。
+
+### 2.4 Codex 运行时（[ADR-032](./decisions.md#adr-032)）
+
+- **适配器**：`src/nodespec/runtime.ts` 定义 `RuntimeId = 'dsh' | 'codex'` 与适配器接口（探测、模型目录、思考深度词表、argv 映射）。run 级选择，写入 `run_started.runtime`，续跑回放不切换。
+- **增强**：`packages/codex-node-runner` 以 `codex app-server --stdio` 为宿主，实现与 dsh 插件同形的节点代理协议（hello/usage/turn/tool 上行，inject→`turn/steer`、cancel→`turn/interrupt` 下行）。桥接随主包分发（构建产物 `dist/codex-node-runner/`），缺席或 `--no-plugin` 即黑盒。
+- **黑盒**：`codex exec -C <worktree> --ephemeral [--add-dir <repoDir>] -s <policy> [-m <model>] [-c model_reasoning_effort=<effort>] [-c developer_instructions=<persona>] --skip-git-repo-check <jobText>`。Windows 用 `danger-full-access`（与 ADR-031 修订一同理），POSIX 用 `workspace-write` 加 `--add-dir` 并开 `sandbox_workspace_write.network_access`。
+- **模型目录**：`model/list` 经同一 app-server 握手读取（零模型调用），provider 固定 `codex`，复合 id `codex/<model>`；不可读 = 空目录诚实降级。人格（node.patch.yml 的 system-prompt.persona）作为 `developerInstructions` 注入，黑盒经 `developer_instructions` 配置注入。
+- **读面**：Codex 节点会话以 ephemeral 发起（不落 rollout），会话档首期不进 dsh 会话读路径；图工坊仍只跑 dsh。
 
 ## 3. 技术选型
 
@@ -46,7 +54,8 @@ Node ≥24 直接运行可擦除 TypeScript，相对导入带 `.ts`。系统 Git
 | 节点输入、契约与登记 | [job](../src/job/)、[contract](../src/contract/)、[artifacts](../src/repo/artifacts/) | §6.2–4，登记即信任边界 |
 | 仓库、工作树、集成、回收 | [src/repo](../src/repo/)、[gc.ts](../src/gc.ts) | 设计 §7–9，交付出口见 §7 |
 | 调度、控制和恢复 | [src/scheduler](../src/scheduler/)、[src/events](../src/events/) | §6.5–12、§6.14–15，只有事件可持久化运行事实 |
-| 节点增强 | [packages/node-plugin](../packages/node-plugin/) | §6.10、§10.1、[节点协议](./node-protocol.md)、设计 §10.9。双方零 import |
+| 节点增强 | [packages/node-plugin](../packages/node-plugin/)、[packages/codex-node-runner](../packages/codex-node-runner/) | §6.10、§10.1、[节点协议](./node-protocol.md)、设计 §10.9。双方零 import |
+| 运行时适配器 | [src/nodespec/runtime.ts](../src/nodespec/runtime.ts) | §2.4、[ADR-032](./decisions.md#adr-032)。探测/模型目录/argv 映射三件事，不进调度与契约 |
 | 状态、报告与 Web | [report](../src/report/)、[web](../src/web/)、[studio](../src/studio/) | §6.13、[ADR-019](./decisions.md#adr-019)、[ADR-020 决策 4（探活修订）](./decisions.md#adr-020)及设计 §18，写动作复用 CLI |
 | 第三方委托 | [plugins](../plugins/)、[packages/delegate](../packages/delegate/) | §10.2，保留防递归三道闸 |
 | 测试与独立评估 | [桩](../src/fake/)、[test](../test/)、[eval](../eval/) | §6.7、[ADR-028](./decisions.md#adr-028)。评估器经 CLI 调用产品，套件禁止调用模型 |
@@ -279,6 +288,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **N3 终态**：每次 turn/end 追加一行原因；supervisor 折叠尾部并映射失败 kind，崩溃后残留尾部仍可归因。
 - **观测流与 hello 握手是增强件**；契约验证、图语义、制品搬运、模型路由永远不进插件。
 - **安装形态**：`presets install` 顺带装配专有 profile `orchestra-node`（dsh-base + dsh-headless + node-runner），不污染用户 headless profile；装配失败只警告，spawn 探测不到 profile 即走黑盒，`--no-plugin` 强制黑盒。
+- **Codex 同构实现**：`packages/codex-node-runner` 不依赖 dsh，直接以 `codex app-server --stdio` 为宿主实现同一协议（N1 = `turn/steer` / `turn/interrupt`，N2 = `thread/tokenUsage/updated`，N3 = `turn/completed` 的 status/error 映射）。零决策纪律相同：注入文本与取消时机由 supervisor 决定，桥接只翻译事实与执行控制请求。宿主 spawn（桥接、黑盒回退、`model/list`）一律经 `src/pathenv.ts` 的 `spawnPlan`，与运行时探测走同一条信任链——npm 安装形态的 `codex.cmd` 由它直启，不经 shell；桥接的 hello 在下行通道（控制服务器）监听就绪后才发，监听失败即走黑盒回退。`turn/completed` 失败文本的 reason 归类只认输出上限与上下文窗口（`max-tokens`），鉴权、限额、配额类文本归 `error`，文本原样随 turn 行透出。
 - 契约见[节点协议](./node-protocol.md)，supervisor 侧消费落点见 §6.10。
 
 ## 10.2 委托插件（`@dsh-orchestra/delegate`）

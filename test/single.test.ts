@@ -9,8 +9,9 @@ import { builtinGraphPath, loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { repoPresetsDir } from '../src/nodespec/install.ts';
 
-// e2e 用随包 preset 契约（environment.requires: [dsh] 真实存在）——CI runner 无 dsh，
-// stub 顶上（code-loop/dist-smoke/parallel 同款）
+// 随包 preset 的 CLI e2e：presets install 顺带装配 orchestra-node profile 要探测 dsh，CI runner
+// 无 dsh 时 stub 顶上（code-loop/dist-smoke/parallel 同款）。ADR-032 起 harness 不再是
+// environment.requires，图加载不再因缺 dsh 拒载。
 stubDshOnPath();
 
 const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');

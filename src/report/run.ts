@@ -193,7 +193,12 @@ export async function buildRunReport(opts: {
     const insts = [...state.insts.entries()]
       .filter(([, s]) => s.node === node)
       .sort((a, b) => a[1].attempt - b[1].attempt);
-    out.push(`${node}（${fact.attempts} 次尝试）`);
+    // fanout 节点的并行轨各是一次尝试：按实例计，不把轨数说成「次尝试」
+    const tracks = insts.filter(([, s]) => s.slot !== undefined).length;
+    const maxAttempt = insts.reduce((m, [, s]) => Math.max(m, s.attempt), 0);
+    const label =
+      tracks > 0 ? `${insts.length} 个并行实例${maxAttempt > 1 ? `，单轨最多 ${maxAttempt} 次尝试` : ''}` : `${fact.attempts} 次尝试`;
+    out.push(`${node}（${label}）`);
     for (const [inst, s] of insts) {
       const rec = byInst.get(inst) ?? {};
       const track = s.slot !== undefined ? `${inst} ` : '';
@@ -204,7 +209,10 @@ export async function buildRunReport(opts: {
         out.push(`  ${track}#${s.attempt} ✓ 交付 ${secs}${usage}  制品：${files || '(git 信道，分支上)'}`);
       } else if (rec.failed) {
         const missing = rec.contract && !rec.contract.ok ? `缺失：${rec.contract.missing.join('；')}` : '';
-        const plugin = rec.exited?.detail?.reason ? `；插件 reason=${rec.exited.detail.reason}` : '';
+        const plugin =
+          rec.exited?.detail?.reason !== undefined
+            ? `；插件 reason=${rec.exited.detail.reason}${rec.exited.detail.message !== undefined ? `：${rec.exited.detail.message}` : ''}`
+            : '';
         out.push(`  ${track}#${s.attempt} ✗ ${rec.failed.kind}${missing ? `（${missing}）` : ''}${plugin}${rec.failed.retry ? '（已安排重试）' : ''}`);
       } else if (s.phase === 'running') {
         const usage = s.usage ? `（实时用量 ${fmtTokens(s.usage.tokens)}）` : '';

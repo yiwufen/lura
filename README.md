@@ -1,6 +1,6 @@
 # dsh-orchestra
 
-AI 端到端交付运行时：以 dsh preset 为唯一节点形态，用「制品契约 + git 统一基座 + 薄运行时」把不可靠的智能单元组装成可保证交付质量的图系统。
+AI 端到端交付运行时：以 preset 为唯一节点形态（底下可以是 dsh 或 Codex 两种运行时），用「制品契约 + git 统一基座 + 薄运行时」把不可靠的智能单元组装成可保证交付质量的图系统。
 
 你把一个任务交给它，它把任务组织成一张交付环（需求 → 实现 ⇄ 独立验证的红回环——验证不过关带着证据回炉重修；小任务收敛为单节点一杆到底，大型可分解任务走带并行轨的重型流水线），逐节点执行、按契约收集制品、合并成集成线，最后把交付主线物化进你的仓库（`run/<id>/mainline` 同名分支，本地 `merge` 或 `pr` 合入 main——每次交付是可整体回退的集成单元）。节点输出走文件与 git 提交（不是解析模型 stdout），状态由事件日志推导——交付质量由结构保证，不靠运气。
 
@@ -35,7 +35,8 @@ https://github.com/user-attachments/assets/76bb2f71-7016-4954-9732-47dc5acf6dd6
 |---|---|---|
 | Node.js | ≥ 24 | 运行时 |
 | git | 在 PATH | 项目基座与代码制品信道 |
-| dsh | 在 PATH | 节点智能体的运行底座（要求 ≥ 0.2） |
+| dsh | 在 PATH（与 Codex 至少装一个） | 节点智能体的运行底座之一，缺省运行时（要求 ≥ 0.2） |
+| Codex CLI | 可选，在 PATH | 第二运行时：`run --runtime codex` 把同一套 preset 跑在 Codex 上（`npm install -g @openai/codex` 并 `codex login`；桥接随包，不需 pnpm） |
 | pnpm | 可选 | 节点代理增强模式（插件已随包，pnpm 仅用于 profile 装配）；缺失自动降级黑盒模式，不影响交付 |
 | docker | 可选 | deploy 节点构建镜像（本机有 daemon 时）与 `gc` 回收镜像 |
 
@@ -67,7 +68,7 @@ dsh-orchestra web
 
 ## 命令行模式
 
-CLI 与 web 同一运行时、同一命令面。直跑旗舰交付环（需求 → 实现 ⇄ 独立验证红回环；节点是真实 dsh preset。要求 dsh ≥0.2（ADR-025），模型配置读 `~/.dsh/profiles/orchestra-node/cordis.patch.yml`，凭据沿用 `~/.dsh` 原位；环境异常时 `dsh-orchestra doctor` 体检指路）：
+CLI 与 web 同一运行时、同一命令面。直跑旗舰交付环（需求 → 实现 ⇄ 独立验证红回环；节点是真实 preset，缺省跑在 dsh 上：要求 dsh ≥0.2（ADR-025），模型配置读 `~/.dsh/profiles/orchestra-node/cordis.patch.yml`，凭据沿用 `~/.dsh` 原位。装了 Codex CLI 并 `codex login` 后，加 `--runtime codex` 就把同一套节点跑在 Codex 上（ADR-032）；环境异常时 `dsh-orchestra doctor` 体检指路）：
 
 ```bash
 dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-loop
@@ -82,7 +83,7 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-
 
 ## Web 界面
 
-`dsh-orchestra web` 启动本机界面，仅绑定 `127.0.0.1:8787`。在**工作台**写下任务，选择项目和起点分支（默认 `main`）。图保留「自动」即可让系统安排步骤。选定具体图后，可以逐个节点设置模型、思考深度、token 上限和时限。网页提交会实际调用模型。
+`dsh-orchestra web` 启动本机界面，仅绑定 `127.0.0.1:8787`。在**工作台**写下任务，选择项目和起点分支（默认 `main`）。图保留「自动」即可让系统安排步骤。「运行时」缺省 dsh，装好 Codex 并登录后可切成 Codex。选定具体图后，可以逐个节点设置模型、思考深度、token 上限和时限（型号与深度值域随运行时）。网页提交会实际调用模型。
 
 - **跟进任务**。侧栏可以搜索项目和任务。打开任务后，在执行图上点一个步骤，查看验证结论、制品和会话。需要人工确认时可以放行或放弃。任务因未检测到可交付的文件改动等原因失败时，图上方会说明原因。只有需要你处理时才提示操作。有任务原文时可以点「重新发起」核对后再提交。页尾「执行记录」列出各次尝试和用量，排查问题可展开「诊断原文」。使用自动规划时，还能看到任务是怎么安排的，有理由时可展开「规划依据」查看。
 - **取回交付**。纯本地仓可「合并进 main」，有远程仓库时可「推送并开 PR」。在「更多」中可按仓库情况检出测试分支或只取分支到本地。
@@ -97,7 +98,7 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-
 | `init <git-url\|本地路径>` | 注册项目（建立 bare 基座仓） |
 | `projects` | 列全部已注册项目（slug、源、run 数、最新状态——slug 找回与跨项目概览读口） |
 | `presets install` | 安装内置 preset 与模型配置 |
-| `run --project --task` | 跑一个任务（默认 compose 两段式，可 `--graph` 指定、`--base` 选起点分支） |
+| `run --project --task` | 跑一个任务（默认 compose 两段式，可 `--graph` 指定、`--base` 选起点分支、`--runtime codex` 换运行时） |
 | `resume --project --run` | 续跑被中断的 run（孤儿尝试按 crash 收敛） |
 | `confirm --project --run` | 人工门禁放行续跑；`--abort` 显式放弃 |
 | `stop --project --run` | 停止运行中的 run（Ctrl+C 语义命令化；run 驻留非终态，可 resume / confirm --abort） |
@@ -108,8 +109,8 @@ dsh-orchestra run --project demo --task "实现用户登录接口" --graph code-
 | `pr --project --into` | 托管集成出口：物化 + push origin + `gh pr create --base main`（缺件给手工等价命令） |
 | `gc --project` | 回收 worktree / ref / 缓存 / 镜像（`--dry-run` 先行） |
 | `graphs list\|register\|save` | 图注册处：列可用图（内置 + 注册，含节点数/门禁/description）/ 注册本地图 / 沉淀 run 采纳图（`<home>/graphs/` 命名资产） |
-| `models` | 列 dsh 环境聚合模型目录（`--node-model` 值域，provider 分组 + 全局缺省档/vision 标注） |
-| `doctor` | dsh 集成面体检（版本窗口 / 配置矛盾 / 凭据；`--verify` 核验换档，`--fix` 配置同步） |
+| `models [--runtime dsh\|codex]` | 列所选运行时的模型目录（`--node-model` 值域，provider 分组 + 缺省档/vision 标注） |
+| `doctor` | 运行时集成面体检（dsh 版本窗口 / 配置矛盾 / 凭据；Codex 在场 / 登录态 / 桥接；`--verify` 核验换档，`--fix` 配置同步） |
 | `web` | 本机图形界面（工作台落地页 + 工作区栏 + 交互图监督 + 节点会话回放 + 图库 + 门禁交互 + 制品审阅 + 执行记录 + 交付操作） |
 
 帮助与版本：`dsh-orchestra -h`（或 `--help`）打印使用说明；`-v` / `--version` 打印版本；`<cmd> -h` 查看单命令用法。

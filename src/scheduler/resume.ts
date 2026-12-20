@@ -16,7 +16,7 @@ import { EventLog } from '../events/log.ts';
 import { removeWorktree } from '../repo/worktree.ts';
 import { runGraph, failAttemptNow, type RunCtx, type RunResult } from './loop.ts';
 import { ensureGroupDead } from './process.ts';
-import { NodeEventTail, refineFailureKind } from './nodeevents.ts';
+import { NodeEventTail, pluginTurnText, refineFailureKind } from './nodeevents.ts';
 
 export interface ResumeOptions {
   root: string;
@@ -106,7 +106,7 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
       },
       kind,
       `孤儿 attempt 收敛：supervisor 中断后重放（pid=${pid ?? '?'}，design §10.6）` +
-        (facts.sawHello ? `；插件残留 reason=${facts.lastTurn?.reason ?? '-'}` : '') +
+        (facts.sawHello ? `；插件残留 ${pluginTurnText(facts)}` : '') +
         (killGap ? '；组杀不可用（平台无组寻址能力），进程可能仍在' : ''),
     );
     if (s.worktree) {
@@ -128,7 +128,7 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
       refineFailureKind('crash', facts),
       `未收集 attempt 收敛：supervisor 断电于退出（exit=${s.exitedCode}）与收集登记之间——` +
         `交付未发生，按 crash 走图语义（design §10.6 / ADR-009 v4 硬化）` +
-        (facts.sawHello ? `；插件残留 reason=${facts.lastTurn?.reason ?? '-'}` : ''),
+        (facts.sawHello ? `；插件残留 ${pluginTurnText(facts)}` : ''),
     );
     if (s.worktree) {
       await removeWorktree(opts.repoDir, s.worktree.path, { force: true }).catch(() => undefined);
@@ -152,5 +152,7 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     backoffBaseMs: opts.backoffBaseMs,
     signal: opts.signal,
     stopSignalName: opts.stopSignalName,
+    // ADR-032：运行时是 run 的既定事实，续跑回放不切换
+    runtime: state.run.runtime ?? 'dsh',
   });
 }

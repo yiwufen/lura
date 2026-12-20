@@ -5,6 +5,7 @@
  * 降级为图内声明展示，不猜。图库预览、图工坊画布与 run 节点注意力卡（契约区）共用。
  */
 import type { GraphDoc, GraphNodeDecl } from '../../graph/schema.ts';
+import type { RuntimeId } from '../../nodespec/runtime.ts';
 import { api, type PresetSpecView, type ModelEnv } from './api.ts';
 import { el, fmtDuration } from './util.ts';
 
@@ -71,19 +72,21 @@ export function loadSpecs(): Promise<PresetSpecView[] | null> {
   return specsPromise;
 }
 
-let modelsPromise: Promise<ModelEnv | null> | null = null;
+const modelsPromises = new Map<RuntimeId, Promise<ModelEnv | null>>();
 
 export function resetModelAndPresetCache(): void {
   specsPromise = null;
-  modelsPromise = null;
+  modelsPromises.clear();
 }
 
-/** 本 home 实际工作模型档（模块级缓存；失败 = null 诚实降级）——run 图节点标注型号用 */
-export function loadModels(): Promise<ModelEnv | null> {
-  if (modelsPromise === null) {
-    modelsPromise = api.models().catch(() => null);
+/** 本 home 实际工作模型档（按运行时分桶缓存，ADR-032；失败 = null 诚实降级）——run 图节点标注型号用 */
+export function loadModels(runtime: RuntimeId = 'dsh'): Promise<ModelEnv | null> {
+  let p = modelsPromises.get(runtime);
+  if (p === undefined) {
+    p = api.models(runtime).catch(() => null);
+    modelsPromises.set(runtime, p);
   }
-  return modelsPromise;
+  return p;
 }
 
 /** 契约卡本体。presets === null = 清单读取中或不可读（诚实标注后降级为图内声明）。 */

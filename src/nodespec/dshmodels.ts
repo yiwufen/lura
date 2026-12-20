@@ -24,7 +24,15 @@ export interface ModelGroup {
   /** 型号 id（不含 provider 前缀）；name = 人读名（pi-ai 目录带，缺席省略）；
    *  inputModalities = 输入模态声明（出口统一 dsh-llm 规范字段名；缺省 ["text"]——
    *  ADR-016 修订四：能力 = 声明，与型号本质无关） */
-  models: { id: string; name?: string; inputModalities: string[] }[];
+  models: {
+    id: string;
+    name?: string;
+    inputModalities: string[];
+    /** 型号声明的思考深度词表（codex model/list；dsh 目录不带 = 用运行时基线词表） */
+    reasoningEfforts?: string[];
+    /** 运行时缺省档（codex model/list 的 isDefault；dsh 缺省档来自 profile patch，不在此字段） */
+    isDefault?: boolean;
+  }[];
 }
 
 export interface ModelCatalog {
@@ -321,7 +329,7 @@ export function checkVisionRequirement(
     const entry = catalogEntryOf(catalog, composite);
     if (entry === undefined) {
       warnings.push(
-        `node '${n.name}' 需要 vision（model_requires），有效型号 '${composite}' 不在模型目录内——无能力声明事实，放行（运行时由 dsh 请求期拒图兜底）`,
+        `node '${n.name}' 需要 vision（model_requires），有效型号 '${composite}' 不在模型目录内——无能力声明事实，放行（运行时请求期拒图兜底）`,
       );
     } else if (!entry.inputModalities.includes('image')) {
       errors.push(
