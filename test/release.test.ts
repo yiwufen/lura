@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parse } from 'yaml';
+import { checkReleaseBinding, ownerRepo } from '../scripts/check-release-binding.mjs';
 
 const ROOT = join(import.meta.dirname, '..');
 const WORKFLOW = join(ROOT, '.github', 'workflows', 'npm-release.yml');
@@ -17,13 +18,6 @@ const wf = parse(raw) as {
   on?: Record<string, unknown>;
   permissions?: Record<string, string>;
   jobs?: Record<string, { steps?: Array<Record<string, unknown>> }>;
-};
-
-/** 把 git remote / repository.url 的各种写法归一成 owner/repo */
-const ownerRepo = (url: string): string => {
-  const m = /github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(url);
-  ok(m, `无法从 URL 解析 owner/repo：${url}`);
-  return `${m[1]}/${m[2]}`;
 };
 
 test('release: npm-release.yml 持 id-token: write 且不再引用长期 NPM_TOKEN', () => {
@@ -37,6 +31,22 @@ test('release: 补发入口存在且以 tag 为输入（源码与版本校验同
   const dispatch = wf.on?.workflow_dispatch as { inputs?: Record<string, { required?: boolean }> } | undefined;
   ok(dispatch, '须有 workflow_dispatch 供已打 tag 的版本补发');
   strictEqual(dispatch.inputs?.tag?.required, true, '补发必须显式给 tag，避免误发分支 HEAD');
+});
+
+test('release: 校验脚本把 URL 与 owner/repo 归一到同一主体（CI 与测试共用同一实现）', () => {
+  strictEqual(ownerRepo('git+https://github.com/yiwufen/dsh-orchestra.git'), 'yiwufen/dsh-orchestra');
+  strictEqual(ownerRepo('https://github.com/yiwufen/dsh-orchestra'), 'yiwufen/dsh-orchestra');
+  strictEqual(ownerRepo('git@github.com:yiwufen/dsh-orchestra.git'), 'yiwufen/dsh-orchestra');
+  strictEqual(ownerRepo('yiwufen/dsh-orchestra'), 'yiwufen/dsh-orchestra');
+  strictEqual(
+    checkReleaseBinding({ repositoryUrl: 'git+https://github.com/yiwufen/dsh-orchestra.git', repository: 'yiwufen/dsh-orchestra' }),
+    null,
+    '同主体的不同写法必须判为一致',
+  );
+  ok(
+    checkReleaseBinding({ repositoryUrl: 'git+https://github.com/yiwufen/dsh-orchestra.git', repository: 'yiwufen/other' }),
+    '主体不同必须报错',
+  );
 });
 
 test('release: package.json repository.url 指向源仓（npm 按它校验 OIDC 主体）', () => {
