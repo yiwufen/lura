@@ -22,7 +22,9 @@
 | `preset '<id>' missing node.patch.yml at …; run 'presets install' first` | 真跑前先 `presets install` |
 | `preset '<id>' not installed (looked in <dir>)` | 图引用的 preset 不在注册表里。跑 `presets install`，或者用 `--presets` 指到正确的目录 |
 | `graph <名>@<版本> rejected (N errors): …` | 图没过校验，错误会全列出来，带节点和边的位置：类型接不上（`type break — …`）、成环（`cycle in edges …`）、路由缺 `max`、preset 版本对不上等。照着清单改 |
-| `environment requires 'dsh' not found on PATH` | 找不到 dsh。回到[环境与安装](#环境与安装)装好再来 |
+| `environment requires 'dsh' not found on PATH（随包 preset 已不要求 dsh 在 PATH；若从旧版升级，请重跑 dsh-orchestra presets install）` | 多半是 0.8 以前装的注册表副本（旧 preset 要求 dsh 在 PATH）。先重跑 `presets install`；确实要用 dsh 运行时而没装 dsh，再去[环境与安装](#环境与安装)装，或者发起时带 `--runtime codex` |
+| `! preset '<id>' 注册表副本与随包版本不一致（…，由 <版本> 安装）——重跑 dsh-orchestra presets install`（doctor） | `<home>/presets/` 里的副本和当前 CLI 随包的不一样：升级过、手改过或缺目录。重跑 `presets install`（会整份覆盖，自定义 preset 的耐久做法见[presets install](#presets-install)） |
+| `node '<节点>' 需要 vision（model_requires），有效型号 '…' 无 image 输入声明…--node-model <节点>=<provider>/<型号>` | 这个节点要能看图，它的型号却只声明了文本输入。用 `--node-model` 换成 `models` 里标 `· vision` 的型号，或者改用不带 `model_requires: [vision]` 的 preset |
 | `codex 环境检查未过：未定位到 codex 命令…` | 带了 `--runtime codex` 但 Codex CLI 不在 PATH。按[装 Codex](#装-codex可选第二运行时)装好，或者去掉 `--runtime` 用 dsh 跑 |
 | `unknown runtime '<值>'（已知：dsh, codex）` | `--runtime` 只认 `dsh` 和 `codex`，检查拼写。不会静默回落到 dsh |
 | `codex 运行时不提供 provider '<provider>'（型号 '…'）…` | 这个节点的型号属于别的运行时（preset 写死的 dsh 型号，或 `--node-model` 没带前缀）。用 `--node-model <节点>=codex/<型号>` 换成 Codex 这边的型号 |
