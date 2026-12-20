@@ -1,0 +1,208 @@
+import { join } from 'node:path';
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { test, type TestContext } from 'node:test';
+import { ok, strictEqual } from 'node:assert';
+import { initProject } from '../src/repo/project.ts';
+import { loadRegistry } from '../src/nodespec/registry.ts';
+import { loadGraph } from '../src/graph/loader.ts';
+import { runGraph, type RunResult } from '../src/scheduler/loop.ts';
+import { EventLog } from '../src/events/log.ts';
+import { BudgetGuard, softTargetOf, wallClockWrapupText } from '../src/scheduler/budget.ts';
+import { makeSrcRepo, tmpRoot } from './helpers.ts';
+import type { Envelope } from '../src/events/types.ts';
+import type { FakePluginPlan } from '../src/fake/plan.ts';
+
+/**
+ * 墙钟软目标（ADR-009 决策 10）：到 S（H − 余量）经协议注入收尾指令，到 H 才终止。
+ * 断言落在不变量层：注入事件恰一条、scope/level/used/delivered 如实、终止序列与归因不变；
+ * used/max 由 H/S 变量给出，不钉 run id 或夹具字面量。
+ */
+
+const FIXTURES = join(import.meta.dirname, 'fixtures', 'agent-presets');
+
+interface Proj {
+  root: string;
+  repoDir: string;
+  base: string;
+  registryRoot: string;
+}
+
+/** 夹具副本注入墙钟与 token 上限（token 上限取大值 = 不干扰墙钟侧） */
+async function setup(t: TestContext, maxTokens: number, wallClockS: number): Promise<Proj> {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# toy\n', 'app.js': 'console.log(1);\n' });
+  const proj = await initProject({ home: join(root, 'home'), source: { kind: 'local', path: src } });
+  const presets = join(root, 'presets-wall-clock');
+  cpSync(FIXTURES, presets, { recursive: true });
+  const spec = join(presets, 'req-analyst', 'node-spec.yml');
+  writeFileSync(
+    spec,
+    readFileSync(spec, 'utf8').replace(
+      /budget: \{ wall_clock_s: \d+ \}/,
+      `budget: { wall_clock_s: ${wallClockS}, max_tokens: ${maxTokens} }`,
+    ),
+  );
+  return { root, repoDir: proj.repoDir, base: proj.base!, registryRoot: presets };
+}
+
+function eventsOf(p: Proj, result: RunResult): Envelope[] {
+  return new EventLog(join(p.root, 'events', `${result.runId}.jsonl`)).readAll();
+}
+
+type Injected = Extract<Envelope, { type: 'node_injected' }>;
+
+const injectionsOf = (events: Envelope[]): Injected[] =>
+  events.filter((e): e is Injected => e.type === 'node_injected');
+
+async function run(
+  p: Proj,
+  plugin: FakePluginPlan | undefined,
+  nodeTimes?: Record<string, number>,
+): Promise<RunResult> {
+  const registry = loadRegistry(p.registryRoot);
+  const graph = loadGraph(
+    ['graph: wall-clock-soft@1.0.0', 'nodes:', '  a: { preset: req-analyst@1.x, produces: [spec] }'].join('\n'),
+    registry,
+  );
+  return runGraph({
+    root: p.root,
+    repoDir: p.repoDir,
+    base: p.base,
+    graph,
+    task: 't',
+    fake: plugin ? { behaviors: {}, plugins: { a: plugin } } : { behaviors: { a: 'timeout' } },
+    ...(nodeTimes !== undefined ? { nodeTimes } : {}),
+  });
+}
+
+/** 预算口径读数：in/out 四六开、无缓存桶 → 折算值 = total */
+const usageOf = (total: number): Record<string, number> => {
+  const i = Math.round(total * 0.4);
+  return { uncachedInputTokens: i, outputTokens: total - i, cacheReadTokens: 0, cacheWriteTokens: 0 };
+};
+
+/** defy 桩跑过 H 的节奏：turn 间隔 400ms，轮数按需给足 */
+const defyPast = (turns: number): FakePluginPlan => ({
+  reasons: Array.from({ length: turns }, () => 'completed'),
+  usageIntervalMs: 400,
+  sock: 'defy',
+});
+
+test('softTargetOf：余量 = min(max(900, 0.25·H), 0.5·H)', () => {
+  strictEqual(softTargetOf(3600), 2700);
+  strictEqual(softTargetOf(1800), 900);
+  strictEqual(softTargetOf(900), 450);
+  strictEqual(softTargetOf(600), 300);
+  strictEqual(softTargetOf(10), 5);
+});
+
+test('wallClockWrapupText：含剩余秒数与墙钟总秒数、收尾与标注未完成的要求', () => {
+  const text = wallClockWrapupText(900, 3600);
+  ok(text.includes('剩余约 900 秒'), text);
+  ok(text.includes('本节点墙钟共约 3600 秒'), text);
+  ok(text.includes('停止新的探索与扩展'), text);
+  ok(text.includes('基于已有进展收尾'), text);
+  ok(text.includes('当前最佳成果写入约定位置并按完成标准提交'), text);
+  ok(text.includes('标注未完成的部分'), text);
+});
+
+test('obey：到 S 注入收尾指令 → 桩收尾交付，恰一条 wall-clock soft 事件且 delivered=true', async (t) => {
+  const H = 4;
+  const S = softTargetOf(H);
+  const p = await setup(t, 1_000_000, H);
+  const result = await run(p, { reasons: ['completed'], sock: 'obey', waitMs: 10_000 });
+  strictEqual(result.status, 'delivered', result.why);
+  const events = eventsOf(p, result);
+  const injections = injectionsOf(events);
+  strictEqual(injections.length, 1, '恰一条注入事件');
+  const inj = injections[0]!;
+  strictEqual(inj.scope, 'wall-clock');
+  strictEqual(inj.level, 'soft');
+  strictEqual(inj.delivered, true, '协议下行真投递');
+  strictEqual(inj.used, S);
+  strictEqual(inj.max, H);
+  ok(!events.some((e) => e.type === 'attempt_failed'), '软目标不置超时、不改退出归因');
+});
+
+test('defy：到 S 注入（delivered=true）但桩无视 → H 到点终止，timeout 归因不变', async (t) => {
+  const H = 3;
+  const S = softTargetOf(H);
+  const p = await setup(t, 1_000_000, H);
+  const result = await run(p, defyPast(10));
+  strictEqual(result.status, 'failed');
+  const events = eventsOf(p, result);
+  const fail = events.find((e) => e.type === 'attempt_failed')!;
+  strictEqual(fail.kind, 'timeout', 'defy + 墙钟先到：终止序列与归因不变');
+  const soft = injectionsOf(events).filter((e) => e.level === 'soft');
+  strictEqual(soft.length, 1, '恰一条 soft 注入');
+  strictEqual(soft[0]!.scope, 'wall-clock');
+  strictEqual(soft[0]!.delivered, true);
+  strictEqual(soft[0]!.used, S);
+  strictEqual(soft[0]!.max, H);
+});
+
+test('显式 --node-time 覆盖即 H 不延期：事件 used=S、max=H，终态 timeout', async (t) => {
+  const H = 2;
+  const S = softTargetOf(H);
+  const p = await setup(t, 1_000_000, 3600);
+  const result = await run(p, defyPast(10), { a: H });
+  strictEqual(result.status, 'failed');
+  const events = eventsOf(p, result);
+  const fail = events.find((e) => e.type === 'attempt_failed')!;
+  strictEqual(fail.kind, 'timeout', '覆盖值进同一执法序列');
+  const inj = injectionsOf(events);
+  strictEqual(inj.length, 1);
+  strictEqual(inj[0]!.scope, 'wall-clock');
+  strictEqual(inj[0]!.used, S);
+  strictEqual(inj[0]!.max, H);
+});
+
+test('黑盒无下行端点：到 S 事件照落、delivered=false（不按 sawHello 跳过）', async (t) => {
+  const H = 3;
+  const S = softTargetOf(H);
+  const p = await setup(t, 1_000_000, H);
+  const result = await run(p, undefined); // fake 无 plugin → 黑盒；mode=timeout 挂死过 H
+  strictEqual(result.status, 'failed');
+  const events = eventsOf(p, result);
+  const inj = injectionsOf(events);
+  strictEqual(inj.length, 1, '黑盒也恰一条软目标事件');
+  strictEqual(inj[0]!.scope, 'wall-clock');
+  strictEqual(inj[0]!.delivered, false, '无监听端点：不伪称送达');
+  strictEqual(inj[0]!.used, S);
+  strictEqual(inj[0]!.max, H);
+  const fail = events.find((e) => e.type === 'attempt_failed')!;
+  strictEqual(fail.kind, 'timeout');
+});
+
+test('与 token 软线去重：token 先注入（scope=tokens）→ 墙钟 S 到不再落第二条 soft', async (t) => {
+  const H = 6;
+  const S = softTargetOf(H);
+  const max = 10_000;
+  const p = await setup(t, max, H);
+  // 第三轮过 token 软线；defy 无视注入继续跑到 S 之后，墙钟回调须看到共用标志
+  const plugin: FakePluginPlan = {
+    reasons: Array.from({ length: 12 }, () => 'completed'),
+    usage: [usageOf(2000), usageOf(5000), usageOf(8500)],
+    sock: 'defy',
+    usageIntervalMs: 400,
+  };
+  const result = await run(p, plugin);
+  strictEqual(result.status, 'delivered', result.why);
+  const events = eventsOf(p, result);
+  const soft = injectionsOf(events).filter((e) => e.level === 'soft');
+  strictEqual(soft.length, 1, '总 soft 事件恰一条——两软线共用一次注入');
+  strictEqual(soft[0]!.scope, 'tokens');
+  strictEqual(soft[0]!.delivered, true);
+  ok(!injectionsOf(events).some((e) => e.scope === 'wall-clock'), '墙钟回调不重复落事件');
+});
+
+test('BudgetGuard.didInject / markInjected：注入标志一次置位', () => {
+  const guard = new BudgetGuard(join(tmpdir(), 'dsh-orchestra-nonexistent-ctrl.sock'), 10_000, 'n1');
+  strictEqual(guard.didInject, false);
+  guard.markInjected();
+  strictEqual(guard.didInject, true);
+  guard.markInjected();
+  strictEqual(guard.didInject, true);
+});
