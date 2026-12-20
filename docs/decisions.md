@@ -244,7 +244,7 @@
 ## 四、节点、预算、模型与平台
 
 <a id="adr-009"></a>
-### ADR-009 · interrupt 人工门禁、回收细则与预算执行（2026-09-03，v4；修订 2026-11-11）
+### ADR-009 · interrupt 人工门禁、回收细则与预算执行（2026-09-03，v4；修订 2026-11-11、2026-12-20）
 
 **决策**
 1. interrupt 词汇封闭：`on` 取值 `manual-confirm`（人工门禁）与 `env-changed`（词汇预留，解析合法、运行时永假）。未知值 parse 层拒绝。
@@ -258,7 +258,7 @@
    | preset | 墙钟 | max_tokens |
    |---|---|---|
    | implementer、coder、tester、verifier | 3600s | 60M |
-   | req、arch | 900s | 600k |
+   | req、arch | 3600s（2026-12-20 起，原 900s；见决策 10） | 600k |
    | conflict-resolver、deployer、composer | 1800s | 1M |
    | generalist | 1800s | 1.2M |
    | ux 系 | 原值 | 原值 |
@@ -266,17 +266,20 @@
    run 级预算只汇总展示、不执法（执法在节点级已完备，run 级硬限是新机制）。同 kind 连续失败的重试退避 30s 起指数递增封顶 5min，contract 失败不退避。
 8. deploy preset 最小形态：consumes [patch, test-report]，produces [deploy-record]；构建打包在节点内环完成；构建镜像时打 run label（经 `ORCH_RUN` 注入）；`environment` 检查扩展 daemon 存活探测（真实模式 fail-fast，FAKE 不消费）。
 9. when 求值，适用于所有带 when 的边（实现不限 fan-in 出环边）：可求值性 = from 成员中至少一个是 verdict 路由触发端，否则加载拒绝；求值 = 有 verdict 事实的成员全体满足，无 verdict 的成员不参与。
+10. 墙钟两段（修订 2026-12-20）：节点墙钟 H = run 覆盖 `--node-time` ?? preset `wall_clock_s`，到点语义不变（终止，平台方言见 ADR-020）；新增软目标 S = H − 余量，余量 = min(max(900, 0.25·H), 0.5·H)（H=3600 → S=2700；1800 → 900；900 → 450）。到 S 时增强节点经协议下行 `inject` 收到一次收尾指令（文案含剩余秒数），不置 timedOut、不改退出归因，落 `node_injected { level:'soft', scope:'wall-clock', used:S, max:H, delivered }`；与 token 软线共用一次注入标志——任一已注入即跳过，不重复注入、不重复落事件；已 cancel 的实例跳过；黑盒无下行端点，投递失败如实记 delivered=false。到 H 的终止序列两平台零改动。显式 `--node-time` 就是 H，不另行延期：覆盖是用户的决定。超时不默认重试：重试与否只看图的 `retry.on`（design §10.5），内置图不含 timeout。实现落点 `src/scheduler/budget.ts`（`softTargetOf`）、`process.ts`（软目标定时器）、`loop.ts`（注入决策与事件）。
 
 **理由**　interrupt 是六项运行时资产最后落地的一项，语义全在"查表 + 事件"模式上。回收细则把"动 ref"从禁区变为分层、可预览的策略。预算档位把机制配上实测值，并显式拒绝 run 级执法。修订放宽交付主链档位，起因是真跑中任务未竟撞墙钟判超时：预算是上限不是目标，调大不增正常消耗，只减少对"慢而未竟"任务的误杀。
 
-**状态**　现行。
+**2026-12-20 修订理由**　Codex 运行时的首个自动模式 run：composer 1220 s / 61.5 万当量 token 采纳 `arch-latency-loop@1`，requirement 节点 903 s 撞 900 s 墙钟被杀，被杀时 token 17.1 万（上限的 28.5%）——两个上限的时间当量互不相容（按实测 189 token/s，600k ≈ 3170 s，墙钟却 900 s），而 dsh 下 req-analyst 成功耗时 p90 仅 181 s：档位是按 dsh 校准的。墙钟到点即杀丢掉的是已付出的全部沉没成本；软目标把「快完成」的节点留在收尾段而不是杀掉。否决的替代：超时默认重试（整次重跑、代价翻倍，同样撞墙）；按读数静默判死（成功实例读数间隔最长 624 s，无读数不等于卡死）；无限续期或取消硬上限（失控循环失去护栏）；采纳残留文件（违反契约）。token 档位不动：Codex 下 req-analyst 的时间当量已与 3600 s 同阶；高燃耗模型在 460–500 s 内烧完 600k 的 4 个 dsh 样本属 token 侧软线余量问题，待数据另议。
+
+**状态**　现行。决策 10 自 2026-12-20 生效；Codex 运行时下尚无 delivered 的自动模式样本，req/arch 档位与 token 侧软线余量按后续实测另议。
 
 <a id="adr-016"></a>
 ### ADR-016 · run 发起时的节点级覆盖：模型、思考深度、token 上限与时限（2026-09-08，M26；修订一至四 2026-09-08/09；修订五 2026-11-06）
 
 **决策**
 1. 覆盖键 = 节点名，仅显式选图可用：`--node-model <节点>=<provider>/<型号>`、`--node-effort <节点>=<off|high|max>`、`--node-budget <节点>=<tokens>`、`--node-time <节点>=<秒>`。缺省两段式（composer 现场构图）发起时节点未定，传了即拒绝。fanout 节点的覆盖对全部实例轨生效。覆盖是 run 参数，不进图 DSL、不进 preset 契约。
-2. 维度收敛为模型直选 + 思考深度（修订一）：不设档位别名。`--node-budget` 只覆盖 `budget.max_tokens`，`--node-time` 覆盖 `budget.wall_clock_s`（修订三）。max_attempts 不覆盖，重试权威在图 retry 声明。执法机制不变（BudgetGuard 80% 软着陆、100% cancel、墙钟 SIGTERM→宽限→SIGKILL），判断仍在 supervisor。
+2. 维度收敛为模型直选 + 思考深度（修订一）：不设档位别名。`--node-budget` 只覆盖 `budget.max_tokens`，`--node-time` 覆盖 `budget.wall_clock_s`（修订三）。max_attempts 不覆盖，重试权威在图 retry 声明。执法机制不变（BudgetGuard 80% 软着陆、100% cancel、墙钟软目标收尾 → 到点 SIGTERM→宽限→SIGKILL，软目标见 ADR-009 决策 10），判断仍在 supervisor。
 3. 模型目录（修订二）：可选模型清单不硬编，运行时从 dsh 环境聚合，与 dsh web 同源。node-spec `model:` 字段语义为节点默认型号（具体 id），run 覆盖替换之，无能力约束语义。
 4. image 能力发起期硬拦截（修订四）：能力 = 声明，不从型号本质推断，orchestra 不自维护能力事实，只读 dsh 的 `inputModalities` 声明（pi-ai 的 `input` 同义，缺省 `["text"]`）。node-spec 可选 `model_requires: [vision]`。有效型号 = run 覆盖 ?? node-spec `model` ?? 全局缺省档。有效型号目录命中且声明无 image 则拒绝启动；目录外或无声明则放行并提示。CLI run 在图加载后拦截，web 侧同一纯函数预检；resume 与 confirm 续跑不改判。dsh 请求期拒图为既有兜底。
 5. 事实源与换档机制迁移（修订五，见 ADR-025）：dsh ≥0.2 废弃 settings.yaml。读侧主事实源 = orchestra-node profile 的 `cordis.patch.yml`；写侧 = `agent-default-model` 单 entry patch。实例 settings 文档全量透传机制废弃。
@@ -307,7 +310,7 @@
 1. `process.platform` 分支的合法居所 = 三个词汇表收口点：`src/scheduler/process.ts`（进程执法）、`src/pathenv.ts`（spawn 与 PATH）、`src/ipc.ts`（ctrl 端点地址）。调用方零平台感知。不建平台抽象包、不加 native 依赖、不建多平台 CI 矩阵。
 2. Windows 降级矩阵：
    - 组杀 = `taskkill /PID <pid> /T /F`（best-effort）；
-   - 墙钟超时 = 增强模式节点先经协议下行 inject 收尾指令 → 宽限 → taskkill；黑盒节点直接强杀；terminate 与 stop = 立即强杀；
+   - 墙钟超时 = 增强模式节点先经协议下行 inject 收尾指令 → 宽限 → taskkill；黑盒节点直接强杀；terminate 与 stop = 立即强杀。到点之前的软目标收尾两平台同形（ADR-009 决策 10），本条只管到点方言；
    - probeGroup = 组长进程 probePid 三态映射，"证不出死不标 orphan"；
    - stop = taskkill 树强杀 supervisor；退出码 130/143 与 stop_requested 在 Windows 缺席，恢复由 resume 承接；
    - 勘误（2026-12-18，ADR-031）：撤回 Git 信道"不敏感"的判断。进程执法与节点命令沙箱分开评估。dsh 0.2.2-rc.1 默认 Windows ACL 在 workspace-write 下拒绝额外写根，即使 headless 接受 `--add-dir`。

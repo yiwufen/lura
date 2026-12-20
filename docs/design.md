@@ -424,7 +424,7 @@ while run 未终态:
 | 失败种类 | 判定 | 处置 |
 |---|---|---|
 | 进程崩 / dsh 非零退出 / 挂死超时 | 运行时观察 | 重试：全新 worktree、attempt+1、新分支——**两次 attempt 之间零共享状态**（脏工作区重试是假证据头号来源） |
-| 内环不收敛（token/时间预算耗尽） | 预算上限 | 同上先重试；超限后按 failure_routes 路由到别的节点（如回架构节点），路由携带失败证据 |
+| 内环不收敛（token/时间预算耗尽） | 预算上限 | 是否重试由图的 `retry.on` 声明：含 timeout / budget-exhausted 才重试（全新 worktree、attempt+1）；内置图默认不重试超时——同样的预算重跑大概率同样撞墙，代价却是整次翻倍。重试耗尽或不可重试后按 failure_routes 路由到别的节点（如回架构节点），路由携带失败证据 |
 | 升级时刻的失败种类定向 | 重试耗尽或不可重试后查路由表 | `kind:<k>` 路由特异优先于 `exhausted` 泛化路由（[ADR-007](./decisions.md#adr-007)：升级时刻单查表点，不与 retry 白名单竞争） |
 | 反馈环不收敛（路由 max 用尽） | 路由触发次数超图声明预算 | goto 节点按升级路由处置（节点作用域路由）；未声明则 run 终态失败（诚实地板） |
 | 契约验证不过（输出约定/证据缺失） | 收集时确定性检查 | 视为节点失败，验证错误本身作为证据回路由 |
@@ -548,7 +548,7 @@ while run 未终态:
 | 模型与工具配置 | `model` 是节点默认型号，`model_requires: [vision]` 声明图像输入要求。显式选图后可逐节点覆盖型号、思考深度、token 上限、墙钟秒数。覆盖写入 `run_started`，续跑回放。能力按所选运行时的模型目录声明判定（dsh = profile patch 聚合；codex = `model/list`，[ADR-032](./decisions.md#adr-032)），发起时检查。 | [ADR-016](./decisions.md#adr-016) 含修订五、[ADR-025](./decisions.md#adr-025)、[ADR-032](./decisions.md#adr-032) |
 | `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性；v4 增 daemon 存活探测（如 `docker info` 退出码，[ADR-009](./decisions.md#adr-009) 决策 8）。只声明节点进程真正依赖的可执行；harness（dsh/codex）在场性由运行时探针在发车处检查（[ADR-032](./decisions.md#adr-032) 决策 6） | 已定（v4 增补，ADR-032 修订） |
 | 权限边界 | Windows 上每个真实图节点均请求 dsh 全权限，worktree 只隔离工作文件，不限制进程对其他目录的访问。见 [ADR-031 修订一](./decisions.md#win-permissions) | 长期布局待裁定（[ADR-031](./decisions.md#adr-031) 第 7 项） |
-| 成本档位 | `budget` 必填正数 `wall_clock_s`，可选 `max_attempts`、正整数 `max_tokens`。重试以图为准。增强模式用量按未命中输入、输出、缓存写全计，缓存读乘 0.1，默认 80% 时注入一次收尾指令，硬限取消，宽限后终止。黑盒以墙钟兜底。run 预算只汇总展示、供 composer 参考。显式图可覆盖节点墙钟与 token 上限，续跑回放。同类连续失败退避从 30 秒起，指数增长至 5 分钟，契约失败不退避。 | [ADR-009 及主链档位修订](./decisions.md#adr-009)、[ADR-016](./decisions.md#adr-016)、[ADR-017](./decisions.md#adr-017)。各节点数值见 [preset 清单](../presets/) |
+| 成本档位 | `budget` 必填正数 `wall_clock_s`，可选 `max_attempts`、正整数 `max_tokens`。重试以图为准。增强模式用量按未命中输入、输出、缓存写全计，缓存读乘 0.1，默认 80% 时注入一次收尾指令，硬限取消，宽限后终止。墙钟两段（[ADR-009](./decisions.md#adr-009) 决策 10）：到软目标 S = H − min(max(900, 0.25·H), 0.5·H) 时注入一次收尾指令（与 token 软线共用一次注入），到 H 才终止。黑盒以墙钟兜底。run 预算只汇总展示、供 composer 参考。显式图可覆盖节点墙钟与 token 上限，续跑回放。同类连续失败退避从 30 秒起，指数增长至 5 分钟，契约失败不退避。 | [ADR-009 及主链档位修订](./decisions.md#adr-009)、[ADR-016](./decisions.md#adr-016)、[ADR-017](./decisions.md#adr-017)。各节点数值见 [preset 清单](../presets/) |
 
 ### 13.2 Artifact Contract（交付四元组）
 
