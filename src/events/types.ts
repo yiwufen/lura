@@ -83,6 +83,8 @@ export interface AttemptFailedEvent {
   /** budget-exhausted：内环预算耗尽（节点代理协议 reason=max-tokens 细化；design §10.5 独立失败种类） */
   kind: 'crash' | 'timeout' | 'contract' | 'budget-exhausted';
   retry: boolean;
+  /** 失败详情原文（ADR-010 决策 12）：重试反馈的求值源；旧日志缺席 = 无反馈行 */
+  detail?: string;
 }
 export interface RunTerminalEvent {
   type: 'run_terminal';

@@ -57,7 +57,7 @@ usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>
 |---|---|
 | `--project` / `--task` | 必填。task 是任务原文，原样发给每个节点。 |
 | `--source` | 项目还没注册时，用这个本地路径顺手注册。 |
-| `--graph` | 用哪张图，见下。不填就是现场构图（内置的 `compose`）。 |
+| `--graph` | 用哪张图，见下。不填就是现场构图（内置的 `compose`）：先确认任务成立，再看结构够不够，最后比成本；需求不成立时不产图，run 直接失败并说明原因，不重试（见[失败之后怎么办](#失败之后怎么办)）。 |
 | `--base` | 起点分支或 commit，默认 main，也可以写 `run/<id>/mainline`。解析结果会打在启动行里（`base: <ref>@<sha10>`）；镜像里没有 main 又没指定时报错。每次 run 启动前会先从源同步镜像，所以本地路径源直接写你当前的分支名，就能拿到最新的提交。基线 commit 记在 `run_started` 事件里，之后分支再动，不影响 resume 和 confirm。 |
 | `--runtime` | 节点运行时：`dsh`（缺省）或 `codex`。整个 run 的所有节点都在它上面跑，记进 `run_started`，resume 和 confirm 自动沿用，不切换。图工坊（聊天构图，`#/studio`）恒为 dsh。Codex 要先装好并登录，见[装 Codex](#装-codex可选第二运行时)；不认识的值直接报错，不会静默回落到 dsh。 |
 | `--budget` | 正整数，单位 token。只是 composer 决定结构时的一个参考，运行时不会拿它卡任何节点。真正卡节点的是 preset 的预算，见[花费与预算](#花费与预算)。 |

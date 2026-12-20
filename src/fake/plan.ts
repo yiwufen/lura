@@ -27,6 +27,12 @@ export type FakeMode =
   | 'compose-invalid'
   /** v5：composer 桩——首轮不合法、第二轮起单节点图（打回后重写通过路径） */
   | 'compose-invalid-first'
+  /** ADR-010 决策 11：composer 桩——只写拒绝记录、不产图（规划拒绝出口） */
+  | 'compose-reject'
+  /** ADR-010 决策 11：composer 桩——写合法决策记录但不产图（可选输出缺席 = 契约失败路径） */
+  | 'compose-no-graph'
+  /** ADR-010 决策 12：composer 桩——首轮决策缺「交付充分性」维度，次轮起四维理由取 job 文本的上次失败行 */
+  | 'compose-echo-job'
   /** v6（ux-loop）：视觉环稳态——传递面 git 生产者零自有提交（契约对照 run 起点的回归用例） */
   | 'ux-quiet'
   /** v6：视觉环沉淀轮——.dsh/skills/ 落一条技能并提交（经验执笔路径） */
@@ -76,6 +82,8 @@ export interface FakePlan {
   pkgCount?: number;
   /** resolve-conflict 模式：现场之后的剩余待合并分支（完成全部合并，集成线才含全部轨） */
   mergeQueue?: string[];
+  /** compose-echo-job：运行时组装的 job 文本（上次失败行的桩侧提取源，其余模式不注入） */
+  jobText?: string;
   /** timeout 模式挂死秒数（默认远超墙钟，等运行时杀） */
   hangS?: number;
   /** v1.5 协议上行行为（省略 = 黑盒节点，v1 语义） */

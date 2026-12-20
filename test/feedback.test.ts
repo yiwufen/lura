@@ -7,13 +7,14 @@ import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadV2Graph } from './helpers.ts';
 import type { FrozenGraph } from '../src/graph/loader.ts';
 import { loadGraph } from '../src/graph/loader.ts';
-import { runGraph, type RunResult } from '../src/scheduler/loop.ts';
+import { priorFailureOf, runGraph, truncateDetail, type RunResult } from '../src/scheduler/loop.ts';
 import { resumeRun } from '../src/scheduler/resume.ts';
 import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
+import { composeJob } from '../src/job/compose.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
-import type { Envelope } from '../src/events/types.ts';
+import type { Envelope, Event } from '../src/events/types.ts';
 import type { FakePluginPlan } from '../src/fake/plan.ts';
 
 /**
@@ -41,6 +42,11 @@ async function setup(t: TestContext): Promise<Proj> {
 
 function eventsOf(p: Proj, result: RunResult): Envelope[] {
   return new EventLog(join(p.root, 'events', `${result.runId}.jsonl`)).readAll();
+}
+
+/** fold 状态构造：事件按序补 seq/t（与 EventLog 落盘同构） */
+function foldOf(events: Event[]): ReturnType<typeof fold> {
+  return fold(events.map((ev, seq) => ({ ...ev, seq, t: '2026-12-20T00:00:00.000Z' } as Envelope)));
 }
 
 async function run(
@@ -240,4 +246,89 @@ test('e2e v2: 预算软着陆在修复轮生效——多轮任务的 guard 逐 i
   );
   const softRounds = injected.filter((e) => e.level === 'soft').map((e) => e.inst);
   ok(softRounds.includes('coding-1') && softRounds.includes('coding-2'), `两个修复轮各触发软线注入: ${softRounds}`);
+});
+
+test('unit ADR-010 决策 12: priorFailureOf 只认上一次尝试——中间夹成功即无反馈', () => {
+  const ready = (inst: string, attempt: number): Event => ({ type: 'node_ready', node: 'dev', inst, attempt });
+  const failed = (inst: string, detail?: string): Event =>
+    detail === undefined
+      ? { type: 'attempt_failed', inst, kind: 'crash', retry: true }
+      : { type: 'attempt_failed', inst, kind: 'crash', retry: true, detail };
+  const succeeded = (inst: string): Event[] => [
+    { type: 'exited', inst, code: 0, wall_s: 1 },
+    { type: 'contract_checked', inst, ok: true, missing: [] },
+    { type: 'registered', inst, commit: 'c1', blobs: [] },
+  ];
+  const cases: { name: string; events: Event[]; current: string; want: ReturnType<typeof priorFailureOf> }[] = [
+    {
+      name: '上一次失败 → 有反馈',
+      events: [ready('dev-1', 1), failed('dev-1', 'exit=1 signal=-'), ready('dev-2', 2)],
+      current: 'dev-2',
+      want: { attempt: 1, kind: 'crash', detail: 'exit=1 signal=-' },
+    },
+    {
+      name: '失败 → 成功 → 重臂 → 无反馈',
+      events: [ready('dev-1', 1), failed('dev-1', 'exit=1 signal=-'), ready('dev-2', 2), ...succeeded('dev-2'), ready('dev-3', 3)],
+      current: 'dev-3',
+      want: undefined,
+    },
+    { name: '首次尝试 → 无反馈', events: [ready('dev-1', 1)], current: 'dev-1', want: undefined },
+    {
+      name: '旧日志（无 detail）→ 无反馈',
+      events: [ready('dev-1', 1), failed('dev-1'), ready('dev-2', 2)],
+      current: 'dev-2',
+      want: undefined,
+    },
+  ];
+  for (const c of cases) {
+    const state = foldOf(c.events);
+    const current = state.insts.get(c.current);
+    ok(current, `${c.name}: 当前实例在 fold 状态中`);
+    deepStrictEqual(priorFailureOf(state, current!), c.want, c.name);
+  }
+});
+
+test('unit ADR-010 决策 12: 失败详情超长按码点截断到 4000（不切断代理对）', () => {
+  const emoji = '\u{1F600}';
+  const long = `${'a'.repeat(3999)}${emoji}${'b'.repeat(10)}`;
+  const out = truncateDetail(long);
+  ok(out.isWellFormed(), '截断不留下孤立代理项');
+  strictEqual([...out].length, 4001, '4000 码点 + 省略号');
+  strictEqual([...out].at(-2), emoji, '边界码点完整');
+  ok(!out.includes('b'), '超出部分被截断');
+  const exact = 'x'.repeat(4000);
+  strictEqual(truncateDetail(exact), exact, '未超长原样返回');
+});
+
+test('e2e ADR-010 决策 12: 非 composer 节点重试同样带「上一次尝试」反馈行', async (t: TestContext) => {
+  const p = await setup(t);
+  const graph = loadV2Graph(registry);
+  const result = await run(p, { graph, behaviors: { requirement: 'crash-first' } });
+  strictEqual(result.status, 'delivered', result.why);
+
+  const events = eventsOf(p, result);
+  const fails = events.filter((e): e is Extract<Envelope, { type: 'attempt_failed' }> => e.type === 'attempt_failed');
+  strictEqual(fails.length, 1, 'requirement 首轮恰一次 crash');
+  strictEqual(fails[0]!.inst, 'requirement-1');
+  strictEqual(fails[0]!.kind, 'crash');
+  const added = events.find((e): e is Extract<Envelope, { type: 'worktree_added' }> => e.type === 'worktree_added' && e.inst === 'requirement-2');
+  const spawned = events.find((e): e is Extract<Envelope, { type: 'spawned' }> => e.type === 'spawned' && e.inst === 'requirement-2');
+  const started = events.find((e): e is Extract<Envelope, { type: 'run_started' }> => e.type === 'run_started');
+  ok(added && spawned && started, 'requirement-2 已物化并派发');
+
+  const withFeedback = composeJob({
+    graph,
+    node: 'requirement',
+    branch: added.branch,
+    base: started.base,
+    task: '做一个玩具功能',
+    inputs: {},
+    priorFailure: { attempt: 1, kind: 'crash', detail: fails[0]!.detail! },
+  });
+  ok(withFeedback.text.includes('- 上一次尝试（第 1 次）未通过：进程崩溃 crash：'), '反馈行在输入清单之后');
+  strictEqual(spawned.job_sha, withFeedback.sha, '第二次 job 文本 = 带反馈行的组装结果');
+  const without = composeJob({
+    graph, node: 'requirement', branch: added.branch, base: started.base, task: '做一个玩具功能', inputs: {},
+  });
+  ok(without.sha !== withFeedback.sha, '反馈行改变 job 文本（sha 对照）');
 });

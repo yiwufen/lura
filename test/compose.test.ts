@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { ok, strictEqual } from 'node:assert';
+import { deepStrictEqual, ok, strictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry, type Registry } from '../src/nodespec/registry.ts';
 import { parseNodeSpec, type NodeSpec } from '../src/nodespec/schema.ts';
@@ -300,4 +300,96 @@ test('unit v5: composeJob 可用图清单渲染（ADR-010 2026-09-19 增补第�
   ok(job.text.includes('可用图（「某内置图」形态的候选'), '可用图段在场');
   ok(job.text.includes('- mine@0.1.0（registered）：/h/graphs/mine@0.1.0.yml'), '逐图一行 = id + 来源 + 路径（指针纪律）');
   ok(job.text.includes('- dev-flow@1.3.0（builtin）：/pkg/graphs/dev-flow@1.3.0.yml'), '内置图与注册图同列');
+});
+test('e2e ADR-010 决策 11: 规划拒绝 → run failed（why 带 reason）、不重试不派发、resume 幂等', async (t: TestContext) => {
+  const p = await setup(t);
+  const result = await runGraph({
+    root: p.root, repoDir: p.repoDir, base: p.base, graph: composeGraph(), task: '需求不成立',
+    fake: { behaviors: { compose: 'compose-reject' } }, registry,
+  });
+  strictEqual(result.status, 'failed', result.status);
+  ok(result.why.includes('规划拒绝执行'), result.why);
+  ok(result.why.includes('显式 --graph'), '处置建议（显式图跳过规划）在 why 里');
+  const events = eventsOf(p, result.runId);
+  const state = fold(events);
+  ok(!events.some((e) => e.type === 'attempt_failed'), '拒绝不产生 attempt_failed（不重试）');
+  ok(!events.some((e) => e.type === 'graph_adopted'), '无采纳');
+  deepStrictEqual([...state.insts.keys()], ['compose-1'], '除 compose 外无节点实例');
+  const reg = events.find((e) => e.type === 'registered') as Extract<Envelope, { type: 'registered' }>;
+  ok(reg.blobs.some((b) => b.p === 'compose-1/routing-decision.json'), '拒绝记录随实例登记');
+  ok(!reg.blobs.some((b) => b.p === 'compose-1/graph.yml'), '不产图');
+  const decision = JSON.parse(
+    await git(['show', `${artifactsRef(result.runId)}:compose-1/routing-decision.json`], { gitDir: p.repoDir }),
+  ) as { form: string; reason: string };
+  strictEqual(decision.form, 'rejected');
+  ok(result.why.includes(decision.reason), 'why 带规划 reason 原文');
+
+  const again = await resumeRun({
+    root: p.root, repoDir: p.repoDir, runId: result.runId, graph: composeGraph(),
+    fake: { behaviors: { compose: 'compose-reject' } }, registry,
+  });
+  strictEqual(again.status, 'failed');
+  strictEqual(again.why, result.why, 'resume 返回同一终态');
+  strictEqual(eventsOf(p, result.runId).length, events.length, 'resume 不追加事件（幂等）');
+});
+
+test('e2e ADR-010 决策 11: 决策未拒绝但 graph 可选输出缺席 → contract 打回 → 耗尽 failed（attempt_failed 带 detail）', async (t: TestContext) => {
+  const p = await setup(t);
+  const result = await runGraph({
+    root: p.root, repoDir: p.repoDir, base: p.base, graph: composeGraph(), task: '只写决策不产图',
+    fake: { behaviors: { compose: 'compose-no-graph' } }, registry,
+  });
+  strictEqual(result.status, 'failed', result.status);
+  ok(result.why.includes('未拒绝') || result.why.includes('可选输出'), result.why);
+  const events = eventsOf(p, result.runId);
+  const fails = events.filter((e): e is Extract<Envelope, { type: 'attempt_failed' }> => e.type === 'attempt_failed');
+  strictEqual(fails.length, 3, 'compose max=2 重试共 3 次尝试');
+  for (const f of fails) {
+    strictEqual(f.kind, 'contract');
+    ok(f.detail !== undefined && f.detail.includes('未产出图制品'), 'attempt_failed 带 detail');
+  }
+  ok(!events.some((e) => e.type === 'graph_adopted'), '从未采纳');
+  const spawned = events.filter((e): e is Extract<Envelope, { type: 'spawned' }> => e.type === 'spawned');
+  ok(spawned.every((e) => e.inst.startsWith('compose-')), '无执行节点派发');
+});
+
+test('e2e ADR-010 决策 12: 决策缺「交付充分性」打回 → 重试 job 带上次失败行 → 二轮采纳 delivered', async (t: TestContext) => {
+  const p = await setup(t);
+  const result = await runGraph({
+    root: p.root, repoDir: p.repoDir, base: p.base, graph: composeGraph(), task: '重写反馈',
+    fake: { behaviors: { compose: 'compose-echo-job' } }, registry,
+  });
+  strictEqual(result.status, 'delivered', result.why);
+  const events = eventsOf(p, result.runId);
+  const fails = events.filter((e): e is Extract<Envelope, { type: 'attempt_failed' }> => e.type === 'attempt_failed');
+  strictEqual(fails.length, 1, '首轮恰一次 contract 失败');
+  strictEqual(fails[0]!.kind, 'contract');
+  ok(fails[0]!.detail?.includes('交付充分性'), `失败详情带维度名：${fails[0]!.detail}`);
+  ok(events.some((e) => e.type === 'graph_adopted'), '二轮采纳');
+
+  const content = await git(['show', `${artifactsRef(result.runId)}:compose-2/routing-decision.json`], { gitDir: p.repoDir });
+  const decision = JSON.parse(content) as { rationale: Record<string, string> };
+  const dims = Object.values(decision.rationale);
+  strictEqual(dims.length, 4, '四维齐全');
+  for (const v of dims) ok(v.includes('上一次尝试（第 1 次）未通过：产物契约不符 contract：'), v);
+  // 重试反馈来自事件日志（attempt_failed.detail），不是上一次的工作区
+  strictEqual(fold(events).insts.get('compose-1')?.failedDetail, fails[0]!.detail);
+});
+
+test('unit ADR-010 决策 12: 重试反馈行——首次尝试不出现；有则输入清单之后、roster 之前', () => {
+  const g = composeGraph();
+  const compose = g.nodes[0]!;
+  const first = composeJob({ graph: g, node: compose.name, branch: 'b', base: 'x', task: 'T', inputs: {} });
+  ok(!first.text.includes('上一次尝试'), '首次尝试（attempt 1）无反馈行');
+  const retry = composeJob({
+    graph: g, node: compose.name, branch: 'b', base: 'x', task: 'T', inputs: {},
+    priorFailure: { attempt: 1, kind: 'contract', detail: '理由缺维度「交付充分性」或为空' },
+    roster: [{ preset: 'generalist@1.0.0', consumes: [], produces: ['patch'] }],
+  });
+  const line = retry.text.split('\n').find((l) => l.includes('上一次尝试'));
+  strictEqual(
+    line,
+    '- 上一次尝试（第 1 次）未通过：产物契约不符 contract：理由缺维度「交付充分性」或为空（本次是重试，针对原因修正；工作区全新，上一次的产物不在场）',
+  );
+  ok(retry.text.indexOf('上一次尝试') < retry.text.indexOf('可用 Node Spec'), '反馈行在 roster 之前');
 });

@@ -190,7 +190,7 @@ retry:
 ### 6.4 编排的两个来源，同一个消费接口
 
 1. **用户显式选图**——`--graph <name|path>`：内置名（含版本 range）或本地图文件，用户已做决策，composer 不复核、不覆盖；显式选择之外不设第二种用户构图方式（改图 = 改数据文件；v6 起另有图注册处与独立构图会话，见本项增补与本节末）；**v6 增补（[ADR-011](./decisions.md#adr-011) 决策 4）：图注册处 `<home>/graphs/`（M21，v6 重排前为 M20，[ADR-012](./decisions.md#adr-012) 决策 4）**——命名注册的用户图与内置图走同一 range 解析（裸名取最高版本），内置名保留（注册拒重名，解析无遮蔽歧义）；resume/confirm 图回查扩展到注册处（已注册图免重传）；「改图 = 改数据文件」语义不变（注册处里就是数据文件）；
-2. **组合节点（composer）**——默认路径（无显式图）任务图的第一个节点，本身也是一个 preset 节点：读任务 + 读可用 Node Spec 清单 + 读可用图清单，在 {**单节点图**（结构开销为零的基线）、**某内置图**、**现场构图**} 之间按 **token 成本 × 失败面 × 归因难度** 做结构粒度经济决策，产出图制品 + 决策记录制品（routing-decision：选中形态、三维权衡理由、否决项）。v5 定稿见 [ADR-010](./decisions.md#adr-010)（输入面 2026-09-19 增补为五信号）：判据 = 纯模型判断（原则进人格，不设硬规则/打分表；输入五信号——任务文本、Node Spec 清单、可用图清单（内置 + 注册处命名图并列，逐图一行 = id + 文件路径，指针纪律不内联内容；文件全文兼作图文档 schema 的合格示例指针）、本机资源档位、run 级预算）；执行 = 两段式（run 先跑内置单节点图 compose@1，图制品过同一套静态验证，通过后经 graph_adopted 事件冻结为执行图续跑；不合法 = contract 失败重试打回重写，exhausted = 诚实地板，无静默回退）。
+2. **组合节点（composer）**——默认路径（无显式图）任务图的第一个节点，本身也是一个 preset 节点：读任务 + 读可用 Node Spec 清单（每行带用途说明与预算）+ 读可用图清单（每行带 description 与文件路径），按**先需求成立性、再交付充分性、后 token 成本 × 失败面 × 归因难度**的次序做结构粒度经济决策，产出图制品 + 决策记录制品（routing-decision：选中形态、四维权衡理由、否决项）；拿不准时向结构更多的一侧取。v5 定稿见 [ADR-010](./decisions.md#adr-010)（2026-12-20 修订）：判据 = 纯模型判断（原则进人格，不设硬规则/打分表）；输入五信号——任务文本、Node Spec 清单、可用图清单（内置 + 注册处命名图并列，指针纪律不内联内容；文件全文兼作图文档 schema 的合格示例指针）、本机资源档位、run 级预算；执行 = 两段式（run 先跑内置单节点图 compose@1，图制品过同一套静态验证、决策记录过形式检查，通过后经 graph_adopted 事件冻结为执行图续跑；不合法 = contract 失败重试打回重写，重写文本带上次失败原因，exhausted = 诚实地板，无静默回退）；需求不成立时 composer 写拒绝记录、不产图，run 以 failed 终态结束并带出理由（ADR-010 决策 11）。
 
 图与 preset 的来源：内置图随包出厂（`graphs/`），用户图经 `graphs register`、`graphs save` 或图工坊定稿进 `<home>/graphs/`；preset 目录随包出厂，`presets install` 拷入 `<home>/presets/`。图与 preset 都是随包或注册分发的数据，可版本化、可审计。
 
@@ -204,7 +204,7 @@ retry:
 |---|---|---|
 | 实例数动态（图同构） | `fanout: {source, count}`——分解制品的结构化字段声明工作包，N 在节点首次就绪时解析（[ADR-008](./decisions.md#adr-008)）。**结构不变，基数是派发参数**（实例轨，不扩图） | v3 |
 | 路由选择动态 | 走哪条**已声明的**边，由 verdict 现场决定 | v2 |
-| 初始计划动态 | 组合节点产出图制品 → 静态验证 → `graph_adopted` 冻结为执行图（两段式，[ADR-010](./decisions.md#adr-010)）。图一旦冻结，run 内不重规划；计划修正靠验证回环或新 run | v5 |
+| 初始计划动态 | 组合节点产出图制品 → 静态验证 → `graph_adopted` 冻结为执行图（两段式，[ADR-010](./decisions.md#adr-010)）。图一旦冻结，run 内不重规划；计划修正靠验证回环或新 run。拒绝记录 → 诚实地板终态，不进执行 | v5 |
 | 执行中结构突变 | **永不做**——执行器只跑冻结的图，所有"动态"发生在图成为执行对象之前（组合）或之外（路由参数）。这是 500 行能守住的原因 | — |
 
 **不做子图**：图不能当节点，执行器不递归调用自己。跨 run 的编排（接力、持环、发散多验证）由会话层承担（[ADR-024](./decisions.md#adr-024) 决策 5、[ADR-026](./decisions.md#adr-026) 决策 3）。
@@ -542,9 +542,9 @@ while run 未终态:
 |---|---|---|
 | `version` | preset 版本（semver 三段）；图中以 `preset@range` 引用（`1.x` / `1.2.3` / 裸名 = 任意） | 已定（2026-08-31，D-6） |
 | `consumes` / `produces` | 接受/产出的制品类型（裸类型名，§8.5） | 已定 |
-| `outputs` 约定 | 各产出制品在工作区中的物化路径（运行时按此收集）；键集 ⊇ produces，可含证据伴随产物。**v6 增补（2026-09-18）**：file 信道可选 `multiple: true`——path 指向目录，类型制品 = 目录顶层常规文件集（≥1、不递归），树地址 `<inst>/<目录名>/<文件名>`；字段缺省 = 单文件语义不变（加法兼容，§13.2/§8.3 2026-09-18 修订）。**思路制品增补（2026-11-12，用户拍板）**：解题型生产者 preset（做「怎么解」判断并产出交付物者——implementer/coder/generalist/ux-dev/arch/conflict-resolver）须声明 `approach` file 输出（`.dsh-outputs/approach.md`，Markdown，不入 produces——人审证据非下游输入）：首行一句话摘要为唯一格式硬约定（报告读侧渲染锚点），正文维度按角色清单（问题理解/方案与理由/已知限制等）、出席义务语义（有则必述，无则不硬凑）；契约执法 = file 存在性（缺即 contract 红，与既有 file 输出同律）；run 报告按登记树统一文件名渲染指针与首行摘要（零硬编码节点名，图不可回读亦有效）。验证/评估者与机械执行节点不产（独立验证角色/无方案选择空间）；composer 例外——`routing-decision.rationale` 即思路同构物。registry 新增解题型 preset 的作者守则同此 | 已定 |
+| `outputs` 约定 | 各产出制品在工作区中的物化路径（运行时按此收集）；键集 ⊇ produces，可含证据伴随产物。**v6 增补（2026-09-18）**：file 信道可选 `multiple: true`——path 指向目录，类型制品 = 目录顶层常规文件集（≥1、不递归），树地址 `<inst>/<目录名>/<文件名>`；字段缺省 = 单文件语义不变（加法兼容，§13.2/§8.3 2026-09-18 修订）。**可选输出增补（2026-12-20，[ADR-010](./decisions.md#adr-010) 决策 11）**：file 信道可声明 `optional: true`——制品缺席合法，契约不判缺失；证据伴随随主制品在场才要求。用于规划节点的拒绝出口（不产图时只写决策记录）。**思路制品增补（2026-11-12，用户拍板）**：解题型生产者 preset（做「怎么解」判断并产出交付物者——implementer/coder/generalist/ux-dev/arch/conflict-resolver）须声明 `approach` file 输出（`.dsh-outputs/approach.md`，Markdown，不入 produces——人审证据非下游输入）：首行一句话摘要为唯一格式硬约定（报告读侧渲染锚点），正文维度按角色清单（问题理解/方案与理由/已知限制等）、出席义务语义（有则必述，无则不硬凑）；契约执法 = file 存在性（缺即 contract 红，与既有 file 输出同律）；run 报告按登记树统一文件名渲染指针与首行摘要（零硬编码节点名，图不可回读亦有效）。验证/评估者与机械执行节点不产（独立验证角色/无方案选择空间）；composer 例外——`routing-decision.rationale` 即思路同构物。registry 新增解题型 preset 的作者守则同此 | 已定 |
 | `completion_standard` | 内环完成标准——非空自由文本，逐字进 job 文本。**增补（2026-11-27，[ADR-027](./decisions.md#adr-027)）**：验证类 preset 的 test-report 契约字段 = `verdict`（必填，图声明 verdict 路由时运行时解析的字段）+ `checks` / `reservations`（报而不红的保留项）/ `unverified`（未验证项）（可选，制品内容，运行时不解析、读面上浮）；思路制品正文固定「## 歧义解读」「## 已知限制」两节 | 已定（2026-08-31，D-6） |
-| `evidence_requirements` | 产出制品必须伴随的证据类型——`evidence: {patch: {requires: test-report}}`，键 ∈ produces、目标 ∈ outputs | 已定（2026-08-31，D-6） |
+| `evidence_requirements` | 产出制品必须伴随的证据类型——`evidence: {patch: {requires: test-report}}`，键 ∈ produces、目标 ∈ outputs。主制品是可选输出且缺席时，伴随要求不成立（[ADR-010](./decisions.md#adr-010) 决策 11） | 已定（2026-08-31，D-6；2026-12-20 增补） |
 | 模型与工具配置 | `model` 是节点默认型号，`model_requires: [vision]` 声明图像输入要求。显式选图后可逐节点覆盖型号、思考深度、token 上限、墙钟秒数。覆盖写入 `run_started`，续跑回放。能力按所选运行时的模型目录声明判定（dsh = profile patch 聚合；codex = `model/list`，[ADR-032](./decisions.md#adr-032)），发起时检查。 | [ADR-016](./decisions.md#adr-016) 含修订五、[ADR-025](./decisions.md#adr-025)、[ADR-032](./decisions.md#adr-032) |
 | `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性；v4 增 daemon 存活探测（如 `docker info` 退出码，[ADR-009](./decisions.md#adr-009) 决策 8）。只声明节点进程真正依赖的可执行；harness（dsh/codex）在场性由运行时探针在发车处检查（[ADR-032](./decisions.md#adr-032) 决策 6） | 已定（v4 增补，ADR-032 修订） |
 | 权限边界 | Windows 上每个真实图节点均请求 dsh 全权限，worktree 只隔离工作文件，不限制进程对其他目录的访问。见 [ADR-031 修订一](./decisions.md#win-permissions) | 长期布局待裁定（[ADR-031](./decisions.md#adr-031) 第 7 项） |
@@ -600,7 +600,7 @@ while run 未终态:
 | 3 | Node Spec / Artifact Contract schema | 完成标准、证据伴随、retry、failure_routes、preset 版本已定；谓词词汇经 v2–v6 扩充（verdict / kind / exhausted、`max`、`when`、`multiple: true`） | §13、[ADR-007](./decisions.md#adr-007)、[ADR-008](./decisions.md#adr-008) |
 | 4 | 图 schema 与静态验证 | 节点 consumes/produces 与 node-spec 对账；边类型兼容与双生产者拒绝；数据流边 DAG，环只由路由边闭合且必填 `max` | §6.2、[ADR-007](./decisions.md#adr-007) |
 | 5 | 薄运行时模块清单 | 进程组 + 信号序列；节点级软着陆 / 硬限 / kill 三层；run 级汇总不执法 | [实现 §4、§6.10](./implementation.md) |
-| 6 | composer 经济决策模型 | 纯模型判断，五信号输入，两段式执行；升级边默认不产 | §6.4、[ADR-010](./decisions.md#adr-010) |
+| 6 | composer 经济决策模型 | 纯模型判断（先需求成立性、再交付充分性、后结构成本；拿不准向结构多的一侧取），五信号输入（清单带用途与预算），两段式执行；采纳时形式检查决策记录，需求不成立可拒绝，重写带上次失败原因；升级边默认不产 | §6.4、[ADR-010](./decisions.md#adr-010) |
 | 7 | 验证节点可靠性认证 | **不做**：没有认证字段，可靠性来自接线独立性与证据呈现 | §11 |
 | 8 | fanout 轨间可见性与包间构建依赖 | 兄弟轨已提交内容物理可见；纯 preset 纪律：验证借用合法（不进提交）、分支继承非法（一分支一轨贡献） | [ADR-008](./decisions.md#adr-008) 决策 11 |
 | 9 | web 模式与图资产 | 界面层非机制层；图注册处 `<home>/graphs/`；fetch / init 受限界面化，gc / presets install 不界面化 | §18、[ADR-011](./decisions.md#adr-011)、[ADR-014](./decisions.md#adr-014)、[ADR-021](./decisions.md#adr-021) |

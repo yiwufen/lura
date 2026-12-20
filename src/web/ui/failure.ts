@@ -56,6 +56,26 @@ export function exitReasonLabel(reason?: string): string {
   }
 }
 
+/** 规划拒绝出口（ADR-010 决策 11）：run 因 composer 的拒绝记录终止——未采纳图、终态 failed、
+ *  决策记录为 rejected。reason 取决策记录原文（缺席则退回终态 why 去前缀）；处置提示取 why 里
+ *  「——」之后的建议，缺席时给同一句话的固定形态——不从别处拼造 */
+export function planningRejection(
+  d: Pick<RunDetail, 'adopted' | 'terminal' | 'decision'>,
+): { reason: string; suggestion: string } | null {
+  if (d.adopted !== null || d.terminal?.status !== 'failed') return null;
+  const v = d.decision;
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return null;
+  const r = v as { form?: unknown; reason?: unknown };
+  if (r.form !== 'rejected') return null;
+  // 终态 why 的固定形态（scheduler 规划拒绝出口）：规划拒绝执行：<reason>。任务未进入执行——<处置>
+  const body = d.terminal.why.replace(/^规划拒绝执行：/, '');
+  const cut = body.lastIndexOf('——');
+  const head = (cut >= 0 ? body.slice(0, cut) : body).replace(/。任务未进入执行$/, '').trim();
+  const reason = typeof r.reason === 'string' && r.reason.trim() ? r.reason.trim() : head;
+  const suggestion = cut >= 0 ? body.slice(cut + 2).trim() : '按理由补全或澄清后重新发起；也可以用显式 --graph 跳过规划。';
+  return { reason, suggestion };
+}
+
 /** 终态没有实例指针。并行同轮有歧义时，不从某个会话推断整次任务的原因。 */
 export function failureSummary(d: FailureData): Summary {
   if (d.terminal?.status !== 'failed') return {};
