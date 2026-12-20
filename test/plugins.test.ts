@@ -19,6 +19,8 @@ const ROOT = join(import.meta.dirname, '..');
 const PLUGINS = join(ROOT, 'plugins');
 const readJson = (p: string): Record<string, unknown> =>
   JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>;
+// 文本按 LF 读：autocrlf 检出（Windows）的 CRLF 会让按行写的正则（\n / ^…$）失配——比对的是内容不是行尾
+const readLf = (p: string): string => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 const pkgVersion = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string }).version;
 const parseSemver = (v: string): number[] => v.split('.').map(Number);
 const cmpSemver = (a: string, b: string): number => {
@@ -115,7 +117,7 @@ test('plugins: dsh-delegate 产物钉子——纯产物零脚本、四宿主单�
   ok(!('dependencies' in pkg) && !('devDependencies' in pkg), '产物不得有依赖声明（dist 经 tsup 自包含）');
 
   // cordis.patch.yml insert 行 name = import 说明符 = 包名（含 scope）
-  const patchName = /^ {2,}name:[ \t]*'([^']+)'$/m.exec(readFileSync(join(DELEGATE, 'cordis.patch.yml'), 'utf8'));
+  const patchName = /^ {2,}name:[ \t]*'([^']+)'$/m.exec(readLf(join(DELEGATE, 'cordis.patch.yml')));
   ok(patchName, 'cordis.patch.yml 缺 insert name 行');
   strictEqual(patchName![1], pkg.name);
 
@@ -160,7 +162,7 @@ test('plugins: dsh-delegate 产物钉子——纯产物零脚本、四宿主单�
   // 折叠规则与 packages/delegate/src/build-assets.mjs 同步：YAML 折叠块逐行 trim、
   // 空行丢弃、单空格连接、空白串收口。
   const skillJson = readJson(join(DELEGATE, 'assets', 'skill.json'));
-  const fm = /^---\n([\s\S]*?)\n---\n/.exec(readFileSync(join(SKILL_DIR, 'SKILL.md'), 'utf8'))!;
+  const fm = /^---\n([\s\S]*?)\n---\n/.exec(readLf(join(SKILL_DIR, 'SKILL.md')))!;
   strictEqual(skillJson.name, /^name:[ \t]*(\S+)[ \t]*$/m.exec(fm[1]!)![1]);
   const descBlock = /^description:[ \t]*(?:[>|][^\n]*)?\n((?:[ \t]+\S[^\n]*\n?)+)/m.exec(fm[1]!)!;
   const folded = descBlock[1]!
