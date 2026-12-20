@@ -293,6 +293,32 @@ test('web 图端点三形态：内置图 / 采纳图 / 显式路径图诚实降�
   const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${adopted.runId}`)).json()) as { decision: { form?: string } | null };
   assert.ok(detail.decision !== null, 'composer 决策记录随采纳图可读');
 
+  // ②b 规划拒绝（ADR-010 决策 11 读侧）：无采纳实例，拒绝记录仍按登记 blob 定位读到
+  const rejected = await runGraph({
+    root: ctx.root,
+    repoDir: ctx.repoDir,
+    base: ctx.base,
+    graph: loadBuiltinGraph('compose', ctx.registry),
+    task: '需求不成立',
+    jobs: 1,
+    fake: { behaviors: { compose: 'compose-reject' } },
+    registry: ctx.registry,
+    home: ctx.home,
+    presetsDir: PRESETS,
+  });
+  assert.equal(rejected.status, 'failed');
+  const rejectedDetail = (await (await j(`${ctx.api}/api/projects/demo/runs/${rejected.runId}`)).json()) as {
+    adopted: unknown;
+    decision: { form?: string; reason?: string } | null;
+    terminal: { status: string; why: string } | null;
+  };
+  assert.equal(rejectedDetail.adopted, null);
+  assert.equal(rejectedDetail.terminal?.status, 'failed');
+  assert.ok(rejectedDetail.terminal!.why.includes('规划拒绝执行'));
+  assert.equal(rejectedDetail.decision?.form, 'rejected', '拒绝记录未随采纳实例，仍按登记的 routing-decision.json 读到');
+  assert.ok((rejectedDetail.decision?.reason ?? '').length > 0);
+  assert.ok(rejectedDetail.terminal!.why.includes(rejectedDetail.decision!.reason!), '终态 why 带拒绝理由原文');
+
   // ③ 显式路径图：图内容非 run 持久物 → 诚实降级（ADR-011 决策 6）
   const lone = loadGraph(
     'graph: webonly@1.0.0\nnodes:\n  deliver: { preset: generalist@1.x, produces: [patch] }\nedges: []\n',
