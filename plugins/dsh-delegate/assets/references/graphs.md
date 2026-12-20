@@ -4,7 +4,7 @@
 
 | 名字 | 版本 | 是什么 |
 |---|---|---|
-| `compose` | 1.0.0 | 不确定选哪种流程时，保留「自动」，系统会根据任务安排步骤。 |
+| `compose` | 1.0.0 | 不确定选哪种流程时保留「自动」：先确认任务成立、再看结构够不够、最后比成本；需求不成立时拒绝并说明原因。 |
 | `code-loop` | 1.0.0 | 开发新功能或修复问题，改完后独立验证，没通过就继续修。 |
 | `code-single` | 1.0.0 | 直接完成范围明确的小改动，不另做独立验证。 |
 | `verify-single` | 1.0.0 | 按你的验收标准检查现有代码，列出问题，留给你决定怎么改。 |
@@ -65,7 +65,7 @@ verify-single: verify(verifier) → test-report
 | `tester` | 1.3.0 | 测试工程师，独立验证。以任务原文为准，按 spec 的验收清单逐条对验；构建或已有测试跑不过就判 red，其余疑点写进保留项和未验证项。项目里 `.dsh/skills/verify-*.md` 记着这个项目怎么验证，照着做，不重复踩坑；新发现的经验通过 test-report 的 notes 带回来，由你决定要不要写进技能文件 | `spec`、`patch` / `test-report` + `verify-code`（file） | 3600s / 60M |
 | `conflict-resolver` | 1.0.0 | 冲突解决者。在冲突现场解决合并，提交剩下的分支 | `patch` / `patch`（git） | 1800s / 1M |
 | `deployer` | 1.0.0 | 部署工程师。构建、打包、写部署记录；test-report 不是 green 就不部署 | `patch`、`test-report` / `deploy-record`（file） | 1800s / 1M |
-| `composer` | 1.0.0 | 读任务，决定这次 run 的结构，产出图和决策记录 | 无 / `graph`、`routing-decision`（file） | 1800s / 1M |
+| `composer` | 1.3.0 | 读任务，先确认任务成立，再看结构够不够（谁出规格与验收、谁独立验证、验证不过沿哪条回环），最后比成本，产出图和决策记录；需求不成立时拒绝并带出理由，不产图 | 无 / `graph`、`routing-decision`（file） | 1800s / 1M |
 | `generalist` | 1.0.0 | 通用交付工程师。单节点图里从头做到尾 | 无 / `patch`（git） | 1800s / 1.2M |
 | `verifier` | 1.0.0 | 独立验证者。按任务里写的验收标准验证当前检出的代码。和 tester 的区别：tester 读 spec（在图里），verifier 读任务书（单独发） | 无 / `test-report` + `verify-code`（file） | 3600s / 60M |
 | `ux-dev` | 1.0.0 | 前端开发。按视觉验收报告改页面 | 无 / `page`（git） | 3600s / 60M |
