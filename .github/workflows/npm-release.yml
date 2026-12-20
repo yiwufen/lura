@@ -70,6 +70,18 @@ jobs:
       - name: 构建 dist（npm 发布物形态）
         run: npm run build
 
+      # 发布物先落盘并留存为 artifact：npm 发布失败时仍可取回 CI 构建的同一份 tarball 做核对或补发，
+      # GitHub Release 资产与 npm 上的包也可按 shasum 对账。
+      - name: 打包 npm 发布物（留存 artifact）
+        run: mkdir -p "$RUNNER_TEMP/release" && npm pack --pack-destination "$RUNNER_TEMP/release"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarball-${{ steps.meta.outputs.tag }}
+          path: ${{ runner.temp }}/release/*.tgz
+          if-no-files-found: error
+          retention-days: 14
+
       - name: 测试（FAKE 桩离线套件 + dist 形态回归）
         run: npm test
 
