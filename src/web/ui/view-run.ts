@@ -1,11 +1,11 @@
 import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp, type PresetSpecView, type ModelEnv } from './api.ts';
-import { el, errorBar, keepDetailsOpen, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel, instsStatLabel } from './util.ts';
+import { el, errorBar, keepDetailsOpen, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel, instsStatLabel, runtimeLabel } from './util.ts';
 import { planningNote, renderPlanning } from './planning.ts';
 import { iconElement } from './icon.ts';
 import { buildLaunchForm, DEFAULT_BASE } from './launchForm.ts';
 import { credentialSteps, setupDetails, syncSteps } from './launchCheck.ts';
 import {
-  attemptExplanation, canCheckAuth, canCheckGit, exitReasonLabel, failureHint, failureResult, failureSummary,
+  attemptExplanation, canCheckAuth, canCheckGit, exitReasonLabel, failureHint, failureResult, failureSummary, planningRejection,
   sessionEvidence, type NodeError, type SessionEvidence,
 } from './failure.ts';
 import { RunEvents } from './sse.ts';
@@ -68,7 +68,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   const headTitle = el('h1', { class: 'mono', title: runId }, [runId]);
   const headTask = el('span', { class: 'headTask', title: '' }, []);
   const headGraph = el('span', { class: 'mono headGraph' }, []);
-  const headMeta = el('div', { class: 'headMeta' }, [headTask, el('span', { class: 'sep' }, ['·']), headGraph]);
+  const headRuntime = el('span', { class: 'headRuntime' }, []);
+  const headMeta = el('div', { class: 'headMeta' }, [headTask, el('span', { class: 'sep' }, ['·']), headGraph, el('span', { class: 'sep' }, ['·']), headRuntime]);
   const headMain = el('div', { class: 'headMain' }, [headTitle, headMeta]);
   const headStatus = el('span', { class: 'headStatus' }, []);
   const headActions = el('span', { class: 'headActions' }, []);
@@ -560,6 +561,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     }
     headGraph.textContent = d.adopted?.graph ?? d.summary.graph;
     headGraph.title = d.summary.graph;
+    // 这次 run 用的节点运行时：事实在 run_started（旧日志缺席 = dsh），头行如实呈现，不靠发起草稿猜
+    headRuntime.textContent = `运行时 ${runtimeLabel(d.run?.runtime)}`;
     // 一颗状态 pill 说清：等门禁时「等待确认」就是状态本身（interrupted 是内部枚举，不与它并列）
     headStatus.replaceChildren(
       el('span', {
@@ -643,6 +646,17 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         el('div', { class: 'sbody' }, [result]),
       ]));
     }
+    // 规划拒绝（ADR-010 决策 11）：原因与处置直接给在元信息区，不折叠进「执行记录」的诊断原文
+    const rejection = planningRejection(d);
+    if (rejection) {
+      statusRows.push(el('div', { class: 'statusRow' }, [
+        el('span', { class: 'slabel' }, ['原因']),
+        el('div', { class: 'sbody' }, [
+          rejection.reason,
+          el('div', { class: 'muted' }, [rejection.suggestion]),
+        ]),
+      ]));
+    }
     if (d.terminal !== null && d.terminal.status !== 'failed') {
       statusRows.push(
         el('div', { class: 'statusRow' }, [
@@ -692,6 +706,13 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
             saveGraphBtn(),
             ...(saveGraphNote !== null ? [el('span', { class: 'muted' }, [saveGraphNote])] : []),
           ]),
+        ]),
+      );
+    } else if (rejection) {
+      statusRows.push(
+        el('div', { class: 'statusRow' }, [
+          el('span', { class: 'slabel' }, ['流程']),
+          el('div', { class: 'sbody' }, [el('span', { class: 'muted' }, ['自动规划 · 拒绝（未产图，任务未进入执行）'])]),
         ]),
       );
     }
@@ -1181,9 +1202,10 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         route.with.length ? el('span', { class: 'muted' }, [`附带 ${route.with.join('、')}`]) : null,
       ]));
     }
-    if (d.adopted) {
+    const rejection = planningRejection(d);
+    if (d.adopted || rejection) {
       const graph = g?.source === 'adopted' ? g.graph : undefined;
-      const note = renderPlanning(planningNote(d.decision, d.adopted.graph, graph), applyFold, '自动规划');
+      const note = renderPlanning(planningNote(d.decision, d.adopted?.graph ?? '', graph), applyFold, '自动规划');
       if (note) rows.push(note);
     }
     detailBody.replaceChildren(...rows);

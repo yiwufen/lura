@@ -99,6 +99,25 @@ test('fold models failure → retry → next attempt', (t) => {
   strictEqual(state.registrations.has('r1/coder#0.2'), true);
 });
 
+test('attempt_failed.detail 推导 failedDetail（ADR-010 决策 12 重试反馈求值源）', (t) => {
+  const { file } = logFile(t);
+  const log = new EventLog(file);
+  log.append({ type: 'run_started', run: 'r1', graph: 'g@1', base: 'b' });
+  log.append({ type: 'node_ready', node: 'coder', inst: 'code-1', attempt: 1 });
+  log.append({ type: 'attempt_failed', inst: 'code-1', kind: 'contract', retry: true, detail: '理由缺维度「交付充分性」或为空' });
+  const state = fold(log.readAll());
+  strictEqual(state.insts.get('code-1')?.failedKind, 'contract');
+  strictEqual(state.insts.get('code-1')?.failedDetail, '理由缺维度「交付充分性」或为空');
+
+  // 旧日志无 detail = undefined（不造空串），重试反馈行随之缺席
+  const legacy = fold([
+    { type: 'run_started', run: 'r2', graph: 'g', base: 'b', seq: 0, t: 'x' },
+    { type: 'node_ready', node: 'coder', inst: 'code-1', attempt: 1, seq: 1, t: 'x' },
+    { type: 'attempt_failed', inst: 'code-1', kind: 'contract', retry: true, seq: 2, t: 'x' },
+  ]);
+  strictEqual(legacy.insts.get('code-1')?.failedDetail, undefined);
+});
+
 test('orphan attempts: spawned without exited', (t) => {
   const { file } = logFile(t);
   const log = new EventLog(file);

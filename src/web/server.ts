@@ -15,7 +15,7 @@ import { git, gitBuffer } from '../repo/git.ts';
 import { lsArtifacts } from '../repo/artifacts/materialize.ts';
 import { EventLog } from '../events/log.ts';
 import type { Event } from '../events/types.ts';
-import { fold } from '../events/fold.ts';
+import { fold, type FoldState } from '../events/fold.ts';
 import { groupPidsOf, localLiveness, reconcile, runView, type RunView } from '../report/reconcile.ts';
 import { buildRunReport } from '../report/run.ts';
 import { readIntegration } from '../repo/integration.ts';
@@ -265,6 +265,19 @@ export interface WebServerHandle {
   server: Server;
   port: number;
   close: () => void;
+}
+
+/** 决策记录所在实例：采纳实例优先；未采纳时取最近一个登记了 routing-decision.json 的实例
+ *  （规划拒绝出口，ADR-010 决策 11）——只从登记事实推导，不猜 */
+function decisionInstOf(state: FoldState): string | undefined {
+  if (state.adopted) return state.adopted.inst;
+  let latest: string | undefined;
+  for (const reg of state.registrations.values()) {
+    for (const b of reg.blobs) {
+      if (b.p.endsWith('/routing-decision.json')) latest = b.p.slice(0, b.p.lastIndexOf('/'));
+    }
+  }
+  return latest;
 }
 
 export function startWebServer(opts: {
@@ -910,8 +923,11 @@ export function startWebServer(opts: {
         if (req.method === 'GET' && parts.length === 5) {
           const ref = artifactsRef(runId);
           const { exits, checks, retries } = attemptEvidence(loaded.events);
-          const decision = state.adopted
-            ? await readArtifactJson(repoDir, ref, `${state.adopted.inst}/routing-decision.json`)
+          // 决策记录（ADR-010 决策 11 读侧）：采纳 run 从采纳实例读；规划拒绝的 run 不产生 graph_adopted，
+          // 记录仍随 graph 的伴随输出登记在产 graph 的实例树下——按登记 blob 定位，同一读法，坏 JSON 容忍
+          const decisionInst = decisionInstOf(state);
+          const decision = decisionInst
+            ? await readArtifactJson(repoDir, ref, `${decisionInst}/routing-decision.json`)
             : null;
           const verdicts = await collectRunVerdicts({
             repoDir,

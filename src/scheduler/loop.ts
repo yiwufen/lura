@@ -4,6 +4,7 @@ import { cpus, totalmem } from 'node:os';
 import { parse as parseYaml } from 'yaml';
 import type { FrozenGraph, FrozenGraphNode } from '../graph/loader.ts';
 import { loadGraph, resolveInputs } from '../graph/loader.ts';
+import { decisionForm, decisionProblems, parseDecision } from '../graph/decision.ts';
 import { graphCatalog } from '../graph/resolve.ts';
 import type { Registry } from '../nodespec/registry.ts';
 import { manifestDrift } from '../nodespec/manifest.ts';
@@ -38,7 +39,7 @@ import {
 import { getRuntime, resolveRuntimeModel, type RuntimeId } from '../nodespec/runtime.ts';
 import { splitComposite } from '../nodespec/dshmodels.ts';
 import { validateContract } from '../contract/validate.ts';
-import { composeJob, type JobInput } from '../job/compose.ts';
+import { composeJob, rosterEntries, type JobInput } from '../job/compose.ts';
 import type { FakePlan, FakePluginPlan } from '../fake/plan.ts';
 import { parseBehavior } from '../fake/plan.ts';
 import { defaultHome } from '../repo/project.ts';
@@ -198,6 +199,20 @@ function latestTrackInst(state: FoldState, node: string, slot: number): [string,
   return best;
 }
 
+/** 重试反馈的求值源（ADR-010 决策 12）：同节点（fanout 同轨）上一次尝试——仅失败且带详情才作反馈 */
+export function priorFailureOf(
+  state: FoldState,
+  s: InstState,
+): { attempt: number; kind: 'crash' | 'timeout' | 'contract' | 'budget-exhausted'; detail: string } | undefined {
+  const prior = [...state.insts.values()]
+    .filter((x) => x.node === s.node && (x.slot ?? undefined) === (s.slot ?? undefined) && x.attempt < s.attempt)
+    .sort((a, b) => b.attempt - a.attempt)[0];
+  if (prior === undefined || prior.phase !== 'failed' || prior.failedKind === undefined || prior.failedDetail === undefined) {
+    return undefined;
+  }
+  return { attempt: prior.attempt, kind: prior.failedKind, detail: prior.failedDetail };
+}
+
 /**
  * 生产者对下游的就绪完备性（v3 泛化）：非 fanout = 有成功登记；
  * fanout = 全部轨的最新实例都已成功登记（ADR-008 决策 2）——缺一轨即合并集不完整。
@@ -320,6 +335,14 @@ const gateFired = (state: FoldState, l: { from: string; to: string }): boolean =
 /** 重试退避上限（v4，ADR-009 决策 7） */
 export const BACKOFF_CAP_MS = 300_000;
 
+/** 失败详情上限：事件日志是重试反馈的求值源，过长详情截断保日志可读（ADR-010 决策 12） */
+const ATTEMPT_DETAIL_MAX = 4000;
+
+export function truncateDetail(detail: string): string {
+  const cps = [...detail];
+  return cps.length > ATTEMPT_DETAIL_MAX ? `${cps.slice(0, ATTEMPT_DETAIL_MAX).join('')}…` : detail;
+}
+
 /**
  * 重试退避的最早可派发时刻（v4，ADR-009 决策 7）：就绪 attempt 之前的同（节点,轨）失败序列
  * 从尾向前数同 kind 连续段——30s 起翻倍封顶 5min；contract 失败不退避（确定性失败，
@@ -382,7 +405,13 @@ export async function failAttemptNow(
     ).length + 1;
   const decl = node.retry;
   const willRetry = decl !== undefined && failedCount <= decl.max && decl.on.includes(kind);
-  ctx.log.append({ type: 'attempt_failed', inst: f.inst, kind, retry: willRetry });
+  ctx.log.append({
+    type: 'attempt_failed',
+    inst: f.inst,
+    kind,
+    retry: willRetry,
+    ...(detail.length > 0 ? { detail: truncateDetail(detail) } : {}),
+  });
   if (willRetry) {
     const attempt = f.slot !== undefined ? f.attempt + 1 : (fold(ctx.log.readAll()).nodeFacts.get(f.node)?.attempts ?? 0) + 1;
     const inst = f.slot !== undefined ? `${f.node}-i${f.slot}a${attempt}` : `${f.node}-${attempt}`;
@@ -586,6 +615,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     const entries: { path: string; file: string }[] = [];
     for (const o of Object.values(node.spec.outputs)) {
       if (o.channel !== 'file' || !o.path) continue;
+      // 可选输出缺席合法（ADR-010 决策 11）：不 hash-object 不存在的文件
+      if (o.optional && !existsSync(join(f.wt, o.path))) continue;
       if (o.multiple) {
         const dir = join(f.wt, o.path);
         for (const name of readdirSync(dir).filter((n) => statSync(join(dir, n)).isFile()).sort()) {
@@ -828,6 +859,9 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     // 任务文本即第一信号）。权衡在 composer，运行时只陈述事实
     const isComposer = node.spec.produces.includes('graph');
     const memGb = Math.round(totalmem() / 1024 ** 3);
+    // 重试反馈（ADR-010 决策 12）：fold 从 attempt_failed.detail 推导同节点上一次尝试——
+    // 仅当它是失败且带详情；带过去的是事件日志里的事实，worktree 仍全新物化
+    const priorFailure = s.attempt > 1 ? priorFailureOf(state, s) : undefined;
     const job = composeJob({
       graph: g,
       node: node.name,
@@ -835,17 +869,10 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       base: sproutBase,
       task: opts.task,
       inputs: jobInputs,
+      ...(priorFailure !== undefined ? { priorFailure } : {}),
       ...(fanoutFact !== undefined ? { fanout: fanoutFact } : {}),
       ...(mergeQueue.length > 0 ? { mergeQueue } : {}),
-      ...(isComposer && opts.registry
-        ? {
-            roster: [...opts.registry.specs.values()].map((sp) => ({
-              preset: `${sp.id}@${sp.version}`,
-              consumes: [...sp.consumes],
-              produces: [...sp.produces],
-            })),
-          }
-        : {}),
+      ...(isComposer && opts.registry ? { roster: rosterEntries(opts.registry) } : {}),
       ...(isComposer ? { graphCatalog: graphCatalog(opts.home ?? defaultHome()) } : {}),
       ...(isComposer
         ? {
@@ -890,6 +917,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
           ? { slot: s.slot, fanoutTotal: fanoutSlots(state, node.name).length }
           : {}),
         ...(mergeQueue.length > 0 ? { mergeQueue } : {}),
+        ...(behavior.mode === 'compose-echo-job' ? { jobText: job.text } : {}),
       };
       exe = { file: process.execPath, args: [FAKE_SCRIPT] };
       env = { FAKE_NODE_PLAN: JSON.stringify(plan) };
@@ -1056,43 +1084,93 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         if (pending) {
           const [instName, s] = pending;
           const out = composer.spec.outputs['graph']!;
+          const failComposer = (detail: string): Promise<RunResult | null> =>
+            failAttempt({ inst: instName, node: composer.name, attempt: s.attempt }, 'contract', detail);
           if (out.multiple) {
-            const failed = await failAttempt(
-              { inst: instName, node: composer.name, attempt: s.attempt },
-              'contract',
+            const failed = await failComposer(
               `graph 制品输出不可为 multiple 目录形态（fanout source / graph / verdict 载体限单文件，design §8.3）`,
             );
             if (failed) return failed;
             continue;
           }
+          // 决策记录先行（ADR-010 决策 10/11）：路径由 evidence.graph → outputs 解析，零硬编码文件名
+          const decisionOutName = composer.spec.evidence['graph']?.requires;
+          const decisionOut = decisionOutName !== undefined ? composer.spec.outputs[decisionOutName] : undefined;
+          if (decisionOut === undefined || decisionOut.channel !== 'file' || !decisionOut.path) {
+            const failed = await failComposer('composer 缺 evidence.graph → routing-decision 的 file 输出声明，无法定位决策记录');
+            if (failed) return failed;
+            continue;
+          }
+          const decisionPath = `${instName}/${basename(decisionOut.path)}`;
+          let decisionText: string | null = null;
+          try {
+            decisionText = await git(['show', `${artifactsRef(run)}:${decisionPath}`], { gitDir: opts.repoDir });
+          } catch {
+            // 决策记录不可读：走契约失败
+          }
+          if (decisionText === null) {
+            const failed = await failComposer(`决策记录 ${decisionPath} 在登记树不可读`);
+            if (failed) return failed;
+            continue;
+          }
+          const parsed = parseDecision(decisionText);
+          if (!parsed.ok) {
+            const failed = await failComposer(`决策记录形式检查未过：${parsed.problems.join('；')}`);
+            if (failed) return failed;
+            continue;
+          }
+          const decision = parsed.decision;
+          const formProblems = decisionProblems(decision);
+          if (decisionForm(decision) === 'rejected') {
+            if (formProblems.length > 0) {
+              const failed = await failComposer(`决策记录形式检查未过：${formProblems.join('；')}`);
+              if (failed) return failed;
+              continue;
+            }
+            // 规划拒绝出口（ADR-010 决策 11）：run 以 failed 终态结束，不重试、不派发执行节点
+            return failRunNow(
+              ctx,
+              `规划拒绝执行：${String(decision.reason)}。任务未进入执行——按理由补全或澄清后重新发起；也可以用显式 --graph 跳过规划。`,
+            );
+          }
+          if (formProblems.length > 0) {
+            const failed = await failComposer(`决策记录形式检查未过：${formProblems.join('；')}`);
+            if (failed) return failed;
+            continue;
+          }
+          // 非拒绝形态：读图制品过同一静态验证
           const treePath = `${instName}/${basename(out.path as string)}`;
           let content: string | null = null;
           try {
             content = await git(['show', `${artifactsRef(run)}:${treePath}`], { gitDir: opts.repoDir });
           } catch {
-            // 制品不可读：走契约失败（登记树里没有 = 收集残缺）
+            // 制品不可读：可选输出缺席与收集残缺同走契约失败
           }
           let adopted: FrozenGraph | null = null;
-          let rejectWhy: string;
+          let rejectWhy = '';
           if (content === null) {
-            rejectWhy = `graph 制品 ${treePath} 在登记树不可读`;
+            rejectWhy = out.optional
+              ? '未产出图制品且决策记录未拒绝——graph 为可选输出，缺席只在 form: rejected 时合法'
+              : `graph 制品 ${treePath} 在登记树不可读`;
           } else if (!opts.registry) {
             rejectWhy = '采纳需要 preset 注册表（--presets / registry 未提供）';
           } else {
             try {
               adopted = loadGraph(content, opts.registry, { ctx: `graph 制品 ${treePath}` });
             } catch (e) {
-              rejectWhy = (e as Error).message;
+              rejectWhy = `graph 制品未过静态验证：${(e as Error).message}`;
             }
           }
           if (adopted === null) {
-            const failed = await failAttempt(
-              { inst: instName, node: composer.name, attempt: s.attempt },
-              'contract',
-              `graph 制品未过静态验证：${rejectWhy}`,
-            );
+            const failed = await failComposer(rejectWhy);
             if (failed) return failed;
             continue; // 重扫：打回重写的重试已排程（contract 不退避）
+          }
+          const adoptedProblems = decisionProblems(decision, { id: adopted.id, nodeCount: adopted.nodes.length });
+          if (adoptedProblems.length > 0) {
+            const failed = await failComposer(`决策记录形式检查未过：${adoptedProblems.join('；')}`);
+            if (failed) return failed;
+            continue;
           }
           log.append({ type: 'graph_adopted', graph: adopted.id, inst: instName, path: treePath });
           g = adopted;

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHash, hrefGraphsId } from '../src/web/ui/router.ts';
 import { relativeTimeLabel, dotClass } from '../src/web/ui/util.ts';
-import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt, splitUsage, fmtDuration, failureKindLabel, instsStatLabel } from '../src/web/ui/util.ts';
+import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt, splitUsage, fmtDuration, failureKindLabel, instsStatLabel, runtimeLabel, runtimeTag } from '../src/web/ui/util.ts';
 import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
 import { specOf, outputLine, fmtTokenCap, presetDescLine } from '../src/web/ui/nodeinfo.ts';
 import { effectiveModel, effectiveEffort, shortModel, launchModelTags, runNodeModelTags, overrideBodyFields, visionOverrideWarning } from '../src/web/ui/graphConfig.ts';
@@ -23,7 +23,8 @@ import { credentialSteps, launchGuide } from '../src/web/ui/launchCheck.ts';
 import { automaticGraph, graphChoices } from '../src/web/ui/graphChoices.ts';
 import { planningNote } from '../src/web/ui/planning.ts';
 import {
-  attemptExplanation, canCheckAuth, exitReasonLabel, failureHint, failureResult, failureSummary, sessionEvidence,
+  attemptExplanation, canCheckAuth, exitReasonLabel, failureHint, failureResult, failureSummary, planningRejection,
+  sessionEvidence, unavailableSession,
 } from '../src/web/ui/failure.ts';
 import { integrationChips, exitLabels, deliveryAction } from '../src/web/ui/integration.ts';
 import type { ChatRow } from '../src/web/dshsessions.ts';
@@ -1158,6 +1159,47 @@ test('web-ui 规划拒绝记录：summary 说明不该交付，reason 作为拒�
   assert.equal(planningNote('{"form":"rejected","reason":"x"}', id), null);
 });
 
+test('web-ui 规划拒绝出口：原因取决策记录原文、处置取终态 why；记录缺 reason 时从 why 回退，其余形态一律不认', () => {
+  const why = '规划拒绝执行：验收条件自相矛盾。任务未进入执行——按理由补全或澄清后重新发起；也可以用显式 --graph 跳过规划。';
+  const failed = { status: 'failed', why };
+  const base = { adopted: null, terminal: failed };
+  assert.deepEqual(planningRejection({ ...base, decision: { form: 'rejected', reason: ' 验收条件自相矛盾 ' } }), {
+    reason: '验收条件自相矛盾',
+    suggestion: '按理由补全或澄清后重新发起；也可以用显式 --graph 跳过规划。',
+  });
+  // 记录缺 reason / 空白：原因从终态 why 回退（去前缀、去「任务未进入执行」与处置段）
+  const fallback = planningRejection({ ...base, decision: { form: 'rejected', reason: '  ' } })!;
+  assert.equal(fallback.reason, '验收条件自相矛盾');
+  assert.equal(fallback.suggestion, '按理由补全或澄清后重新发起；也可以用显式 --graph 跳过规划。');
+  assert.equal(planningRejection({ ...base, decision: { form: 'rejected' } })!.reason, '验收条件自相矛盾');
+  // why 没有处置段：给同一句话的固定处置
+  assert.deepEqual(planningRejection({ ...base, terminal: { status: 'failed', why: '规划拒绝执行：缺验收基线' }, decision: { form: 'rejected' } }), {
+    reason: '缺验收基线',
+    suggestion: '按理由补全或澄清后重新发起；也可以用显式 --graph 跳过规划。',
+  });
+  // 不是规划拒绝：已采纳、非 failed 终态、记录非对象、记录非 rejected 形态、记录缺席
+  assert.equal(planningRejection({ adopted: { graph: 'g@1.0.0', inst: 'c-1', path: 'c-1/graph.yml' }, terminal: failed, decision: { form: 'rejected' } }), null);
+  assert.equal(planningRejection({ ...base, terminal: { status: 'delivered', why: '' }, decision: { form: 'rejected' } }), null);
+  assert.equal(planningRejection({ ...base, terminal: null, decision: { form: 'rejected' } }), null);
+  for (const decision of [null, 'x', [], 1, { form: 'single-node' }, { form: 'unknown' }, { graph: 'g' }]) {
+    assert.equal(planningRejection({ ...base, decision }), null);
+  }
+  // 读侧渲染：拒绝记录没有 graph 字段，按空 graphId 仍能进规划提示（不因 graph 不一致被丢弃）
+  const note = planningNote({ form: 'rejected', reason: '验收条件自相矛盾' }, '')!;
+  assert.deepEqual(note.reasons, [{ label: '拒绝理由', text: '验收条件自相矛盾' }]);
+  assert.match(note.summary!, /不该交付/);
+});
+
+test('web-ui 规划维度取文与采纳检查同口径：键名忽略空白，用户面标签当键只在读侧容忍', () => {
+  const id = 't@1.0.0';
+  const spaced = planningNote({ form: 'single-node', rationale: { 'token 成本': 'a', 'failure Surface': 'b', '归因 难度': 'c', '交付充分性 ': 'd' } }, id)!;
+  assert.deepEqual(spaced.reasons.map(r => r.text), ['a', 'b', 'c', 'd']);
+  const labelled = planningNote({ form: 'single-node', rationale: { 预计用量: 'a', 可能遇到的问题: 'b', 定位问题的难易程度: 'c', 交付充分性: 'd' } }, id)!;
+  assert.deepEqual(labelled.reasons.map(r => r.text), ['a', 'b', 'c', 'd']);
+  // 空白别名跳过、按别名次序取第一个非空——与采纳检查同一函数
+  assert.equal(planningNote({ form: 'single-node', rationale: { token成本: ' ', tokenCost: 'e' } }, id)!.reasons[0]!.text, 'e');
+});
+
 test('web-ui 规划旧字段按维度兼容；缺项不编造，不展示未知结构或序列化原文', () => {
   const id = 't@1.0.0';
   const old = planningNote({ graph: 't', form: 'single',
@@ -1746,4 +1788,24 @@ test('web-ui 实例统计：fanout 并行轨按实例计，重试按次尝试计
   // 混合：非 fanout 的重试实例与并行轨并存
   assert.equal(instsStatLabel([{ attempt: 1 }, { attempt: 2 }, { attempt: 1, slot: 1 }]), '3 个实例（1 轨并行）');
   assert.equal(instsStatLabel([]), '0 次尝试');
+});
+
+test('web-ui 运行时读面（ADR-032）：run 页头行短名 + 节点会话不可用人话（codex / 旧日志缺席同口径）', () => {
+  // 头行短名：与发起表单的选项词表一致；旧日志没有 run_started.runtime = dsh（status 读面同口径）
+  assert.equal(runtimeLabel('codex'), 'Codex');
+  assert.equal(runtimeLabel('dsh'), 'dsh');
+  assert.equal(runtimeLabel(undefined), 'dsh');
+  // 列表行标记：缺省 dsh 与旧日志不标（不制造噪音），Codex 标出
+  assert.equal(runtimeTag('codex'), 'Codex');
+  assert.equal(runtimeTag('dsh'), null);
+  assert.equal(runtimeTag(undefined), null);
+  // 节点会话页与抽屉/执行记录共用同一句人话：生产方的 reason 代码词不进正文
+  const codex = unavailableSession('unsupported-runtime：Codex 运行时的节点会话读取未支持（本版本）；节点工具与用量见运行时事件');
+  assert.match(codex, /Codex 运行时/);
+  assert.match(codex, /不提供会话回放/);
+  assert.doesNotMatch(codex, /unsupported-runtime/);
+  assert.match(unavailableSession('no-worktree：x'), /缺少/);
+  assert.match(unavailableSession('session-not-found：x'), /未找到会话记录/);
+  assert.match(unavailableSession('unreadable：x'), /无法读取/);
+  assert.match(unavailableSession('something-new：y'), /无法读取会话记录/);
 });

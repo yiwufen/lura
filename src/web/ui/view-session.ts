@@ -10,6 +10,7 @@
  */
 import { api, sessionStreamUrl, type SessionResp } from './api.ts';
 import { el, errorBar, keepDetailsOpen, relativeTimeLabel } from './util.ts';
+import { unavailableSession } from './failure.ts';
 import { chatRowNode } from './chat.ts';
 import { hrefRun } from './router.ts';
 import type { ChatRow } from '../dshsessions.ts';
@@ -63,7 +64,7 @@ export function renderSession(main: HTMLElement, slug: string, runId: string, in
       metaBox.replaceChildren(
         el('div', { class: 'kv' }, [
           el('span', { class: 'badge' }, ['会话不可用']),
-          el('span', { class: 'muted' }, [s.reason]),
+          el('span', { class: 'muted', title: s.reason }, [unavailableSession(s.reason)]),
         ]),
       );
       return;

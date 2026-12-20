@@ -97,7 +97,7 @@ budget: { wall_clock_s: 1800, max_attempts: 2 }   # 图 retry 是重试权威，
 
 **规划节点的输入面（[ADR-010](./decisions.md#adr-010) 决策 3、9）**：产 graph 制品的节点在输入清单之后另带三段事实行——「可用 Node Spec」每行 `preset@version：description（consumes […]，produces […]；预算 <秒>s / <token 上限>）`（description 取 preset.yml，缺席省略；预算取 node-spec）；「可用图」每行 `id（来源）：description——文件路径`；机器事实一行（并发槽、总内存、run 级预算）。构图会话首轮复用同一组渲染函数（studio 与 run 侧单源）。
 
-**重试反馈（[ADR-010](./decisions.md#adr-010) 决策 12）**：重试派发的 job 文本在输入清单之后带一行「上一次尝试（第 N 次）未通过：<种类>：<详情>」。来源是 fold 从 `attempt_failed.detail` 推导出的同节点（fanout 节点同轨）最近一次失败；resume 重放得到同一文本。worktree 仍全新物化。
+**重试反馈（[ADR-010](./decisions.md#adr-010) 决策 12）**：重试派发的 job 文本在输入清单之后带一行「上一次尝试（第 N 次）未通过：<种类>：<详情>」。来源是 fold 从 `attempt_failed.detail` 推导出的同节点（fanout 节点同轨）上一次尝试——仅当它是失败且带详情时才有反馈行，中间夹成功（如 verdict 红重臂）即无反馈行；resume 重放得到同一文本。worktree 仍全新物化。
 
 **分层规则**：运行时只陈述事实（身份/输入指针/工作区），交付契约（产出落位、是否提交、纯度）**单源**于 node-spec 的 completion——通用尾句「完成后所有产出落在约定位置并提交」曾对 file 信道节点构成不可能指令，已删除；新 preset 的 completion 自洽陈述交付方式即可（规则停在原理层，不按信道形态枚举条款——枚举随新形态漂移，原理不漂移）。
 
@@ -120,7 +120,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 
 ### 6.5 事件与回放
 
-事件词表见 [events/types.ts](../src/events/types.ts)，追加和回放分别见 [log.ts](../src/events/log.ts)、[fold.ts](../src/events/fold.ts)。调度状态只从事件推导，展示状态见 §6.13。启动事件记录本次任务、基线、图、桩身份与覆盖项。恢复时跟随已记录的身份，旧日志缺身份时按真跑处理并提示。人工门禁确认沿用 `interrupt_fired`，显式放弃记 `run_terminal` 的 aborted 状态。失败详情随 `attempt_failed.detail` 落日志（重试反馈的求值源）。
+事件词表见 [events/types.ts](../src/events/types.ts)，追加和回放分别见 [log.ts](../src/events/log.ts)、[fold.ts](../src/events/fold.ts)。调度状态只从事件推导，展示状态见 §6.13。启动事件记录本次任务、基线、图、桩身份与覆盖项。恢复时跟随已记录的身份，旧日志缺身份时按真跑处理并提示。人工门禁确认沿用 `interrupt_fired`，显式放弃记 `run_terminal` 的 aborted 状态。失败详情随 `attempt_failed.detail` 落日志（重试反馈的求值源），超长按码点截断到 4000。
 
 ### 6.6 失败与重试
 

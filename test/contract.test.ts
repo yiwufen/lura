@@ -122,6 +122,59 @@ test('contract: multiple 目录输出——缺失/空/含子目录被拒，≥1 
   ok(!badVerdict.ok && badVerdict.problems.some((p) => p.includes('must be a single-file output')), badVerdict.problems.join('; '));
 });
 
+test('contract: optional 输出缺席不判缺失；在场时按原规则校验（ADR-010 决策 11）', async (t: TestContext) => {
+  const s = await setup(t);
+  const spec = parseNodeSpec(
+    'id: c\nversion: 1.0.0\nproduces: [graph, routing-decision]\n' +
+      'outputs:\n' +
+      '  graph: { channel: file, path: .dsh-outputs/graph.yml, optional: true }\n' +
+      '  routing-decision: { channel: file, path: .dsh-outputs/routing-decision.json }\n' +
+      'evidence: { graph: { requires: routing-decision } }\n' +
+      'completion: c\nbudget: { wall_clock_s: 10 }\n',
+  );
+  const check = () =>
+    validateContract(s.repoDir, { spec, worktree: s.wt, branch: s.branch, baseCommit: s.base, verdictOutput: null });
+
+  // 两者全缺：只有非 optional 的 routing-decision 报缺失；证据伴随随 optional 主制品缺席而跳过
+  const none = await check();
+  ok(!none.ok);
+  ok(none.problems.some((p) => p.startsWith('outputs.routing-decision:')), none.problems.join('; '));
+  ok(!none.problems.some((p) => p.includes('outputs.graph')), 'optional 缺席不判缺失');
+  ok(!none.problems.some((p) => p.includes("companion 'routing-decision'")), '主制品缺席时伴随要求不成立');
+
+  // 拒绝出口形态：只写决策记录即通过
+  mkdirSync(join(s.wt, '.dsh-outputs'), { recursive: true });
+  writeFileSync(join(s.wt, '.dsh-outputs/routing-decision.json'), '{"form":"rejected","reason":"x"}\n');
+  const rejected = await check();
+  ok(rejected.ok, rejected.problems.join('; '));
+
+  // 主制品在场：伴随要求随之成立
+  writeFileSync(join(s.wt, '.dsh-outputs/graph.yml'), 'graph: x@1.0.0\nnodes: {}\n');
+  rmSync(join(s.wt, '.dsh-outputs/routing-decision.json'));
+  const present = await check();
+  ok(!present.ok && present.problems.some((p) => p.includes("companion 'routing-decision'")), present.problems.join('; '));
+});
+
+test('contract: multiple + optional 目录输出——缺席不判缺失，在场仍校验非空', async (t: TestContext) => {
+  const s = await setup(t);
+  const spec = parseNodeSpec(
+    'id: m\nversion: 1.0.0\nproduces: [shots]\n' +
+      'outputs: { shots: { channel: file, path: .dsh-outputs/shots, multiple: true, optional: true } }\n' +
+      'completion: c\nbudget: { wall_clock_s: 10 }\n',
+  );
+  const check = () =>
+    validateContract(s.repoDir, { spec, worktree: s.wt, branch: s.branch, baseCommit: s.base, verdictOutput: null });
+  const absent = await check();
+  ok(absent.ok, absent.problems.join('; '));
+  const dir = join(s.wt, '.dsh-outputs/shots');
+  mkdirSync(dir, { recursive: true });
+  const empty = await check();
+  ok(!empty.ok && empty.problems.some((p) => p.includes('is empty')), empty.problems.join('; '));
+  writeFileSync(join(dir, 'a.png'), 'png');
+  const good = await check();
+  ok(good.ok, good.problems.join('; '));
+});
+
 /** 在 worktree 里做一次提交（git 信道产出存在） */
 function git0(wt: string): Promise<void> {
   const id = ['-c', 'user.name=dsh-orchestra', '-c', 'user.email=orchestra@local'];
