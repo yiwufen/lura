@@ -45,11 +45,9 @@ export function emptyUsage(): UsageRaw {
   return { uncachedInputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0 };
 }
 
-/** ADR-017 执法口径：缓存读按 0.1 折算。评估器的日限与成本读数同此口径 */
-export const CACHE_READ_WEIGHT = 0.1;
-
+/** ADR-017 修订一：四桶原样相加，缓存读不折算。评估器的日限与成本读数同此口径 */
 export function bill(tokens: UsageRaw): number {
-  return tokens.uncachedInputTokens + tokens.outputTokens + tokens.cacheWriteTokens + tokens.cacheReadTokens * CACHE_READ_WEIGHT;
+  return tokens.uncachedInputTokens + tokens.outputTokens + tokens.cacheWriteTokens + tokens.cacheReadTokens;
 }
 
 export interface NodeFacts {
@@ -101,7 +99,7 @@ export interface RunFacts {
   failures: AttemptFailure[];
   enhanced: boolean;
   /** 无任何 node_usage 时为 null（FAKE 与黑盒模式） */
-  tokens: { folded: number; raw: UsageRaw } | null;
+  tokens: { total: number; raw: UsageRaw } | null;
   /** 非空 = 这份日志读不可靠，单元判 invalid，不计产品失败 */
   invalid: string[];
 }
@@ -334,7 +332,7 @@ export function foldEvents(lines: readonly string[]): RunFacts {
       usage,
     };
   });
-  facts.tokens = anyUsage ? { folded: bill(raw), raw } : null;
+  facts.tokens = anyUsage ? { total: bill(raw), raw } : null;
   facts.redLoops = facts.routes.filter((r) => r.on.includes('verdict:red')).length;
   facts.nonterminal = facts.status === null;
   if (facts.runId === null) facts.invalid.push('missing run_started');

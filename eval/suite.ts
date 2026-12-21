@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { AttributionCard } from './attribute.ts';
 import type { Interception } from './intercept.ts';
 import { homedir } from 'node:os';
-import { localDay, rawTotal } from './ledger.ts';
+import { localDay } from './ledger.ts';
 import type { Truth } from './oracle.ts';
 import type { ProbeReading } from './probe.ts';
 import type { LevelsResult } from './replay.ts';
@@ -109,8 +109,8 @@ export interface SuiteRow {
   negatives: string[];
   redLoops: number;
   nodes: SuiteNodeRow[];
-  /** 折算与原始口径并列（服务端按哪个计额度未知） */
-  tokens: { folded: number | null; raw: number | null };
+  /** 四桶原样和（ADR-017 修订一）；黑盒单元没有读数时为 null */
+  tokens: { total: number | null };
   limited: boolean;
   wallS: number;
   exitCode: number | null;
@@ -172,7 +172,7 @@ export function toRow(unit: string, set: string, r: UnitResult, built: UnitBuild
       failureKind: n.failureKind,
       verdict: n.verdict,
     })),
-    tokens: { folded: r.facts.tokens?.folded ?? null, raw: rawTotal(r.facts.tokens?.raw) },
+    tokens: { total: r.facts.tokens?.total ?? null },
     limited: r.limited,
     wallS: r.wallS,
     exitCode: r.exitCode,
@@ -180,12 +180,20 @@ export function toRow(unit: string, set: string, r: UnitResult, built: UnitBuild
   };
 }
 
+/** 修订一之前的结果行 tokens 记 {folded, raw}：raw 就是四桶原样和，与 total 同义 */
+type LegacySuiteRow = Omit<SuiteRow, 'tokens'> & { tokens: { folded: number | null; raw: number | null } };
+const normalizeRow = (row: SuiteRow | LegacySuiteRow): SuiteRow => {
+  const t: { total?: number | null; raw?: number | null } = row.tokens;
+  const total = typeof t.total === 'number' ? t.total : typeof t.raw === 'number' ? t.raw : null;
+  return { ...row, tokens: { total } };
+};
+
 export function readRows(file: string): SuiteRow[] {
   if (!existsSync(file)) return [];
   return readFileSync(file, 'utf8')
     .split('\n')
     .filter((line) => line.trim() !== '')
-    .map((line) => JSON.parse(line) as SuiteRow);
+    .map((line) => normalizeRow(JSON.parse(line) as SuiteRow | LegacySuiteRow));
 }
 
 /** 已有有效结果的单元（按最后一次尝试算） */

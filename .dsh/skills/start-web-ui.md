@@ -204,7 +204,7 @@ npx --yes @playwright/mcp@latest install-browser chrome-for-testing
 
 ## token 用量
 
-- `fmtTokens`（`src/scheduler/nodeevents.ts`）产 `N tok（in X / out Y / cacheR Z×0.1 / cacheW W）`；数量级升档阈值 999,950（≥999,950 升 M、≥1000 升 k、否则原数），显示层不出现「1000.0k」。
+- `fmtTokens`（`src/scheduler/nodeevents.ts`）产 `N tok（in X / out Y / cacheR Z / cacheW W）`，总量 = 四桶原样相加（ADR-017 修订一）；数量级升档阈值 999,950（≥999,950 升 M、≥1000 升 k、否则原数），显示层不出现「1000.0k」。
 - web `splitUsage`（`src/web/ui/util.ts`）反解 `[\d.]+[kM]?` 后缀；零值分项不呈现。
 - 展示位：run 详情 meta 行、图节点叠加行（fanout 聚合）、实例时间线 token 列、实例卡。
 - 预检：`GET /api/projects/<slug>/runs/<id>` 的 `tokens.total` 即 fmtTokens 串；扫全部 run 找 M 档样例。

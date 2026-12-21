@@ -260,10 +260,10 @@ export const DEFAULT_RUNS_DIR = join(homedir(), '.dsh-orchestra-eval', 'runs');
 
 function rowLine(row: SuiteRow): string {
   const attr = row.attribution.root === null ? '-' : `${row.attribution.root}${row.attribution.missed ? '+漏检' : ''}`;
-  const folded = row.tokens.folded === null ? '-' : `${Math.round(row.tokens.folded / 1000)}k`;
+  const total = row.tokens.total === null ? '-' : `${Math.round(row.tokens.total / 1000)}k`;
   return (
     `${row.unit.padEnd(40)} ${String(row.status).padEnd(9)} truth=${String(row.truth).padEnd(5)} last=${String(row.lastRoundTruth).padEnd(5)} ` +
-    `attr=${attr} intercept=${row.interception.outcome} loops=${row.redLoops} folded=${folded} wall=${Math.round(row.wallS)}s` +
+    `attr=${attr} intercept=${row.interception.outcome} loops=${row.redLoops} tokens=${total} wall=${Math.round(row.wallS)}s` +
     `${row.invalid.length > 0 ? ` invalid=${row.invalid.length}` : ''}\n`
   );
 }

@@ -22,7 +22,7 @@ import {
 
 const GOLDEN = join(import.meta.dirname, '..', 'eval', 'fixtures', 'golden', 'm31-rmw4ddp9yncyx.jsonl');
 
-test('eval reader: golden 日志逐位复现 M31 文档数——713.8s / 160,512.6 / delivered / 回环 0', () => {
+test('eval reader: golden 日志逐位复现 M31 文档数——713.8s / 879,591 / delivered / 回环 0', () => {
   const f = readEventLog(GOLDEN);
   assert.deepEqual(f.invalid, []);
   assert.equal(f.runId, 'rmw4ddp9yncyx');
@@ -54,7 +54,7 @@ test('eval reader: golden 日志逐位复现 M31 文档数——713.8s / 160,512
 test('eval reader: 用量是每 inst 的累计量表——按 inst 取末值，不逐条求和', () => {
   const f = readEventLog(GOLDEN);
   assert.deepEqual(f.tokens?.raw, { uncachedInputTokens: 68069, outputTokens: 12546, cacheWriteTokens: 0, cacheReadTokens: 798976 });
-  assert.equal(f.tokens?.folded, 160512.6);
+  assert.equal(f.tokens?.total, 879591);
   assert.deepEqual(f.nodes.find((n) => n.inst === 'dev-1')?.usage, {
     uncachedInputTokens: 26319,
     outputTokens: 5714,
@@ -70,16 +70,16 @@ test('eval reader: 用量是每 inst 的累计量表——按 inst 取末值，�
     .filter((e) => e.type === 'node_usage')
     .reduce((sum, e) => sum + Object.values(e.tokens ?? {}).reduce((a, b) => a + b, 0), 0);
   assert.equal(naive, 10859313);
-  assert.ok(naive > 60 * f.tokens!.folded);
+  assert.ok(naive > 12 * f.tokens!.total);
 });
 
-test('eval reader: bill 按 ADR-017 折算——缓存读 ×0.1，其余原价', () => {
+test('eval reader: bill 四桶原样相加（ADR-017 修订一）——缓存读全价', () => {
   const u = emptyUsage();
   u.uncachedInputTokens = 1000;
   u.outputTokens = 100;
   u.cacheWriteTokens = 50;
   u.cacheReadTokens = 10000;
-  assert.equal(bill(u), 1000 + 100 + 50 + 1000);
+  assert.equal(bill(u), 1000 + 100 + 50 + 10000);
 });
 
 test('eval reader: 事件类型闭集 18 类，与产品冻结清单同长', () => {

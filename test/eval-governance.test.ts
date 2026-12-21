@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { compareVersion, harvest } from '../eval/harvest.ts';
 import { fixtureEnv, git } from '../eval/git.ts';
-import { admit, consecutiveLimited, DAILY_CAP_TOKENS, estimateFor, looksLimited, localDay, PRIOR_FOLDED, RAW_PER_FOLDED, spentOn, type LedgerRow } from '../eval/ledger.ts';
+import { admit, consecutiveLimited, DAILY_CAP_TOKENS, estimateFor, looksLimited, localDay, normalizeLedgerRow, PRIOR_TOTAL, spentOn, type LedgerRow } from '../eval/ledger.ts';
 import { scanZstdFrames, sessionFiles, sessionLimitHits, sessionText } from '../eval/sessions.ts';
 import { launchProduct } from '../eval/launch.ts';
 import { runUnit } from '../eval/runner.ts';
@@ -31,13 +31,12 @@ function workDir(t: TestContext, tag: string): string {
 
 // 日期取今天：准入按本机日历日算，写死日期的用例过了当天就红
 const TODAY = localDay(new Date());
-const row = (unit: string, folded: number | null, extra: Partial<LedgerRow> = {}): LedgerRow => ({
+const row = (unit: string, total: number | null, extra: Partial<LedgerRow> = {}): LedgerRow => ({
   unit,
   day: TODAY,
   at: new Date().toISOString(),
   set: 'anchor:a',
-  folded,
-  raw: null,
+  total,
   limited: false,
   ...extra,
 });
@@ -45,36 +44,43 @@ const row = (unit: string, folded: number | null, extra: Partial<LedgerRow> = {}
 test('eval ledger: 单价取同集近期中位数，无历史取 M31 先例；黑盒单元按估计值记账而不是按零', () => {
   const rows = [row('u1', 100), row('u2', 300), row('u3', 200), row('u4', null)];
   assert.equal(estimateFor(rows, 'anchor:a'), 200);
-  assert.equal(estimateFor(rows, 'seed:x'), PRIOR_FOLDED);
+  assert.equal(estimateFor(rows, 'seed:x'), PRIOR_TOTAL);
   // u4 没有读数：按同集估计值 200 记
   assert.equal(spentOn(rows, TODAY, 'anchor:a'), 100 + 300 + 200 + 200);
   assert.equal(spentOn(rows, '1999-01-01', 'anchor:a'), 0);
   assert.equal(DAILY_CAP_TOKENS, 100_000_000);
 });
 
-test('eval ledger: 准入——日限按原始口径（全部原样相加）：日限内放行；用尽、发起后会超、熔断触发都拒绝并给出理由', () => {
+test('eval ledger: 修订一之前的 {folded, raw} 台账行按 raw 记入 total——旧账不会让日限变成 NaN 而失守', () => {
+  const legacy = { unit: 'old', day: TODAY, at: new Date().toISOString(), set: 'anchor:a', folded: 100, raw: 800, limited: false };
+  assert.deepEqual(normalizeLedgerRow(legacy), row('old', 800));
+  assert.equal(normalizeLedgerRow({ ...legacy, folded: null, raw: null }).total, null, '没有读数的黑盒单元两版都是 null');
+  const fresh = row('new', 1000);
+  assert.equal(normalizeLedgerRow(fresh), fresh, '新行原样通过');
+  const decision = admit([normalizeLedgerRow(legacy)], { set: 'anchor:a', day: TODAY, cap: 1_500 });
+  assert.equal(decision.ok, false);
+  assert.match(decision.reason ?? '', /发起后会超日限：已花 800 \+ 预估 800 > 1500/);
+});
+
+test('eval ledger: 准入——日限按四桶原样和：日限内放行；用尽、发起后会超、熔断触发都拒绝并给出理由', () => {
   const day = TODAY;
-  // 没有原始读数的行按折算 × 7 估：折算 1000 → 原始估 7000，预估也是 7000
   const fresh = [row('u1', 1000)];
   assert.equal(admit(fresh, { set: 'anchor:a', day, cap: 20_000 }).ok, true);
-  // 折算过得去（1000 + 1000）、原始过不去（7000 + 7000）：日限按原始口径，拒
-  const tight = admit(fresh, { set: 'anchor:a', day, cap: 10_000 });
+  const tight = admit(fresh, { set: 'anchor:a', day, cap: 1_500 });
   assert.equal(tight.ok, false);
-  assert.match(tight.reason ?? '', /发起后会超日限：已花 7000 \+ 预估 7000 > 10000（原始口径）/);
-  assert.deepEqual([tight.spentRaw, tight.estimateRaw, tight.remaining, tight.spent, tight.estimate], [7000, 7000, 3000, 1000, 1000]);
+  assert.match(tight.reason ?? '', /发起后会超日限：已花 1000 \+ 预估 1000 > 1500/);
+  assert.deepEqual([tight.spent, tight.estimate, tight.remaining], [1000, 1000, 500]);
 
-  const exhausted = [row('u1', 1000, { raw: 10_000 })];
+  const exhausted = [row('u1', 10_000)];
   const a = admit(exhausted, { set: 'anchor:a', day, cap: 10_000 });
   assert.equal(a.ok, false);
-  assert.match(a.reason ?? '', /日限已用尽：已花 10000 \/ 10000（原始口径）/);
-  // 原始读数没到、折算先到：不拒（日限不看折算）
-  assert.equal(admit([row('u1', 9000, { raw: 5000 })], { set: 'anchor:a', day, cap: 10_000 }).ok, true);
+  assert.match(a.reason ?? '', /日限已用尽：已花 10000 \/ 10000/);
 
-  // 已花 9700 + 预估 200 > 10000：发起前就拒（预估取同集原始读数的中位数）
-  const b = admit([row('u1', 1400, { raw: 9700 }), row('u2', 30, { raw: 200 })], { set: 'anchor:a', day, cap: 10_000 });
+  // 已花 1430 + 预估 30 > 1450：发起前就拒（预估取同集近期中位数）
+  const b = admit([row('u1', 1400), row('u2', 30)], { set: 'anchor:a', day, cap: 1_450 });
   assert.equal(b.ok, false);
   assert.match(b.reason ?? '', /发起后会超日限/);
-  assert.deepEqual([b.spentRaw, b.estimateRaw], [9900, 200]);
+  assert.deepEqual([b.spent, b.estimate], [1430, 30]);
 
   const tripped = [row('u1', 100), row('u2', 50, { limited: true }), row('u3', 50, { limited: true }), row('u4', 50, { limited: true })];
   const c = admit(tripped, { set: 'anchor:a', day, cap: 10_000 });
@@ -88,13 +94,6 @@ test('eval ledger: 准入——日限按原始口径（全部原样相加）：�
   // 显式续跑标记：熔断状态下也放行这一个单元探路
   assert.equal(admit(tripped, { set: 'anchor:a', day, cap: 10_000, ignoreBreaker: true }).ok, true);
 
-  // 折算很小、原始很大：按原始口径拒
-  const rawHeavy = [row('u1', 1000, { raw: 9000 })];
-  const d = admit(rawHeavy, { set: 'anchor:a', day, cap: 10_000 });
-  assert.equal(d.ok, false);
-  assert.match(d.reason ?? '', /发起后会超日限：已花 9000 \+ 预估 9000 > 10000（原始口径）/);
-  assert.equal(d.spentRaw, 9000);
-  assert.equal(admit(rawHeavy, { set: 'anchor:a', day, cap: 100_000 }).ok, true);
 });
 
 test('eval ledger: 限流签名——M37 实测的 429 与 1310', () => {
@@ -197,7 +196,7 @@ test('eval harvest: 终态分布、注册表对账（仓库 vs 已装 vs 实际�
   assert.equal(tester.repo, '1.3.0');
   // run 用的是仓库的 presets（启动器缺省）：实际用到的就是仓库版本——只有交付了的那次 run 走到了验证节点
   assert.deepEqual(tester.used, { [tester.repo!]: 1 });
-  assert.deepEqual(h.cost, [{ graph: 'code-loop', n: 2, metered: 0, medianFolded: null, medianRaw: null }]);
+  assert.deepEqual(h.cost, [{ graph: 'code-loop', n: 2, metered: 0, medianTokens: null }]);
   assert.deepEqual(h.pending, []);
 
   assert.equal(compareVersion('1.1.0', '1.3.0'), -1);
@@ -241,5 +240,5 @@ test('eval sessions: 多帧拼接的 zstd 会话档逐帧可读；限流签名�
   writeFileSync(file, Buffer.concat(clean));
   assert.equal(sessionLimitHits(join(dir, 'dsh', 'sessions')), 0);
   assert.equal(sessionLimitHits(join(dir, 'nope')), 0);
-  assert.equal(RAW_PER_FOLDED, 7);
+
 });

@@ -3,8 +3,8 @@
  * 软线（80%）→ 协议 inject 收尾指令（轮次边界生效，幂等一次）；
  * 硬限 → 协议 cancel 优雅中止（即时生效）；两者之后进程若仍不退，墙钟 kill 兜底
  * （launchNode 既有序列，design §10.9：软着陆失败自动落回 kill 语义）。
- * 计量口径（ADR-017）：未命中输入 + 输出 + 缓存写 + 缓存读 × 0.1——缓存读按全价计入曾使
- * 长上下文会话的有效预算远小于标称（实测）；不取 0，纯缓存读的失控循环仍被护栏接住。
+ * 计量口径（ADR-017 修订一）：未命中输入 + 输出 + 缓存写 + 缓存读，四桶原样相加——
+ * 缓存读是真实消耗的 token，不折算；纯缓存读的失控循环仍被护栏接住。
  * 黑盒模式无实时读数：本模块不动作（协议公理 3——缺席无损，墙钟兜底）。
  */
 import { connect, type Socket } from 'node:net';
@@ -19,16 +19,13 @@ export function softTargetOf(wallClockS: number): number {
   return wallClockS - margin;
 }
 
-/** 缓存读折算系数（ADR-017）：缓存命中是供应商折价档，实现常量不随定价动态化，修订随实测 */
-export const CACHE_READ_WEIGHT = 0.1;
-
-/** 预算口径用量（ADR-017）：插件上报的原始四桶读数 → 折算后的预算用量，未知字段不计入 */
+/** 预算口径用量（ADR-017 修订一）：插件上报的四桶原始读数原样相加，未知字段不计入 */
 export function budgetTokens(tokens: Record<string, number>): number {
   return (
     (tokens.uncachedInputTokens ?? 0) +
     (tokens.outputTokens ?? 0) +
     (tokens.cacheWriteTokens ?? 0) +
-    (tokens.cacheReadTokens ?? 0) * CACHE_READ_WEIGHT
+    (tokens.cacheReadTokens ?? 0)
   );
 }
 
