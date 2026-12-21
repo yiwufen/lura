@@ -40,7 +40,7 @@ jobs:
             exit 1
           fi
 
-      - name: 快照发布 plugins/ → yiwufen/dsh-orchestra-plugins
+      - name: 快照发布 plugins/ → yiwufen/lura-plugins
         run: |
           dir="$(mktemp -d)"
           cd "$dir"
@@ -51,4 +51,4 @@ jobs:
           cp -r "$GITHUB_WORKSPACE/plugins/." .
           git add -A
           git commit -qm "sync plugins@${GITHUB_SHA:0:7}" --allow-empty
-          git push -qf "https://x-access-token:${{ secrets.PLUGINS_MARKETPLACE_TOKEN }}@github.com/yiwufen/dsh-orchestra-plugins.git" main:main
+          git push -qf "https://x-access-token:${{ secrets.PLUGINS_MARKETPLACE_TOKEN }}@github.com/yiwufen/lura-plugins.git" main:main
