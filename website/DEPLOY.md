@@ -5,7 +5,7 @@
 | 标签 | 语义 |
 |---|---|
 | `latest` | 跟随 main 最新（唯一允许移动的标签） |
-| `sha-<短哈希>` | main 某次推送的精确版本，不可变（当前 `sha-5d742e9`） |
+| `sha-<短哈希>` | main 某次推送的精确版本，不可变 |
 
 官网的版本 = 它所在的提交；npm 版本号不进镜像标签（两个版本宇宙不混用）。
 
@@ -14,10 +14,10 @@
 - docker（含 compose 插件）
 - 一个可读 ghcr 的 PAT（GitHub → Settings → Developer settings → Personal access tokens，勾 `read:packages`）
 
-登录（一次性）：
+登录（一次性，提示 Password 时粘贴 PAT）：
 
 ```bash
-echo <PAT> | docker login ghcr.io -u yiwufen --password-stdin
+docker login ghcr.io -u yiwufen
 ```
 
 ## 2. 起容器（与 Caddy 共网络，推荐）
@@ -42,7 +42,7 @@ networks:
 docker compose up -d
 ```
 
-网络名不确定时：`docker inspect <Caddy容器名> | grep -A3 NetworkMode`，或 `docker network ls`。
+网络名不确定时：`docker inspect caddy | grep -A3 NetworkMode`（`caddy` 换成你的 Caddy 容器名，下同），或 `docker network ls`。
 
 ## 3. Caddy 绑定域名
 
@@ -57,7 +57,7 @@ your-domain.example {
 重载（按你的 Caddy 容器名与挂载路径调整）：
 
 ```bash
-docker exec <Caddy容器名> caddy reload --config /etc/caddy/Caddyfile
+docker exec caddy caddy reload --config /etc/caddy/Caddyfile
 ```
 
 ## 4. 备选：回环端口形态
