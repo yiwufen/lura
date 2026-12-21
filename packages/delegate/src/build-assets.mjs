@@ -1,6 +1,8 @@
 // 资产组装脚本（提案 §4.3/4.4）：tsup 之后运行，从四宿主单源组装 skill 资产，
 // 同时物化源包 assets/（dev/测试运行面）与纯产物目录 plugins/dsh-delegate/。
 // 输出必须字节可重建：同输入同输出，git status 干净（CI 漂移校验依赖此性质）。
+// 文本输入一律按 LF 读入：core.autocrlf=true 的检出是 CRLF，原样进产物就与 Linux 重建的字节不同
+// （sourcemap 的 sourcesContent 同理，见 tsup.config.ts）。gen-skill-refs.mjs 同口径。
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +18,8 @@ const POSITIVE_ANCHOR = '显式委托';
 const NEGATIVE_ANCHOR = '不要在普通编码请求';
 const REFERENCE_FILES = ['commands.md', 'errors.md', 'graphs.md'];
 
-const skillRaw = readFileSync(join(skillDir, 'SKILL.md'), 'utf8');
+const readText = (path) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+const skillRaw = readText(join(skillDir, 'SKILL.md'));
 const { name, description } = extractFrontmatter(skillRaw);
 
 // 单源防漂移硬断言（提案 §4.3）：上游改动破坏注册面即构建失败，不静默
@@ -28,7 +31,7 @@ if (!description.includes(POSITIVE_ANCHOR)) fail(`description 缺正向触发锚
 if (!description.includes(NEGATIVE_ANCHOR)) fail(`description 缺负向触发锚「${NEGATIVE_ANCHOR}」`);
 
 const skillJson = `${JSON.stringify({ name, description }, null, 2)}\n`;
-const skillMd = readFileSync(preambleSrc, 'utf8') + skillRaw;
+const skillMd = readText(preambleSrc) + skillRaw;
 
 // 源包 assets/：apply 在源布局（src/ 上一级）与产物布局（dist/ 上一级）读同一相对位置
 const srcAssets = join(pkgRoot, 'assets');
@@ -39,7 +42,7 @@ for (const dir of [srcAssets, productAssets]) {
   writeFileSync(join(dir, 'skill.json'), skillJson);
   writeFileSync(join(dir, 'skill.md'), skillMd);
   for (const file of REFERENCE_FILES) {
-    copyFileSync(join(skillDir, 'references', file), join(dir, 'references', file));
+    writeFileSync(join(dir, 'references', file), readText(join(skillDir, 'references', file)));
   }
 }
 
@@ -71,7 +74,7 @@ writeFileSync(
     2,
   )}\n`,
 );
-copyFileSync(join(pkgRoot, 'cordis.patch.yml'), join(productDir, 'cordis.patch.yml'));
+writeFileSync(join(productDir, 'cordis.patch.yml'), readText(join(pkgRoot, 'cordis.patch.yml')));
 
 function extractFrontmatter(raw) {
   const match = raw.match(/^---\n([\s\S]*?)\n---\n/);
