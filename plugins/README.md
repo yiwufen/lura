@@ -16,8 +16,8 @@ codex plugin marketplace add yiwufen/dsh-orchestra-plugins
 # Plugin Marketplace → Add → 粘贴本仓库地址
 
 # dsh（委托操作面原生插件，git 子路径安装；前置同下）
-# <profile> = 你启动 dsh 会话用的 profile 名（dsh --profile <name> 的那个 <name>；网页端会话通常是 web）
-dsh plugin --profile <profile> add github:yiwufen/dsh-orchestra-plugins#path:plugins/dsh-delegate
+# web 换成你启动 dsh 会话用的 profile 名（dsh --profile <name> 的那个 <name>）
+dsh plugin --profile web add github:yiwufen/dsh-orchestra-plugins#path:dsh-delegate
 ```
 
 dsh 形态：装进哪个 profile，哪个 profile 的会话获得 Lura 操作手册 skill；防递归三道闸（节点 spawn env 恒注入 `ORCH_NODE`、前言红线行、doctor 对账红灯）使 Lura 节点侧永不触发。注意 profile 是组合单元不是安装槽——别为装插件新建裸 profile 当日常会话（全新初始化只含 dsh-base）。

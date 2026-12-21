@@ -80,10 +80,10 @@ codex login status   # 应显示已登录
 npm install -g @lihangcz/lura
 ```
 
-想在 dsh 会话里让 agent 也能操作 Lura，再装一份它的 skill 插件（`<profile>` 换成你启动 dsh 时用的 profile 名，细节见 [plugins/README.md](../plugins/README.md)）：
+想在 dsh 会话里让 agent 也能操作 Lura，再装一份它的 skill 插件（`web` 换成你启动 dsh 时用的 profile 名，细节见 [plugins/README.md](../plugins/README.md)）：
 
 ```bash
-dsh plugin --profile <profile> add github:yiwufen/dsh-orchestra-plugins#path:plugins/dsh-delegate
+dsh plugin --profile web add github:yiwufen/dsh-orchestra-plugins#path:dsh-delegate
 ```
 
 ### 升级

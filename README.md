@@ -134,8 +134,8 @@ codex plugin marketplace add yiwufen/dsh-orchestra-plugins
 
 # ZCode：Plugin Marketplace → Add → 粘贴 yiwufen/dsh-orchestra-plugins 仓库地址
 
-# dsh（委托操作面原生插件，git 子路径安装；<profile> = 你启动会话用的 profile 名，如 web）
-dsh plugin --profile <profile> add github:yiwufen/dsh-orchestra-plugins#path:plugins/dsh-delegate
+# dsh（委托操作面原生插件，git 子路径安装；web 换成你启动会话用的 profile 名）
+dsh plugin --profile web add github:yiwufen/dsh-orchestra-plugins#path:dsh-delegate
 ```
 
 dsh 形态把 skill 注册进 dsh 会话目录（`ctx.skills.register`），触发语义与其余宿主同一单源；防递归三道闸（节点 spawn env 恒注入 `ORCH_NODE`、前言红线行、doctor 对账）使 Lura 节点侧永不触发，详见 [plugins/README.md](plugins/README.md)。
