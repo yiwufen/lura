@@ -123,19 +123,19 @@ lura run --project demo --task "实现用户登录接口" --graph code-loop
 
 ## 作为 agent 插件使用
 
-`plugins/` 目录是一个自包含插件市场，**快照自动发布**到公开仓 [yiwufen/dsh-orchestra-plugins](https://github.com/yiwufen/dsh-orchestra-plugins)（本仓为唯一源）——装上后你的 agent（Claude Code / Codex / ZCode / dsh）获得 Lura 操作手册 skill（仅显式委托触发：发车单确认、通知驱动监控、门禁与集成授权）：
+`plugins/` 目录是一个自包含插件市场，**快照自动发布**到公开仓 [yiwufen/lura-plugins](https://github.com/yiwufen/lura-plugins)（本仓为唯一源）——装上后你的 agent（Claude Code / Codex / ZCode / dsh）获得 Lura 操作手册 skill（仅显式委托触发：发车单确认、通知驱动监控、门禁与集成授权）：
 
 ```bash
 # Claude Code（Codex desktop 兼容同一份清单）
-/plugin marketplace add yiwufen/dsh-orchestra-plugins
+/plugin marketplace add yiwufen/lura-plugins
 
 # Codex CLI（浏览器：codex /plugins）
-codex plugin marketplace add yiwufen/dsh-orchestra-plugins
+codex plugin marketplace add yiwufen/lura-plugins
 
-# ZCode：Plugin Marketplace → Add → 粘贴 yiwufen/dsh-orchestra-plugins 仓库地址
+# ZCode：Plugin Marketplace → Add → 粘贴 yiwufen/lura-plugins 仓库地址
 
 # dsh（委托操作面原生插件，git 子路径安装；web 换成你启动会话用的 profile 名）
-dsh plugin --profile web add github:yiwufen/dsh-orchestra-plugins#path:dsh-delegate
+dsh plugin --profile web add github:yiwufen/lura-plugins#path:dsh-delegate
 ```
 
 dsh 形态把 skill 注册进 dsh 会话目录（`ctx.skills.register`），触发语义与其余宿主同一单源；防递归三道闸（节点 spawn env 恒注入 `ORCH_NODE`、前言红线行、doctor 对账）使 Lura 节点侧永不触发，详见 [plugins/README.md](plugins/README.md)。
