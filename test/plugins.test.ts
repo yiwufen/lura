@@ -121,25 +121,22 @@ test('plugins: dsh-delegate 产物钉子——纯产物零脚本、四宿主单�
   ok(patchName, 'cordis.patch.yml 缺 insert name 行');
   strictEqual(patchName![1], pkg.name);
 
-  // 发布测试加载源包，市场安装加载产物。两处必须分发同一份 skill 和参考文件。
+  // 发布测试加载源包，市场安装加载产物。两处必须分发同一份 skill 和参考文件
+  // （按 LF 归一的内容比对：构建产物恒为 LF，检出可能是 CRLF）。
   const refNames = readdirSync(join(SKILL_DIR, 'references')).sort();
   deepStrictEqual(readdirSync(join(SRC, 'assets', 'references')).sort(), refNames);
   for (const f of ['skill.md', 'skill.json', ...refNames.map(name => join('references', name))]) {
-    const source = readFileSync(join(SRC, 'assets', f));
-    const product = readFileSync(join(DELEGATE, 'assets', f));
-    strictEqual(Buffer.compare(source, product), 0, `delegate 源包与市场资产不同：${f}`);
+    ok(
+      readLf(join(SRC, 'assets', f)) === readLf(join(DELEGATE, 'assets', f)),
+      `delegate 源包与市场资产不同：${f}`,
+    );
   }
 
-  // skill.md = 前言唯一源 + 四宿主 SKILL.md 原文（逐字节，frontmatter 保留供 resourceBase 解析）
+  // skill.md = 前言唯一源 + 四宿主 SKILL.md 原文（frontmatter 保留供 resourceBase 解析）
   ok(
-    Buffer.compare(
-      readFileSync(join(DELEGATE, 'assets', 'skill.md')),
-      Buffer.concat([
-        readFileSync(join(SRC, 'assets-src', 'preamble-dsh.md')),
-        readFileSync(join(SKILL_DIR, 'SKILL.md')),
-      ]),
-    ) === 0,
-    'assets/skill.md 必须等于 preamble-dsh.md + 四宿主 SKILL.md 逐字节拼接',
+    readLf(join(DELEGATE, 'assets', 'skill.md')) ===
+      readLf(join(SRC, 'assets-src', 'preamble-dsh.md')) + readLf(join(SKILL_DIR, 'SKILL.md')),
+    'assets/skill.md 必须等于 preamble-dsh.md + 四宿主 SKILL.md 拼接（LF 归一后）',
   );
 
   // references 与四宿主单源逐字节一致（文件集闭集对账，多一件少一件都算漂移）
@@ -150,10 +147,7 @@ test('plugins: dsh-delegate 产物钉子——纯产物零脚本、四宿主单�
   );
   for (const f of refNames) {
     ok(
-      Buffer.compare(
-        readFileSync(join(DELEGATE, 'assets', 'references', f)),
-        readFileSync(join(SKILL_DIR, 'references', f)),
-      ) === 0,
+      readLf(join(DELEGATE, 'assets', 'references', f)) === readLf(join(SKILL_DIR, 'references', f)),
       `references/${f} 与四宿主单源漂移`,
     );
   }
@@ -179,6 +173,16 @@ test('plugins: dsh-delegate 产物钉子——纯产物零脚本、四宿主单�
   ok(folded.length <= 500, `description 超出会话目录渲染上限 500：${folded.length}`);
   ok(folded.includes('显式委托'), 'description 缺正向触发锚「显式委托」');
   ok(folded.includes('不要在普通编码请求'), 'description 缺负向触发锚「不要在普通编码请求」');
+
+  // sourcemap 的 sourcesContent 原样嵌入源码：Windows autocrlf 检出上重建会把 CRLF 带进产物，
+  // Linux 重建即字节漂移（plugins-marketplace 对账红，#179）。tsup.config.ts 已归一为 LF，这里钉产物本身。
+  const sourcemap = JSON.parse(readFileSync(join(DELEGATE, 'dist', 'index.js.map'), 'utf8')) as {
+    sourcesContent?: (string | null)[];
+  };
+  ok(Array.isArray(sourcemap.sourcesContent) && sourcemap.sourcesContent.length > 0, 'dist/index.js.map 缺 sourcesContent');
+  for (const [i, content] of sourcemap.sourcesContent.entries()) {
+    ok(!content?.includes('\r'), `dist/index.js.map sourcesContent[${i}] 含 CR：不是 LF 归一的重建产物`);
+  }
 
   // 明确不做项：dsh-delegate 不登记进任何市场清单（分发只走 git #path: 安装）
   for (const p of [

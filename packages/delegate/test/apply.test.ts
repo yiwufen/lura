@@ -1,7 +1,7 @@
 /**
  * A 层单测（提案 §5.1）：apply 的全部行为经 MinimalCtx mock 驱动，
  * 零 cordis 运行时、零 dsh——组合不集成的测试面（node-plugin apply.test 同款）。
- * 单源锚：assets/skill.md 必须仍是「前言源 + 四宿主 SKILL.md」的逐字节拼接。
+ * 单源锚：assets/skill.md 必须仍是「前言源 + 四宿主 SKILL.md」的拼接（行尾按 LF 归一比对）。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -61,12 +61,14 @@ test('apply 完整注册：载荷字段与单源资产一致，invocation 双开
   assert.ok(skill.description.length <= 500, `description ${skill.description.length} 字符超 500`);
   assert.ok(skill.description.includes('显式委托'), '缺正向触发锚「显式委托」');
   assert.ok(skill.description.includes('不要在普通编码请求'), '缺负向触发锚「不要在普通编码请求」');
-  // content = 读到的 assets/skill.md，且该文件 = 前言源 + 四宿主 SKILL.md 逐字节拼接
+  // content = 读到的 assets/skill.md，且该文件 = 前言源 + 四宿主 SKILL.md 拼接。
+  // 源文件按 LF 归一后再比：构建产物恒为 LF，autocrlf 检出的源是 CRLF，逐字节比会把行尾当漂移。
+  const readLf = (file: string): string => readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
   const contentOnDisk = readFileSync(join(assetsDir, 'skill.md'), 'utf8');
   assert.equal(skill.content, contentOnDisk);
   assert.equal(
     contentOnDisk,
-    readFileSync(preambleSrcFile, 'utf8') + readFileSync(skillSrcFile, 'utf8'),
+    readLf(preambleSrcFile) + readLf(skillSrcFile),
     'assets/skill.md 漂离单源拼接',
   );
   assert.deepEqual(skill.invocation, { modelInvocable: true, userInvocable: true });

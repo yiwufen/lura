@@ -36,3 +36,13 @@ jobs:
       - run: pnpm -C packages/node-plugin test
 
       - run: pnpm -C packages/delegate test
+      # 产物零漂移（与 plugins-marketplace.yml 同口径）：plugins/dsh-delegate 与 packages/delegate/assets 是提交物，
+      # PR 阶段就重建对账——#179 的 sourcemap CRLF 漂移此前只在 main 的发布工作流暴露。
+      - name: 产物零漂移校验（重建 delegate 产物对账）
+        run: |
+          pnpm -C packages/delegate build
+          drift="$(git status --porcelain plugins/dsh-delegate packages/delegate/assets)"
+          if [ -n "$drift" ]; then
+            echo "::error::delegate 产物与源漂移（重建后 git status 非空）：${drift}——先跑 pnpm -C packages/delegate build 并提交产物"
+            exit 1
+          fi
