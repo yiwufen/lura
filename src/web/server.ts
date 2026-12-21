@@ -1378,8 +1378,8 @@ export function startWebServer(opts: {
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
     res.end(
-      '<!doctype html><meta charset="utf-8"><title>dsh-orchestra</title>' +
-        '<body style="font-family: system-ui; padding: 2rem"><h1>dsh-orchestra web</h1>' +
+      '<!doctype html><meta charset="utf-8"><title>Lura</title>' +
+        '<body style="font-family: system-ui; padding: 2rem"><h1>Lura web</h1>' +
         '<p>前端未构建（dist/web 不存在）——API 正常：/api/projects。' +
         '构建：<code>npm run build</code>（M19 刀 2 落地前端资产）。</p></body>',
     );

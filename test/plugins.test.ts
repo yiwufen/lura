@@ -38,28 +38,28 @@ test('plugins: 市场面自包含于 plugins/，清单 name/version 一致、sou
   ok(!existsSync(join(ROOT, '.agents')), '仓库根不得有配置文件（市场面 = plugins/ 目录）');
 
   const manifests = [
-    join(PLUGINS, 'dsh-orchestra', '.zcode-plugin', 'plugin.json'),
-    join(PLUGINS, 'dsh-orchestra', '.claude-plugin', 'plugin.json'),
+    join(PLUGINS, 'lura', '.zcode-plugin', 'plugin.json'),
+    join(PLUGINS, 'lura', '.claude-plugin', 'plugin.json'),
   ].map(readJson);
   for (const m of manifests) {
-    strictEqual(m.name, 'dsh-orchestra');
-    strictEqual(m.version, '0.3.0');
+    strictEqual(m.name, 'lura');
+    strictEqual(m.version, '0.4.0');
     strictEqual(m.skills, './skills');
-    ok(existsSync(join(PLUGINS, 'dsh-orchestra', 'skills', 'dsh-orchestra', 'SKILL.md')));
-    ok(existsSync(join(PLUGINS, 'dsh-orchestra', 'commands', 'dsh-orchestra.md')));
+    ok(existsSync(join(PLUGINS, 'lura', 'skills', 'lura', 'SKILL.md')));
+    ok(existsSync(join(PLUGINS, 'lura', 'commands', 'lura.md')));
     // 版本锚：CLI 依赖随 skill 前置探测三态走，锚必须在 description 里声明
     ok(/CLI ≥ 0\.\d+\.\d+/.test(String(m.description)), String(m.description));
   }
 
   const claudeMarket = readJson(join(PLUGINS, '.claude-plugin', 'marketplace.json'));
   const e0 = (claudeMarket.plugins as Record<string, unknown>[])[0]!;
-  strictEqual(e0.name, 'dsh-orchestra');
-  strictEqual(e0.version, '0.3.0');
+  strictEqual(e0.name, 'lura');
+  strictEqual(e0.version, '0.4.0');
   ok(existsSync(join(PLUGINS, String(e0.source))));
 
   const codexMarket = readJson(join(PLUGINS, '.agents', 'plugins', 'marketplace.json'));
   const e1 = (codexMarket.plugins as Record<string, unknown>[])[0]!;
-  strictEqual(e1.name, 'dsh-orchestra');
+  strictEqual(e1.name, 'lura');
   const src = e1.source as { source: string; path: string };
   strictEqual(src.source, 'local');
   ok(existsSync(join(PLUGINS, src.path)));
@@ -67,11 +67,11 @@ test('plugins: 市场面自包含于 plugins/，清单 name/version 一致、sou
 
 test('plugins: 发布协调钉子——skill 门槛 ≤ 主包 version，四处口径同值（0.4.1 事故形态防再发）', () => {
   const spots: string[] = [
-    String(readJson(join(PLUGINS, 'dsh-orchestra', '.zcode-plugin', 'plugin.json')).description),
-    String(readJson(join(PLUGINS, 'dsh-orchestra', '.claude-plugin', 'plugin.json')).description),
+    String(readJson(join(PLUGINS, 'lura', '.zcode-plugin', 'plugin.json')).description),
+    String(readJson(join(PLUGINS, 'lura', '.claude-plugin', 'plugin.json')).description),
     String((readJson(join(PLUGINS, '.claude-plugin', 'marketplace.json')).plugins as Record<string, unknown>[])[0]!.description),
     String((readJson(join(PLUGINS, '.agents', 'plugins', 'marketplace.json')).plugins as Record<string, unknown>[])[0]!.description),
-    readFileSync(join(PLUGINS, 'dsh-orchestra', 'skills', 'dsh-orchestra', 'SKILL.md'), 'utf8'),
+    readFileSync(join(PLUGINS, 'lura', 'skills', 'lura', 'SKILL.md'), 'utf8'),
     readFileSync(join(PLUGINS, 'README.md'), 'utf8'),
   ];
   const thresholds = spots.map(thresholdOf);
@@ -83,7 +83,7 @@ test('plugins: 发布协调钉子——skill 门槛 ≤ 主包 version，四处�
 });
 
 test('plugins: SKILL.md 推荐的内置图必须随包存在（推荐未发布图 = 新机器必报图未安装）', () => {
-  const skill = readFileSync(join(PLUGINS, 'dsh-orchestra', 'skills', 'dsh-orchestra', 'SKILL.md'), 'utf8');
+  const skill = readFileSync(join(PLUGINS, 'lura', 'skills', 'lura', 'SKILL.md'), 'utf8');
   const builtin = new Set(readdirSync(join(ROOT, 'graphs')).map((f) => f.split('@')[0]));
   for (const name of ['code-loop', 'code-single', 'verify-single', 'dev-flow', 'ux-loop', 'compose']) {
     if (new RegExp(`\\b${name}\\b`).test(skill)) {
@@ -108,11 +108,11 @@ test('plugins: skill refs 单源钉子——references 三件与 docs/usage.md �
 test('plugins: dsh-delegate 产物钉子——纯产物零脚本、四宿主单源拼装零漂移、不进市场清单（M36）', () => {
   const DELEGATE = join(PLUGINS, 'dsh-delegate');
   const SRC = join(ROOT, 'packages', 'delegate');
-  const SKILL_DIR = join(PLUGINS, 'dsh-orchestra', 'skills', 'dsh-orchestra');
+  const SKILL_DIR = join(PLUGINS, 'lura', 'skills', 'lura');
 
   // 纯产物：构建面全在源包 packages/delegate——产物 manifest 无 scripts、零依赖声明
   const pkg = readJson(join(DELEGATE, 'package.json'));
-  strictEqual(pkg.name, '@dsh-orchestra/delegate');
+  strictEqual(pkg.name, '@lura/delegate');
   ok(!('scripts' in pkg), '产物 package.json 不得有 scripts（纯产物零构建脚本，git #path: 安装即用）');
   ok(!('dependencies' in pkg) && !('devDependencies' in pkg), '产物不得有依赖声明（dist 经 tsup 自包含）');
 

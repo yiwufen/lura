@@ -14,7 +14,7 @@ usage: init <git-url|本地路径> [--name <slug>] [--home <dir>]
 
 - 输出 `project:`、`repo:`、`base:` 三行，base 是这次交付的起点 commit。
 - 源仓库有未提交的改动时会列出警告，这些改动不参与交付。
-- 基座仓里的提交身份固定是 `dsh-orchestra <orchestra@local>`，不用你的全局 git 配置。
+- 基座仓里的提交身份固定是 `lura <lura@local>`，不用你的全局 git 配置。
 - 以后每次 run 启动前，基座仓都会先从源同步一次，所以本地的新提交、新分支不用手动弄进来。URL 源同步失败时 run 会报错。
 - 不 `init` 也能直接 `run --source <本地路径>`，顺手注册；URL 源必须先 `init`。
 
@@ -152,7 +152,7 @@ usage: merge --project <slug> --into <本地仓库路径> [--run <id>] [--branch
 把 mainline 合进你的仓库。按仓库有没有远程分两种：
 
 - 没有 `origin`：合入目标分支（默认 main，`--branch` 可改）。目标不是当前分支时会先 `git checkout` 过去，再用 `--no-ff` 合并，所以这个合并提交可以整体 `git revert -m 1`。目标分支不存在会报错。
-- 有 `origin`：方向反过来。它检出 `run/<id>/mainline`，把本地 main 合进这条 run 分支（提交信息 `orchestra: merge main into run <id>`，不走网络），让你在 run 分支上测试。你的本地 main 不会被这个命令改写，之后它只通过远程 PR 合入后的 `git pull --ff-only` 更新。不然同一个合并会发生两次，SHA 不同，本地和远程的 main 必然分叉。测试通过后用 `pr` 推送开 PR。本地 main 落后 `origin/main` 时，会提示先 `git pull --ff-only`。没有 main 分支时跳过合并这一步，不挡路。
+- 有 `origin`：方向反过来。它检出 `run/<id>/mainline`，把本地 main 合进这条 run 分支（提交信息 `lura: merge main into run <id>`，不走网络），让你在 run 分支上测试。你的本地 main 不会被这个命令改写，之后它只通过远程 PR 合入后的 `git pull --ff-only` 更新。不然同一个合并会发生两次，SHA 不同，本地和远程的 main 必然分叉。测试通过后用 `pr` 推送开 PR。本地 main 落后 `origin/main` 时，会提示先 `git pull --ff-only`。没有 main 分支时跳过合并这一步，不挡路。
 - 有 `origin`、但你明确写了 `--branch`：按第一种方式做，不过会警告，因为这样本地 main 和 `origin/main` 会分叉。想对齐回去用 `git fetch origin && git reset --hard origin/main`，先把未提交的改动处理掉。
 
 三种情况相同的地方：工作区有未提交的改动挡住了 checkout，就停下并给提示，退出码 1；要合的内容已经在目标分支的历史里，什么都不做，退出码 0；冲突时 `git merge --abort` 回滚，停下来给出手工处理的提示，不会替你决定怎么解。
@@ -235,10 +235,10 @@ zai-coding-cn
 usage: doctor [--verify] [--fix] [--home <dir>]
 ```
 
-检查节点运行时配好没有：dsh 这边逐项查，再报告 Codex 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 0.2 以上（没装 dsh 但 Codex 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex`；两个都没有才是红项）；`<home>/presets/` 里的注册表副本和随包版本逐个对账（旧版安装、手改、缺目录都报 `! preset '<id>' 注册表副本与随包版本不一致（…）——重跑 dsh-orchestra presets install`）；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh（只用 Codex）时，dsh 侧那几项整段跳过，只打一行 `- dsh 侧检查已跳过（…）：dsh 不在场；codex 运行时不依赖这些`，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看 Codex 段和注册表对账。
+检查节点运行时配好没有：dsh 这边逐项查，再报告 Codex 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 0.2 以上（没装 dsh 但 Codex 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex`；两个都没有才是红项）；`<home>/presets/` 里的注册表副本和随包版本逐个对账（旧版安装、手改、缺目录都报 `! preset '<id>' 注册表副本与随包版本不一致（…）——重跑 lura presets install`）；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh（只用 Codex）时，dsh 侧那几项整段跳过，只打一行 `- dsh 侧检查已跳过（…）：dsh 不在场；codex 运行时不依赖这些`，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看 Codex 段和注册表对账。
 
 - `--verify`：再跑一次 `dsh --dump-config`，核对上面那些模型配置真的被注进去了。
-- `--fix`：把别的 profile（主要是 dsh web）里的 `llm-pi-ai` 配置抄进 orchestra-node 的 patch。provider 合并，同名的以源为准，orchestra 自己有的保留，源里删掉的不跟着删；全局缺省只补空缺，不覆盖已有值。`presets install` 也会做同样的同步，所以在 dsh web 里改过模型配置以后，跑一次 `doctor --fix` 就行。
+- `--fix`：把别的 profile（主要是 dsh web）里的 `llm-pi-ai` 配置抄进 orchestra-node 的 patch。provider 合并，同名的以源为准，Lura 自己有的保留，源里删掉的不跟着删；全局缺省只补空缺，不覆盖已有值。`presets install` 也会做同样的同步，所以在 dsh web 里改过模型配置以后，跑一次 `doctor --fix` 就行。
 - Codex 段：Codex CLI 在不在 PATH、版本、随包桥接在不在、`codex login status` 过没过。没装 Codex 不算红项（本机有 dsh 时 dsh 运行时不受影响）；登录态单独一行：`✓ codex 已登录`，或者 `! codex 未登录`（黄项，不是红项）——真要用 `--runtime codex` 发起前先 `codex login`。
 
 ### web

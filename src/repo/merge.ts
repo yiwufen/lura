@@ -26,7 +26,7 @@ export async function mergeBranches(
     try {
       // --no-ff：base 出芽后首分支也留显式合并提交，集成线可审计；
       // 已是祖先时 git 报 already up to date（exit 0）——幂等无害
-      await git([...identityArgs(), 'merge', '--no-ff', '-m', `orchestra: merge ${b}`, b], { cwd: wtPath });
+      await git([...identityArgs(), 'merge', '--no-ff', '-m', `lura: merge ${b}`, b], { cwd: wtPath });
       merged.push(b);
     } catch {
       if (!opts.scene) {

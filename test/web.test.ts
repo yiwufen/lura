@@ -706,7 +706,7 @@ test('web 静态：/ 返回页面（未构建提示页或 dist/web 首页）', a
   const res = await j(`${ctx.api}/`);
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type')!, /text\/html/);
-  assert.ok((await res.text()).includes('dsh-orchestra'));
+  assert.ok((await res.text()).includes('Lura'));
 });
 
 test('web 参数校验：非法 slug/runId 404、POST 缺 task 400', async (t) => {

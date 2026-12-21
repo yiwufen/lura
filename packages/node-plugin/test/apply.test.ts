@@ -1,6 +1,6 @@
 /**
  * 插件独立测试（T5.1）：apply 的全部行为经 MinimalCtx mock 驱动，
- * 不需要 cordis 运行时、不需要 dsh、不需要 orchestra——组合不集成的测试面。
+ * 不需要 cordis 运行时、不需要 dsh、不需要 Lura——组合不集成的测试面。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -58,7 +58,7 @@ test('apply 有 env：hello 先行落盘（proto=1、impl 含包名），并挂 
     const [hello] = linesOf(file);
     assert.equal(hello.type, 'hello');
     assert.equal(hello.proto, 1);
-    assert.match(String(hello.impl), /^@dsh-orchestra\/node-runner@\d+\.\d+\.\d+$/);
+    assert.match(String(hello.impl), /^@lura\/node-runner@\d+\.\d+\.\d+$/);
     assert.ok(typeof hello.t === 'string');
     assert.equal(ctx.onCalls, 1);
   } finally {

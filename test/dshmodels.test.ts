@@ -419,12 +419,12 @@ test('dshmodels: 配置同步矩阵（ADR-025 修订决策 7）——无源不�
   deepStrictEqual(again.updatedProviders, [], '镜像态无变化');
   strictEqual(again.filledDefaultModel, null);
 
-  // ④ 已有 agent-default-model 不覆盖（用户为 orchestra 特意选过档）
+  // ④ 已有 agent-default-model 不覆盖（用户为 Lura 特意选过档）
   writeFileSync(orchestraPatch, "- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-v4-flash\n");
   syncProviderConfigFromProfiles(orchestraPatch, { dshHomeDir: home });
   strictEqual(agentDefaultModelEntry(readProfilePatch(orchestraPatch))?.model, 'deepseek-v4-flash', '补缺不覆盖');
 
-  // ⑤ 多源 web 优先 + orchestra 特有保留 + 源删不跟删
+  // ⑤ 多源 web 优先 + Lura 特有保留 + 源删不跟删
   const headlessHome = mkHome('headless', PI_AI('      zai-coding-cn:\n        apiKeyEnv: OTHER_KEY\n      kimi:\n        apiKeyEnv: K\n'));
   // headless 与 web 同在 → dshHome 需含两个 profile：重建共享 home
   const sharedDir = join(root, 'shared');
@@ -438,7 +438,7 @@ test('dshmodels: 配置同步矩阵（ADR-025 修订决策 7）——无源不�
   strictEqual(multi.updatedProviders.includes('zai-coding-cn'), false, 'web 值与镜像一致 = 无更新');
   const after = readProfilePatch(orchestraPatch).find((e) => e.id === 'llm-pi-ai')?.config?.['providers'] as Record<string, { apiKeyEnv?: string }>;
   strictEqual(after['zai-coding-cn']?.apiKeyEnv, 'ZAI_CODING_CN_API_KEY', 'web 优先覆盖 headless（字母序 headless 先、web 后）');
-  strictEqual(after['orchestra-only']?.apiKeyEnv, 'ORCH', 'orchestra 特有保留');
+  strictEqual(after['orchestra-only']?.apiKeyEnv, 'ORCH', 'Lura 特有保留');
   strictEqual(after['kimi'] !== undefined, true, '多源合并');
 
   // ⑥ 源删 provider → 不跟删（保守）

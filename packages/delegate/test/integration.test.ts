@@ -1,6 +1,6 @@
 /**
  * B 层进程内集成（提案 §5.2）：真 cordis Context + 真 dsh-skill + 真 dsh-tool-skill
- * + delegate，手动驱动 agent/pre-step waterfall，断言目录注入消息含 dsh-orchestra
+ * + delegate，手动驱动 agent/pre-step waterfall，断言目录注入消息含 lura
  * 条目（目录条目 ⇄ 装配的因果钉进回归）。零 LLM 零 token：不发模型请求，
  * dsh-tool-skill 声明的 ambient 服务（agents/tools/workingDirectory）以最小桩提供。
  */
@@ -82,7 +82,7 @@ async function drivePreStep(ctx: Context): Promise<AnyMessage[]> {
   return (decision as { messages: AnyMessage[] }).messages ?? [];
 }
 
-test('正向：真 cordis + dsh-skill + tool-skill + delegate → catalog 注入消息含 dsh-orchestra', async () => {
+test('正向：真 cordis + dsh-skill + tool-skill + delegate → catalog 注入消息含 lura', async () => {
   const previous = process.env.ORCH_NODE;
   delete process.env.ORCH_NODE;
   const { ctx, fibers } = await mountCatalogStack(true);
@@ -90,13 +90,13 @@ test('正向：真 cordis + dsh-skill + tool-skill + delegate → catalog 注入
     const messages = await drivePreStep(ctx);
     const catalog = messages.find((m) => m.source?.kind === 'skill-catalog');
     assert.ok(catalog, 'agent/pre-step 未注入 skill-catalog 消息');
-    const entry = catalog.source!.entries!.find((e) => e.name === 'dsh-orchestra');
-    assert.ok(entry, 'catalog 条目缺 dsh-orchestra');
+    const entry = catalog.source!.entries!.find((e) => e.name === 'lura');
+    assert.ok(entry, 'catalog 条目缺 lura');
     assert.ok(entry.description.length <= 500, `目录条目 description ${entry.description.length} 字符超 500`);
     assert.ok(entry.description.includes('显式委托'), '目录条目缺正向触发锚');
     // 加载路径（模型 skill 工具走的同一读口）：get() 校验 source 必填，正文 = 包内资产
-    const skill = await ctx.skills.get('dsh-orchestra', {});
-    assert.ok(skill, 'ctx.skills.get 未加载出 dsh-orchestra');
+    const skill = await ctx.skills.get('lura', {});
+    assert.ok(skill, 'ctx.skills.get 未加载出 lura');
     assert.equal(skill.content, readFileSync(join(pkgRoot, 'assets/skill.md'), 'utf8'));
     assert.equal(skill.source, 'bundled');
   } finally {
@@ -105,7 +105,7 @@ test('正向：真 cordis + dsh-skill + tool-skill + delegate → catalog 注入
   }
 });
 
-test('负向：同构组合去掉 delegate → 无 dsh-orchestra 目录条目（装配因果面）', async () => {
+test('负向：同构组合去掉 delegate → 无 lura 目录条目（装配因果面）', async () => {
   const previous = process.env.ORCH_NODE;
   delete process.env.ORCH_NODE;
   const { ctx, fibers } = await mountCatalogStack(false);
@@ -113,7 +113,7 @@ test('负向：同构组合去掉 delegate → 无 dsh-orchestra 目录条目（
     const messages = await drivePreStep(ctx);
     const catalogs = messages.filter((m) => m.source?.kind === 'skill-catalog');
     const entries = catalogs.flatMap((m) => m.source?.entries ?? []);
-    assert.equal(entries.find((e) => e.name === 'dsh-orchestra'), undefined);
+    assert.equal(entries.find((e) => e.name === 'lura'), undefined);
   } finally {
     if (previous !== undefined) process.env.ORCH_NODE = previous;
     for (const fiber of [...fibers].reverse()) await fiber.dispose();

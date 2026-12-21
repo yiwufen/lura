@@ -137,7 +137,7 @@ test('ORCH_NODE 闸 1 增强路：种 node-runner 探测标记——argv --profi
   const dshHomeDir = join(root, 'dsh-home');
   // 令 enhancedProfileReady() 真：探测只认 profile 内 node-runner dist 入口在场
   const runnerEntry = join(
-    dshHomeDir, 'profiles', 'orchestra-node', 'node_modules', '@dsh-orchestra', 'node-runner', 'dist', 'index.js',
+    dshHomeDir, 'profiles', 'orchestra-node', 'node_modules', '@lura', 'node-runner', 'dist', 'index.js',
   );
   mkdirSync(dirname(runnerEntry), { recursive: true });
   writeFileSync(runnerEntry, '');

@@ -43,7 +43,7 @@ test('presets: 交付主链版本全仓无漂移（node-spec / usage 表 / 插�
   // M37 起覆盖交付主链三件——此前只盯 tester，implementer 的 usage 行落后两个版本无人察觉
   for (const id of ['req-analyst', 'implementer', 'tester']) {
     const version = registry.specs.get(id)!.version;
-    for (const rel of ['docs/usage.md', join('plugins', 'dsh-orchestra', 'skills', 'dsh-orchestra', 'references', 'graphs.md')]) {
+    for (const rel of ['docs/usage.md', join('plugins', 'lura', 'skills', 'lura', 'references', 'graphs.md')]) {
       const row = readFileSync(join(repoRoot, rel), 'utf8')
         .split('\n')
         .find((l) => l.startsWith(`| \`${id}\` |`));

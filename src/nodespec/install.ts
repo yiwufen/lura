@@ -64,7 +64,7 @@ export function agentBaseModel(paths: { profilePatch?: string } = {}): { provide
 /** spawn 环境装配 patch 的凭据插件启用行（ADR-025 决策 3 凭据面核实结论）：dsh 0.2 的
  *  headless 组合默认禁用 dsh-credentials-local——凭据文件在 $DSH_HOME 原位但无插件读它，
  *  apiKeyEnv 引用的键在环境缺席即 MISSING_CREDENTIAL（web profile 启用故 web 可用）。
- *  orchestra spawn 恒注入此行翻回启用，黑盒/增强两路同源。 */
+ *  Lura spawn 恒注入此行翻回启用，黑盒/增强两路同源。 */
 const CREDENTIALS_ENABLE_ENTRY =
   `- id: credentials\n  name: '@deepseek-ai/dsh-credentials-local'\n  disabled: false\n`;
 
@@ -129,7 +129,7 @@ export interface InstallResult {
   sync: ProviderSyncResult;
 }
 
-/** 旧形态资产单次迁移（ADR-025 前的 <home>/dsh/settings.yaml = orchestra 自有全局档）：
+/** 旧形态资产单次迁移（ADR-025 前的 <home>/dsh/settings.yaml = Lura 自有全局档）：
  *  agent-default-model / llm-pi-ai 段合入 orchestra-node profile patch（patch 已有同 id
  *  entry 不覆盖——用户 patch 优先），旧文件改名 .migrated 留档。 */
 function migrateLegacyModelSettings(home: string, patchFile: string): string | null {

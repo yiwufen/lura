@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis';
 
-declare const name = "@dsh-orchestra/delegate";
+declare const name = "@lura/delegate";
 declare const inject: string[];
 /** 注册载荷 = dsh-skill SkillRegistration 的必填子集（provider 由 registry 盖章） */
 interface DelegateSkill {

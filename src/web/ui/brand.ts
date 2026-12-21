@@ -11,7 +11,7 @@
  * 与主文件的几何漂移由 test/brand.test.ts 守（比对前归一抹平空白与取色写法）。
  */
 export const BRAND_MARK_SVG =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="dsh-orchestra">' +
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Lura">' +
   '<path d="M 14 17 L 48 32" fill="none" stroke="var(--brand-track)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>' +
   '<path d="M 14 47 L 48 32" fill="none" stroke="var(--brand-track)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>' +
   '<circle cx="14" cy="17" r="5.2" fill="var(--brand-node)"/>' +

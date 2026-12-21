@@ -88,7 +88,7 @@ export async function prepareIsolation(input: PrepareInput): Promise<PrepareResu
   );
   log.push(`presets install → exit ${install.exitCode}: ${tail(install.stdout, 400).trim().replace(/\n/g, ' | ')}`);
   if (install.exitCode !== 0) issues.push(`presets install 失败：${tail(install.stderr, 300).trim()}`);
-  const plugin = join(dshHome, 'profiles', ORCHESTRA_PROFILE, 'node_modules', '@dsh-orchestra', 'node-runner', 'dist', 'index.js');
+  const plugin = join(dshHome, 'profiles', ORCHESTRA_PROFILE, 'node_modules', '@lura', 'node-runner', 'dist', 'index.js');
   if (!existsSync(plugin)) issues.push(`隔离 profile 里没有协议实现（${plugin}）——节点只能走黑盒`);
 
   // ② provider 配置与凭据：从真实 dsh home 只读拷入

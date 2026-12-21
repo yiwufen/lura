@@ -40,6 +40,7 @@
 | ADR-030 | 在发起处检查运行条件，在失败处给出修复步骤 | 现行 | [#adr-030](#adr-030) |
 | ADR-031 | Git 信道的沙箱能力前提与执行受阻证据 | 现行（修订一）；第 7 项待裁定 | [#adr-031](#adr-031) |
 | ADR-032 | 节点运行时适配器：从 dsh 单底座到多运行时 | 现行 | [#adr-032](#adr-032) |
+| ADR-033 | 产品更名 Lura：品牌与技术运行时解绑 | 现行；旧标识迁移待裁定 | [#adr-033](#adr-033) |
 
 ## 一、存储基座
 
@@ -554,3 +555,18 @@ Windows 上所有真实图节点统一使用 `danger-full-access`。此项替代
 **理由**　裁决是唯一带正确性标签的数据，而它此前不留痕。锚点贵而真，只用于验收；种子便宜而可烧，用于调优。探针把判据链单独拎出来量，成本只有端到端的零头。检查从裁决蒸馏而不是另写，是为了让真值锚在用户的判断上；反例矩阵与"草稿转缺陷候选"是为了让检查不继承用户的盲区。
 
 **状态**　现行。授权条件以决策 9 为准。
+
+## 七、产品命名
+
+<a id="adr-033"></a>
+### ADR-033 · 产品更名 Lura：品牌与技术运行时解绑（2026-12-21）
+
+**决策**
+1. 产品名统一为 **Lura**：展示名 Lura；npm 包名 `@lihangcz/lura`，可执行名 `lura`；插件、skill、斜杠命令与插件市场名均为 `lura`。旧名 dsh-orchestra / DSH Orchestra 以及作为产品简称的 orchestra 不再使用；本文件 ADR-001–032 中的 dsh-orchestra、orchestra 均指同一产品的旧名，历史条目不改写。
+2. 改名只覆盖纯名称：展示文案、包名与 bin、CLI 帮助与提示、产品在用户仓库里的提交作者名与合并消息、插件清单与 SKILL、官网与品牌资产元数据、文档。内部包作用域 `@dsh-orchestra/*` 同步改为 `@lura/*`（私有、随主包分发，由 `presets install` 重新装配；`dsh-delegate` 插件 id 以宿主 dsh 命名，保持不变）；协议握手 `impl` 随之变为 `@lura/node-runner@…` / `@lura/codex-node-runner@…`，它只是记录性字符串，不参与校验。
+3. 持久化契约保持旧标识不变：产品主目录 `~/.dsh-orchestra` 与评估目录 `~/.dsh-orchestra-eval`（用户数据与台账）；dsh 侧 profile `orchestra-node` 与 provider 键 `orchestra-only`（已装配的 profile 与用户模型配置）；环境变量 `ORCH_NODE`、`DSH_ORCHESTRA_GH`（环境契约）；镜像回收 label `org.dsh-orchestra.run`（已构建镜像的回收契约）；Web 界面 localStorage 键前缀 `dsh-orchestra:`（用户草稿与偏好）；评估回放夹具中的路径与作者名（录制数据）。迁移其中任何一项都要数据搬迁或双读机制，即新机制，另立 ADR 由用户拍板（路线图 §8）。
+4. 仓库与外部资源改名是用户操作：GitHub 仓库 `yiwufen/dsh-orchestra`、市场仓 `yiwufen/dsh-orchestra-plugins`、npm 旧包弃用、域名与社媒账号。在此之前仓库内指向它们的 URL 保持旧名——`package.json` 的 `repository.url` 还承担 npm Trusted Publisher 的 OIDC 主体绑定，仓库改名后再改。官网镜像名改为 `ghcr.io/yiwufen/lura-web`，部署侧需同步拉取新名。
+
+**理由**　ADR-032 之后运行时已是 dsh 与 Codex 双底座，产品名却仍绑定单一运行时 dsh，既误导定位也限制品牌独立发展。把纯名称与持久化契约分开处理，一个 PR 即可完成品牌解绑而不引入任何数据迁移机制；旧标识的迁移作为独立决策留给用户，用同一把尺子（是否触碰用户磁盘上的状态）逐项裁定。
+
+**状态**　现行。旧标识迁移待裁定（路线图 §8）。升级到更名版本后须重跑一次 `lura presets install`（插件包名变化，doctor 会报 bundles 不一致）。

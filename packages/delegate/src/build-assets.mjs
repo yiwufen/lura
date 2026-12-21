@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(pkgRoot, '../..');
-const skillDir = join(repoRoot, 'plugins/dsh-orchestra/skills/dsh-orchestra');
+const skillDir = join(repoRoot, 'plugins/lura/skills/lura');
 const productDir = join(repoRoot, 'plugins/dsh-delegate');
 const preambleSrc = join(pkgRoot, 'assets-src/preamble-dsh.md');
 
@@ -20,7 +20,7 @@ const skillRaw = readFileSync(join(skillDir, 'SKILL.md'), 'utf8');
 const { name, description } = extractFrontmatter(skillRaw);
 
 // 单源防漂移硬断言（提案 §4.3）：上游改动破坏注册面即构建失败，不静默
-if (name !== 'dsh-orchestra') fail(`frontmatter name = ${JSON.stringify(name)}，期望 dsh-orchestra`);
+if (name !== 'lura') fail(`frontmatter name = ${JSON.stringify(name)}，期望 lura`);
 if (description.length > DESCRIPTION_MAX) {
   fail(`frontmatter description 折叠后 ${description.length} 字符 > ${DESCRIPTION_MAX}（目录渲染截断阈值）`);
 }

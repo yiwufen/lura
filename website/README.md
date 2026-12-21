@@ -1,4 +1,4 @@
-# dsh-orchestra 官网
+# Lura 官网
 
 产品官网，纯静态、零依赖、无构建链——官网即「薄运行时」哲学的现场演示。
 
@@ -109,8 +109,8 @@ python3 -m http.server 8123   # http://127.0.0.1:8123
 本地构建（上下文 = 仓库根，docs 源文件现场渲染进镜像）：
 
 ```bash
-docker build -f website/Dockerfile -t dsh-orchestra-web .
-docker run -d -p 8080:80 dsh-orchestra-web   # http://127.0.0.1:8080
+docker build -f website/Dockerfile -t lura-web .
+docker run -d -p 8080:80 lura-web   # http://127.0.0.1:8080
 ```
 
 拉取 CI 镜像（push main 自动构建推送，`.github/workflows/website-image.yml`）；**完整部署文档**（ghcr 登录 / Caddy 域名绑定 / compose / 更新回滚 / 排查）见 [DEPLOY.md](DEPLOY.md)：
@@ -118,8 +118,8 @@ docker run -d -p 8080:80 dsh-orchestra-web   # http://127.0.0.1:8080
 ```bash
 # 私有 package：首次用 PAT（read:packages）登录
 echo <PAT> | docker login ghcr.io -u yiwufen --password-stdin
-docker pull ghcr.io/yiwufen/dsh-orchestra-web:latest
-docker run -d -p 80:80 ghcr.io/yiwufen/dsh-orchestra-web:latest
+docker pull ghcr.io/yiwufen/lura-web:latest
+docker run -d -p 80:80 ghcr.io/yiwufen/lura-web:latest
 ```
 
 标签语义：`latest`（跟随指针）/ `sha-<短哈希>`（不可变锚点）——官网版本 = commit，npm 版本号不进镜像标签。

@@ -22,7 +22,7 @@ interface RegisteredSkill {
 const here = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = resolve(here, '..');
 const repoRoot = resolve(pkgRoot, '../..');
-const skillSrcFile = join(repoRoot, 'plugins/dsh-orchestra/skills/dsh-orchestra/SKILL.md');
+const skillSrcFile = join(repoRoot, 'plugins/lura/skills/lura/SKILL.md');
 const preambleSrcFile = join(pkgRoot, 'assets-src/preamble-dsh.md');
 const assetsDir = join(pkgRoot, 'assets');
 
@@ -57,7 +57,7 @@ test('apply 完整注册：载荷字段与单源资产一致，invocation 双开
   apply(ctx);
   assert.equal(ctx.registered.length, 1);
   const skill = ctx.registered[0]!;
-  assert.equal(skill.name, 'dsh-orchestra');
+  assert.equal(skill.name, 'lura');
   assert.ok(skill.description.length <= 500, `description ${skill.description.length} 字符超 500`);
   assert.ok(skill.description.includes('显式委托'), '缺正向触发锚「显式委托」');
   assert.ok(skill.description.includes('不要在普通编码请求'), '缺负向触发锚「不要在普通编码请求」');

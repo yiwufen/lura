@@ -89,7 +89,7 @@ test(
       name: string;
       apply(ctx: unknown): void;
     };
-    strictEqual(mod.name, '@dsh-orchestra/node-runner');
+    strictEqual(mod.name, '@lura/node-runner');
 
     // 激活冒烟（照 packages/node-plugin/test/apply.test.ts 的 MinimalCtx 驱动，但对象换成
     // esbuild bundle）：断言 hello 先行落盘——覆盖 load-only 探不到的打包面：版本号自
@@ -115,7 +115,7 @@ test(
       .map((l) => JSON.parse(l) as Record<string, unknown>);
     strictEqual(hello.type, 'hello');
     strictEqual(hello.proto, 1);
-    match(String(hello.impl), /^@dsh-orchestra\/node-runner@\d+\.\d+\.\d+$/);
+    match(String(hello.impl), /^@lura\/node-runner@\d+\.\d+\.\d+$/);
     ok(onCalls > 0, 'session/event 监听已挂');
 
     // 发布物白名单精确到文件：pack 清单必须含插件三件（dist/元数据/patch），

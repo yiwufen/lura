@@ -133,7 +133,7 @@ test('codex 运行时 e2e：delivered——run_started.runtime、协议行入事
   const started = ev.find((e) => e.type === 'run_started') as { runtime?: string };
   assert.equal(started.runtime, 'codex', 'run_started 记录运行时（resume 沿用）');
   const hello = ev.find((e) => e.type === 'node_hello') as { impl: string; proto: number };
-  assert.match(hello.impl, /^@dsh-orchestra\/codex-node-runner@/);
+  assert.match(hello.impl, /^@lura\/codex-node-runner@/);
   assert.equal(hello.proto, 1);
   const usage = ev.find((e) => e.type === 'node_usage') as { tokens: Record<string, number> };
   assert.deepEqual(usage.tokens, { uncachedInputTokens: 60, outputTokens: 20, cacheReadTokens: 40, cacheWriteTokens: 5 }, 'Codex tokenUsage 四桶原样入事件');
@@ -250,7 +250,7 @@ test('codex 运行时 e2e：中断 → resume 回放 run_started.runtime，续�
   const retried = hellos.find((h) => h.inst === 'requirement-2');
   assert.ok(retried !== undefined, '续跑重试实例 requirement-2 经桥接握手');
   for (const h of hellos) {
-    assert.match(h.impl, /^@dsh-orchestra\/codex-node-runner@/, `实例 ${h.inst} 走 codex 桥接，不是 dsh 插件`);
+    assert.match(h.impl, /^@lura\/codex-node-runner@/, `实例 ${h.inst} 走 codex 桥接，不是 dsh 插件`);
   }
   const rec = readRecord(record);
   assert.ok(rec.filter((r) => r.kind === 'thread/start').length >= 1, '重试实例到达 codex 宿主 thread/start');

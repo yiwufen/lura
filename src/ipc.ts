@@ -15,7 +15,7 @@ export function isPipeEndpoint(path: string): boolean {
 }
 
 /**
- * 节点代理下行端点地址。win32 = named pipe `\\.\pipe\dsh-orchestra-ctrl-<run>-<inst>`
+ * 节点代理下行端点地址。win32 = named pipe `\\.\pipe\lura-ctrl-<run>-<inst>`
  * （run/inst 过 sanitizeSlug——pipe 名字符集约束；名字空间系统级唯一，随 run 隔离）。
  * POSIX = worktree 内 ctrl.sock 优先（生命周期自包含）；路径超 100 字符（Linux sun_path
  * 108 上限留余量）回落系统临时目录短路径。两端（supervisor connect / 节点 listen）消费
@@ -23,9 +23,9 @@ export function isPipeEndpoint(path: string): boolean {
  */
 export function agentCtrlPath(run: string, inst: string, agentDir: string): string {
   if (process.platform === 'win32') {
-    return `${PIPE_PREFIX}dsh-orchestra-ctrl-${sanitizeSlug(run)}-${sanitizeSlug(inst)}`;
+    return `${PIPE_PREFIX}lura-ctrl-${sanitizeSlug(run)}-${sanitizeSlug(inst)}`;
   }
   return join(agentDir, 'ctrl.sock').length <= 100
     ? join(agentDir, 'ctrl.sock')
-    : join(tmpdir(), `orch-ctrl-${run}-${inst}.sock`);
+    : join(tmpdir(), `lura-ctrl-${run}-${inst}.sock`);
 }

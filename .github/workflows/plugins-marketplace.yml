@@ -45,7 +45,7 @@ jobs:
           dir="$(mktemp -d)"
           cd "$dir"
           git init -q -b main .
-          git config user.name "orchestra-release-bot"
+          git config user.name "lura-release-bot"
           git config user.email "bot@users.noreply.github.com"
           # 含隐藏目录（.claude-plugin/.agents 就是市场清单本身）
           cp -r "$GITHUB_WORKSPACE/plugins/." .

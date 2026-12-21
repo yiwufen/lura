@@ -1,4 +1,4 @@
-# dsh-orchestra 路线图
+# Lura 路线图
 
 **当前阶段为 M38。** E1 首批结果已获用户确认，E0 仍有两项未完成，E2 未启动。首批读数见[评估流水线](../eval/README.md)。M37、M38 已分别通过 #142、#143 合入主线，合入不代表通过全部验收。
 
@@ -88,5 +88,6 @@
 | M38 | 评估时发现产品侧 code-loop、dist-smoke、single 安装测试的隔离缺口和本机注册表版本落后。处理前重新核实，评估侧不代改 |
 | 已知缺陷 | `status --porcelain`（`src/repo/project.ts`）与 `worktree list --porcelain`（`src/repo/worktree.ts`）未带 `core.quotepath=false`，非 ASCII 路径会带引号八进制转义返回，`materialize.ts` 的 ls-tree 已修同类。修法须收口到 git 调用咽喉，不在两处各补参数 |
 | [ADR-032](./decisions.md#adr-032) | Codex 运行时首期已收口（§3.27）。**待拍板**：① 到点（H）的墙钟 inject 发出且 steer `{ok:true}`，但 `node_injected` 不落事件（ADR-020 既有「注入后不落事件」设计；软目标 S 的注入已落事件，ADR-009 决策 10）；② 桥接握手失败回退黑盒后，黑盒进程的协议行不进事件流，读面只见墙钟与退出码。**待排期**：Codex 会话档回放、图工坊跨运行时、ux-eval 写死的 dsh 视觉型号在 Codex 下的缺省处置、POSIX 登录态真机。**既有事实**：`--home` 不隔离 dsh profile patch（`presets install` 装配 `orchestra-node` profile 时写的是用户真实 `~/.dsh`）；Windows 全权限下 dev 节点曾把 `inputs/` 追加进裸仓 `repo.git/info/exclude`（ADR-031 范围内的越出工作树写入，读面可见） |
+| [ADR-033](./decisions.md#adr-033) | 产品更名 Lura 已落地，旧标识迁移**待拍板**：`~/.dsh-orchestra` 主目录与 `~/.dsh-orchestra-eval`、`orchestra-node` profile 与 `orchestra-only` provider 键、`ORCH_NODE` / `DSH_ORCHESTRA_GH`、镜像 label `org.dsh-orchestra.run`、Web localStorage 键前缀、评估夹具名。任一迁移都要搬迁或双读机制，先立 ADR 再做。用户操作项：GitHub 主仓与市场仓改名、npm 弃用旧包 `@lihangcz/dsh-orchestra`、部署侧切换到 `ghcr.io/yiwufen/lura-web`、已装插件重装 |
 
 已收口的 M0–M37、阶段决策 D-1 至 D-22 与实测底账由 Git 历史保存，不再在仓库内维护副本。

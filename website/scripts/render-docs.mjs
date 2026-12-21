@@ -18,7 +18,7 @@ const siteDir = join(scriptDir, '..');
 const OUT_DIR = join(siteDir, 'docs');
 
 const PAGES = [
-  { source: 'usage.md', title: '使用手册 — dsh-orchestra' },
+  { source: 'usage.md', title: '使用手册 — Lura' },
 ];
 
 function die(msg) { console.error(`render-docs: ${msg}`); process.exit(1); }
@@ -236,9 +236,9 @@ function page(title, body, sourceName, shell) {
 
 <header class="nav" id="nav" data-od-id="nav">
   <div class="wrap nav-inner">
-    <a class="brand" href="../" aria-label="dsh-orchestra 官网">
+    <a class="brand" href="../" aria-label="Lura 官网">
       ${shell.brandSvg}
-      <span>dsh-orchestra</span>
+      <span>Lura</span>
     </a>
     <div class="nav-actions">
       ${shell.themeButton}
@@ -268,7 +268,7 @@ ${body}
     <div class="footer-brand">
       <a class="brand" href="../" aria-label="回到官网">
         ${shell.brandSvg}
-        <span>dsh-orchestra</span>
+        <span>Lura</span>
       </a>
       <p>把不可靠的智能单元，组装成可保证交付质量的图系统。</p>
     </div>

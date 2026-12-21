@@ -1103,7 +1103,7 @@ test('web-ui 正常启动不占位；缺命令、版本过旧和缺模板给对�
   const block = { kind: 'patch-missing', preset: 'node@1.x', bundled: true } as const;
   const guide = launchGuide({ block, warnings: [] })!;
   assert.match(guide.title, /node@1.x/);
-  assert.ok(guide.steps.some(s => typeof s !== 'string' && s.command === 'dsh-orchestra presets install'));
+  assert.ok(guide.steps.some(s => typeof s !== 'string' && s.command === 'lura presets install'));
   const custom = launchGuide({ block, warnings: [], customHome: 'private-home' })!;
   assert.match(JSON.stringify(custom.steps), /--home/);
   assert.doesNotMatch(JSON.stringify(custom.steps), /private-home/);
@@ -1123,7 +1123,7 @@ test('web-ui 密钥指引给出登录、环境变量与重启路径，不把凭�
   const combined = launchGuide({ warnings: ['legacy-settings', 'config-elsewhere', 'credentials-unconfirmed'] })!;
   assert.match(combined.title, /凭据/);
   assert.match(JSON.stringify(combined.steps), /旧配置.*第三方/);
-  assert.deepEqual(combined.steps.filter(s => typeof s !== 'string').map(s => s.command), ['dsh web', 'dsh-orchestra doctor --fix']);
+  assert.deepEqual(combined.steps.filter(s => typeof s !== 'string').map(s => s.command), ['dsh web', 'lura doctor --fix']);
 });
 
 test('web-ui 自动规划只概述选择，依据和未选方案原文不混进摘要', () => {

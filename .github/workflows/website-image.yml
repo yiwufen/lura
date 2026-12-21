@@ -4,7 +4,7 @@ name: website-image
 # docs 使用手册在镜像构建期由 docs/usage.md 现场渲染（Dockerfile builder 阶段）——
 # 仓库不提交渲染产物，无手工同步步、无新鲜度门禁（§8.52）。
 # 版本语义 = commit：latest 是跟随指针，sha- 是不可变锚点；npm 版本号不进镜像标签（两个版本宇宙不混用，npm-release 流程不变）。
-# 镜像：ghcr.io/yiwufen/dsh-orchestra-web（私有仓库 → 首次推送创建私有 package；部署机拉取需 PAT（read:packages）先 docker login ghcr.io）。
+# 镜像：ghcr.io/yiwufen/lura-web（私有仓库 → 首次推送创建私有 package；部署机拉取需 PAT（read:packages）先 docker login ghcr.io）。
 on:
   push:
     branches: [main]
@@ -31,7 +31,7 @@ jobs:
       - name: 镜像标签（latest + sha）
         id: tags
         run: |
-          echo "tags=ghcr.io/yiwufen/dsh-orchestra-web:latest,ghcr.io/yiwufen/dsh-orchestra-web:sha-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tags=ghcr.io/yiwufen/lura-web:latest,ghcr.io/yiwufen/lura-web:sha-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: 构建并推送
         uses: docker/build-push-action@v6
