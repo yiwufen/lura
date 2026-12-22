@@ -40,12 +40,15 @@ slug 是 `<home>/projects/` 下的目录名。source 是 `init` 时记下的本�
 usage: presets install [--home <dir>] [--presets <src-dir>]
 ```
 
-把随包 `presets/` 里的 12 个模板整个复制到 `<home>/presets/`，旧的先清掉，重复执行没问题。另外做两件事：
+官方 preset 不需要安装：它们随 npm 包一起装，Lura 直接从包里读（升级 Lura 即升级）。这条命令做的是环境装配和用户目录对齐，第一次装好 Lura 后跑一次即可，升级后一般不用再跑；重复执行没问题。它做三件事：
 
 - 在 `$DSH_HOME/profiles/orchestra-node` 装 orchestra-node profile（用 pnpm link 到随包的插件，最多等 180 秒）。失败只是警告（警告里带 pnpm 的错误码；Windows 上常见原因是没有符号链接权限——开「开发者模式」后重跑），退回黑盒模式。本机没装 dsh（只用 Codex）时这一步整个跳过：输出 `node profile: 已跳过（dsh 不在场；codex 运行时不依赖 dsh profile）`，不往 `$DSH_HOME` 写东西，也不跑 pnpm。
 - 把别的 dsh profile（比如 dsh web）里已经配好的模型配置，同步到这个 profile 的 `cordis.patch.yml`。旧版本留在 `<home>/dsh/settings.yaml` 里的全局配置会被一次性迁移过来，原文件改名成 `.migrated` 留着。模型和凭据见[模型与凭据](#模型与凭据)。
+- 把 `<home>/presets/` 里和官方同名的旧副本对齐到随包版本：安装后没改过的（0.9.1 及更早版本复制进去的）直接删掉，内容和包里的一样，随包版本接管；改过的算你的定制，移进 `<home>/presets/.retired/<id>` 留着，随包版本接管。想继续用某个定制副本，把它从 `.retired/` 拷回去就行。
 
-`--presets <src-dir>` 换一个安装源目录（默认是随包的 `presets/`）。输出 `installed:`、`presets:`、`model profile patch:`、`node profile:`、`codex runtime:` 五行。注册表是整份复制的：CLI 升级后随包 preset 变了，`<home>/presets/` 里的旧副本不会自己更新，重跑一次即可（见[升级](#升级)）；`doctor` 会逐个报出不一致的 preset。
+`--presets <src-dir>` 是另一种用法：把 `<src-dir>` 里的每个 preset 装进 `<home>/presets/`（同 id 的旧副本先移进 `.retired/`），不动其他 preset——自定义 preset 放进用户目录就是耐久的，不会被执行这条命令清掉。从 src 装进去的副本清单标 `custom`，即使和官方同 id 也算你的定制、优先生效。
+
+输出 `presets:`（随包数 + 用户数）、`bundled:`（随包 id）、`retired:` / `cleaned:`（让位保留的副本 / 删掉的与随包相同的副本，有才打）、`installed:`（`--presets` 装入的 id，有才打）、`model profile patch:`、`node profile:`、`codex runtime:` 几行。
 
 ### run
 
@@ -235,7 +238,7 @@ zai-coding-cn
 usage: doctor [--verify] [--fix] [--home <dir>]
 ```
 
-检查节点运行时配好没有：dsh 这边逐项查，再报告 Codex 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 0.2 以上（没装 dsh 但 Codex 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex`；两个都没有才是红项）；`<home>/presets/` 里的注册表副本和随包版本逐个对账（旧版安装、手改、缺目录都报 `! preset '<id>' 注册表副本与随包版本不一致（…）——重跑 lura presets install`）；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh（只用 Codex）时，dsh 侧那几项整段跳过，只打一行 `- dsh 侧检查已跳过（…）：dsh 不在场；codex 运行时不依赖这些`，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看 Codex 段和注册表对账。
+检查节点运行时配好没有：dsh 这边逐项查，再报告 Codex 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 0.2 以上（没装 dsh 但 Codex 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex`；两个都没有才是红项）；注册表先报一行随包几个 + 用户几个，再把 `<home>/presets/` 里和官方同名的副本逐个判身份——安装后没改过的报一行中性提示（已由随包接管，`presets install` 可清理），改过的报 `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install`；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh（只用 Codex）时，dsh 侧那几项整段跳过，只打一行 `- dsh 侧检查已跳过（…）：dsh 不在场；codex 运行时不依赖这些`，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看 Codex 段和注册表对账。
 
 - `--verify`：再跑一次 `dsh --dump-config`，核对上面那些模型配置真的被注进去了。
 - `--fix`：把别的 profile（主要是 dsh web）里的 `llm-pi-ai` 配置抄进 orchestra-node 的 patch。provider 合并，同名的以源为准，Lura 自己有的保留，源里删掉的不跟着删；全局缺省只补空缺，不覆盖已有值。`presets install` 也会做同样的同步，所以在 dsh web 里改过模型配置以后，跑一次 `doctor --fix` 就行。

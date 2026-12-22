@@ -56,13 +56,13 @@ npm install -g @lihangcz/lura
 npm install -g @deepseek-ai/dsh@latest
 npm install -g @lihangcz/lura
 dsh web                               # 完成模型设置后，另开终端继续
-lura presets install
+lura presets install                  # 首次装配：接入 dsh 增强模式、同步模型配置（官方 preset 随包，不需要安装）
 lura init /path/to/your-repo --name demo
 lura web
 # web: http://127.0.0.1:8787（Ctrl-C 停止；在跑 run 不受影响，可 resume）
 ```
 
-从旧版升级：`npm i -g @lihangcz/lura@latest` 之后重跑一次 `lura presets install`，注册表副本才和随包版本对齐（`doctor` 会报不一致的 preset）。详见[升级](docs/usage.md#升级)。
+从旧版升级：`npm i -g @lihangcz/lura@latest` 即可。官方 preset 随包直接读取，升级自动跟进；`<home>/presets/` 里你自己放进去的定制或自定义 preset 原样保留、照常优先生效。旧版本复制进去的官方副本不用管：没改过的自动由随包版本接管，改过的算你的定制（`doctor` 会提示）。详见[升级](docs/usage.md#升级)。
 
 > **Windows 安全提示**　所有真实任务节点（含规划和验证）都会请求 `danger-full-access`，可用当前账户权限修改工作区外的文件。仅运行可信的任务、仓库和模板。详见[使用手册](docs/usage.md#windows-permissions)。
 
@@ -101,7 +101,7 @@ lura run --project demo --task "实现用户登录接口" --graph code-loop
 |---|---|
 | `init <git-url\|本地路径>` | 注册项目（建立 bare 基座仓） |
 | `projects` | 列全部已注册项目（slug、源、run 数、最新状态——slug 找回与跨项目概览读口） |
-| `presets install` | 安装内置 preset 与模型配置 |
+| `presets install` | 首次环境装配：接入 dsh 增强模式、同步模型配置、对齐用户目录里的官方副本（官方 preset 随包直接读取，升级不需要重跑） |
 | `run --project --task` | 跑一个任务（默认 compose 两段式，可 `--graph` 指定、`--base` 选起点分支、`--runtime codex` 换运行时） |
 | `resume --project --run [--retry]` | 续跑被中断的 run（孤儿尝试按 crash 收敛）；`--retry` 对失败的 run 追加一次尝试，已完成节点不重跑 |
 | `confirm --project --run` | 人工门禁放行续跑；`--abort` 显式放弃 |

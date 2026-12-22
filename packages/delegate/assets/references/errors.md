@@ -19,11 +19,11 @@
 |---|---|
 | `dsh <版本> < 0.2：Lura 仅支持 dsh ≥0.2…` | dsh 太旧。升级 dsh（`npm install -g @deepseek-ai/dsh@latest`），或者降级 Lura |
 | `检测到 llm-pi-ai 配置在别处…` / `检测到 dsh 0.1.x 时代的 ~/.dsh/settings.yaml` | dsh 0.2 以后模型配置按 profile 存。跑 `presets install` 或 `doctor --fix`，它会把 dsh web 那边的模型配置抄过来，再跑 `doctor` 确认 |
-| `preset '<id>' missing node.patch.yml at …; run 'presets install' first` | 真跑前先 `presets install` |
-| `preset '<id>' not installed (looked in <dir>)` | 图引用的 preset 不在注册表里。跑 `presets install`，或者用 `--presets` 指到正确的目录 |
+| `preset '<id>' missing node.patch.yml at …` | 这个副本不完整，多半是 `<home>/presets/<id>` 里的定制副本：补齐 `node.patch.yml`，或删掉该副本目录改用随包版本 |
+| `preset '<id>' not installed (looked in <用户目录> + 随包)` | 图引用的 preset 既不在随包也不在用户目录：自定义 preset 放进 `<home>/presets/`，或用 `--presets` 指到正确目录 |
 | `graph <名>@<版本> rejected (N errors): …` | 图没过校验，错误会全列出来，带节点和边的位置：类型接不上（`type break — …`）、成环（`cycle in edges …`）、路由缺 `max`、preset 版本对不上等。照着清单改 |
-| `environment requires 'dsh' not found on PATH（随包 preset 已不要求 dsh 在 PATH；若从旧版升级，请重跑 lura presets install）` | 多半是 0.8 以前装的注册表副本（旧 preset 要求 dsh 在 PATH）。先重跑 `presets install`；确实要用 dsh 运行时而没装 dsh，再去[环境与安装](#环境与安装)装，或者发起时带 `--runtime codex` |
-| `! preset '<id>' 注册表副本与随包版本不一致（…，由 <版本> 安装）——重跑 lura presets install`（doctor） | `<home>/presets/` 里的副本和当前 CLI 随包的不一样：升级过、手改过或缺目录。重跑 `presets install`（会整份覆盖，自定义 preset 的耐久做法见[presets install](#presets-install)） |
+| `environment requires 'dsh' not found on PATH（随包 preset 已不要求 dsh 在 PATH；报错来自用户目录里的定制副本时，改该副本或删掉它）` | 要求 dsh 的是 `<home>/presets/<id>` 里你自己改过的定制副本（随包 preset 不要求 dsh）。改该副本的 `environment`，或删掉它改用随包版本；确实要用 dsh 运行时而没装 dsh，再去[环境与安装](#环境与安装)装，或者发起时带 `--runtime codex` |
+| `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install`（doctor） | `<home>/presets/<id>` 是你改过的副本，它优先于随包版本。属预期就忽略；要回到随包版本重跑 `presets install`（副本移进 `.retired/`，可找回） |
 | `node '<节点>' 需要 vision（model_requires），有效型号 '…' 无 image 输入声明…--node-model <节点>=<provider>/<型号>` | 这个节点要能看图，它的型号却只声明了文本输入。用 `--node-model` 换成 `models` 里标 `· vision` 的型号，或者改用不带 `model_requires: [vision]` 的 preset |
 | `codex 环境检查未过：未定位到 codex 命令…` | 带了 `--runtime codex` 但 Codex CLI 不在 PATH。按[装 Codex](#装-codex可选第二运行时)装好；本机装有 dsh 的话也可以去掉 `--runtime` 用 dsh 跑 |
 | `dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到 codex（…）：加 --runtime codex 发起…` | 本机只有 Codex、发起时没带 `--runtime`。加 `--runtime codex`（网页上把运行时选 Codex），或者按[装 dsh 与配模型凭据](#装-dsh-与配模型凭据)装 dsh；提示「codex 也不在 PATH」则是两个都没装，至少装一个 |
@@ -45,6 +45,6 @@
 | `--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph…` | 逐节点覆盖只在显式选图时可用。不选图时由 composer 现场构图，发起时节点还没定 |
 | `未知模型 '<模型>'` / `未知思考深度 '<深度>'` | 模型写成 `<provider>/<型号>`，可选的见 `models`（值域随 `--runtime`：Codex 要写 `codex/<型号>`）；深度 dsh 是 off、high、max，Codex 以报错里列出的值为准。检查拼写 |
 | 网页：「找不到 Codex 命令行工具」/「未确认 Codex 登录状态」 | 发起表单的「运行时」选了 Codex。前者按[装 Codex](#装-codex可选第二运行时)装好后点「重新检查」；后者在终端 `codex login` 登录后再检查（点「重新检查」即可，不用重启网页服务）。本机装有 dsh 的话也可以把运行时切回 dsh |
-| `节点 '<node>' 声明的默认型号 '…' 不在模型清单…重跑 presets install` | 旧 home 里的 preset 没刷新。重跑 `presets install` |
+| `节点 '<node>' 声明的默认型号 '…' 不在模型清单…` | 这个 preset 写的型号本机模型目录里没有。用 `--node-model` 换一个 `models` 里列出的型号；若是 `<home>/presets/` 里的定制副本，改它的 `model:` |
 | `节点覆盖引用了图中不存在的节点 '<node>'` | 覆盖的键是图里的节点名，检查拼写。在发起表单里点图选节点不会出这个错 |
 | `git <args> failed (exit N): …` | git 命令失败了，后面跟着 stderr 的最后几行，多半是源仓库的状态有问题 |
