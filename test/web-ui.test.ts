@@ -1802,9 +1802,10 @@ test('web-ui 运行时读面（ADR-032）：run 页头行短名 + 节点会话�
   assert.equal(runtimeTag('dsh'), null);
   assert.equal(runtimeTag(undefined), null);
   // 节点会话页与抽屉/执行记录共用同一句人话：生产方的 reason 代码词不进正文
-  const codex = unavailableSession('unsupported-runtime：Codex 运行时的节点会话读取未支持（本版本）；节点工具与用量见运行时事件');
+  const codex = unavailableSession('unsupported-runtime：Lura 读面不解析 Codex 会话档；节点会话由 Codex 自行落盘（早期运行的一次性会话未保存），用 codex resume 或 Codex 桌面端按实例 worktree 目录查看；节点工具与用量见运行时事件');
   assert.match(codex, /Codex 运行时/);
-  assert.match(codex, /不提供会话回放/);
+  assert.match(codex, /由 Codex 自己保存/);
+  assert.match(codex, /codex resume/);
   assert.doesNotMatch(codex, /unsupported-runtime/);
   assert.match(unavailableSession('no-worktree：x'), /缺少/);
   assert.match(unavailableSession('session-not-found：x'), /未找到会话记录/);

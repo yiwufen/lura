@@ -329,7 +329,7 @@ test('codex 桥接主路径：initialize → thread/start → turn/start，usage
   assert.equal(ts['cwd'], cwd);
   assert.equal(ts['approvalPolicy'], 'never');
   assert.equal(ts['sandbox'], 'workspace-write');
-  assert.equal(ts['ephemeral'], true, '会话 ephemeral（不落 rollout，读面诚实降级）');
+  assert.equal(ts['ephemeral'], undefined, '会话落盘（ADR-032 修订四）：不传 ephemeral，rollout 由 Codex 自首轮 turn 起写入其会话目录');
   assert.equal(ts['model'], 'gpt-fake');
   assert.equal(ts['developerInstructions'], '你是编码工程师（coder）', 'preset persona → developerInstructions');
   assert.deepEqual(ts['config'], {
@@ -368,7 +368,7 @@ test('codex 桥接终态：failed → 退出 1 + reason（token 语义 = max-tok
   assert.deepEqual(
     maxTokens.last,
     { type: 'turn', n: 1, reason: 'max-tokens', error: 'token limit reached' },
-    '夹具默认错误 = token limit reached；宿主错误文本随 turn 行落盘（否则 ephemeral 会话里再也看不到）',
+    '夹具默认错误 = token limit reached；宿主错误文本随 turn 行落盘（run 事件是不依赖会话档的主读面）',
   );
   const other = await run('failed', 'network down');
   assert.equal(other.code, 1);
@@ -406,7 +406,7 @@ test('codex 桥接回退：握手失败 / thread 失败 → codex exec 黑盒（
     assert.equal(calls[0]!.cmd.file, process.execPath, '回退沿用同一宿主命令前缀');
     assert.equal(calls[0]!.cwd, cwd);
     assert.deepEqual(calls[0]!.args, [
-      'exec', '-C', cwd, '--ephemeral',
+      'exec', '-C', cwd,
       '--add-dir', '/repo-extra', '-c', 'sandbox_workspace_write.network_access=true',
       '-s', 'workspace-write',
       '-m', 'gpt-fake',
@@ -432,7 +432,7 @@ test('codex 桥接回退：握手失败 / thread 失败 → codex exec 黑盒（
       return 1;
     },
   });
-  assert.deepEqual(plain[0], ['exec', '-C', cwd, '--ephemeral', '-s', 'danger-full-access', '--skip-git-repo-check', 'j']);
+  assert.deepEqual(plain[0], ['exec', '-C', cwd, '-s', 'danger-full-access', '--skip-git-repo-check', 'j']);
   // 回退真实 spawn 路径：夹具 exec 形态记录 argv 并按 FAKE_CODEX_EXEC_CODE 退出
   const record = join(cwd, 'exec.jsonl');
   // 黑盒回退的 spawn 继承宿主 env（无测试缝）——记录路径经父进程 env 传入
@@ -456,7 +456,7 @@ test('codex 桥接回退：握手失败 / thread 失败 → codex exec 黑盒（
   // thread-fail 形态：握手成功已被记录，回退的 exec 记录紧随其后（黑盒只记录 argv）
   assert.deepEqual(
     readRecord(record).filter((r) => r.kind === 'exec'),
-    [{ kind: 'exec', params: ['exec', '-C', cwd, '--ephemeral', '-s', 'workspace-write', '--skip-git-repo-check', '真实 spawn 回退'] }],
+    [{ kind: 'exec', params: ['exec', '-C', cwd, '-s', 'workspace-write', '--skip-git-repo-check', '真实 spawn 回退'] }],
   );
 });
 

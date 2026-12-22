@@ -1,9 +1,12 @@
 /**
  * 假 codex（测试夹具）：同一入口模拟 app-server（JSON-RPC stdio）与 exec（黑盒）两个形态。
  * 模式经 FAKE_CODEX_MODE（逗号分隔可组合）：failed / interrupt / hang（turn 不自动结束，供下行
- * inject/cancel 测试）/ handshake-fail / thread-fail / steer-reject。
+ * inject/cancel 测试）/ handshake-fail / thread-fail / steer-reject / no-models。
  * 调用与参数经 FAKE_CODEX_RECORD 追加记录，供断言 argv 与协议事实。
  * FAKE_CODEX_WRITE=<相对路径>：turn 开始时在 cwd 落一份文件（端到端：让 file 信道契约可过）。
+ * FAKE_CODEX_AMBIENT_MODEL=<型号>：宿主自身配置的缺省型号（thread/start 不带 model 时才用到；缺省 gpt-fake）——
+ * 把它设成与 model/list 的 isDefault 不同的值，即可复现「Lura 展示的缺省档 ≠ 宿主自解析的缺省档」的漂移场景。
+ * 模式 no-models：model/list 返回错误（目录不可读 → 产品侧诚实空目录）。
  */
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -78,6 +81,9 @@ function handle(msg) {
       });
     case 'model/list': {
       record('model/list', msg.params);
+      if (modes.has('no-models')) {
+        return write({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'model list unavailable' } });
+      }
       if (modes.has('model-pages') && msg.params?.cursor === undefined) {
         return write({ jsonrpc: '2.0', id: msg.id, result: { data: [{ id: 'gpt-fake', displayName: 'Fake GPT', isDefault: true }], nextCursor: 'p2' } });
       }
@@ -112,12 +118,14 @@ function handle(msg) {
         return write({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'thread rejected' } });
       }
       record('thread/start', msg.params);
+      const resolvedModel = msg.params?.model ?? (process.env.FAKE_CODEX_AMBIENT_MODEL ?? 'gpt-fake');
+      record('thread-model', { requested: msg.params?.model ?? null, resolved: resolvedModel });
       return write({
         jsonrpc: '2.0',
         id: msg.id,
         result: {
           thread: { id: 'th-fake', environments: [], extra: null, sessionId: 'sess-fake' },
-          model: msg.params?.model ?? 'gpt-fake',
+          model: resolvedModel,
           modelProvider: 'openai',
           serviceTier: null,
           disabledPluginIds: [],

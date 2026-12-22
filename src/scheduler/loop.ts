@@ -926,7 +926,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       // dsh = headless + 双 --patch（含 orchestra-node 增强探测）；codex = 桥接或 codex exec 黑盒。
       // env 继承父环境（R5：编排变量不走 .env 走进程 env）；ORCH_NODE 恒注入由适配器承担。
       // 模型覆盖（ADR-016 修订 → ADR-025）：run 覆盖 > spec 声明的节点默认型号；覆盖链末端
-      // = 运行时缺省档（dsh 恒生成 agent-default-model patch；codex 无覆盖时不传 -m）
+      // = 运行时缺省档，两运行时都由适配器显式钉住（dsh 恒生成 agent-default-model patch；
+      // codex 取目录 isDefault 显式传 -m / thread/start.model，ADR-032 修订三）
       const ovModel = nodeModels?.[node.name] ?? node.spec.model;
       const ovEffort = nodeEfforts?.[node.name];
       mkdirSync(agentDir, { recursive: true });

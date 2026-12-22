@@ -38,7 +38,7 @@ https://github.com/user-attachments/assets/76bb2f71-7016-4954-9732-47dc5acf6dd6
 | Node.js | ≥ 24 | 运行时 |
 | git | 在 PATH | 项目基座与代码制品信道 |
 | dsh | 在 PATH（与 Codex 至少装一个） | 节点智能体的运行底座之一，缺省运行时（要求 ≥ 0.2） |
-| Codex CLI | 在 PATH（与 dsh 至少装一个） | 第二运行时，也可以是唯一的运行时：`run --runtime codex` 把同一套 preset 跑在 Codex 上（`npm install -g @openai/codex` 并 `codex login`；桥接随包，不需 pnpm）。只装 Codex 时 `presets install` / `doctor` 自动跳过 dsh 侧；图工坊仍需 dsh |
+| Codex CLI | 在 PATH（与 dsh 至少装一个） | 第二运行时，也可以是唯一的运行时：`run --runtime codex` 把同一套 preset 跑在 Codex 上（`npm install -g @openai/codex` 并 `codex login`；桥接随包，不需 pnpm；节点会话由 Codex 自己落盘，`codex resume` 可查）。只装 Codex 时 `presets install` / `doctor` 自动跳过 dsh 侧；图工坊仍需 dsh |
 | pnpm | 可选 | 节点代理增强模式（插件已随包，pnpm 仅用于 profile 装配）；缺失自动降级黑盒模式，不影响交付 |
 | docker | 可选 | deploy 节点构建镜像（本机有 daemon 时）与 `gc` 回收镜像 |
 
