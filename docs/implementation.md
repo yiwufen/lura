@@ -159,6 +159,13 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - 根节点（无入边）：`lastReadySeq === 0` 才派发（首轮或 routed 重置后恰好一次）；
 - 每轮循环从磁盘全量重放 fold（日志小、确定性；崩溃恢复零额外机制）。
 
+### 6.9.1 失败 run 续跑（[ADR-034](./decisions.md#adr-034)）
+
+- `src/scheduler/reopen.ts` 是续命目标选择的唯一咽喉（纯函数，只读 fold 态）：每（节点, 轨）取最新实例，最新实例为 failed 的轨各追加一次尝试（fanout 多轨同失败全部重臂）；无失败轨时回退最后一条 `routed` 的 goto 节点，只接受已派发过的非 fanout 单轨；都没有返回空数组。
+- 写侧 `resumeRun` 在 `resume --retry` 且进入时已 failed 时：先按普通 resume 收敛孤儿与未收集 attempt（续命路径收敛失败不止步，避免重开后遗留 running 相位落死锁判定），再对每个目标追加一条 `run_reopened` control 事件——原子清终态并生成 ready 实例，随后交 `runGraph` 按既有就绪/派发/路由语义续跑。`delivered`/`aborted` 保持幂等零事件；非终态 run 带 `--retry` 等价普通 resume。
+- fold 给 `run_reopened` 创建的实例标 `reopened`（推导字段，非持久）：该首个尝试不继承自动重试退避（`retryBackoffMs` 前置短路），人已经等过、点击即派发；之后的自动重试仍按图退避。
+- 读面共用同一目标选择：`reconcile` 的 `RunView.reopenable`（failed ∧ 有可续目标）供 Web 按钮与 `status` 列表标记；`report`/`status` 在失败终态后给出 `lura resume … --retry` 命令。
+
 ### 6.10 节点代理协议落地（v1.5 / M5）
 
 契约见 [node-protocol.md](./node-protocol.md)；本节是 supervisor 侧消费实现。

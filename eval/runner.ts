@@ -126,6 +126,7 @@ function emptyFacts(): RunFacts {
     nodes: [],
     routes: [],
     redLoops: 0,
+    reopened: 0,
     failures: [],
     enhanced: false,
     tokens: null,

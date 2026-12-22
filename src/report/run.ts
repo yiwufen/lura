@@ -9,6 +9,7 @@ import { artifactsRef } from '../repo/refs.ts';
 import { lsArtifacts } from '../repo/artifacts/materialize.ts';
 import { gitBuffer } from '../repo/git.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
+import { reopenTargets } from '../scheduler/reopen.ts';
 import { basename } from 'node:path';
 import type { Envelope } from '../events/types.ts';
 import type { InstVerdict } from './verdicts.ts';
@@ -96,6 +97,11 @@ export async function buildRunReport(opts: {
   out.push(
     `图：${state.run?.graph ?? '?'}    运行时：${state.run?.runtime ?? 'dsh'}    状态：${status}    总时长：${wall}`,
   );
+  // ADR-034：续命轮数与最近一次续命目标（事件日志即可见，零新增状态）
+  const reopened = events.filter((ev): ev is Extract<Envelope, { type: 'run_reopened' }> => ev.type === 'run_reopened');
+  if (reopened.length > 0) {
+    out.push(`继续执行：${reopened.length} 轮（最近一次 ${reopened[reopened.length - 1]!.inst}）`);
+  }
   // v5 两段式（ADR-010）：run 图身份经 graph_adopted 切换——compose 阶段与采纳来源在此可见；
   // 决策记录（唯一审计锚点）从登记树读制品渲染——理由走文件不走事件（指针纪律）
   let decision: RoutingDecision | null = null;
@@ -271,6 +277,11 @@ export async function buildRunReport(opts: {
       const s = state.insts.get(inst);
       const missing = rec.contract && !rec.contract.ok ? `；缺失：${rec.contract.missing.join('；')}` : '';
       out.push(`  ${inst}（${s?.node ?? '?'} 第 ${s?.attempt ?? '?'} 次）：${rec.failed.kind}${missing}${rec.failed.retry ? '（已安排重试）' : ''}`);
+    }
+    // 续命建议（ADR-034）：与 resume --retry 同一目标选择（reopen.ts）——有可续目标才建议，规划拒绝等不给
+    if (reopenTargets(state).length > 0) {
+      const cmd = `lura resume ${opts.slug !== undefined ? `--project ${opts.slug} ` : ''}--run ${runId} --retry`;
+      out.push(`  继续执行：${cmd}（保留已完成节点，从失败处追加一次尝试）`);
     }
     // 重跑建议（T18.2，ADR-010 决策 4 + D-9）：升级边默认不产、M17 对账复用挂起——
     // composer 选中单节点图后终态失败，显式图重跑是误路由唯一补救

@@ -574,21 +574,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   }
 
   function renderHeadActions(d: RunDetail): void {
-    if (d.terminal !== null) {
-      if (d.terminal.status === 'delivered') {
-        renderDelivery();
-        return;
-      }
-      const task = d.run?.task;
-      if (d.terminal.status === 'failed' && task?.trim()) {
-        const retry = el('button', { title: '核对项目和任务后再发起' }, ['重新发起…']);
-        retry.onclick = () => openRetry(task);
-        headActions.replaceChildren(retry);
-        return;
-      }
-      headActions.replaceChildren();
-      return;
-    }
     if (actioning) {
       headActions.replaceChildren(el('span', { class: 'muted' }, ['正在处理…']));
       return;
@@ -608,6 +593,31 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           renderHeadActions(d);
         });
     };
+    if (d.terminal !== null) {
+      if (d.terminal.status === 'delivered') {
+        renderDelivery();
+        return;
+      }
+      if (d.terminal.status === 'failed') {
+        const task = d.run?.task;
+        // 可续命由服务端按 resume --retry 同一目标选择推导（ADR-034 / ADR-019：前端不复制推导）
+        const buttons: HTMLButtonElement[] = [];
+        if (d.summary.reopenable) {
+          const again = el('button', { class: 'primary', title: '保留已完成的节点，从失败处继续执行' }, ['继续执行']);
+          again.addEventListener('click', () => fire([again], () => api.resume(slug, runId, { retry: true })));
+          buttons.push(again);
+        }
+        if (task?.trim()) {
+          const retry = el('button', { title: '核对项目和任务后再发起' }, ['重新发起…']);
+          retry.onclick = () => openRetry(task);
+          buttons.push(retry);
+        }
+        headActions.replaceChildren(...buttons);
+        return;
+      }
+      headActions.replaceChildren();
+      return;
+    }
     if (d.summary.awaitingGate) {
       const pass = el('button', { class: 'primary' }, ['放行']);
       const abort = el('button', { class: 'danger' }, ['放弃']);

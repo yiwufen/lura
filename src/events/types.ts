@@ -93,6 +93,19 @@ export interface RunTerminalEvent {
   mainline?: string;
   why: string;
 }
+/** 失败 run 续命（ADR-034）：`resume --retry` 对 failed run 追加一次尝试——
+ * 清除终态、run 回 running，并按 inst/attempt 生成 ready 实例。一个事件原子完成
+ * 「重开 + 派发」，避免两事件之间断电留下"终态已清、就绪未落"的悬置窗口。
+ * by 是触发者词（v1 仅 user = CLI/Web 显式动作）；调度事实以随后的 ready 实例为准。 */
+export interface RunReopenedEvent {
+  type: 'run_reopened';
+  by: 'user';
+  inst: string;
+  node: string;
+  attempt: number;
+  /** fanout 轨（ADR-008）；非 fanout 缺省 */
+  slot?: number;
+}
 /** 人工门禁触发（v4，ADR-009 决策 3）：消费者派发时命中 interrupts——在跑自然收尾后 run 暂停；
  * 事件既存 = 该边 run 内已确认（一次性门禁），重臂后再次通过不再拦 */
 export interface InterruptFiredEvent {
@@ -180,6 +193,7 @@ export type Event =
   | StopRequestedEvent
   | GraphAdoptedEvent
   | RunTerminalEvent
+  | RunReopenedEvent
   | NodeHelloEvent
   | NodeUsageEvent
   | NodeInjectedEvent
@@ -202,6 +216,7 @@ export const EVENT_KIND: Record<Event['type'], EventKind> = {
   registered: 'control',
   attempt_failed: 'control',
   run_terminal: 'control',
+  run_reopened: 'control',
   worktree_added: 'observe',
   spawned: 'observe',
   exited: 'observe',

@@ -16,6 +16,8 @@ export interface RunSummary {
   done: number;
   total: number;
   awaitingGate: boolean;
+  /** 失败 run 可续命（ADR-034）：显示「继续执行」；服务端 reconcile 推导，前端不自行判定 */
+  reopenable: boolean;
   orphans: number;
   task: string | null;
   /** run 发起的节点运行时（run_started 推导）；旧日志缺席 = dsh，不造假补值 */
@@ -387,11 +389,11 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(abort ? { abort: true } : {}),
     }),
-  resume: (slug: string, runId: string) =>
+  resume: (slug: string, runId: string, opts?: { retry?: boolean }) =>
     request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/resume`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: '{}',
+      body: JSON.stringify(opts?.retry === true ? { retry: true } : {}),
     }),
   stop: (slug: string, runId: string) =>
     request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/stop`, {

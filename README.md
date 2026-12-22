@@ -103,7 +103,7 @@ lura run --project demo --task "实现用户登录接口" --graph code-loop
 | `projects` | 列全部已注册项目（slug、源、run 数、最新状态——slug 找回与跨项目概览读口） |
 | `presets install` | 安装内置 preset 与模型配置 |
 | `run --project --task` | 跑一个任务（默认 compose 两段式，可 `--graph` 指定、`--base` 选起点分支、`--runtime codex` 换运行时） |
-| `resume --project --run` | 续跑被中断的 run（孤儿尝试按 crash 收敛） |
+| `resume --project --run [--retry]` | 续跑被中断的 run（孤儿尝试按 crash 收敛）；`--retry` 对失败的 run 追加一次尝试，已完成节点不重跑 |
 | `confirm --project --run` | 人工门禁放行续跑；`--abort` 显式放弃 |
 | `stop --project --run` | 停止运行中的 run（Ctrl+C 语义命令化；run 驻留非终态，可 resume / confirm --abort） |
 | `status --project [--run]` | 列项目全部 run / 看单个 run 逐节点状态 |

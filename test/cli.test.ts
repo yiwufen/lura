@@ -423,6 +423,51 @@ test('cli: SIGINT 中断 → resume 命令续跑 delivered（T4.2 端到端）',
   ok(statusRes.stdout.includes('requirement-2: succeeded'), `应产生 crash 重试实例: ${statusRes.stdout}`);
 });
 
+test('cli: failed run → resume --retry 追加一次尝试 delivered（ADR-034 端到端）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# retry smoke\n' });
+  const home = join(root, 'home');
+
+  const first = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'retry-smoke',
+    '--task', '失败续命冒烟',
+    '--source', src,
+    '--graph', V2_GRAPH,
+    '--home', home,
+    '--presets', FIXTURES,
+    '--fake',
+    '--inject', 'coding=contract-missing',
+  ]);
+  strictEqual(first.code, 1, first.stdout + first.stderr);
+  ok(first.stdout.includes('failed'), first.stdout);
+
+  const eventsDir = join(home, 'projects', 'retry-smoke', 'events');
+  const runFile = readdirSync(eventsDir).find((f) => f.endsWith('.jsonl'))!;
+  const runId = runFile.slice(0, -'.jsonl'.length);
+
+  const resumeRes = await sh(process.execPath, [
+    CLI, 'resume', '--project', 'retry-smoke', '--run', runId,
+    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES, '--fake', '--retry',
+  ]);
+  strictEqual(resumeRes.code, 0, resumeRes.stderr + resumeRes.stdout);
+  ok(resumeRes.stdout.includes('delivered'), resumeRes.stdout);
+
+  const events = readFileSync(join(eventsDir, `${runId}.jsonl`), 'utf8');
+  ok(events.includes('"type":"run_reopened"'), '续命事件落日志');
+  const statusRes = await sh(process.execPath, [
+    CLI, 'status', '--project', 'retry-smoke', '--run', runId, '--home', home,
+  ]);
+  ok(statusRes.stdout.includes('terminal: delivered'), statusRes.stdout);
+  ok(statusRes.stdout.includes('coding-4: succeeded'), `应产生续命实例 coding-4: ${statusRes.stdout}`);
+
+  const reportRes = await sh(process.execPath, [
+    CLI, 'report', '--project', 'retry-smoke', '--run', runId, '--home', home,
+  ]);
+  ok(reportRes.stdout.includes('继续执行：1 轮'), `报告应呈现继续执行轮数: ${reportRes.stdout}`);
+});
+
 /** 用户副本内的 git 便捷调用（-C cwd，输出 trim） */
 function q(cwd: string, args: readonly string[]): Promise<string> {
   return new Promise((resolve, reject) =>

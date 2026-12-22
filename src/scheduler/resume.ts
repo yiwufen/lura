@@ -15,6 +15,7 @@ import { fold } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import { removeWorktree } from '../repo/worktree.ts';
 import { runGraph, failAttemptNow, type RunCtx, type RunResult } from './loop.ts';
+import { reopenTargets } from './reopen.ts';
 import { ensureGroupDead } from './process.ts';
 import { NodeEventTail, pluginTurnText, refineFailureKind } from './nodeevents.ts';
 
@@ -37,6 +38,8 @@ export interface ResumeOptions {
   signal?: AbortSignal;
   /** stop_requested 事件信号名来源（cli rig；缺省则事件不记 signal） */
   stopSignalName?: () => 'SIGINT' | 'SIGTERM' | null;
+  /** ADR-034 失败 run 续命：对 failed 终态追加一次尝试（每次调用只加一次，不自动循环） */
+  retry?: boolean;
 }
 
 export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
@@ -46,9 +49,12 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
   if (existing.length === 0) {
     throw new Error(`resume: no event log for run '${opts.runId}'`);
   }
-  const state = fold(existing);
-  if (state.terminal?.status) {
-    // 已终态：幂等返回既有结果（runGraph 的终态防御同款语义）
+  let state = fold(existing);
+  // 续命只对用户动手时已 failed 的 run 生效：中断 run 带 --retry 若在收敛中判失败，按普通 resume 返回失败
+  const reopenEligible = opts.retry === true && state.terminal?.status === 'failed';
+  if (state.terminal?.status && !reopenEligible) {
+    // 已终态：幂等返回既有结果（runGraph 的终态防御同款语义）。
+    // ADR-034：只有 failed 可续（续命路径落到下方收敛 + 重开）；delivered/aborted 带 --retry 也幂等、零事件。
     return {
       runId: opts.runId,
       status: state.terminal.status,
@@ -66,6 +72,9 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
 
   // 孤儿收敛（design §10.6）：先确保进程组死透（存活即杀），再落事件走图语义
   const ctx: RunCtx = { run: opts.runId, graph: opts.graph, repoDir: opts.repoDir, log, inflight: new Map() };
+  // ADR-034：续命路径上孤儿收敛判出的 run 失败不止步——其余在途实例仍须收敛完（否则重开后
+  // 遗留 running 相位落死锁判定），终态由随后的 run_reopened 清除；非续命路径保持终态后零事件。
+  const stopOnFail = !opts.retry;
   const spawnedPid = new Map<string, number>();
   for (const ev of existing) {
     if (ev.type === 'spawned') spawnedPid.set(ev.inst, ev.pid);
@@ -112,7 +121,7 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     if (s.worktree) {
       await removeWorktree(opts.repoDir, s.worktree.path, { force: true }).catch(() => undefined);
     }
-    if (failed) return failed;
+    if (failed && stopOnFail) return failed;
   }
 
   // 未收集 attempt（v4 硬化）：进程已退出但收集/登记未落——无需杀进程，
@@ -133,7 +142,29 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     if (s.worktree) {
       await removeWorktree(opts.repoDir, s.worktree.path, { force: true }).catch(() => undefined);
     }
-    if (failed) return failed;
+    if (failed && stopOnFail) return failed;
+  }
+
+  // ADR-034 续命：目标以收敛后的事件日志为准——每条失败轨各追加一次尝试（目标选择见 reopen.ts）。
+  // 只对进入时已 failed 的 run 生效；非终态 run 带 --retry 等价普通 resume。
+  if (reopenEligible) {
+    state = fold(log.readAll());
+    if (state.terminal?.status === 'failed') {
+      const targets = reopenTargets(state);
+      if (targets.length === 0) {
+        throw new Error(
+          `resume --retry：run '${opts.runId}' 没有可续的失败节点尝试（规划拒绝执行、fanout goto 或未派发过 goto 等）——按原因修任务或图后重新发起`,
+        );
+      }
+      for (const target of targets) {
+        if (state.insts.has(target.inst)) {
+          throw new Error(
+            `resume --retry：目标实例 '${target.inst}' 已存在——事件日志与 attempt 编号不一致，拒绝续命`,
+          );
+        }
+        log.append({ type: 'run_reopened', by: 'user', ...target });
+      }
+    }
   }
 
   return runGraph({

@@ -164,6 +164,8 @@ interface RunSummary {
   done: number;
   total: number;
   awaitingGate: boolean;
+  /** 失败 run 可续命（ADR-034，reconcile 推导）：前端只渲染，不自行判定 */
+  reopenable: boolean;
   orphans: number;
   task: string | null;
   /** run 级运行时（ADR-032）：新日志必有；旧日志缺席 = dsh，不造假补值 */
@@ -179,6 +181,7 @@ function summarize(runId: string, view: RunView): RunSummary {
     done: view.done,
     total: view.total,
     awaitingGate: view.awaitingGate,
+    reopenable: view.reopenable,
     orphans: view.orphans.length,
     task: view.task ?? null,
     ...(view.runtime !== undefined ? { runtime: view.runtime } : {}),
@@ -1237,6 +1240,7 @@ export function startWebServer(opts: {
           const b = body !== null && typeof body === 'object' ? (body as Record<string, unknown>) : {};
           const args = [parts[5]!, '--project', slug, '--run', runId, '--home', home];
           if (parts[5] === 'confirm' && b.abort === true) args.push('--abort');
+          if (parts[5] === 'resume' && b.retry === true) args.push('--retry');
           if (presetsDir !== undefined) args.push('--presets', presetsDir);
           const pid = spawnCli(args);
           return jsonResponse(res, 202, { ok: true, pid });

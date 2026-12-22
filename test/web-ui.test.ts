@@ -374,7 +374,7 @@ test('web-ui 路由：会话式壳路由（run/节点会话/studio）+ 未知回
 test('web-ui partitionRuns：工作台三分组（门禁优先/未终态进行/终态最近，各自时间倒序）', () => {
   const mk = (slug: string, run: string, status: string, awaitingGate: boolean, updatedAt?: number) => ({
     slug,
-    runs: [{ run, graph: 'g', status, done: 1, total: 2, awaitingGate, orphans: 0, task: `任务 ${run}`, ...(updatedAt !== undefined ? { updatedAt } : {}) }],
+    runs: [{ run, graph: 'g', status, done: 1, total: 2, awaitingGate, reopenable: false, orphans: 0, task: `任务 ${run}`, ...(updatedAt !== undefined ? { updatedAt } : {}) }],
   });
   const { gate, running, recent } = partitionRuns([
     mk('a', 'r-gate', 'running', true, 100),
