@@ -50,7 +50,7 @@ export interface Delivery {
   mainline: string | null;
   /** 节点 → preset@版本（制品树 .meta，运行时写的溯源） */
   presets: Record<string, string>;
-  tokens: { folded: number; raw: UsageRaw } | null;
+  tokens: { total: number; raw: UsageRaw } | null;
   wallS: number;
   redLoops: number;
   /** 事件日志的修改时间（ISO）：run 之间的先后 */

@@ -192,8 +192,6 @@ export interface GroupReport {
   attribution: { root: AttributionClass; clean: number; count: number; missed: number }[];
   unattributed: number;
   cost: {
-    foldedTotal: number | null;
-    foldedMedian: number | null;
     rawTotal: number | null;
     rawMedian: number | null;
     wallMedianS: number | null;
@@ -406,12 +404,10 @@ function attributionSection(rows: readonly SuiteRow[]): { attribution: GroupRepo
 }
 
 function costSection(rows: readonly SuiteRow[]): GroupReport['cost'] {
-  const metered = rows.filter((r) => r.tokens.folded !== null);
+  const metered = rows.filter((r) => r.tokens.total !== null);
   return {
-    foldedTotal: sum(metered.map((r) => r.tokens.folded)),
-    foldedMedian: median(metered.map((r) => r.tokens.folded!)),
-    rawTotal: sum(metered.map((r) => r.tokens.raw)),
-    rawMedian: median(metered.filter((r) => r.tokens.raw !== null).map((r) => r.tokens.raw!)),
+    rawTotal: sum(metered.map((r) => r.tokens.total)),
+    rawMedian: median(metered.map((r) => r.tokens.total!)),
     wallMedianS: median(rows.map((r) => r.wallS)),
     limited: count(rows, (r) => r.limited),
     metered: metered.length,
@@ -617,7 +613,7 @@ export function renderGroup(g: GroupReport): string[] {
   out.push(`归因分布（假设，复跑证实前只叫候选）：${[...roots, ...(g.unattributed > 0 ? [`无问题 ${g.unattributed}`] : [])].join(' · ') || '-'}`);
   const c = g.cost;
   out.push(
-    `成本：折算合计 ${tokens(c.foldedTotal)}（中位 ${tokens(c.foldedMedian)}）· 原始合计 ${tokens(c.rawTotal)}（中位 ${tokens(c.rawMedian)}）· ` +
+    `成本：合计 ${tokens(c.rawTotal)}（中位 ${tokens(c.rawMedian)}）· ` +
       `墙钟中位 ${c.wallMedianS === null ? '-' : `${Math.round(c.wallMedianS)}s`} · 撞限流 ${c.limited} · 有用量读数 ${c.metered}/${g.units}`,
   );
   for (const inv of g.invalid) out.push(`  无效 ${inv.unit}：${inv.reasons.join('；')}`);

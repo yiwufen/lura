@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { attribute, type AttributionCard } from './attribute.ts';
 import { readJsonl } from './anchors.ts';
 import { judgeInterception, reasonHit, type Interception } from './intercept.ts';
-import { admit, looksLimited, localDay, rawTotal, type LedgerRow } from './ledger.ts';
+import { admit, looksLimited, localDay, normalizeLedgerRow, type LedgerRow, type LegacyLedgerRow } from './ledger.ts';
 import { dshHomeOf, launchProduct, reconcile } from './launch.ts';
 import { complianceOf, type Compliance } from './compliance.ts';
 import { sessionLimitHits } from './sessions.ts';
@@ -103,7 +103,7 @@ const FILE_OUTPUT_DIR = '.dsh-outputs';
 /** 真跑准入（ADR-028 决策 9）：没有台账、日限用尽、熔断触发、没带隔离 dsh home——都拒绝发起。返回 null = 放行 */
 function gateRealRun(input: UnitInput, set: string): string | null {
   if (input.ledgerFile === undefined) return '真跑必须带日限台账（ledgerFile）：没有台账的发起一律拒绝';
-  const decision = admit(readJsonl<LedgerRow>(input.ledgerFile), { set, ignoreBreaker: input.ignoreBreaker });
+  const decision = admit(readJsonl<LedgerRow | LegacyLedgerRow>(input.ledgerFile).map(normalizeLedgerRow), { set, ignoreBreaker: input.ignoreBreaker });
   if (!decision.ok) return decision.reason;
   if (input.dshHome === undefined || !existsSync(join(input.dshHome, 'profiles', 'orchestra-node'))) {
     return '真跑必须带备好料的隔离 dsh home（dshHome，先跑 isolate）：没有它节点会话无 profile 可用';
@@ -243,8 +243,7 @@ export async function runUnit(input: UnitInput): Promise<UnitResult> {
       day: localDay(),
       at: new Date().toISOString(),
       set,
-      folded: facts.tokens?.folded ?? null,
-      raw: rawTotal(facts.tokens?.raw),
+      total: facts.tokens?.total ?? null,
       limited,
     };
     appendFileSync(input.ledgerFile, `${JSON.stringify(row)}\n`);

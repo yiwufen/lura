@@ -221,12 +221,12 @@ test('e2e v2: 预算软着陆在修复轮生效——多轮任务的 guard 逐 i
     coderSpec,
     readFileSync(coderSpec, 'utf8').replace(
       'budget: { wall_clock_s: 1800, max_attempts: 2 }',
-      'budget: { wall_clock_s: 600, max_tokens: 10000 }',
+      'budget: { wall_clock_s: 600, max_tokens: 30000 }',
     ),
   );
   const reg = loadRegistry(presets);
 
-  // ADR-017 口径：3000+3500+20000×0.1 = 8500 落软线区间 [8000, 10000)
+  // ADR-017 修订一：3000+3500+20000 = 26500 落软线区间 [24000, 30000)
   const usage = { uncachedInputTokens: 3000, outputTokens: 3500, cacheReadTokens: 20_000, cacheWriteTokens: 0 };
   const result = await runGraph({
     root: proj.root,

@@ -16,4 +16,4 @@ completion: |-
   它是人审合并 diff 的依据，各维度有则必述。
   解决完成后运行仓库可用的测试或检查，确认合并不破坏功能（能跑则跑，跑不了在结论中如实说明）。
   所有提交保持在当前分支，提交保持纯净——inputs/ 与 .dsh-outputs/ 是流水线内部目录，永不进分支。
-budget: { wall_clock_s: 1800, max_tokens: 1000000 }
+budget: { wall_clock_s: 1800, max_tokens: 8000000 }  # 8M：ADR-017 修订一，缓存读恢复全价（原 1M 系折算期校准）

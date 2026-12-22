@@ -37,9 +37,9 @@ test('rosterEntries：发行版 presets 的 composer 行带预算，且至少一
   const roster = rosterEntries(loadRegistry(RELEASE_PRESETS));
   const composer = roster.find((r) => r.preset.startsWith('composer@'));
   assert.ok(composer, 'composer 在注册表');
-  assert.deepEqual(composer.budget, { wallClockS: 1800, maxTokens: 1000000 });
+  assert.deepEqual(composer.budget, { wallClockS: 1800, maxTokens: 8000000 });
   const line = rosterLines([composer])[1]!;
-  assert.ok(line.includes('（consumes []，produces [graph, routing-decision]；预算 1800s / 1000000 tokens）'), line);
+  assert.ok(line.includes('（consumes []，produces [graph, routing-decision]；预算 1800s / 8000000 tokens）'), line);
   assert.ok(roster.some((r) => typeof r.description === 'string' && r.description.length > 0), '至少一个 preset 带 preset.yml description');
 });
 

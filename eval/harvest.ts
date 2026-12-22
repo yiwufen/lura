@@ -28,8 +28,7 @@ export interface CostRow {
   n: number;
   /** 有用量读数的 run 数 */
   metered: number;
-  medianFolded: number | null;
-  medianRaw: number | null;
+  medianTokens: number | null;
 }
 
 export interface Harvest {
@@ -134,7 +133,7 @@ export async function harvest(opts: HarvestOptions): Promise<Harvest> {
     registry.push({ id, repo, installed, used, status });
   }
 
-  // 成本：按图给中位数（折算与原始口径并列）
+  // 成本：按图给中位数（四桶原样和）
   const costMap = new Map<string, ScannedDelivery[]>();
   for (const d of runs) costMap.set((d.graph ?? '?').replace(/@.*$/, ''), [...(costMap.get((d.graph ?? '?').replace(/@.*$/, '')) ?? []), d]);
   const cost: CostRow[] = [...costMap.entries()]
@@ -142,8 +141,7 @@ export async function harvest(opts: HarvestOptions): Promise<Harvest> {
       graph,
       n: ds.length,
       metered: ds.filter((d) => d.tokens !== null).length,
-      medianFolded: median(ds.filter((d) => d.tokens !== null).map((d) => d.tokens!.folded)),
-      medianRaw: median(ds.map(rawOf).filter((x): x is number => x !== null)),
+      medianTokens: median(ds.map(rawOf).filter((x): x is number => x !== null)),
     }))
     .sort((a, b) => b.n - a.n);
 
@@ -177,9 +175,9 @@ export function renderHarvest(h: Harvest, out: (s: string) => void): void {
   out(`\n失败分层（图 × 末次失败的节点 × 类别）：\n`);
   if (h.failures.length === 0) out('  （无）\n');
   for (const f of h.failures) out(`  ${String(f.n).padStart(3)}  ${f.graph.padEnd(18)} ${f.node.padEnd(14)} ${f.kind}\n`);
-  out(`\n成本中位数（折算 / 原始，ADR-017 口径并列；只计有读数的 run）：\n`);
+  out(`\n成本中位数（四桶原样和；只计有读数的 run）：\n`);
   for (const c of h.cost) {
-    out(`  ${c.graph.padEnd(20)} n=${String(c.n).padStart(3)} 有读数 ${String(c.metered).padStart(3)}  折算 ${c.medianFolded === null ? '—' : K(c.medianFolded)}  原始 ${c.medianRaw === null ? '—' : K(c.medianRaw)}\n`);
+    out(`  ${c.graph.padEnd(20)} n=${String(c.n).padStart(3)} 有读数 ${String(c.metered).padStart(3)}  中位 ${c.medianTokens === null ? '—' : K(c.medianTokens)}\n`);
   }
   out(`\n裁决待办 ${h.pending.length} 条：`);
   const byWhy = h.pending.reduce<Map<string, number>>((m, p) => m.set(p.why, (m.get(p.why) ?? 0) + 1), new Map());

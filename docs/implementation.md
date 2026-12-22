@@ -254,7 +254,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 参数、退出码和故障排查统一见[使用手册](./usage.md)。维护 [CLI](../src/cli.ts) 时核对以下边界。
 
 - 不指定图时先运行 compose，采纳图通过同一套静态检查后冻结。续跑优先显式图，其次已采纳制品，再按图身份解析。见 [ADR-010](./decisions.md#adr-010)。
-- run 预算作为 composer 的输入，节点预算由 supervisor 执行。计量见 [ADR-017](./decisions.md#adr-017)。
+- run 预算作为 composer 的输入，节点预算由 supervisor 执行。计量口径 = 四桶原样相加（[ADR-017](./decisions.md#adr-017) 修订一）。
 - `fetch` 物化同名分支。`merge` 按副本有无 origin 决定方向，`pr` 按本地路径源或 URL 源选择推送路径。参见设计 §7.5 及 [ADR-015](./decisions.md#adr-015)、[ADR-018](./decisions.md#adr-018)、[ADR-022](./decisions.md#adr-022)。
 
 ## 8. 实测记录

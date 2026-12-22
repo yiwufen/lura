@@ -171,6 +171,24 @@ test('eval suite（FAKE）: 报告的每一格各有一个单元占住；续跑�
   assert.equal(settledUnits(after).size, 6);
 });
 
+test('eval suite: 修订一之前的结果行 tokens 记 {folded, raw}——读回时 raw 就是 total，读面只剩单一口径', (t) => {
+  const dir = workDir(t, 'legacy');
+  const file = join(dir, 'results.jsonl');
+  const base = { unit: 'u', set: 'seed:x', invalid: [], fake: true };
+  const lines = [
+    { ...base, unit: 'metered', tokens: { folded: 100, raw: 800 } },
+    { ...base, unit: 'unmetered', tokens: { folded: null, raw: null } },
+    { ...base, unit: 'fresh', tokens: { total: 900 } },
+  ];
+  writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`);
+  const rows = readRows(file);
+  assert.deepEqual(
+    rows.map((r) => r.tokens.total),
+    [800, null, 900],
+  );
+  assert.equal(rows.some((r) => 'folded' in r.tokens), false);
+});
+
 test('eval suite: 准入拒绝的单元不发起、不落行——续跑时自然轮到', async (t) => {
   const dir = workDir(t, 'refused');
   const prepared = join(dir, 'dsh'); // 准入只认「带了含 profile 的隔离 dsh home」
@@ -178,7 +196,7 @@ test('eval suite: 准入拒绝的单元不发起、不落行——续跑时自�
   const items = [itemOf((await loadSeeds()).find((s) => s.id === 'paginate-edges')!, 'a'), itemOf((await loadSeeds()).find((s) => s.id === 'paginate-edges')!, 'b')];
   const runDir = join(dir, 'run');
   mkdirSync(runDir, { recursive: true });
-  appendFileSync(join(runDir, 'ledger.jsonl'), `${JSON.stringify({ unit: 'earlier', day: localDay(new Date()), at: new Date().toISOString(), set: 'seed:x', folded: 100_000_000, raw: 100_000_000, limited: false })}\n`);
+  appendFileSync(join(runDir, 'ledger.jsonl'), `${JSON.stringify({ unit: 'earlier', day: localDay(new Date()), at: new Date().toISOString(), set: 'seed:x', total: 100_000_000, limited: false })}\n`);
   // 测试用结果目录里的台账，不碰真实的全局长账
   const outcome = await runSuite(items, { dir: runDir, fake: false, dshHome: prepared, ledgerFile: join(runDir, 'ledger.jsonl') });
   assert.match(outcome.stopped ?? '', /日限/);

@@ -77,7 +77,7 @@ async function run(
   });
 }
 
-/** 预算口径读数：in/out 四六开、无缓存桶 → 折算值 = total */
+/** 预算口径读数：in/out 四六开、无缓存桶 → total = 四桶和 */
 const usageOf = (total: number): Record<string, number> => {
   const i = Math.round(total * 0.4);
   return { uncachedInputTokens: i, outputTokens: total - i, cacheReadTokens: 0, cacheWriteTokens: 0 };
