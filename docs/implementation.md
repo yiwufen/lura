@@ -27,7 +27,7 @@ dsh 管理会话存档，Web 只读回放。运行时独立维护事件、制品
 - **适配器**：`src/nodespec/runtime.ts` 定义 `RuntimeId = 'dsh' | 'codex'` 与适配器接口（探测、模型目录、思考深度词表、argv 映射）。run 级选择，写入 `run_started.runtime`，续跑回放不切换。
 - **增强**：`packages/codex-node-runner` 以 `codex app-server --stdio` 为宿主，实现与 dsh 插件同形的节点代理协议（hello/usage/turn/tool 上行，inject→`turn/steer`、cancel→`turn/interrupt` 下行）。桥接随主包分发（构建产物 `dist/codex-node-runner/`），缺席或 `--no-plugin` 即黑盒。
 - **黑盒**：`codex exec -C <worktree> --ephemeral [--add-dir <repoDir>] -s <policy> [-m <model>] [-c model_reasoning_effort=<effort>] [-c developer_instructions=<persona>] --skip-git-repo-check <jobText>`。Windows 用 `danger-full-access`（与 ADR-031 修订一同理），POSIX 用 `workspace-write` 加 `--add-dir` 并开 `sandbox_workspace_write.network_access`。
-- **模型目录**：`model/list` 经同一 app-server 握手读取（零模型调用），provider 固定 `codex`，复合 id `codex/<model>`；不可读 = 空目录诚实降级。人格（node.patch.yml 的 system-prompt.persona）作为 `developerInstructions` 注入，黑盒经 `developer_instructions` 配置注入。
+- **模型目录**：`model/list` 经同一 app-server 握手读取（零模型调用），provider 固定 `codex`，复合 id `codex/<model>`；不可读 = 空目录诚实降级。覆盖链末端的全局缺省档（`isDefault`）在节点 spawn 时由适配器显式钉住——桥接 `thread/start.model`、黑盒 `-m`，与发起期能力校验同一事实源，不交宿主自读配置（[ADR-032 修订三](./decisions.md#adr-032)）；适配器完整声明 `ORCH_CODEX_*`，未设项置空、不继承父环境。人格（node.patch.yml 的 system-prompt.persona）作为 `developerInstructions` 注入，黑盒经 `developer_instructions` 配置注入。
 - **读面**：Codex 节点会话以 ephemeral 发起（不落 rollout），会话档首期不进 dsh 会话读路径；图工坊仍只跑 dsh。
 
 ## 3. 技术选型

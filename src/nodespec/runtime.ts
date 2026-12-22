@@ -58,7 +58,8 @@ export interface RuntimeExecutableOptions {
   /** 节点进程 cwd（本次物化的 worktree） */
   cwd: string;
   enhanced: boolean;
-  /** 节点有效型号（复合 id，已按运行时目录解析）；undefined = 运行时自己的缺省档 */
+  /** 节点有效型号（复合 id，已按运行时目录解析）；undefined = 运行时目录的全局缺省档（适配器解析并显式钉住；
+   *  目录无缺省 = 交运行时自身配置） */
   model?: string;
   effort?: string;
   /** 运行时私有装配目录（随 worktree GC 自清） */
@@ -78,7 +79,7 @@ export interface RuntimeAdapter {
   /** 思考深度值域（`--node-effort` 校验源） */
   efforts(): readonly string[];
   modelCatalog(): ModelCatalog;
-  /** 运行时的缺省档（覆盖链末端；型号缺席 = 运行时自身配置缺省） */
+  /** 运行时的缺省档（覆盖链末端，spawn 时显式钉住；型号缺席 = 运行时自身配置缺省） */
   baseModel(): { provider: string; model: string; reasoningEffort?: string };
   executable(opts: RuntimeExecutableOptions): RuntimeExecutable;
 }
@@ -129,6 +130,12 @@ const dshRuntime: RuntimeAdapter = {
   },
 };
 
+/** codex 全局缺省档的型号段：`model/list` 的 isDefault——发起期能力校验、`models` 标注与节点 spawn 三处同一事实源；
+ *  目录不可读或无 isDefault = undefined（诚实省略，交宿主自身配置） */
+function codexDefaultModelId(): string | undefined {
+  return readCodexModelCatalog().groups.find((g) => g.provider === CODEX_PROVIDER)?.models.find((m) => m.isDefault)?.id;
+}
+
 const codexRuntime: RuntimeAdapter = {
   id: 'codex',
   probe: ({ pathEnv } = {}) => {
@@ -144,13 +151,9 @@ const codexRuntime: RuntimeAdapter = {
   },
   efforts: () => codexEfforts(),
   modelCatalog: () => readCodexModelCatalog(),
-  baseModel: () => {
-    const catalog = readCodexModelCatalog();
-    const def = catalog.groups.find((g) => g.provider === CODEX_PROVIDER)?.models.find((m) => m.isDefault);
-    return { provider: CODEX_PROVIDER, model: def?.id ?? '' };
-  },
+  baseModel: () => ({ provider: CODEX_PROVIDER, model: codexDefaultModelId() ?? '' }),
   executable: (o) => {
-    // 覆盖链末端已由 loop 解析成复合 id；codex 运行时只认 codex provider（他域型号 = 配置错误，fail-loud）
+    // run 覆盖已由 loop 解析成复合 id；codex 运行时只认 codex provider（他域型号 = 配置错误，fail-loud）
     const split = o.model === undefined ? null : splitComposite(o.model);
     if (o.model !== undefined && split === null) {
       throw new Error(`codex 运行时：型号 '${o.model}' 须为 <provider>/<型号> 复合形态`);
@@ -160,22 +163,25 @@ const codexRuntime: RuntimeAdapter = {
         `codex 运行时不提供 provider '${split[0]}'（型号 '${o.model}'）——请改选 codex/<型号> 或用 --node-model 覆盖`,
       );
     }
-    const model = split?.[1];
+    // 覆盖链末端（ADR-016 决策 4 / ADR-032 修订三）：无覆盖 = 运行时目录的全局缺省档，由适配器解析并显式钉住，
+    // 与发起期能力校验同一事实源；不把缺省解析委托给宿主进程去读自身配置（~/.codex/config.toml 可被外部工具
+    // 随时改写，委托即「Lura 展示并校验的型号」与「宿主执行的型号」分叉）。目录不可读 = 诚实省略。
+    const model = split?.[1] ?? codexDefaultModelId();
     const persona = readPresetPersona(o.presetsDir, o.presetId);
     // Windows 与 ADR-031 修订一同理：多写根在当前执行器下不可用，统一全权限
     const sandbox = graphNodePermissionMode() ?? 'workspace-write';
     if (o.enhanced) {
+      // 适配器完整拥有 ORCH_CODEX_*：未设项显式置空串（runner 的 env() 视为缺席），不从父进程环境继承——
+      // 继承面若带 ORCH_CODEX_MODEL / ORCH_CODEX_REPO_DIR，节点会跑在 Lura 未解析、未展示、未校验的型号或写根上
       return {
         exe: { file: process.execPath, args: [codexRunnerEntry('runner'), o.jobText] },
         env: {
           ORCH_NODE: '1',
-          ...(model !== undefined ? { ORCH_CODEX_MODEL: model } : {}),
-          ...(o.effort !== undefined ? { ORCH_CODEX_EFFORT: o.effort } : {}),
+          ORCH_CODEX_MODEL: model ?? '',
+          ORCH_CODEX_EFFORT: o.effort ?? '',
           ORCH_CODEX_SANDBOX: sandbox,
-          ...(sandbox === 'workspace-write' && o.workspace?.repoDir !== undefined
-            ? { ORCH_CODEX_REPO_DIR: o.workspace.repoDir }
-            : {}),
-          ...(persona !== undefined ? { ORCH_CODEX_PERSONA: persona } : {}),
+          ORCH_CODEX_REPO_DIR: sandbox === 'workspace-write' ? (o.workspace?.repoDir ?? '') : '',
+          ORCH_CODEX_PERSONA: persona ?? '',
         },
       };
     }

@@ -219,6 +219,10 @@ function checkRealAssets(home: string, registry: Registry, graph: FrozenGraph, r
     if (probe.version === null) process.stderr.write('警告: 已找到 codex 命令，但无法核实版本。\n');
     // 登录态只作发起处提示（不读密钥、不代登录）——与 web 预检同口径
     if (!codexLoggedIn()) process.stderr.write('警告: codex 未登录（codex login status 未通过）——发起前先 codex login\n');
+    // 目录为空 = 无 isDefault 可钉（节点型号交 Codex 自身配置，能力校验亦无事实源）——发起处如实提示，与 models 同口径
+    if (getRuntime('codex').modelCatalog().groups.length === 0) {
+      process.stderr.write('警告: codex 模型目录为空（app-server 不可达或未安装）——节点型号无法由 Lura 钉住，将交 Codex 自身配置的缺省型号\n');
+    }
   } else {
     // 缺省运行时是 dsh：只装了 Codex 的用户最容易在这里撞墙——发车前拦住并指路，不等 run 创建后 spawn ENOENT
     if (!resolveExecutable('dsh')) {

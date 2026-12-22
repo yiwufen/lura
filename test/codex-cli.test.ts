@@ -104,9 +104,40 @@ test('codex CLI：run --runtime codex 真跑前置检查经假 codex 通过 → 
   assert.ok(list.stdout.includes(`${runId}  codex-cli@1.0.0  codex  delivered  1/1 inst`), list.stdout);
   // 内置 preset 的人格（node.patch.yml system-prompt.persona）经适配器到 thread/start.developerInstructions
   const rec = readFileSync(record, 'utf8').split('\n').filter((l) => l.trim().length > 0).map((l) => JSON.parse(l) as { kind: string; params: unknown });
-  const ts = rec.find((r) => r.kind === 'thread/start')!.params as { developerInstructions?: string; approvalPolicy?: string };
+  const ts = rec.find((r) => r.kind === 'thread/start')!.params as { developerInstructions?: string; approvalPolicy?: string; model?: string };
   assert.equal(ts.approvalPolicy, 'never');
   assert.ok(typeof ts.developerInstructions === 'string' && ts.developerInstructions.length > 0, '真实 preset 的人格注入 developerInstructions');
+  assert.equal(ts.model, 'gpt-fake', '真实 CLI 路径：无 --node-model 的节点钉目录缺省档（经 models 目录 → 适配器 → runner → thread/start）');
+});
+
+test('codex CLI：模型目录不可读 = 发起处一句警告、缺省档钉不住（thread/start 无 model，交宿主自身配置）、run 照常交付', async (t) => {
+  const { home, env } = isolatedEnv(t);
+  await installPresets(home, env);
+  const src = join(tmpRoot(t), 'src');
+  await makeSrcRepo(src, { 'README.md': '# codex cli no-models\n' });
+  const record = join(home, 'codex-record.jsonl');
+  const graphFile = join(home, 'single.yml');
+  writeFileSync(
+    graphFile,
+    'graph: codex-cli-nomodels@1.0.0\nnodes:\n  requirement: { preset: req-analyst@1.x, produces: [spec] }\nedges: []\n',
+  );
+  const res = await sh(
+    [
+      'run', '--project', 'codex-cli-nomodels', '--task', '写一份需求规格', '--source', src,
+      '--graph', graphFile, '--runtime', 'codex', '--home', home,
+    ],
+    { ...env, FAKE_CODEX_MODE: 'no-models', FAKE_CODEX_AMBIENT_MODEL: 'gpt-ambient', FAKE_CODEX_WRITE: '.dsh-outputs/spec.md', FAKE_CODEX_RECORD: record },
+  );
+  assert.equal(res.code, 0, res.stderr + res.stdout);
+  assert.match(
+    res.stderr,
+    /^警告: codex 模型目录为空（app-server 不可达或未安装）——节点型号无法由 Lura 钉住，将交 Codex 自身配置的缺省型号$/m,
+  );
+  assert.match(res.stdout, /delivered/, res.stdout);
+  const rec = readFileSync(record, 'utf8').split('\n').filter((l) => l.trim().length > 0).map((l) => JSON.parse(l) as { kind: string; params: unknown });
+  const ts = rec.find((r) => r.kind === 'thread/start')!.params as { model?: string };
+  assert.equal(ts.model, undefined, '空目录钉不住 → 不传 model（诚实省略，不伪造型号）');
+  assert.deepEqual(rec.find((r) => r.kind === 'thread-model')!.params, { requested: null, resolved: 'gpt-ambient' }, '宿主落到自身配置缺省——正是发起处警告所说的事实');
 });
 
 test('codex CLI：宿主命令只经 PATH（npm 形态 shim，无 ORCH_CODEX_CMD_JSON）——spawnPlan 方言下 models 与桥接 run 仍通', async (t) => {

@@ -1,7 +1,8 @@
 /**
  * 节点运行时适配器（ADR-032）离线验证：run 级运行时解析、codex 探测（安装/版本/增强件）、
  * 思考深度词表、model/list 目录归一、黑盒 `codex exec` argv（双平台方言）、增强件可执行体与 env、
- * persona → developerInstructions、非 codex provider 型号 fail-loud、读侧型号解析；dsh 适配器回归。零模型调用。
+ * persona → developerInstructions、非 codex provider 型号 fail-loud、读侧型号解析；覆盖链末端 = 目录缺省档由适配器
+ * 显式钉住（空目录诚实省略）与 ORCH_CODEX_* 不继承父环境（ADR-032 修订三）；dsh 适配器回归。零模型调用。
  */
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -159,9 +160,14 @@ test('codex 黑盒可执行体：`codex exec` argv 事实（POSIX：workspace-wr
     '--skip-git-repo-check', 'job 文本（含 空格与"引号"）',
   ]);
   assert.deepEqual(linux.env, { ORCH_NODE: '1' }, '黑盒只需防递归闸');
-  // 无额外写根 / 无型号 / 无深度：对应参数缺席（跟运行时自身缺省）
+  // 无额外写根 / 无 run 覆盖 / 无深度：型号钉目录缺省档（isDefault），其余参数缺席
   const bare = getRuntime('codex').executable(base);
-  assert.deepEqual(bare.exe.args, ['exec', '-C', cwd, '--ephemeral', '-s', 'workspace-write', '-c', `developer_instructions=${readPresetPersona(presets, 'coder')}`, '--skip-git-repo-check', 'job 文本（含 空格与"引号"）']);
+  assert.deepEqual(bare.exe.args, ['exec', '-C', cwd, '--ephemeral', '-s', 'workspace-write', '-m', 'gpt-fake', '-c', `developer_instructions=${readPresetPersona(presets, 'coder')}`, '--skip-git-repo-check', 'job 文本（含 空格与"引号"）']);
+  // 目录不可读（无 isDefault）= 钉不住 → 诚实省略 -m，交宿主自身配置（发起处另有警告）
+  setCodexModelCatalogOverride({ groups: [] });
+  const noCatalog = getRuntime('codex').executable(base);
+  assert.ok(!noCatalog.exe.args.includes('-m'), '空目录不传 -m');
+  setCodexModelCatalogOverride(FAKE_CATALOG);
   // 无人格的 preset：不传 developer_instructions
   const noPersona = getRuntime('codex').executable({ ...base, presetId: 'no-such-preset' });
   assert.ok(!noPersona.exe.args.some((a) => String(a).startsWith('developer_instructions=')));
@@ -191,11 +197,58 @@ test('codex 增强件可执行体：随包 runner + env 配置（型号/深度/�
     ORCH_CODEX_PERSONA: persona,
   });
   const bare = run({});
-  assert.deepEqual(bare.env, { ORCH_NODE: '1', ORCH_CODEX_SANDBOX: 'workspace-write', ORCH_CODEX_PERSONA: persona }, '型号/深度缺席 = 运行时自身缺省');
+  assert.deepEqual(bare.env, {
+    ORCH_NODE: '1',
+    ORCH_CODEX_MODEL: 'gpt-fake',
+    ORCH_CODEX_EFFORT: '',
+    ORCH_CODEX_SANDBOX: 'workspace-write',
+    ORCH_CODEX_REPO_DIR: '',
+    ORCH_CODEX_PERSONA: persona,
+  }, '无覆盖 = 钉目录缺省档；未设项显式置空串（runner 视为缺席），不从父环境继承');
   setPlatformDialectOverride('win32');
   const win = run({ workspace: { spec: { outputs: {} } as never, repoDir: '/repo/x' } });
   assert.equal(win.env['ORCH_CODEX_SANDBOX'], 'danger-full-access');
-  assert.equal(win.env['ORCH_CODEX_REPO_DIR'], undefined, '全权限下写根无意义，不传');
+  assert.equal(win.env['ORCH_CODEX_REPO_DIR'], '', '全权限下写根无意义，置空不继承');
+});
+
+test('codex 缺省档钉住与 env 隔离：空目录诚实省略；父环境的 ORCH_CODEX_* 一个都不泄漏到 runner；黑盒同钉', (t) => {
+  isolated(t);
+  const root = tmpRoot(t);
+  const cwd = join(root, 'wt');
+  // 无人格的 preset：persona 也走「未设项置空」分支
+  const base = { presetsDir: repoPresetsDir(), presetId: 'no-such-preset', jobText: 'j', cwd, enhanced: true, agentDir: join(root, 'agent') };
+  // 父环境带满适配器私有键（Lura 自身跑在 codex 节点内 / 用户 shell 导出过）——runner 一个都不该收到
+  const saved: Record<string, string | undefined> = {};
+  for (const k of ['ORCH_CODEX_MODEL', 'ORCH_CODEX_EFFORT', 'ORCH_CODEX_REPO_DIR', 'ORCH_CODEX_PERSONA']) {
+    saved[k] = process.env[k];
+    process.env[k] = 'leaked';
+  }
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  // 目录不可读：钉不住 → 显式清空（runner 视为缺席 → 交宿主自身配置），绝不继承 leaked
+  setCodexModelCatalogOverride({ groups: [] });
+  const empty = getRuntime('codex').executable(base);
+  assert.equal(empty.env['ORCH_CODEX_MODEL'], '', '空目录：型号置空，不继承父环境');
+  assert.equal(empty.env['ORCH_CODEX_EFFORT'], '', '无覆盖：深度置空，不继承父环境');
+  assert.equal(empty.env['ORCH_CODEX_REPO_DIR'], '', '无写根：置空，不继承父环境（写根是沙箱面）');
+  assert.equal(empty.env['ORCH_CODEX_PERSONA'], '', '无人格：置空，不继承父环境');
+  // 目录可读：钉 isDefault，压过父环境的泄漏值
+  setCodexModelCatalogOverride(FAKE_CATALOG);
+  const pinned = getRuntime('codex').executable(base);
+  assert.equal(pinned.env['ORCH_CODEX_MODEL'], 'gpt-fake', 'isDefault 压过父环境 leaked');
+  assert.equal(pinned.env['ORCH_CODEX_EFFORT'], '', 'codex 目录无缺省深度事实：深度仍置空（不伪造）');
+  // 显式覆盖 > 缺省档
+  assert.equal(getRuntime('codex').executable({ ...base, model: 'codex/gpt-fake-mini' }).env['ORCH_CODEX_MODEL'], 'gpt-fake-mini');
+  // 黑盒路径不经 runner（env 只有防递归闸），型号经 -m 同样钉住
+  const blackBox = getRuntime('codex').executable({ ...base, enhanced: false });
+  assert.deepEqual(blackBox.env, { ORCH_NODE: '1' });
+  assert.deepEqual(blackBox.exe.args, ['exec', '-C', cwd, '--ephemeral', '-s', 'workspace-write', '-m', 'gpt-fake', '--skip-git-repo-check', 'j']);
+  setCodexModelCatalogOverride({ groups: [] });
+  assert.ok(!getRuntime('codex').executable({ ...base, enhanced: false }).exe.args.includes('-m'), '空目录：黑盒同样诚实省略');
 });
 
 test('codex 运行时型号纪律：非 codex provider / 非复合形态 fail-loud（不静默换底座）', (t) => {

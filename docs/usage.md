@@ -106,7 +106,7 @@ API key 由 dsh 管，Lura 不复制也不代管任何密钥。key 在 `~/.dsh/.
 
 只想给某个节点换模型：发起时先选一张具体的图，再逐节点覆盖。网页上是在发起表单的图配置面板里点节点，改模型、思考深度、token 上限或时限；命令行用 `--node-model <节点>=<provider>/<型号>`（另有 `--node-effort`、`--node-budget`、`--node-time`）。不选图的时候节点还没定下来，所以没法逐节点覆盖。
 
-用 Codex 运行时（`--runtime codex`）时，模型和凭据都归 Codex CLI 管：登录靠 `codex login`，型号由 Codex 自己的配置决定，上面 dsh 的 profile、patch 和 `doctor --fix` 都跟它无关。`lura models --runtime codex` 列出 Codex 这边当前能选的型号，每行是 `codex/<型号>`，Codex 自己配置的缺省型号会标出来。给单个节点换型号写 `--node-model <节点>=codex/<型号>`：型号必须带 `codex/` 前缀，dsh 那边的 `deepseek-official/…`、`zai-coding-cn/…` 在 Codex 运行时下会被拒绝，反过来也一样——不会静默换底座。思考深度写 `--node-effort <节点>=<深度>`，值域是 `none | minimal | low | medium | high | xhigh` 再并上型号目录里声明的档位，网页下拉里列的就是当前可选的值。没装 Codex 或 `codex app-server` 起不来时，`models --runtime codex` 如实列空并说明原因，这时不能做型号覆盖，节点用 Codex 自己的缺省型号跑；没登录不影响列目录，只是末尾多一行提示（`codex login`），发起前得先登录。还有一点：preset 里写死型号的节点（目前只有 ux-eval 的视觉型号）在 Codex 运行时下会按 `codex/<那个型号>` 去解析，Codex 目录里没有它时发起期只提示不拦（和 dsh 下目录外型号同口径），到 Codex 那边能不能跑由它自己定——跑 ux-loop 前用 `--node-model` 给它换成 Codex 这边支持图片输入的型号。
+用 Codex 运行时（`--runtime codex`）时，模型和凭据都归 Codex CLI 管：登录靠 `codex login`，型号来自 Codex 自己的配置，上面 dsh 的 profile、patch 和 `doctor --fix` 都跟它无关。`lura models --runtime codex` 列出 Codex 这边当前能选的型号，每行是 `codex/<型号>`，Codex 自己配置的缺省型号会标出来。没写 `--node-model` 的节点就用这个缺省档，而且是发起时读到哪个就钉哪个——中途用 CC Switch 之类工具改了 Codex 的配置，不影响已经在跑的 run。给单个节点换型号写 `--node-model <节点>=codex/<型号>`：型号必须带 `codex/` 前缀，dsh 那边的 `deepseek-official/…`、`zai-coding-cn/…` 在 Codex 运行时下会被拒绝，反过来也一样——不会静默换底座。思考深度写 `--node-effort <节点>=<深度>`，值域是 `none | minimal | low | medium | high | xhigh` 再并上型号目录里声明的档位，网页下拉里列的就是当前可选的值。没装 Codex 或 `codex app-server` 起不来时，`models --runtime codex` 如实列空并说明原因，这时不能做型号覆盖，节点用 Codex 自己的缺省型号跑；没登录不影响列目录，只是末尾多一行提示（`codex login`），发起前得先登录。还有一点：preset 里写死型号的节点（目前只有 ux-eval 的视觉型号）在 Codex 运行时下会按 `codex/<那个型号>` 去解析，Codex 目录里没有它时发起期只提示不拦（和 dsh 下目录外型号同口径），到 Codex 那边能不能跑由它自己定——跑 ux-loop 前用 `--node-model` 给它换成 Codex 这边支持图片输入的型号。
 
 ## 快速上手（Web 模式）
 
@@ -186,7 +186,7 @@ git log --oneline main..run/<id>/mainline
 
 启动时会打一行当前是哪种模式。dsh 运行时装了节点代理插件（需要 pnpm）是增强模式，每个节点的用量和结束原因统计得更细；没装就是黑盒模式，按退出码和时限判断节点成败。Codex 运行时用随包发布的桥接（`codex app-server`）走同一条节点代理协议，是增强模式；桥接文件缺失或带 `--no-plugin` 时回退 `codex exec` 黑盒。各种模式的交付结果一样。
 
-dsh 运行时模型没配的话用的是 `deepseek-official/deepseek-v4-flash`；Codex 运行时用 Codex CLI 自己配置的缺省型号。换模型见[模型与凭据](#模型与凭据)。
+dsh 运行时模型没配的话用的是 `deepseek-official/deepseek-v4-flash`；Codex 运行时用 Codex CLI 自己配置的缺省型号（发起时读取并固定）。换模型见[模型与凭据](#模型与凭据)。
 
 ```bash
 # 需求 → 实现 → 独立验证；验证不过带着测试报告回去重修，最多 3 轮
@@ -544,7 +544,7 @@ zai-coding-cn
 - 目录来自两处：orchestra-node profile 的 patch（`~/.dsh/profiles/orchestra-node/cordis.patch.yml` 里的 `llm-pi-ai`、`llm-deepseek`）和 dsh 包里内置的数据。在 dsh web 里配的第三方模型属于 web profile，这里看不到，`doctor` 会提醒。
 - 全局缺省是同一个 patch 里的 `agent-default-model`；没写或者写坏了，就是 `deepseek-official/deepseek-v4-flash`。
 - `· vision` 只在明确声明了图片输入时才标，没声明的一律当纯文本。想让某个视觉型号被认出来，在 patch 里给它声明 `inputModalities` 或 `input`（和 dsh web 设置里是同一个字段）。
-- `--runtime codex`：目录来自 `codex app-server` 的 `model/list`，由随包桥接去问（零模型调用，和节点真正启动时走同一条路）。没装 Codex 或 app-server 起不来时如实列空并说明原因，不会拿 dsh 的目录顶上；没登录照列，末尾加一行 `提示: codex 未登录（codex login）`；空目录意味着这时不能做型号覆盖，节点会用 Codex 自己的缺省型号。
+- `--runtime codex`：目录来自 `codex app-server` 的 `model/list`，由随包桥接去问（零模型调用，和节点真正启动时走同一条路）。没装 Codex 或 app-server 起不来时如实列空并说明原因，不会拿 dsh 的目录顶上；没登录照列，末尾加一行 `提示: codex 未登录（codex login）`；空目录意味着这时不能做型号覆盖，缺省档也钉不住（发起时有一句警告），节点会用 Codex 自己的缺省型号。
 
 换模型的做法见[模型与凭据](#模型与凭据)。
 

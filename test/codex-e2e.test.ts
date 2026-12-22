@@ -81,6 +81,8 @@ function withFakeCodex(t: TestContext, env: Record<string, string>): void {
   const all = {
     ORCH_CODEX_CMD_JSON: JSON.stringify([process.execPath, FAKE]),
     FAKE_CODEX_WRITE: '.dsh-outputs/spec.md',
+    // 宿主自身配置的缺省型号故意 ≠ 目录 isDefault：钉住失效时宿主就会落到它——复现「展示 GLM、实跑 astra」的漂移
+    FAKE_CODEX_AMBIENT_MODEL: 'gpt-ambient-drift',
     ...env,
   };
   for (const [k, v] of Object.entries(all)) {
@@ -153,7 +155,8 @@ test('codex 运行时 e2e：delivered——run_started.runtime、协议行入事
   const ts = rec.find((r) => r.kind === 'thread/start')!.params as Record<string, unknown>;
   assert.equal(ts['approvalPolicy'], 'never');
   assert.equal(ts['ephemeral'], true);
-  assert.equal(ts['model'], undefined, '无覆盖 = 不传 -m（运行时自身缺省）');
+  assert.equal(ts['model'], 'gpt-fake', '无覆盖 = 钉目录缺省档（isDefault，与发起期展示/校验同一事实源），不交宿主自解析');
+  assert.deepEqual(rec.find((r) => r.kind === 'thread-model')!.params, { requested: 'gpt-fake', resolved: 'gpt-fake' }, '宿主实际执行的型号 = Lura 钉住的型号（夹具宿主自身缺省是 gpt-ambient-drift）');
   assert.equal(ts['developerInstructions'], undefined, 'fixture preset 无人格 = 不传 developerInstructions');
   assert.match(String(ts['cwd']), /[/\\]worktrees[/\\]/, 'thread cwd = worktree');
   if (process.platform === 'win32') assert.equal(ts['sandbox'], 'danger-full-access', 'Windows 全权限（ADR-031 修订一）');
