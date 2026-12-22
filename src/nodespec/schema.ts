@@ -38,8 +38,9 @@ export interface NodeSpec {
   evidence: Readonly<Record<string, EvidenceRule>>;
   /** daemons（v4，ADR-009 决策 8）：须存活的守护进程（PATH 检查 + run 前探活 `<exe> info`） */
   environment: { requires: readonly string[]; daemons?: readonly string[] };
-  /** v1 中图 retry 声明是重试权威（design §10.5 诚实地板），max_attempts 仅解析不决策 */
-  budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number };
+  /** 预算声明：ADR-035 起 wall_clock_s / max_tokens 为退役的角色档位，仅解析不执法（显式约束只有
+   *  run 级 --node-time / --node-budget）；max_attempts 仅解析不决策，重试权威在图 retry 声明 */
+  budget?: { wall_clock_s?: number; max_attempts?: number; max_tokens?: number };
   /** 可选节点默认型号（ADR-016 修订：具体型号 id，如视觉节点的 `deepseek-v4-flash-vision-exp`；
    *  无档位/能力约束语义；模型目录（dsh 环境聚合）具建议性——可调用型号可不在目录内） */
   model?: string;
@@ -252,9 +253,11 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
     }
   }
 
-  let budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number } = { wall_clock_s: 0 };
-  if (!isRecord(doc.budget)) {
-    errors.push('budget: required mapping');
+  let budget: NodeSpec['budget'];
+  if (doc.budget === undefined) {
+    budget = undefined; // ADR-035：budget 整体可缺席
+  } else if (!isRecord(doc.budget)) {
+    errors.push('budget: must be a mapping');
   } else {
     for (const key of Object.keys(doc.budget)) {
       if (!(BUDGET_FIELDS as readonly string[]).includes(key)) {
@@ -262,7 +265,7 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
       }
     }
     const wcs = doc.budget.wall_clock_s;
-    if (typeof wcs !== 'number' || !Number.isInteger(wcs) || wcs <= 0) {
+    if (wcs !== undefined && (typeof wcs !== 'number' || !Number.isInteger(wcs) || wcs <= 0)) {
       errors.push('budget.wall_clock_s: must be a positive integer (seconds)');
     }
     const ma = doc.budget.max_attempts;
@@ -274,9 +277,9 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
       errors.push('budget.max_tokens: must be a positive integer (token 预算口径: 未命中输入+输出+缓存写+缓存读)');
     }
     budget = {
-      wall_clock_s: typeof wcs === 'number' ? wcs : 0,
-      max_attempts: typeof ma === 'number' ? ma : undefined,
-      max_tokens: typeof mt === 'number' ? mt : undefined,
+      ...(typeof wcs === 'number' ? { wall_clock_s: wcs } : {}),
+      ...(typeof ma === 'number' ? { max_attempts: ma } : {}),
+      ...(typeof mt === 'number' ? { max_tokens: mt } : {}),
     };
   }
 
@@ -321,7 +324,7 @@ export function parseNodeSpec(text: string, ctx?: string): NodeSpec {
     completion,
     evidence,
     environment,
-    budget,
+    ...(budget !== undefined ? { budget } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(model_requires !== undefined ? { model_requires } : {}),
   };

@@ -60,11 +60,11 @@ usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>
 | `--graph` | 用哪张图，见下。不填就是现场构图（内置的 `compose`）：先确认任务成立，再看结构够不够，最后比成本；需求不成立时不产图，run 直接失败并说明原因，不重试（见[失败之后怎么办](#失败之后怎么办)）。 |
 | `--base` | 起点分支或 commit，默认 main，也可以写 `run/<id>/mainline`。解析结果会打在启动行里（`base: <ref>@<sha10>`）；镜像里没有 main 又没指定时报错。每次 run 启动前会先从源同步镜像，所以本地路径源直接写你当前的分支名，就能拿到最新的提交。基线 commit 记在 `run_started` 事件里，之后分支再动，不影响 resume 和 confirm。 |
 | `--runtime` | 节点运行时：`dsh`（缺省）或 `codex`。整个 run 的所有节点都在它上面跑，记进 `run_started`，resume 和 confirm 自动沿用，不切换。图工坊（聊天构图，`#/studio`）恒为 dsh。Codex 要先装好并登录，见[装 Codex](#装-codex可选第二运行时)；不认识的值直接报错，不会静默回落到 dsh。 |
-| `--budget` | 正整数，单位 token。只是 composer 决定结构时的一个参考，运行时不会拿它卡任何节点。真正卡节点的是 preset 的预算，见[花费与预算](#花费与预算)。 |
+| `--budget` | 正整数，单位 token。只是 composer 决定结构时的一个参考，运行时不会拿它卡任何节点。节点默认只有异常兜底，想真正卡住某个节点用 `--node-budget` 或 `--node-time`，见[花费与预算](#花费与预算)。 |
 | `--node-model` | 给单个节点换模型：`<节点>=<provider>/<型号>[,...]`，比如 `zai-coding-cn/glm-4.7`。型号必须在所选运行时的 `models` 目录里（`models --runtime <运行时>`；Codex 的型号形如 `codex/<型号>`），不在会报「未知模型」并列出你能选的。没写的节点用它 preset 里的默认型号，preset 也没写就用全局缺省。还有一个限制：preset 声明了 `model_requires: [vision]` 的节点（比如 ux-eval），选的型号没有声明支持图片输入时，发起时就会拒绝。要用它，发起时得用 `--graph` 选定一张图；节点名不在图里会报错。覆盖会记进 `run_started`，resume 和 confirm 时自动沿用。 |
 | `--node-effort` | 单个节点的思考深度：`<节点>=<深度>[,...]`。值域随运行时：dsh 是 `off\|high\|max`，默认 high；Codex 是 `none\|minimal\|low\|medium\|high\|xhigh`（型号目录里声明了别的档位也认），不写就用 Codex 自己的缺省。其余和 `--node-model` 一样。 |
-| `--node-budget` | 单个节点的 token 上限：`<节点>=<正整数>[,...]`，替换 preset 里的 `budget.max_tokens`（用到 80% 时提醒收尾，到上限取消这个实例）。重试次数不归它管。其余和 `--node-model` 一样。 |
-| `--node-time` | 单个节点的时限，单位秒：`<节点>=<正整数>[,...]`，替换 preset 里的 `budget.wall_clock_s`。任务难的时候可以单独放宽，比如 `dev=3600`。其余和 `--node-model` 一样。 |
+| `--node-budget` | 单个节点的 token 上限：`<节点>=<正整数>[,...]`，这是唯一的节点 token 约束（preset 里的 `budget.max_tokens` 已不生效）。用到 80% 时提醒收尾，到上限取消这个实例；不填就只有 1 亿的异常兜底。重试次数不归它管。其余和 `--node-model` 一样。 |
+| `--node-time` | 单个节点的时限，单位秒：`<节点>=<正整数>[,...]`，这是唯一的节点时限（preset 里的 `budget.wall_clock_s` 已不生效）。用到最后四分之一（至少留 15 分钟）时提醒收尾，到点才终止；不填就只有 24 小时的异常兜底，不定时收尾。其余和 `--node-model` 一样。 |
 | `--jobs` | 并发数，默认 `max(1, min(8, 总内存/2/300MB, CPU数-1))`。 |
 | `--no-plugin` | 强制用黑盒模式，不用节点代理插件。 |
 | `--presets` | preset 注册表目录，默认 `<home>/presets`。 |

@@ -10,6 +10,7 @@
  */
 import type { GraphDoc, GraphNodeDecl } from '../../graph/schema.ts';
 import type { RuntimeId } from '../../nodespec/runtime.ts';
+import { SAFETY_MAX_TOKENS, SAFETY_WALL_CLOCK_S } from '../../budget-policy.ts';
 import type { ModelEnv, PostRunBody, PresetSpecView } from './api.ts';
 import { api, type GraphResp } from './api.ts';
 import { graphSVG, type NodeModelTags } from './graph.ts';
@@ -314,10 +315,9 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
       renderChips();
     });
 
-    // token 上限输入：placeholder = preset 契约上限；空 = 跟随；只重绘图（输入焦点不动）
+    // token 上限输入：空 = 默认策略（增强模式仅异常兜底，ADR-035）；preset 的 max_tokens 已退役，不作契约呈现
     const budget = el('input', { type: 'number', min: '1' }) as HTMLInputElement;
-    const cap = spec?.budget.max_tokens;
-    budget.placeholder = cap !== undefined ? `${fmtTokenCap(cap)}（preset 契约）` : 'preset 未设上限（清空 = 不设）';
+    budget.placeholder = `不设 = 默认（增强模式兜底 ${fmtTokenCap(SAFETY_MAX_TOKENS)}）`;
     budget.value = ov?.budget !== undefined ? String(ov.budget) : '';
     budget.addEventListener('input', () => {
       const cur = overrides[name] ?? {};
@@ -331,10 +331,9 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
       renderGraph();
     });
 
-    // 时限输入（秒，ADR-016 修订三）：placeholder = preset 契约墙钟；空 = 跟随
+    // 时限输入（秒，ADR-016 修订三）：空 = 默认策略（仅异常兜底，不定时收尾）
     const time = el('input', { type: 'number', min: '1', title: '墙钟时限（秒）' }) as HTMLInputElement;
-    const clock = spec?.budget.wall_clock_s;
-    time.placeholder = clock !== undefined ? `${clock}（preset 契约 ${fmtDuration(clock)}）` : '秒';
+    time.placeholder = `不设 = 默认（兜底 ${fmtDuration(SAFETY_WALL_CLOCK_S)}）`;
     time.value = ov?.time !== undefined ? String(ov.time) : '';
     time.addEventListener('input', () => {
       const cur = overrides[name] ?? {};

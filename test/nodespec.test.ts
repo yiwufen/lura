@@ -25,8 +25,8 @@ test('node-spec: 三个夹具解析通过且字段齐整', () => {
   const coder = fixture('coder');
   deepStrictEqual(Object.keys(coder.evidence), ['patch']);
   strictEqual(coder.evidence['patch']?.requires, 'test-report');
-  strictEqual(coder.budget.wall_clock_s, 1800);
-  strictEqual(coder.budget.max_attempts, 2);
+  strictEqual(coder.budget?.wall_clock_s, 1800, '退役字段仍原样解析（ADR-035）');
+  strictEqual(coder.budget?.max_attempts, 2);
 
   const tester = fixture('tester');
   deepStrictEqual(tester.consumes, ['spec', 'patch']);
@@ -51,7 +51,7 @@ test('node-spec: 未知字段与必填缺失被拒且错误带字段定位', () 
   ok(err!.includes('produces: required'), err!);
   ok(err!.includes('outputs: required'), err!);
   ok(err!.includes('completion: required'), err!);
-  ok(err!.includes('budget: required'), err!);
+  ok(!err!.includes('budget'), 'budget 可整体缺席（ADR-035）');
 });
 
 test('node-spec: id/version/produces/budget 形态校验', () => {
@@ -60,6 +60,17 @@ test('node-spec: id/version/produces/budget 形态校验', () => {
   throws(() => parseNodeSpec('id: a\nversion: 1.0.0\nproduces: []\noutputs: {}\ncompletion: c\nbudget: {wall_clock_s: 10}\n'), /produces: must not be empty/);
   throws(() => parseNodeSpec('id: a\nversion: 1.0.0\nproduces: [spec]\noutputs: {spec: {channel: file, path: a.md}}\ncompletion: c\nbudget: {wall_clock_s: 0}\n'), /wall_clock_s/);
   throws(() => parseNodeSpec('id: a\nversion: 1.0.0\nproduces: [spec]\noutputs: {spec: {channel: file, path: a.md}}\ncompletion: c\nbudget: {wall_clock_s: 10, max_attempts: 0}\n'), /max_attempts/);
+});
+
+test('node-spec: budget 可整体缺席，wall_clock_s / max_tokens 为可选的退役字段（ADR-035）', () => {
+  const head = 'id: a\nversion: 1.0.0\nproduces: [spec]\noutputs: {spec: {channel: file, path: a.md}}\ncompletion: c\n';
+  strictEqual(parseNodeSpec(head).budget, undefined, '缺席合法');
+  deepStrictEqual(parseNodeSpec(`${head}budget: {}\n`).budget, {}, '空映射合法');
+  deepStrictEqual(parseNodeSpec(`${head}budget: {max_attempts: 2}\n`).budget, { max_attempts: 2 }, '只带 max_attempts');
+  // 退役字段仍原样解析（旧安装副本、自定义 preset 不破坏加载）；执法与否在 scheduler，不在 schema
+  deepStrictEqual(parseNodeSpec(`${head}budget: {wall_clock_s: 10, max_tokens: 5}\n`).budget, { wall_clock_s: 10, max_tokens: 5 });
+  throws(() => parseNodeSpec(`${head}budget: 5\n`), /budget: must be a mapping/);
+  throws(() => parseNodeSpec(`${head}budget: {max_tokens: 0}\n`), /max_tokens/);
 });
 
 test('node-spec: model_requires——词汇封闭 vision、非空、去重（ADR-016 修订四）', () => {

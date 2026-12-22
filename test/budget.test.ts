@@ -8,6 +8,7 @@ import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph, type RunResult } from '../src/scheduler/loop.ts';
 import { EventLog } from '../src/events/log.ts';
 import { SOFT_LIMIT_RATIO, sendCommand } from '../src/scheduler/budget.ts';
+import { SAFETY_MAX_TOKENS, SAFETY_WALL_CLOCK_S, resolveNodeBudget, softTargetOf } from '../src/budget-policy.ts';
 import { createServer } from 'node:net';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
@@ -27,11 +28,14 @@ interface Proj {
   root: string;
   repoDir: string;
   base: string;
-  /** 夹具副本（node-spec 已注入 max_tokens），供图加载 */
+  /** 夹具副本（node-spec 带退役的 wall_clock_s / max_tokens 声明），供图加载 */
   registryRoot: string;
+  /** setup 写进夹具的值；runBudget 缺省经显式 run 覆盖给出（ADR-035：preset 档位不执法） */
+  maxTokens: number;
+  wallClockS: number;
 }
 
-/** 夹具副本给 requirement 注入 token 预算（墙钟同步收紧，供 defy 兜底用例） */
+/** 夹具副本写入墙钟与 token 上限声明——保留为「preset 声明了也不执法」的对照；执法值由 runBudget 显式覆盖 */
 async function setup(t: TestContext, maxTokens: number, wallClockS: number): Promise<Proj> {
   const root = tmpRoot(t);
   const src = join(root, 'src');
@@ -47,16 +51,19 @@ async function setup(t: TestContext, maxTokens: number, wallClockS: number): Pro
       `budget: { wall_clock_s: ${wallClockS}, max_tokens: ${maxTokens} }`,
     ),
   );
-  return { root, repoDir: proj.repoDir, base: proj.base!, registryRoot: presets };
+  return { root, repoDir: proj.repoDir, base: proj.base!, registryRoot: presets, maxTokens, wallClockS };
 }
 
 function eventsOf(p: Proj, result: RunResult): Envelope[] {
   return new EventLog(join(p.root, 'events', `${result.runId}.jsonl`)).readAll();
 }
 
+/** explicit=true（缺省）：setup 的墙钟与 token 上限经 run 覆盖显式给出；false = 默认策略（异常兜底），
+ *  用于钉住 preset 档位不执法与兜底执法本身 */
 async function runBudget(
   p: Proj,
   plugin: FakePluginPlan | undefined,
+  explicit = true,
 ): Promise<RunResult> {
   const registry = loadRegistry(p.registryRoot);
   const graph = loadGraph(
@@ -70,6 +77,7 @@ async function runBudget(
     graph,
     task: 't',
     fake: plugin ? { behaviors: {}, plugins: { a: plugin } } : { behaviors: {} },
+    ...(explicit ? { nodeTimes: { a: p.wallClockS }, nodeBudgets: { a: p.maxTokens } } : {}),
   });
 }
 
@@ -291,4 +299,73 @@ test('sendCommand 的 delivered 语义：只认 {"ok":true}；ok:false / 坏回�
     strictEqual(got, expected, `mode=${m}`);
   }
   strictEqual(await sendCommand(`${path}-absent`, '{"cmd":"cancel"}', 500), false, '端点不存在 = false');
+});
+
+test('preset 档位不执法（ADR-035）：spec 声明 1s / 1k，桩跑 2.4s、读数 10k → 仍交付、零注入零取消', async (t: TestContext) => {
+  const p = await setup(t, 1_000, 1);
+  const result = await runBudget(p, {
+    reasons: Array.from({ length: 6 }, () => 'completed'),
+    usage: Array.from({ length: 6 }, () => usageOf(10_000)), // 远超声明的 1k
+    sock: 'defy',
+    usageIntervalMs: 400,
+    waitMs: 100,
+  }, false);
+  strictEqual(result.status, 'delivered', result.why);
+  const events = eventsOf(p, result);
+  strictEqual(events.filter((e) => e.type === 'node_injected').length, 0, '无软线注入、无 cancel');
+  ok(!events.some((e) => e.type === 'attempt_failed'), '1s 墙钟未触发：桩跑了 2.4s 仍交付');
+});
+
+test('异常兜底执法（ADR-035）：未覆盖时 80M 软线收尾一次、100M 触顶取消，事件 max 如实为兜底值', async (t: TestContext) => {
+  const p = await setup(t, 1, 1); // preset 声明极小值：证明兜底与声明无关
+  const soft = await runBudget(p, {
+    reasons: ['completed', 'completed'],
+    usage: [usageOf(10_000_000), usageOf(85_000_000)],
+    sock: 'obey', usageIntervalMs: 250, waitMs: 10_000,
+  }, false);
+  strictEqual(soft.status, 'delivered', soft.why);
+  const softInj = eventsOf(p, soft).filter((e) => e.type === 'node_injected');
+  strictEqual(softInj.length, 1, '兜底软线恰一条');
+  strictEqual(softInj[0]!.level, 'soft');
+  strictEqual(softInj[0]!.max, SAFETY_MAX_TOKENS);
+  strictEqual(softInj[0]!.delivered, true);
+
+  const hard = await runBudget(p, {
+    reasons: ['completed', 'completed'],
+    usage: [usageOf(10_000_000), usageOf(100_000_000)],
+    sock: 'obey', usageIntervalMs: 250, waitMs: 10_000,
+  }, false);
+  strictEqual(hard.status, 'failed');
+  const hardEvents = eventsOf(p, hard);
+  const hardInj = hardEvents.filter((e) => e.type === 'node_injected');
+  strictEqual(hardInj.length, 1, '触顶 cancel 优先于软线注入');
+  strictEqual(hardInj[0]!.level, 'hard');
+  strictEqual(hardInj[0]!.max, SAFETY_MAX_TOKENS);
+  strictEqual(hardEvents.find((e) => e.type === 'attempt_failed')!.kind, 'budget-exhausted');
+});
+
+test('resolveNodeBudget：时间与 token 各自独立——未覆盖走兜底、覆盖带软目标、来源如实', () => {
+  const none = resolveNodeBudget('a', {});
+  strictEqual(none.wallClockS, SAFETY_WALL_CLOCK_S);
+  strictEqual(none.maxTokens, SAFETY_MAX_TOKENS);
+  strictEqual(none.softTargetS, undefined, '兜底时限不定时收尾');
+  strictEqual(none.timeSource, 'safety');
+  strictEqual(none.tokenSource, 'safety');
+  const onlyTime = resolveNodeBudget('a', { nodeTimes: { a: 3600, b: 10 } });
+  strictEqual(onlyTime.wallClockS, 3600);
+  strictEqual(onlyTime.softTargetS, softTargetOf(3600), '显式时限带软目标收尾段（ADR-009 决策 10）');
+  strictEqual(onlyTime.maxTokens, SAFETY_MAX_TOKENS, '只设时间：token 仍走兜底');
+  strictEqual(onlyTime.tokenSource, 'safety');
+  const onlyTokens = resolveNodeBudget('a', { nodeBudgets: { a: 123 } });
+  strictEqual(onlyTokens.maxTokens, 123);
+  strictEqual(onlyTokens.wallClockS, SAFETY_WALL_CLOCK_S, '只设 token：时间仍走兜底');
+  strictEqual(onlyTokens.softTargetS, undefined);
+  strictEqual(onlyTokens.timeSource, 'safety');
+  const both = resolveNodeBudget('a', { nodeTimes: { a: 60 }, nodeBudgets: { a: 99 } });
+  deepStrictEqual(
+    [both.wallClockS, both.maxTokens, both.timeSource, both.tokenSource],
+    [60, 99, 'override', 'override'],
+  );
+  // 覆盖按节点名解析：别的节点的覆盖不串线
+  strictEqual(resolveNodeBudget('zzz', { nodeTimes: { a: 60 }, nodeBudgets: { a: 99 } }).maxTokens, SAFETY_MAX_TOKENS);
 });

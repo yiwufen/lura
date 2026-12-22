@@ -16,7 +16,7 @@
 | ADR-006 | 二进制不过图（原"二进制三层分离"） | 现行（修订一 2026-12-19） | [#adr-006](#adr-006) |
 | ADR-007 | 条件边谓词封闭词汇与反馈环终止性 | 现行 | [#adr-007](#adr-007) |
 | ADR-008 | fanout 实例轨与冲突路由 | 现行（默认形态被 ADR-024 替代） | [#adr-008](#adr-008) |
-| ADR-009 | interrupt 人工门禁、回收细则与预算执行 | 现行 | [#adr-009](#adr-009) |
+| ADR-009 | interrupt 人工门禁、回收细则与预算执行 | 部分被 ADR-035 替代 | [#adr-009](#adr-009) |
 | ADR-010 | composer 与经济路由器合一 | 现行（M17、T18.1 不做） | [#adr-010](#adr-010) |
 | ADR-011 | v6 用户面：web 模式、图注册处与构图会话 | 部分被 ADR-014、ADR-021 替代 | [#adr-011](#adr-011) |
 | ADR-012 | v6 web 重做：克隆 dsh web 与节点会话读路径 | 现行 | [#adr-012](#adr-012) |
@@ -24,7 +24,7 @@
 | ADR-014 | 交付出口 web 化与 run 基线显式化 | 部分被 ADR-015、ADR-021 替代 | [#adr-014](#adr-014) |
 | ADR-015 | 交付闭环主干化：分支物化与集成出口 | 部分被 ADR-018、ADR-022 替代 | [#adr-015](#adr-015) |
 | ADR-016 | run 发起时的节点级覆盖 | 部分被 ADR-025 替代 | [#adr-016](#adr-016) |
-| ADR-017 | 预算计量口径：四桶全价 | 现行 | [#adr-017](#adr-017) |
+| ADR-017 | 预算计量口径：四桶全价 | 部分被 ADR-035 替代 | [#adr-017](#adr-017) |
 | ADR-018 | merge 出口按有无 origin 分流 | 现行 | [#adr-018](#adr-018) |
 | ADR-019 | 读面状态统一推导：reconcile 层 | 部分被 ADR-020 替代 | [#adr-019](#adr-019) |
 | ADR-020 | Windows 执法方言与 named pipe 下行 | 部分被 ADR-031 替代 | [#adr-020](#adr-020) |
@@ -42,7 +42,7 @@
 | ADR-032 | 节点运行时适配器：从 dsh 单底座到多运行时 | 现行 | [#adr-032](#adr-032) |
 | ADR-033 | 产品更名 Lura：品牌与技术运行时解绑 | 现行；旧标识迁移待裁定 | [#adr-033](#adr-033) |
 | ADR-034 | 失败 run 的断点续跑 | 现行 | [#adr-034](#adr-034) |
-| ADR-035 | 取消按角色设置的常规节点预算 | 已决策，待实现 | [#adr-035](#adr-035) |
+| ADR-035 | 取消按角色设置的常规节点预算 | 现行（修订一已实现） | [#adr-035](#adr-035) |
 
 ## 一、存储基座
 
@@ -277,7 +277,7 @@
 4. 放行与放弃：`confirm` 放行续跑；`confirm --abort` 显式放弃，下游 cancelled，run_terminal 为 `aborted`（主动放弃不是失败，mainline 停在已集成位置）；`resume` 对 interrupted 态与 confirm 等价。
 5. 静态规则：interrupts 只能挂数据边 leg；同边重复声明拒绝；与出环边 `when` 可共存（when 先、gate 后）。
 6. 回收细则：成功 run 长期保留 `run/<id>/mainline` 与 `run/<id>/artifacts`，实例分支 gc 时清；失败与 aborted run 全量保留最近 5 个，更早整 run 清；镜像 label `org.dsh-orchestra.run=<runId>`，gc 清该 label 且 run 已终态或查不到事件日志的镜像；共享缓存默认限额 10 GiB、超限 LRU、可配置；gc 动作输出明细，支持 `--dry-run` 预览。
-7. 预算档位（修订 2026-11-11 已并入）：
+7. 预算档位（修订 2026-11-11 已并入；**已被 [ADR-035](#adr-035) 替代**，下表只作历史记录，preset 不再据此执法）：
 
    | preset | 墙钟 | max_tokens |
    |---|---|---|
@@ -290,25 +290,25 @@
    run 级预算只汇总展示、不执法（执法在节点级已完备，run 级硬限是新机制）。同 kind 连续失败的重试退避 30s 起指数递增封顶 5min，contract 失败不退避。
 8. deploy preset 最小形态：consumes [patch, test-report]，produces [deploy-record]；构建打包在节点内环完成；构建镜像时打 run label（经 `ORCH_RUN` 注入）；`environment` 检查扩展 daemon 存活探测（真实模式 fail-fast，FAKE 不消费）。
 9. when 求值，适用于所有带 when 的边（实现不限 fan-in 出环边）：可求值性 = from 成员中至少一个是 verdict 路由触发端，否则加载拒绝；求值 = 有 verdict 事实的成员全体满足，无 verdict 的成员不参与。
-10. 墙钟两段（修订 2026-12-20）：节点墙钟 H = run 覆盖 `--node-time` ?? preset `wall_clock_s`，到点语义不变（终止，平台方言见 ADR-020）；新增软目标 S = H − 余量，余量 = min(max(900, 0.25·H), 0.5·H)（H=3600 → S=2700；1800 → 900；900 → 450）。到 S 时增强节点经协议下行 `inject` 收到一次收尾指令（文案含剩余秒数），不置 timedOut、不改退出归因，落 `node_injected { level:'soft', scope:'wall-clock', used:S, max:H, delivered }`；与 token 软线共用一次注入标志——任一已注入即跳过，不重复注入、不重复落事件；已 cancel 的实例跳过；黑盒无下行端点，投递失败如实记 delivered=false。到 H 的终止序列两平台零改动。显式 `--node-time` 就是 H，不另行延期：覆盖是用户的决定。超时不默认重试：重试与否只看图的 `retry.on`（design §10.5），内置图不含 timeout。实现落点 `src/scheduler/budget.ts`（`softTargetOf`）、`process.ts`（软目标定时器）、`loop.ts`（注入决策与事件）。
+10. 墙钟两段（修订 2026-12-20）：节点墙钟 H = run 覆盖 `--node-time` ?? preset `wall_clock_s`（ADR-035 起 preset 来源改为异常兜底，软目标只对显式 `--node-time` 存在，兜底时限不定时收尾），到点语义不变（终止，平台方言见 ADR-020）；新增软目标 S = H − 余量，余量 = min(max(900, 0.25·H), 0.5·H)（H=3600 → S=2700；1800 → 900；900 → 450）。到 S 时增强节点经协议下行 `inject` 收到一次收尾指令（文案含剩余秒数），不置 timedOut、不改退出归因，落 `node_injected { level:'soft', scope:'wall-clock', used:S, max:H, delivered }`；与 token 软线共用一次注入标志——任一已注入即跳过，不重复注入、不重复落事件；已 cancel 的实例跳过；黑盒无下行端点，投递失败如实记 delivered=false。到 H 的终止序列两平台零改动。显式 `--node-time` 就是 H，不另行延期：覆盖是用户的决定。超时不默认重试：重试与否只看图的 `retry.on`（design §10.5），内置图不含 timeout。实现落点 `src/budget-policy.ts`（`softTargetOf`，ADR-035 起）、`process.ts`（软目标定时器）、`loop.ts`（注入决策与事件）。
 
 **理由**　interrupt 是六项运行时资产最后落地的一项，语义全在"查表 + 事件"模式上。回收细则把"动 ref"从禁区变为分层、可预览的策略。预算档位把机制配上实测值，并显式拒绝 run 级执法。修订放宽交付主链档位，起因是真跑中任务未竟撞墙钟判超时：预算是上限不是目标，调大不增正常消耗，只减少对"慢而未竟"任务的误杀。
 
 **2026-12-20 修订理由**　Codex 运行时的首个自动模式 run：composer 1220 s / 61.5 万当量 token 采纳 `arch-latency-loop@1`，requirement 节点 903 s 撞 900 s 墙钟被杀，被杀时 token 17.1 万（上限的 28.5%）——两个上限的时间当量互不相容（按实测 189 token/s，600k ≈ 3170 s，墙钟却 900 s），而 dsh 下 req-analyst 成功耗时 p90 仅 181 s：档位是按 dsh 校准的。墙钟到点即杀丢掉的是已付出的全部沉没成本；软目标把「快完成」的节点留在收尾段而不是杀掉。否决的替代：超时默认重试（整次重跑、代价翻倍，同样撞墙）；按读数静默判死（成功实例读数间隔最长 624 s，无读数不等于卡死）；无限续期或取消硬上限（失控循环失去护栏）；采纳残留文件（违反契约）。token 档位不动：Codex 下 req-analyst 的时间当量已与 3600 s 同阶；高燃耗模型在 460–500 s 内烧完 600k 的 4 个 dsh 样本属 token 侧软线余量问题，待数据另议。
 
-**状态**　现行。决策 7、10 中默认档位和按默认墙钟收尾的替代范围见 [ADR-035](#adr-035)。
+**状态**　部分被 [ADR-035](#adr-035) 替代：决策 7 的角色档位已退役，决策 10 的软目标只对显式 `--node-time` 生效；interrupt、回收与退避细则仍现行。
 
 <a id="adr-016"></a>
 ### ADR-016 · run 发起时的节点级覆盖：模型、思考深度、token 上限与时限（2026-09-08，M26；修订一至四 2026-09-08/09；修订五 2026-11-06）
 
 **决策**
 1. 覆盖键 = 节点名，仅显式选图可用：`--node-model <节点>=<provider>/<型号>`、`--node-effort <节点>=<off|high|max>`、`--node-budget <节点>=<tokens>`、`--node-time <节点>=<秒>`。缺省两段式（composer 现场构图）发起时节点未定，传了即拒绝。fanout 节点的覆盖对全部实例轨生效。覆盖是 run 参数，不进图 DSL、不进 preset 契约。
-2. 维度收敛为模型直选 + 思考深度（修订一）：不设档位别名。`--node-budget` 只覆盖 `budget.max_tokens`，`--node-time` 覆盖 `budget.wall_clock_s`（修订三）。max_attempts 不覆盖，重试权威在图 retry 声明。执法机制不变（BudgetGuard 80% 软着陆、100% cancel、墙钟软目标收尾 → 到点 SIGTERM→宽限→SIGKILL，软目标见 ADR-009 决策 10），判断仍在 supervisor。
+2. 维度收敛为模型直选 + 思考深度（修订一）：不设档位别名。`--node-budget` 设定节点 token 上限，`--node-time` 设定节点墙钟（修订三）；ADR-035 起 preset 的对应字段不执法，这两项是唯一的显式预算约束，未指定的走异常兜底。max_attempts 不覆盖，重试权威在图 retry 声明。执法机制不变（BudgetGuard 80% 软着陆、100% cancel、墙钟软目标收尾 → 到点 SIGTERM→宽限→SIGKILL，软目标见 ADR-009 决策 10），判断仍在 supervisor。
 3. 模型目录（修订二）：可选模型清单不硬编，运行时从 dsh 环境聚合，与 dsh web 同源。node-spec `model:` 字段语义为节点默认型号（具体 id），run 覆盖替换之，无能力约束语义。
 4. image 能力发起期硬拦截（修订四）：能力 = 声明，不从型号本质推断，orchestra 不自维护能力事实，只读 dsh 的 `inputModalities` 声明（pi-ai 的 `input` 同义，缺省 `["text"]`）。node-spec 可选 `model_requires: [vision]`。有效型号 = run 覆盖 ?? node-spec `model` ?? 全局缺省档。有效型号目录命中且声明无 image 则拒绝启动；目录外或无声明则放行并提示。CLI run 在图加载后拦截，web 侧同一纯函数预检；resume 与 confirm 续跑不改判。dsh 请求期拒图为既有兜底。
 5. 事实源与换档机制迁移（修订五，见 ADR-025）：dsh ≥0.2 废弃 settings.yaml。读侧主事实源 = orchestra-node profile 的 `cordis.patch.yml`；写侧 = `agent-default-model` 单 entry patch。实例 settings 文档全量透传机制废弃。
 6. 溯源走事件：`run_started` 记 `node_models`、`node_efforts`、`node_budgets`、`node_times`；resume 与 confirm 从日志回放，事件优先于 CLI 重传。不新增持久状态字段。
-7. web 发起面 = dsh 新建会话 hero 蓝本：前置条件 chip + 输入卡主角（任务文本）+ 底部控件行；选图后内嵌图可视化，节点可点开配置卡（模型、思考深度、token 上限、时限），空 = 跟随 preset，只发送显式覆盖。
+7. web 发起面 = dsh 新建会话 hero 蓝本：前置条件 chip + 输入卡主角（任务文本）+ 底部控件行；选图后内嵌图可视化，节点可点开配置卡（模型、思考深度、token 上限、时限），空 = 模型与深度跟随 preset，预算走异常兜底（ADR-035），只发送显式覆盖。
 
 **理由**　发起时刻是用户最知道任务难度的决策点，模型、token 与墙钟没有单独豁免的理由。封闭目录才能在发起时 fail-fast。能力事实全部来自 dsh 声明字段，零自制清单。型号选择自由、风险自担，只对 image 做硬拦截，因为静默产出假验收的代价最高。
 
@@ -320,12 +320,12 @@
 **决策**
 1. 计量口径 = 未命中输入 + 输出 + 缓存写 + 缓存读，四桶原样相加。缓存读是真实消耗的 token，不设折算系数；纯缓存读的失控循环仍由预算护栏接住。
 2. 显示同口径：status、report、web 的总量取同一四桶和；四桶分项即原始读数，分项之和等于总量。
-3. 档位重校准（修订一）：折算期校准的档位按实测原始/折算比 ≈8 上调——req/arch 600k→5M，composer/conflict-resolver/deployer 1M→8M，generalist 1.2M→10M。implementer/coder/tester/verifier/ux 系的 60M 档位不动：它本就是远高于实测峰值的宽松上限（原始口径最大 15.3M），真约束是墙钟（ADR-009 决策 7）。
+3. 档位重校准（修订一；已被 [ADR-035](#adr-035) 替代，数值只作历史记录）：折算期校准的档位按实测原始/折算比 ≈8 上调——req/arch 600k→5M，composer/conflict-resolver/deployer 1M→8M，generalist 1.2M→10M。implementer/coder/tester/verifier/ux 系的 60M 档位不动：它本就是远高于实测峰值的宽松上限（原始口径最大 15.3M），真约束是墙钟（ADR-009 决策 7）。
 4. 协议与插件零改动：插件仍上报四桶原始读数，口径收敛在 supervisor。
 
 **理由**　原折算（缓存读 ×0.1）让总量与分项不可加，用户看到的「用了多少 token」与四桶读数对不上；缓存读是真实消耗的 token，不是可以打系数的折扣量。恢复全价后，长上下文会话的名义用量会增大约一个数量级（本机 138 个有读数实例实测原始/折算比 5.8–8.8），故同步重校准档位，避免恢复全价后长上下文会话被提前 cancel。
 
-**状态**　现行（修订一替代原决策 1–3）。决策 3 的角色档位待 [ADR-035](#adr-035) 落地后退役。独立评估的日限与成本读数同此口径，见 ADR-028 决策 9。
+**状态**　部分被 [ADR-035](#adr-035) 替代（修订一替代原决策 1–3）：决策 3 的角色额度已退役，未显式指定时走 1 亿兜底；决策 1、2、4 的计量口径继续适用于显式 `--node-budget` 与兜底执法。独立评估的日限与成本读数同此口径，见 ADR-028 决策 9。
 
 <a id="adr-035"></a>
 ### ADR-035 · 取消按角色设置的常规节点预算（2026-12-22）
@@ -336,7 +336,9 @@
 
 **边界**　沿用 supervisor 的预算执行路径和现有失败分类。图不新增总时限或总量硬限，插件不判断进度，不引入自动续期或超限自动重跑。保留 [ADR-016](#adr-016) 的显式覆盖与回放、[ADR-017](#adr-017) 的计量口径和 [ADR-028](#adr-028) 的独立评估日限。
 
-**状态**　已决策，待实现。落地后替代 [ADR-009](#adr-009) 决策 7 的角色档位、决策 10 对默认墙钟的定时收尾，以及 [ADR-017](#adr-017) 决策 3 的角色额度。实施前仍按现行契约执行。未决参数与验收条件见[路线图 §8](./roadmap.md#pending)。
+**修订一（2026-12-22）**　用户裁定兜底值与兼容规则。墙钟兜底 24 小时（86,400 秒，到点终止、不定时收尾）；token 兜底 1 亿（四桶原始口径，8,000 万注入一次收尾指令，触顶取消）。依据：60 个真实 run、116 个交付实例中墙钟最长 3,565 秒（被旧 3,600 秒硬限截断），7 个超时失败停在 900 / 1800 / 3600 秒整；token 峰值 1,530 万，实测燃耗 4–8k token/s。兼容：preset 的 `budget.wall_clock_s` / `max_tokens` 一律不再执法——旧内置副本与自定义 preset 的这两个字段只解析不执法，内置 preset 文件删除这两个字段；存量 run 续跑时无显式覆盖的节点按新策略执行，有显式覆盖的从 `run_started` 回放。
+
+**状态**　现行（修订一已实现）。替代 [ADR-009](#adr-009) 决策 7 的角色档位、决策 10 对默认墙钟的定时收尾，以及 [ADR-017](#adr-017) 决策 3 的角色额度。实现落点与回归见[实现 §6.10](./implementation.md)。
 
 <a id="adr-020"></a>
 ### ADR-020 · Windows 执法方言与 named pipe 下行（2026-09-12，刀 C；勘误 2026-12-18）

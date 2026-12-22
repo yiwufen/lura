@@ -37,4 +37,3 @@ completion: |-
   git 纪律：你只允许提交 .dsh/skills/ 下的变更（git add .dsh/skills 后 commit）；
   禁止修改页面源文件；page 分支原样传递即可，无需自有提交。
   inputs/ 与 .dsh-outputs/ 是流水线内部目录，永不进分支。
-budget: { wall_clock_s: 1800, max_tokens: 60000000 }

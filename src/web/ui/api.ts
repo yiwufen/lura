@@ -48,7 +48,8 @@ export interface PresetSpecView {
   outputs: Record<string, { channel: 'git' | 'file'; path?: string }>;
   completion: string;
   evidence: Record<string, { requires: string }>;
-  budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number };
+  /** ADR-035 起 wall_clock_s / max_tokens 为退役字段（仅解析不执法）；budget 整体可缺席 */
+  budget?: { wall_clock_s?: number; max_attempts?: number; max_tokens?: number };
   environment?: { requires: string[]; daemons?: string[] };
   /** node-spec `model` 字段 = 节点默认型号（具体型号 id；可不在目录内——目录具建议性）；缺席 = 走全局缺省档 */
   model?: string;

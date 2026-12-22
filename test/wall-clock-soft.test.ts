@@ -8,7 +8,8 @@ import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadGraph } from '../src/graph/loader.ts';
 import { runGraph, type RunResult } from '../src/scheduler/loop.ts';
 import { EventLog } from '../src/events/log.ts';
-import { BudgetGuard, softTargetOf, wallClockWrapupText } from '../src/scheduler/budget.ts';
+import { BudgetGuard, wallClockWrapupText } from '../src/scheduler/budget.ts';
+import { softTargetOf } from '../src/budget-policy.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
 import type { Envelope } from '../src/events/types.ts';
 import type { FakePluginPlan } from '../src/fake/plan.ts';
@@ -26,9 +27,12 @@ interface Proj {
   repoDir: string;
   base: string;
   registryRoot: string;
+  /** setup 写进夹具副本的墙钟（退役字段，运行时不执法）；run() 缺省经显式 --node-time 给出 */
+  wallClockS: number;
 }
 
-/** 夹具副本注入墙钟与 token 上限（token 上限取大值 = 不干扰墙钟侧） */
+/** 夹具副本保留退役的 wall_clock_s / max_tokens 声明（ADR-035：不执法）；执法值一律由 run() 经显式
+ *  --node-time / --node-budget 给出（默认策略用例传 null 不覆盖，钉住 preset 声明不执法） */
 async function setup(t: TestContext, maxTokens: number, wallClockS: number): Promise<Proj> {
   const root = tmpRoot(t);
   const src = join(root, 'src');
@@ -44,7 +48,7 @@ async function setup(t: TestContext, maxTokens: number, wallClockS: number): Pro
       `budget: { wall_clock_s: ${wallClockS}, max_tokens: ${maxTokens} }`,
     ),
   );
-  return { root, repoDir: proj.repoDir, base: proj.base!, registryRoot: presets };
+  return { root, repoDir: proj.repoDir, base: proj.base!, registryRoot: presets, wallClockS };
 }
 
 function eventsOf(p: Proj, result: RunResult): Envelope[] {
@@ -59,13 +63,17 @@ const injectionsOf = (events: Envelope[]): Injected[] =>
 async function run(
   p: Proj,
   plugin: FakePluginPlan | undefined,
-  nodeTimes?: Record<string, number>,
+  /** 缺省 = 显式 --node-time 取 setup 的 H（ADR-035：preset 墙钟不执法）；null = 不覆盖，走默认策略 */
+  nodeTimes?: Record<string, number> | null,
+  /** 显式 --node-budget（ADR-035：preset 的 max_tokens 不执法，夹具里写的值只是退役声明） */
+  nodeBudgets?: Record<string, number>,
 ): Promise<RunResult> {
   const registry = loadRegistry(p.registryRoot);
   const graph = loadGraph(
     ['graph: wall-clock-soft@1.0.0', 'nodes:', '  a: { preset: req-analyst@1.x, produces: [spec] }'].join('\n'),
     registry,
   );
+  const times = nodeTimes === null ? undefined : (nodeTimes ?? { a: p.wallClockS });
   return runGraph({
     root: p.root,
     repoDir: p.repoDir,
@@ -73,7 +81,8 @@ async function run(
     graph,
     task: 't',
     fake: plugin ? { behaviors: {}, plugins: { a: plugin } } : { behaviors: { a: 'timeout' } },
-    ...(nodeTimes !== undefined ? { nodeTimes } : {}),
+    ...(times !== undefined ? { nodeTimes: times } : {}),
+    ...(nodeBudgets !== undefined ? { nodeBudgets } : {}),
   });
 }
 
@@ -106,6 +115,18 @@ test('wallClockWrapupText：含剩余秒数与墙钟总秒数、收尾与标注�
   ok(text.includes('基于已有进展收尾'), text);
   ok(text.includes('当前最佳成果写入约定位置并按完成标准提交'), text);
   ok(text.includes('标注未完成的部分'), text);
+});
+
+test('默认策略不定时收尾（ADR-035）：preset 声明 3s 墙钟、不覆盖 → 无软目标注入、不终止，桩跑过 3s 照常交付', async (t) => {
+  const p = await setup(t, 1_000_000, 3);
+  // defy 跑 10 轮 × 400ms ≈ 4s > 声明的 3s：若 preset 墙钟仍执法，H=3 先到 → timeout
+  const result = await run(p, defyPast(10), null);
+  strictEqual(result.status, 'delivered', result.why);
+  const events = eventsOf(p, result);
+  strictEqual(injectionsOf(events).length, 0, '默认策略无墙钟软目标，也无终止');
+  ok(!events.some((e) => e.type === 'attempt_failed'));
+  const started = events[0] as Extract<Envelope, { type: 'run_started' }>;
+  strictEqual(started.node_times, undefined, '未覆盖：run_started 不记 node_times');
 });
 
 test('obey：到 S 注入收尾指令 → 桩收尾交付，恰一条 wall-clock soft 事件且 delivered=true', async (t) => {
@@ -181,14 +202,15 @@ test('与 token 软线去重：token 先注入（scope=tokens）→ 墙钟 S 到
   const S = softTargetOf(H);
   const max = 10_000;
   const p = await setup(t, max, H);
-  // 第三轮过 token 软线；defy 无视注入继续跑到 S 之后，墙钟回调须看到共用标志
+  // token 上限经显式 --node-budget 给出（夹具里的 max_tokens 不执法，ADR-035）；第三轮过 token 软线，
+  // defy 无视注入继续跑到 S 之后，墙钟回调须看到共用标志
   const plugin: FakePluginPlan = {
     reasons: Array.from({ length: 12 }, () => 'completed'),
     usage: [usageOf(2000), usageOf(5000), usageOf(8500)],
     sock: 'defy',
     usageIntervalMs: 400,
   };
-  const result = await run(p, plugin);
+  const result = await run(p, plugin, undefined, { a: max });
   strictEqual(result.status, 'delivered', result.why);
   const events = eventsOf(p, result);
   const soft = injectionsOf(events).filter((e) => e.level === 'soft');

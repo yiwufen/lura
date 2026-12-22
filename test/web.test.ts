@@ -363,7 +363,7 @@ test('web preset 契约清单：/api/presets 全字段（图节点详情「能�
       outputs: Record<string, { channel: string; path?: string }>;
       completion: string;
       evidence: Record<string, { requires: string }>;
-      budget: { wall_clock_s: number; max_attempts?: number; max_tokens?: number };
+      budget?: { wall_clock_s?: number; max_attempts?: number; max_tokens?: number };
     }[];
   };
   assert.ok(r.presets.length >= 8, `发包 preset 全量在册，实得 ${r.presets.length}`);
@@ -379,7 +379,7 @@ test('web preset 契约清单：/api/presets 全字段（图节点详情「能�
   assert.equal(coder.outputs['test-report']!.channel, 'file', 'test-report 走 file 信道');
   assert.equal(coder.outputs['test-report']!.path, '.dsh-outputs/test-report.json');
   assert.equal(coder.evidence.patch!.requires, 'test-report', '证据伴随规则');
-  assert.ok(coder.budget.wall_clock_s > 0, '预算事实');
+  assert.equal(coder.budget?.wall_clock_s, undefined, 'ADR-035：内置 preset 不声明角色档位');
 });
 
 test('web 实际模型基线：/api/models 全局缺省档（型号 + 思考深度）+ dsh 环境聚合目录（ADR-016 修订二）', async (t) => {

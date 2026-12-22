@@ -23,7 +23,8 @@ import { launchNode, type Launched, type NodeExecutable } from './process.ts';
 import type { SpawnResult } from './process.ts';
 import { agentCtrlPath } from '../ipc.ts';
 import { NodeEventTail, pluginTurnText, refineFailureKind } from './nodeevents.ts';
-import { BudgetGuard, budgetTokens, sendCommand, softTargetOf, wallClockWrapupText } from './budget.ts';
+import { BudgetGuard, budgetTokens, sendCommand, wallClockWrapupText } from './budget.ts';
+import { resolveNodeBudget } from '../budget-policy.ts';
 import {
   conflictBlocked,
   conflictOverride,
@@ -84,11 +85,10 @@ export interface RunGraphOptions {
   nodeModels?: Record<string, string>;
   /** run 发起的节点级思考深度覆盖（ADR-016 修订）：节点名 → off|high|max */
   nodeEfforts?: Record<string, string>;
-  /** run 发起的节点级 token 上限覆盖（v6 ADR-016）：节点名 → max_tokens；
-   * 只替换 BudgetGuard 参数，max_attempts 不覆盖 */
+  /** run 发起的节点级 token 上限覆盖（ADR-016）：节点名 → tokens（四桶原始口径）；
+   * ADR-035 起与 nodeTimes 同为唯一的显式预算约束，未覆盖的项走异常兜底 */
   nodeBudgets?: Record<string, number>;
-  /** run 发起的节点级墙钟覆盖（v6 ADR-016 修订三）：节点名 → wall_clock_s（正整数秒）；
-   * 只替换 launchNode 墙钟参数，超时序列不变 */
+  /** run 发起的节点级墙钟覆盖（ADR-016 修订三）：节点名 → 秒；覆盖值即 H，带软目标收尾段 */
   nodeTimes?: Record<string, number>;
   /** 节点运行时（ADR-032）：dsh | codex；缺省 dsh。resume/confirm 从日志回放（prior 优先） */
   runtime?: RuntimeId;
@@ -982,10 +982,9 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     // ORCH_RUN（v4，ADR-009 决策 8）：节点构建镜像时打 org.dsh-orchestra.run=<runId> label 的数据源（回收契约）
     env = { ...env, NODE_AGENT_EVENTS_FILE: eventsFile, NODE_AGENT_CTRL_SOCKET: sockPath, ORCH_RUN: run };
 
-    // 墙钟覆盖（ADR-016 修订三）：替换值进同一执法序列，机制不动
-    const wallClockS = nodeTimes?.[node.name] ?? node.spec.budget.wall_clock_s;
-    // 墙钟软目标（ADR-009 决策 10）：S 注入收尾指令，H 才终止；覆盖值即 H，不另行延期
-    const softTargetS = softTargetOf(wallClockS);
+    // 节点预算（ADR-035）：preset 档位不执法，只有 run 覆盖是显式约束，其余走异常兜底；
+    // 软目标只在显式 --node-time 时存在（ADR-009 决策 10），兜底时限不定时收尾
+    const { wallClockS, softTargetS, maxTokens } = resolveNodeBudget(node.name, { nodeTimes, nodeBudgets });
     let guard: BudgetGuard | null = null;
     const launched = launchNode(exe, {
       cwd: wtPath,
@@ -995,7 +994,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       // 软目标注入决策：已 cancel 或 token 软线已注入（共用一次标志）即跳过；黑盒无下行
       // 端点时 sendCommand 返 false，事件照落不伪称送达（ADR-009 决策 10）
       onSoftTarget: () => {
-        if (guard?.didCancel || guard?.didInject) return;
+        if (softTargetS === undefined || guard?.didCancel || guard?.didInject) return;
         guard?.markInjected();
         void (async () => {
           const delivered = await sendCommand(
@@ -1020,9 +1019,9 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         log.append({ type: 'enforcement_gap', inst: instName, op: gap.op, pid: gap.pid });
       },
     });
-    // token 上限（ADR-016）：run 覆盖替换 spec 声明——执法机制（80% 软着陆/100% cancel）不变
-    const maxTokens = nodeBudgets?.[node.name] ?? node.spec.budget.max_tokens;
-    guard = maxTokens ? new BudgetGuard(sockPath, maxTokens, instName) : null;
+    // token 上限：显式 --node-budget 或异常兜底，执法机制（80% 软着陆/100% cancel）不变；
+    // 黑盒无 usage 读数，guard 不动作（墙钟兜底）
+    guard = new BudgetGuard(sockPath, maxTokens, instName);
     const tail = new NodeEventTail(eventsFile, instName);
     tail.start(async (events) => {
       for (const ev of events) {

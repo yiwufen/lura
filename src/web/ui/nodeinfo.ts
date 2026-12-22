@@ -6,6 +6,7 @@
  */
 import type { GraphDoc, GraphNodeDecl } from '../../graph/schema.ts';
 import type { RuntimeId } from '../../nodespec/runtime.ts';
+import { SAFETY_MAX_TOKENS, SAFETY_WALL_CLOCK_S } from '../../budget-policy.ts';
 import { api, type PresetSpecView, type ModelEnv } from './api.ts';
 import { el, fmtDuration } from './util.ts';
 
@@ -140,16 +141,14 @@ export function renderNodeInfo(doc: GraphDoc, nodeName: string, presets: PresetS
         ]
       : [];
 
-  // 预算 + 图声明（fanout/retry 是节点自身声明，不是关系）
+  // 预算 + 图声明（fanout/retry 是节点自身声明，不是关系）。ADR-035：preset 档位退役，
+  // 未显式覆盖的节点只受异常兜底约束——默认值与执行侧同一事实源
   const b = spec?.budget;
-  const budgetText =
-    b !== undefined
-      ? [
-          `时限 ≤${fmtDuration(b.wall_clock_s)}`,
-          ...(b.max_attempts !== undefined ? [`尝试 ≤${b.max_attempts}`] : []),
-          ...(b.max_tokens !== undefined ? [`token ≤${fmtTokenCap(b.max_tokens)}`] : []),
-        ].join(' · ')
-      : null;
+  const budgetText = [
+    `时限 默认（兜底 ${fmtDuration(SAFETY_WALL_CLOCK_S)}）`,
+    ...(b?.max_attempts !== undefined ? [`尝试 ≤${b.max_attempts}`] : []),
+    `token 默认（增强模式兜底 ${fmtTokenCap(SAFETY_MAX_TOKENS)}）`,
+  ].join(' · ');
   const declNotes: string[] = [];
   if (decl.fanout !== undefined) declNotes.push(`fanout：实例数 N 取自 ${decl.fanout.source} 制品的 ${decl.fanout.count} 字段`);
   const retryDecl = doc.retry[nodeName];
@@ -177,7 +176,7 @@ export function renderNodeInfo(doc: GraphDoc, nodeName: string, presets: PresetS
     consumeRow,
     produceRow,
     ...evidenceRow,
-    ...(budgetText !== null ? [el('div', { class: 'kv' }, [el('span', { class: 'muted' }, ['预算']), el('span', {}, [budgetText])])] : []),
+    el('div', { class: 'kv' }, [el('span', { class: 'muted' }, ['预算']), el('span', {}, [budgetText])]),
     ...(spec?.modelRequires?.includes('vision')
       ? [el('div', { class: 'kv' }, [el('span', { class: 'muted' }, ['模型']), el('span', {}, ['需要 vision（发起期对有效型号做 image 声明硬拦截）'])])]
       : []),

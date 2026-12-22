@@ -9,18 +9,15 @@ import { graphCatalogLines, rosterEntries, rosterLines } from '../src/job/compos
 
 const RELEASE_PRESETS = join(import.meta.dirname, '..', 'presets');
 
-test('rosterLines：description 与预算按声明渲染，缺席保持旧行文', () => {
+test('rosterLines：description 按声明渲染；预算档位已退役，不再随行（ADR-035）', () => {
   const lines = rosterLines([
     { preset: 'plain@1.0.0', consumes: ['a'], produces: ['b'] },
     { preset: 'desc@1.0.0', consumes: [], produces: ['c'], description: '用途说明' },
-    { preset: 'full@1.0.0', consumes: [], produces: ['d'], description: '用途说明', budget: { wallClockS: 1800, maxTokens: 1000000 } },
-    { preset: 'wall@1.0.0', consumes: [], produces: ['e'], budget: { wallClockS: 90 } },
   ]);
   assert.equal(lines[0], '可用 Node Spec（构图素材面，产出图的 preset 引用只允许从中解析）：');
   assert.equal(lines[1], '- plain@1.0.0（consumes [a]，produces [b]）');
   assert.equal(lines[2], '- desc@1.0.0：用途说明（consumes []，produces [c]）');
-  assert.equal(lines[3], '- full@1.0.0：用途说明（consumes []，produces [d]；预算 1800s / 1000000 tokens）');
-  assert.equal(lines[4], '- wall@1.0.0（consumes []，produces [e]；预算 90s）');
+  assert.ok(!lines.some((l) => l.includes('预算')), 'roster 行不再携带预算档位');
 });
 
 test('graphCatalogLines：description 在场插在来源与文件之间，缺席保持旧行文', () => {
@@ -33,13 +30,14 @@ test('graphCatalogLines：description 在场插在来源与文件之间，缺席
   assert.equal(lines[2], '- y@1.0.0（registered）：/h/graphs/y@1.0.0.yml');
 });
 
-test('rosterEntries：发行版 presets 的 composer 行带预算，且至少一行带 description', () => {
+test('rosterEntries：发行版 presets 的 composer 行不带预算，且至少一行带 description（ADR-035）', () => {
   const roster = rosterEntries(loadRegistry(RELEASE_PRESETS));
   const composer = roster.find((r) => r.preset.startsWith('composer@'));
   assert.ok(composer, 'composer 在注册表');
-  assert.deepEqual(composer.budget, { wallClockS: 1800, maxTokens: 8000000 });
+  assert.equal('budget' in composer, false, 'roster 素材不携带预算档位');
   const line = rosterLines([composer])[1]!;
-  assert.ok(line.includes('（consumes []，produces [graph, routing-decision]；预算 1800s / 8000000 tokens）'), line);
+  assert.ok(line.includes('（consumes []，produces [graph, routing-decision]）'), line);
+  assert.ok(!line.includes('预算'), 'composer 行不再带预算');
   assert.ok(roster.some((r) => typeof r.description === 'string' && r.description.length > 0), '至少一个 preset 带 preset.yml description');
 });
 

@@ -381,11 +381,11 @@ usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>
 | `--graph` | 用哪张图，见下。不填就是现场构图（内置的 `compose`）：先确认任务成立，再看结构够不够，最后比成本；需求不成立时不产图，run 直接失败并说明原因，不重试（见[失败之后怎么办](#失败之后怎么办)）。 |
 | `--base` | 起点分支或 commit，默认 main，也可以写 `run/<id>/mainline`。解析结果会打在启动行里（`base: <ref>@<sha10>`）；镜像里没有 main 又没指定时报错。每次 run 启动前会先从源同步镜像，所以本地路径源直接写你当前的分支名，就能拿到最新的提交。基线 commit 记在 `run_started` 事件里，之后分支再动，不影响 resume 和 confirm。 |
 | `--runtime` | 节点运行时：`dsh`（缺省）或 `codex`。整个 run 的所有节点都在它上面跑，记进 `run_started`，resume 和 confirm 自动沿用，不切换。图工坊（聊天构图，`#/studio`）恒为 dsh。Codex 要先装好并登录，见[装 Codex](#装-codex可选第二运行时)；不认识的值直接报错，不会静默回落到 dsh。 |
-| `--budget` | 正整数，单位 token。只是 composer 决定结构时的一个参考，运行时不会拿它卡任何节点。真正卡节点的是 preset 的预算，见[花费与预算](#花费与预算)。 |
+| `--budget` | 正整数，单位 token。只是 composer 决定结构时的一个参考，运行时不会拿它卡任何节点。节点默认只有异常兜底，想真正卡住某个节点用 `--node-budget` 或 `--node-time`，见[花费与预算](#花费与预算)。 |
 | `--node-model` | 给单个节点换模型：`<节点>=<provider>/<型号>[,...]`，比如 `zai-coding-cn/glm-4.7`。型号必须在所选运行时的 `models` 目录里（`models --runtime <运行时>`；Codex 的型号形如 `codex/<型号>`），不在会报「未知模型」并列出你能选的。没写的节点用它 preset 里的默认型号，preset 也没写就用全局缺省。还有一个限制：preset 声明了 `model_requires: [vision]` 的节点（比如 ux-eval），选的型号没有声明支持图片输入时，发起时就会拒绝。要用它，发起时得用 `--graph` 选定一张图；节点名不在图里会报错。覆盖会记进 `run_started`，resume 和 confirm 时自动沿用。 |
 | `--node-effort` | 单个节点的思考深度：`<节点>=<深度>[,...]`。值域随运行时：dsh 是 `off\|high\|max`，默认 high；Codex 是 `none\|minimal\|low\|medium\|high\|xhigh`（型号目录里声明了别的档位也认），不写就用 Codex 自己的缺省。其余和 `--node-model` 一样。 |
-| `--node-budget` | 单个节点的 token 上限：`<节点>=<正整数>[,...]`，替换 preset 里的 `budget.max_tokens`（用到 80% 时提醒收尾，到上限取消这个实例）。重试次数不归它管。其余和 `--node-model` 一样。 |
-| `--node-time` | 单个节点的时限，单位秒：`<节点>=<正整数>[,...]`，替换 preset 里的 `budget.wall_clock_s`。任务难的时候可以单独放宽，比如 `dev=3600`。其余和 `--node-model` 一样。 |
+| `--node-budget` | 单个节点的 token 上限：`<节点>=<正整数>[,...]`，这是唯一的节点 token 约束（preset 里的 `budget.max_tokens` 已不生效）。用到 80% 时提醒收尾，到上限取消这个实例；不填就只有 1 亿的异常兜底。重试次数不归它管。其余和 `--node-model` 一样。 |
+| `--node-time` | 单个节点的时限，单位秒：`<节点>=<正整数>[,...]`，这是唯一的节点时限（preset 里的 `budget.wall_clock_s` 已不生效）。用到最后四分之一（至少留 15 分钟）时提醒收尾，到点才终止；不填就只有 24 小时的异常兜底，不定时收尾。其余和 `--node-model` 一样。 |
 | `--jobs` | 并发数，默认 `max(1, min(8, 总内存/2/300MB, CPU数-1))`。 |
 | `--no-plugin` | 强制用黑盒模式，不用节点代理插件。 |
 | `--presets` | preset 注册表目录，默认 `<home>/presets`。 |
@@ -635,20 +635,20 @@ verify-single: verify(verifier) → test-report
 
 ## 内置 preset 一览
 
-| preset | 版本 | 干什么 | 吃进 / 产出 | 预算（时间 / token） |
-|---|---|---|---|---|
-| `req-analyst` | 1.3.0 | 需求分析师。按任务需要调查工作区写出需求规格，验收标准是逐条可检查的清单，另附任务原文对账表和歧义假设两节 | 无 / `spec`（file） | 3600s / 5M |
-| `implementer` | 1.2.0 | 交付工程师。按规格实现，用 git 提交交付，附一份测试报告和思路说明（固定写「歧义解读」「已知限制」两节）；验证判红时按报告修 | `spec` / `patch`（git）+ test-report | 3600s / 60M，2 attempts |
-| `arch` | 1.3.0 | 架构师。定下共享接口，拆工作包，并行分工就按它拆的来 | `spec` / `arch`（file） | 3600s / 5M |
-| `coder` | 2.2.0 | 编码工程师。按规格实现，git 提交交付，附一份自己跑的测试报告 | `spec`、`arch` / `patch`（git）+ test-report | 3600s / 60M，2 attempts |
-| `tester` | 1.3.0 | 测试工程师，独立验证。以任务原文为准，按 spec 的验收清单逐条对验；构建或已有测试跑不过就判 red，其余疑点写进保留项和未验证项。项目里 `.dsh/skills/verify-*.md` 记着这个项目怎么验证，照着做，不重复踩坑；新发现的经验通过 test-report 的 notes 带回来，由你决定要不要写进技能文件 | `spec`、`patch` / `test-report` + `verify-code`（file） | 3600s / 60M |
-| `conflict-resolver` | 1.1.0 | 冲突解决者。在冲突现场解决合并，提交剩下的分支 | `patch` / `patch`（git） | 1800s / 8M |
-| `deployer` | 1.0.0 | 部署工程师。构建、打包、写部署记录；test-report 不是 green 就不部署 | `patch`、`test-report` / `deploy-record`（file） | 1800s / 8M |
-| `composer` | 1.3.0 | 读任务，先确认任务成立，再看结构够不够（谁出规格与验收、谁独立验证、验证不过沿哪条回环），最后比成本，产出图和决策记录；需求不成立时拒绝并带出理由，不产图 | 无 / `graph`、`routing-decision`（file） | 1800s / 8M |
-| `generalist` | 1.1.0 | 通用交付工程师。单节点图里从头做到尾 | 无 / `patch`（git） | 1800s / 10M |
-| `verifier` | 1.0.0 | 独立验证者。按任务里写的验收标准验证当前检出的代码。和 tester 的区别：tester 读 spec（在图里），verifier 读任务书（单独发） | 无 / `test-report` + `verify-code`（file） | 3600s / 60M |
-| `ux-dev` | 1.2.0 | 前端开发。按视觉验收报告改页面 | 无 / `page`（git） | 3600s / 60M |
-| `ux-eval` | 1.1.0 | 视觉验收，要用能看图的模型。在浏览器里模拟用户操作、截图验收；`.dsh/skills/` 只由它写 | `page` / `page`（git）+ `ux-report`、`screenshot`（目录） | 1800s / 60M |
+| preset | 版本 | 干什么 | 吃进 / 产出 |
+|---|---|---|---|
+| `req-analyst` | 1.3.0 | 需求分析师。按任务需要调查工作区写出需求规格，验收标准是逐条可检查的清单，另附任务原文对账表和歧义假设两节 | 无 / `spec`（file） |
+| `implementer` | 1.2.0 | 交付工程师。按规格实现，用 git 提交交付，附一份测试报告和思路说明（固定写「歧义解读」「已知限制」两节）；验证判红时按报告修 | `spec` / `patch`（git）+ test-report |
+| `arch` | 1.3.0 | 架构师。定下共享接口，拆工作包，并行分工就按它拆的来 | `spec` / `arch`（file） |
+| `coder` | 2.2.0 | 编码工程师。按规格实现，git 提交交付，附一份自己跑的测试报告 | `spec`、`arch` / `patch`（git）+ test-report |
+| `tester` | 1.3.0 | 测试工程师，独立验证。以任务原文为准，按 spec 的验收清单逐条对验；构建或已有测试跑不过就判 red，其余疑点写进保留项和未验证项。项目里 `.dsh/skills/verify-*.md` 记着这个项目怎么验证，照着做，不重复踩坑；新发现的经验通过 test-report 的 notes 带回来，由你决定要不要写进技能文件 | `spec`、`patch` / `test-report` + `verify-code`（file） |
+| `conflict-resolver` | 1.1.0 | 冲突解决者。在冲突现场解决合并，提交剩下的分支 | `patch` / `patch`（git） |
+| `deployer` | 1.0.0 | 部署工程师。构建、打包、写部署记录；test-report 不是 green 就不部署 | `patch`、`test-report` / `deploy-record`（file） |
+| `composer` | 1.4.0 | 读任务，先确认任务成立，再看结构够不够（谁出规格与验收、谁独立验证、验证不过沿哪条回环），最后比成本，产出图和决策记录；需求不成立时拒绝并带出理由，不产图 | 无 / `graph`、`routing-decision`（file） |
+| `generalist` | 1.1.0 | 通用交付工程师。单节点图里从头做到尾 | 无 / `patch`（git） |
+| `verifier` | 1.0.0 | 独立验证者。按任务里写的验收标准验证当前检出的代码。和 tester 的区别：tester 读 spec（在图里），verifier 读任务书（单独发） | 无 / `test-report` + `verify-code`（file） |
+| `ux-dev` | 1.2.0 | 前端开发。按视觉验收报告改页面 | 无 / `page`（git） |
+| `ux-eval` | 1.1.0 | 视觉验收，要用能看图的模型。在浏览器里模拟用户操作、截图验收；`.dsh/skills/` 只由它写 | `page` / `page`（git）+ `ux-report`、`screenshot`（目录） |
 
 随包 preset 都不要求 dsh 在 PATH 里：节点跑在哪个运行时上由发起时的 `--runtime` 决定，在场性由运行时自己检查。0.8 以前装的副本要求 dsh，升级后重跑 `presets install`（见[升级](#升级)）。
 
@@ -663,7 +663,7 @@ token 怎么计：没命中缓存的输入、输出、缓存写、缓存读四�
 
 这是 2026 年 9 月和 11 月的数字，之后 preset 改过，只当量级参考。
 
-真正会卡住 run 的上限只有节点这一级。每个 preset 自带预算，比如 implementer 是 3600 秒、6000 万 token（全表见[内置 preset 一览](#内置-preset-一览)）。增强模式下 token 用到 80% 会提醒节点收尾，到上限就取消这个实例；时间也分两段：用到最后四分之一（至少留 15 分钟收尾）时提醒节点收尾，到点才终止。黑盒模式只看时间，到点直接结束。想给某个节点单独放宽或收紧，选一张具体的图，用 `--node-budget` 或 `--node-time`，网页上是在发起表单的图配置面板里改。
+真正会卡住 run 的上限只有节点这一级，而且默认只有异常兜底：单个节点最多跑 24 小时（到点终止，不会提前催收尾）、最多用 1 亿 token（用到 8,000 万时提醒收尾，触顶取消这个实例）。preset 不再自带预算，角色相同的节点几分钟或几小时跑完都按任务需要来。想给某个节点单独设限，选一张具体的图，用 `--node-budget` 或 `--node-time`，网页上是在发起表单的图配置面板里改：token 用到 80% 提醒收尾、到上限取消；时间用到最后四分之一（至少留 15 分钟收尾）时提醒收尾，到点才终止。黑盒模式只看时间，到点直接结束。
 
 发起时的 `--budget`（网页「任务预算」里，默认 0.8M）不是上限，只是交给 composer 的一个参考数字，运行时不拿它卡任何东西。
 
@@ -754,7 +754,7 @@ retry:
 | `completion` | ✓ 非空 | 作业指令原文，逐字进节点的任务文本，写给节点里的模型看。怎么写见[写好 completion 与人格](#写好-completion-与人格) |
 | `evidence` | — | 证据伴随：`{ <产出类型>: { requires: <outputs 键> } }`。比如 ux-eval 出报告必须连带截图 |
 | `environment` | — | `requires`：PATH 里要有的可执行文件，只写节点进程自己依赖的（如 docker）——不要写 dsh 或 codex，运行时由发起时的 `--runtime` 决定、在场性由运行时自己检查；`daemons`：要先跑起来的守护进程，run 前用 `<exe> info` 探活 |
-| `budget` | ✓ | `wall_clock_s`：必填，正整数秒。`max_tokens`：可选，算法见[内置 preset 一览](#内置-preset-一览)。`max_attempts`：只解析，不管重试，重试次数以图的 `retry` 为准 |
+| `budget` | — | 整体可选。`wall_clock_s`、`max_tokens`：已退役，写了也只按正整数解析、不执法（ADR-035），节点时限与 token 上限只认发起时的 `--node-time` / `--node-budget`，未指定走异常兜底。`max_attempts`：只解析，不管重试，重试次数以图的 `retry` 为准 |
 | `model` | — | 这个节点的默认型号；没写就用全局缺省 |
 | `model_requires` | — | 节点要的输入能力，现在只有 `[vision]`。发起时会检查实际用的型号有没有声明图片输入 |
 
@@ -773,7 +773,6 @@ completion: |-
   通读工作区内的代码与文档，把一份项目结构说明写入 .dsh-outputs/doc.md（Markdown，非空），
   内容至少包含：目录结构一览、各目录职责、从哪里开始读。
   交付 = 把文件写进 .dsh-outputs/ 即完成，不要执行 git commit——收集与登记由运行时负责。
-budget: { wall_clock_s: 900, max_tokens: 600000 }
 ```
 
 没有 `environment`：dsh / codex 不是节点的环境要求，节点跑在哪个运行时上由发起时的 `--runtime` 决定（见[核心概念](#核心概念)的「运行时」）；`requires` 只写节点进程自己依赖的可执行（如 docker）。

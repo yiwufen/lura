@@ -33,4 +33,3 @@ completion: |-
   先写出满足上述形态的最小完整架构，满足即交付，不为求全继续扩展。
   交付 = 把文件写进 .dsh-outputs/ 即完成，不要执行 git commit——收集与登记由运行时负责，
   沙箱也不允许写 git 元数据（worktree 的 .git 指向检出之外），commit 必然失败，失败后的排查是纯浪费。
-budget: { wall_clock_s: 3600, max_tokens: 5000000 }  # 5M：ADR-017 修订一，缓存读恢复全价（原 600k 系折算期校准）

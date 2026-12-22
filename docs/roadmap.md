@@ -60,7 +60,16 @@
 | 扩大真机验证（用户 2026-12-20 授权，§5；七路独立验证） | **多节点图**：code-single 99 s / 56.5k tok；code-loop 三节点 633 s / 333.3k；dev-flow 到门禁 1496 s + confirm 275 s / 654.4k（deploy-record 产出）；`--no-plugin` 黑盒 73 s；Web POST 发起 48 s / 30.9k——5 run 全 delivered、零重试。**红回环**：口令挑战任务（任务原文规定 README 末尾要有验证方在首轮报告里给出的口令，dev 首轮客观拿不到）确定性触发：verify-1 red（报告逐字给出口令）→ `routed verify → dev on verdict:red with [test-report]` → dev-2 检出带 `inputs/verify-1/test-report.json`、从基线全新物化重新实现（设计 §426：attempt 间零共享状态）→ verify-2 green → delivered，2105 s / 1.1M tok，5 实例全 attempt 1。此前用「cwd 含 verify 则测试失败」的夹具触发，被 tester 按 ADR-027 口径判为环境命名冲突（reservations）而判绿——自然红在强模型下本就罕见（M31 同样 0 自然回环）。**fan-out**：dev-flow 两模块任务，coding 展开 2 轨（`coding-i1a1` / `coding-i2a1`）真并行（spawn → exit 重叠 96.3 s），6 实例全 attempt 1 走桥接，fan-in `merge_checked` ×2 无冲突，门禁 confirm 后 deploy，delivered，1753 s / 1,028.7k tok，独立 `npm test` 8/8。**控制路径**：硬限 24k 注入 `delivered=true` → turn interrupted → budget-exhausted；软着陆 60k 收尾交付；stop → resume 的新尝试仍走桥接；墙钟 45 s 注入发出且 steer `{ok:true}`。**发布态**（`dist/cli.js`，隔离 home）：models 4 型号、doctor Codex 段、单节点 98.6 s、`--node-model codex/glm-5.3-flash --node-effort code=low` 26.2 s；`~/.codex/sessions` 零 `originator=dsh-orchestra` rollout（ephemeral 成立）。**Linux**（WSL fresh clone `0b2b415`）：`npm ci` → build 通过、604 用例 603 过 / 0 败 / 1 skip（win32 专属）；Codex 未登录态：握手 OK、POSIX 写根被真实 app-server 接受、turn 401 → reason=error | POSIX 登录态真机；成本剖面（观察，非门禁）：code-loop ≈ 6×、dev-flow ≈ 12× 于 code-single |
 | 独立审查与修复 | 独立代码审查（高中优先级 3 项 + 低项 10 项）全部处理并补回归：npm 形态 `codex.cmd` 裸 spawn 恒失败 → 宿主 spawn 统一 `spawnPlan`；服务端请求误消费 pending → 按 `method` 分流并回 `-32601`；鉴权 / 限额文本误判 max-tokens → 归类收窄（ADR-032 修订二）；exit 竞态、hello 先于监听、`model/list` 分页、工具条目类型、EPIPE、`version-unknown` 预检。`presets install -h` 曾被当普通调用执行安装 → 子命令位 `-h` 分发前拦截。报告与网页曾把 fan-out 的并行轨数写成「N 次尝试」→ 读侧按实例计（`report` / `web-ui` 回归钉住）。runner 14/14、消费侧 154/154、dist + web 113/114（唯一失败为 main 同样复现的 CRLF 环境项） | — |
 | 读面 | run 读面带 runtime；`status` 列表行与头行、Web run 列表带 runtime（旧日志按 dsh 呈现）；Codex 节点会话页诚实降级；网页发起表单「运行时」chip 与预检在真实浏览器核验（切到 Codex 后预检重跑，本机无 Codex 告警，缺模板阻断照常显示） | 见 §8 |
-| 自动模式预算修复（2026-12-20） | Codex 首个自动模式 run：composer 1220 s / 61.5 万当量 token 采纳 `arch-latency-loop@1`；requirement 903 s 撞 900 s 墙钟被杀（token 仅 28.5%），`retry.on` 不含 timeout → run failed。[ADR-009](./decisions.md#adr-009) 决策 10：墙钟两段（软目标收尾 → 到点终止，`node_injected.scope=wall-clock`），req-analyst / arch 墙钟 900 → 3600 s（1.3.0），超时不再默认重试 | 后续预算策略见 [ADR-035](./decisions.md#adr-035) 和 [§8](#pending) |
+| 自动模式预算修复（2026-12-20） | Codex 首个自动模式 run：composer 1220 s / 61.5 万当量 token 采纳 `arch-latency-loop@1`；requirement 903 s 撞 900 s 墙钟被杀（token 仅 28.5%），`retry.on` 不含 timeout → run failed。[ADR-009](./decisions.md#adr-009) 决策 10：墙钟两段（软目标收尾 → 到点终止，`node_injected.scope=wall-clock`），req-analyst / arch 墙钟 900 → 3600 s（1.3.0），超时不再默认重试 | 后续策略已由 [ADR-035](./decisions.md#adr-035) 落地，见 §3.28 |
+
+### 3.28 节点预算策略落地（ADR-035）｜当前状态：已收口
+
+用户 2026-12-22 拍板：取消按角色设置的常规节点预算，只保留异常兜底与 run 级显式约束。决策与兼容规则见 [ADR-035 修订一](./decisions.md#adr-035)，规则见[设计 §13.1](./design.md#node-budget-policy)，落点见[实现 §6.10](./implementation.md)。
+
+| 关卡 | 已有证据 | 剩余工作与限制 |
+|---|---|---|
+| 文档先行 | ADR-035 修订一（兜底 24 小时 / 1 亿 token、preset 字段退役、存量 run 续跑口径）；设计 §13.1、实现 §5 / §6.1 / §6.10、usage / README 同步；ADR-009 决策 7、10 与 ADR-017 决策 3 标注替代 | — |
+| 实现与离线回归 | `src/budget-policy.ts` 单一事实源；`loop.ts` 派发处按显式覆盖 / 兜底解析；内置 preset 删除 `wall_clock_s` / `max_tokens`（composer 1.4.0）；FAKE 用例钉住 preset 声明不执法、兜底 80M 软线一次与 100M 触顶、只设一项另一项走兜底、黑盒无读数不动作 | 未做真模型冒烟：桩已覆盖执法路径，本次无新增真跑授权 |
 
 <a id="authorization"></a>
 
@@ -74,11 +83,6 @@
 <a id="pending"></a>
 
 ## 8. 待裁定与跨阶段事项
-
-**节点预算调整（[ADR-035](./decisions.md#adr-035)，已决策，待实现）。** 目标见[设计 §13.1](./design.md#node-budget-policy)。独立于 M38，当前只调整设计文档。
-
-- **实施前待裁定**　依据长任务耗时和原始 token 读数确定异常兜底值。明确旧版内置 preset、用户自定义 preset 与存量 run 的兼容规则，避免把历史默认值误当作用户显式约束。
-- **离线验收**　用桩模拟越过旧收尾点和旧硬限后仍正常交付，覆盖只设时间、只设 token、两项都设、异常兜底和黑盒回退。核对自动构图、显式选图、停止与续跑，确认重试和回环仍有界。随实现同步 CLI、Web、使用手册与插件引用。
 
 **Windows 节点权限。** 用户已裁定按 [ADR-031 修订一](./decisions.md#win-permissions)临时为所有 Windows 真实图节点请求全权限。原第 4 项不启用拦截。第 7 项的单根 Git 布局仍待裁定，恢复默认沙箱的条件见修订一。
 
