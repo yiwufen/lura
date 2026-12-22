@@ -130,7 +130,8 @@ test('默认策略不定时收尾（ADR-035）：preset 声明 3s 墙钟、不�
 });
 
 test('obey：到 S 注入收尾指令 → 桩收尾交付，恰一条 wall-clock soft 事件且 delivered=true', async (t) => {
-  const H = 4;
+  // H=8 → S=4：整套件并行时进程启动与下行投递会变慢，给 S 前后各留数秒余量（断言不变）
+  const H = 8;
   const S = softTargetOf(H);
   const p = await setup(t, 1_000_000, H);
   const result = await run(p, { reasons: ['completed'], sock: 'obey', waitMs: 10_000 });
@@ -148,10 +149,11 @@ test('obey：到 S 注入收尾指令 → 桩收尾交付，恰一条 wall-clock
 });
 
 test('defy：到 S 注入（delivered=true）但桩无视 → H 到点终止，timeout 归因不变', async (t) => {
-  const H = 3;
+  // H=6 → S=3：下行端点须在 S 前就绪，桩跑 20 轮（8s）确保越过 H
+  const H = 6;
   const S = softTargetOf(H);
   const p = await setup(t, 1_000_000, H);
-  const result = await run(p, defyPast(10));
+  const result = await run(p, defyPast(20));
   strictEqual(result.status, 'failed');
   const events = eventsOf(p, result);
   const fail = events.find((e) => e.type === 'attempt_failed')!;
@@ -198,14 +200,15 @@ test('黑盒无下行端点：到 S 事件照落、delivered=false（不按 sawH
 });
 
 test('与 token 软线去重：token 先注入（scope=tokens）→ 墙钟 S 到不再落第二条 soft', async (t) => {
-  const H = 6;
+  // H=10 → S=5：token 软线约 1.2s 先注入，桩跑 20 轮（8s）越过 S 后、H 前自然退出
+  const H = 10;
   const S = softTargetOf(H);
   const max = 10_000;
   const p = await setup(t, max, H);
   // token 上限经显式 --node-budget 给出（夹具里的 max_tokens 不执法，ADR-035）；第三轮过 token 软线，
   // defy 无视注入继续跑到 S 之后，墙钟回调须看到共用标志
   const plugin: FakePluginPlan = {
-    reasons: Array.from({ length: 12 }, () => 'completed'),
+    reasons: Array.from({ length: 20 }, () => 'completed'),
     usage: [usageOf(2000), usageOf(5000), usageOf(8500)],
     sock: 'defy',
     usageIntervalMs: 400,
