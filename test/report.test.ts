@@ -61,6 +61,14 @@ test('report: 交付态——mainline、逐节点尝试与制品、溯源、路�
   ok(text.includes('coding-2/test-report.json'), text);
   ok(text.includes('testing-2/test-report.json'), text);
 
+  // 制品树按实际流程顺序（requirement → coding → testing），不按 ls-tree 的路径字母序
+  const treeBlock = text.slice(text.indexOf('── 制品树'));
+  const flowIdx = ['requirement-1/spec.md', 'coding-2/test-report.json', 'testing-2/test-report.json'].map(
+    (p) => treeBlock.indexOf(p),
+  );
+  ok(flowIdx.every((i) => i >= 0), `制品树条目齐全：${flowIdx}`);
+  ok(flowIdx[0]! < flowIdx[1]! && flowIdx[1]! < flowIdx[2]!, `制品按流程顺序：${flowIdx}`);
+
   // 溯源：preset 与输入指针（运行时搬运工写的 .meta，非生产者自述）
   ok(text.includes('req-analyst@'), text);
   ok(text.includes('输入：spec:requirement-1'), text);

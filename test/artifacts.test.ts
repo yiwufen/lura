@@ -8,7 +8,7 @@ import {
   buildMetaJson,
   registerArtifacts,
 } from '../src/repo/artifacts/registry.ts';
-import { lsArtifacts, materialize } from '../src/repo/artifacts/materialize.ts';
+import { lsArtifacts, materialize, sortArtifactsByInst } from '../src/repo/artifacts/materialize.ts';
 import { artifactsRef } from '../src/repo/refs.ts';
 import { git, gitRaw } from '../src/repo/git.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
@@ -207,4 +207,18 @@ test('round-trip: materialize reproduces registered bytes', async (t) => {
     paths: ['req-1/spec.md'],
   });
   deepStrictEqual(w2, [written.find((w) => w.p === 'req-1/spec.md')]);
+});
+
+test('sortArtifactsByInst：按实例派发序排列，未知实例殿后、组内原序不变', () => {
+  const items = [
+    { path: 'arch-1/approach.md' },
+    { path: 'arch-1/arch.yml' },
+    { path: '.meta/arch-1.json' },
+    { path: 'req-1/spec.md' },
+    { path: 'zzz-1/x.md' },
+  ];
+  deepStrictEqual(
+    sortArtifactsByInst(items, ['req-1', 'arch-1']).map((i) => i.path),
+    ['req-1/spec.md', 'arch-1/approach.md', 'arch-1/arch.yml', '.meta/arch-1.json', 'zzz-1/x.md'],
+  );
 });

@@ -454,6 +454,50 @@ test('web 制品端点：树 + 溯源 + 内容 + 路径校验', async (t) => {
   assert.equal(missing.status, 404);
 });
 
+test('web 制品端点：按实际流程顺序（node_ready 派发序）排列，不按路径字母序', async (t) => {
+  const ctx = await setup(t);
+  const runId = 'rorder';
+  mkdirSync(join(ctx.root, 'events'), { recursive: true });
+  const log = new EventLog(join(ctx.root, 'events', `${runId}.jsonl`));
+  log.append({ type: 'run_started', run: runId, graph: 'dev-flow@1.3.0', base: ctx.base });
+  // 派发序故意与字母序相反：compose → requirement → architecture
+  const flow: [string, string][] = [
+    ['compose-1', 'compose'],
+    ['requirement-1', 'requirement'],
+    ['architecture-1', 'architecture'],
+  ];
+  for (const [inst, node] of flow) log.append({ type: 'node_ready', inst, node, attempt: 1 });
+  const file = (name: string, body: string): string => {
+    const p = join(ctx.tmp, name);
+    writeFileSync(p, body);
+    return p;
+  };
+  await registerArtifacts(
+    ctx.repoDir,
+    runId,
+    [{ path: 'architecture-1/arch.yml', file: file('arch.yml', 'a: 1\n') }],
+    { run: runId, node: 'architecture', inst: 'architecture-1', attempt: 1 },
+  );
+  await registerArtifacts(
+    ctx.repoDir,
+    runId,
+    [{ path: 'compose-1/graph.yml', file: file('graph.yml', 'b: 2\n') }],
+    { run: runId, node: 'compose', inst: 'compose-1', attempt: 1 },
+  );
+  await registerArtifacts(
+    ctx.repoDir,
+    runId,
+    [{ path: 'requirement-1/spec.md', file: file('spec.md', '# spec\n') }],
+    { run: runId, node: 'requirement', inst: 'requirement-1', attempt: 1 },
+  );
+
+  const tree = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/artifacts`)).json()) as {
+    items: { path: string }[];
+  };
+  const groups = [...new Set(tree.items.map((it) => it.path.split('/')[0]!))].filter((d) => d !== '.meta');
+  assert.deepEqual(groups, ['compose-1', 'requirement-1', 'architecture-1'], '按派发序，不按字母序');
+});
+
 test('web 动作面：POST run = spawn CLI 全链路（fake 默认 compose 两段式 delivered）+ 子进程退出态可查', async (t) => {
   const ctx = await setup(t);
   const before = (await (await j(`${ctx.api}/api/projects/demo/runs`)).json()) as { runs: { run: string }[] };

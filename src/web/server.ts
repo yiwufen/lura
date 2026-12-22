@@ -12,7 +12,7 @@ import { isAbsolute, join } from 'node:path';
 import { defaultHome, syncMirror, classifySource } from '../repo/project.ts';
 import { artifactsRef } from '../repo/refs.ts';
 import { git, gitBuffer } from '../repo/git.ts';
-import { lsArtifacts } from '../repo/artifacts/materialize.ts';
+import { lsArtifacts, sortArtifactsByInst } from '../repo/artifacts/materialize.ts';
 import { EventLog } from '../events/log.ts';
 import type { Event } from '../events/types.ts';
 import { fold, type FoldState } from '../events/fold.ts';
@@ -1194,7 +1194,8 @@ export function startWebServer(opts: {
         // GET /runs/:id/artifacts[/path] —— 制品树 + 溯源 / 内容
         if (req.method === 'GET' && (parts[5] === 'artifacts' || parts[5] === 'artifacts%2F')) {
           const ref = artifactsRef(runId);
-          const items = await lsArtifacts(repoDir, ref).catch(() => []);
+          // 读面按实际流程顺序（node_ready 派发序）排列：ls-tree 恒按路径字母序，对用户不可读
+          const items = sortArtifactsByInst(await lsArtifacts(repoDir, ref).catch(() => []), state.insts.keys());
           if (parts.length === 6) {
             const metas: Record<string, unknown> = {};
             for (const it of items) {

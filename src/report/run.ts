@@ -6,7 +6,7 @@
  */
 import { fold } from '../events/fold.ts';
 import { artifactsRef } from '../repo/refs.ts';
-import { lsArtifacts } from '../repo/artifacts/materialize.ts';
+import { lsArtifacts, sortArtifactsByInst } from '../repo/artifacts/materialize.ts';
 import { gitBuffer } from '../repo/git.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { reopenTargets } from '../scheduler/reopen.ts';
@@ -121,9 +121,8 @@ export async function buildRunReport(opts: {
   }
   if (state.terminal?.mainline) out.push(`mainline：${state.terminal.mainline}`);
 
-  // ── 解决思路（design §13.1 2026-11-12 思路制品增补）：生产者 approach 制品按统一文件名
-  //    从登记树上浮——零图反查零硬编码节点名（图不可回读亦有效）；首行摘要 = 全链唯一格式硬约定
-  const items = await lsArtifacts(repoDir, ref).catch(() => []);
+  // 读面按实际流程顺序（node_ready 派发序）排列：ls-tree 恒按路径字母序，对用户不可读
+  const items = sortArtifactsByInst(await lsArtifacts(repoDir, ref).catch(() => []), state.insts.keys());
 
   // ── 规格对账（ADR-027）：规格制品的任务原文对账表与歧义假设两节原文——判据是否忠于任务原文。
   //    需求制品登记后即可读（实现开始前发车方据此判断要不要停），终态后收车人也读它；标题缺席不出现
@@ -149,6 +148,8 @@ export async function buildRunReport(opts: {
     }
   }
   if (specShown) out.push('');
+  // ── 解决思路（design §13.1 2026-11-12 思路制品增补）：生产者 approach 制品按统一文件名
+  //    从登记树上浮——零图反查零硬编码节点名（图不可回读亦有效）；首行摘要 = 全链唯一格式硬约定
   const approaches = items.filter((it) => !it.path.startsWith('.meta/') && basename(it.path) === 'approach.md');
   if (approaches.length > 0) {
     out.push('── 解决思路 ──');
