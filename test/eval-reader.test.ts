@@ -82,9 +82,26 @@ test('eval reader: bill 四桶原样相加（ADR-017 修订一）——缓存读
   assert.equal(bill(u), 1000 + 100 + 50 + 10000);
 });
 
-test('eval reader: 事件类型闭集 18 类，与产品冻结清单同长', () => {
-  assert.equal(EVENT_TYPES.length, 18);
-  assert.equal(new Set(EVENT_TYPES).size, 18);
+test('eval reader: 事件类型闭集 19 类，与产品冻结清单同长', () => {
+  assert.equal(EVENT_TYPES.length, 19);
+  assert.equal(new Set(EVENT_TYPES).size, 19);
+});
+
+test('eval reader: run_reopened 清终态回未终态，续命后的新终态为准（ADR-034）', () => {
+  const started = JSON.stringify({ seq: 0, type: 'run_started', run: 'r1', graph: 'g@1', base: 'b', fake: true });
+  const failed = JSON.stringify({ seq: 5, type: 'run_terminal', status: 'failed', why: '重试耗尽' });
+  const reopened = JSON.stringify({ seq: 6, type: 'run_reopened', by: 'user', inst: 'dev-3', node: 'dev', attempt: 3 });
+  const half = foldEvents([started, failed, reopened]);
+  assert.deepEqual(half.invalid, []);
+  assert.equal(half.nonterminal, true);
+  assert.equal(half.status, null);
+  assert.equal(half.why, null);
+  assert.equal(half.reopened, 1);
+  assert.equal(half.nodes.find((n) => n.inst === 'dev-3')?.node, 'dev');
+  const done = foldEvents([started, failed, reopened, JSON.stringify({ seq: 9, type: 'run_terminal', status: 'delivered', why: 'ok' })]);
+  assert.equal(done.status, 'delivered');
+  assert.equal(done.nonterminal, false);
+  assert.equal(done.reopened, 1);
 });
 
 test('eval reader: 未知事件类型 → invalid，且不被消费', () => {

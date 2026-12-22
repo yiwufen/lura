@@ -8,6 +8,7 @@ import { basename } from 'node:path';
 import { fold, type FoldState, type InstState } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import { readRunLock } from '../scheduler/runlock.ts';
+import { reopenTargets } from '../scheduler/reopen.ts';
 import { probeGroup, probePid, type GroupVerdict } from '../scheduler/process.ts';
 import { type InstPhaseWord, type RunStatusWord } from './vocabulary.ts';
 
@@ -44,6 +45,8 @@ export interface RunView {
   graph: string;
   status: RunStatusWord;
   awaitingGate: boolean;
+  /** 失败 run 可续命（ADR-034）：failed 终态且有可追加尝试的目标——与 resume --retry 同一目标选择（reopen.ts） */
+  reopenable: boolean;
   done: number;
   total: number;
   /** 真孤儿（fold running ∧ 组确死），inst id 列表——count = length */
@@ -134,6 +137,7 @@ export function reconcile(state: FoldState, facts: LivenessSnapshot): RunView {
     graph: state.run?.graph ?? '?',
     status,
     awaitingGate,
+    reopenable: state.terminal?.status === 'failed' && reopenTargets(state).length > 0,
     done: insts.filter((i) => i.phase === 'succeeded' || i.phase === 'failed').length,
     total: insts.length,
     orphans: insts.filter((i) => i.phase === 'orphan').map((i) => i.inst),

@@ -1,6 +1,6 @@
 /**
  * 独立读面：只读事件日志，不 import 产品代码（ADR-028）。依赖的是被守护的磁盘 schema——
- * 18 类事件闭集被 test/invariants.test.ts 钉死，漂移必在 diff 现形。
+ * 19 类事件闭集被 test/invariants.test.ts 钉死，漂移必在 diff 现形。
  *
  * 准确性靠钉子而不是靠继承：golden 日志（M31 run 的文档数）与 FAKE 已知答案。
  * 纪律：每新读一个字段，同步在 test/eval-reader.test.ts 加一条 golden 断言。
@@ -23,6 +23,7 @@ export const EVENT_TYPES: readonly string[] = [
   'node_usage',
   'registered',
   'routed',
+  'run_reopened',
   'run_started',
   'run_terminal',
   'spawned',
@@ -96,6 +97,8 @@ export interface RunFacts {
   routes: RouteFact[];
   /** routed on verdict:red 的次数 = 红回环轮数 */
   redLoops: number;
+  /** run_reopened 条数 = 失败后续命轮数（ADR-034）；续命即清终态，status 以其后新的 run_terminal 为准 */
+  reopened: number;
   failures: AttemptFailure[];
   enhanced: boolean;
   /** 无任何 node_usage 时为 null（FAKE 与黑盒模式） */
@@ -170,6 +173,7 @@ export function foldEvents(lines: readonly string[]): RunFacts {
     nodes: [],
     routes: [],
     redLoops: 0,
+    reopened: 0,
     failures: [],
     enhanced: false,
     tokens: null,
@@ -275,6 +279,19 @@ export function foldEvents(lines: readonly string[]): RunFacts {
       }
       case 'routed': {
         facts.routes.push({ from: str(e.from) ?? '', to: str(e.to) ?? '', on: str(e.on) ?? '' });
+        break;
+      }
+      case 'run_reopened': {
+        // ADR-034 续命：终态不是永久吸收——清掉旧终态，run 回到未终态，直到新的 run_terminal
+        const n = node(e.inst);
+        if (!n) break;
+        n.node = str(e.node) ?? n.node;
+        n.attempts = Math.max(n.attempts, num(e.attempt));
+        facts.reopened += 1;
+        facts.status = null;
+        facts.why = null;
+        facts.mainlineRef = null;
+        facts.mainlineSha = null;
         break;
       }
       case 'run_terminal': {

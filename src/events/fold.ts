@@ -28,6 +28,8 @@ export interface InstState {
   failedAt?: string;
   /** 失败详情原文（attempt_failed.detail 推导，ADR-010 决策 12 重试反馈的求值源） */
   failedDetail?: string;
+  /** 人工续命创建的 ready 实例（run_reopened 推导，ADR-034）：首个尝试不继承自动重试退避 */
+  reopened?: boolean;
 }
 
 export interface Registration {
@@ -203,6 +205,22 @@ export function fold(events: Envelope[]): FoldState {
       case 'graph_adopted':
         if (state.run) state.run.graph = ev.graph;
         state.adopted = { graph: ev.graph, inst: ev.inst, path: ev.path };
+        break;
+      case 'run_reopened':
+        // ADR-034：失败 run 续命——终态不是永久吸收，显式重开后按 node_ready 同语义派发。
+        // 一个事件同时完成"清终态 + 建就绪实例"，避免两事件之间断电留下悬置窗口。
+        if (state.run) state.run.status = 'running';
+        state.terminal = null;
+        state.insts.set(ev.inst, {
+          node: ev.node,
+          attempt: ev.attempt,
+          phase: 'ready',
+          readySeq: ev.seq,
+          reopened: true,
+          ...(ev.slot !== undefined ? { slot: ev.slot } : {}),
+        });
+        facts(ev.node).lastReadySeq = ev.seq;
+        facts(ev.node).attempts += 1;
         break;
       case 'run_terminal':
         if (state.run) state.run.status = ev.status;

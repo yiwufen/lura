@@ -1270,7 +1270,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         continue;
       }
       // 重试退避（v4，ADR-009 决策 7）：同 kind 连续失败的重试延迟派发（contract 不退避）
-      const until = retryBackoffMs(state, s0, backoffBaseMs);
+      // 人工续命的首个尝试不继承自动重试退避（ADR-034）：人已经等过，点击即派发
+      const until = s0.reopened === true ? 0 : retryBackoffMs(state, s0, backoffBaseMs);
       if (Date.now() < until) {
         backoffPendingUntil = backoffPendingUntil === 0 ? until : Math.min(backoffPendingUntil, until);
         continue;

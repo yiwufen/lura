@@ -40,6 +40,7 @@ import { checkDaemonsAlive } from './graph/validate.ts';
 import { artifactsRef } from './repo/refs.ts';
 import { runGraph, abortRun, genRunId, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
+import { reopenTargets } from './scheduler/reopen.ts';
 import { acquireRunLock, readRunLock } from './scheduler/runlock.ts';
 import { awaitPidExit, graphNodePermissionMode, probePid, requestSupervisorStop } from './scheduler/process.ts';
 import { resolveExecutable, spawnPlan } from './pathenv.ts';
@@ -452,7 +453,7 @@ async function cmdResume(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const runId = args.flags.get('run');
   if (!slug || !runId) {
-    process.stdout?.write?.('usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n');
+    process.stdout?.write?.('usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N] [--retry] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
   return resumeCore(args, slug, runId);
@@ -524,6 +525,7 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
       presetsDir: registry.dir,
       noPlugin,
       registry,
+      retry: args.flags.has('retry'),
       signal: rig.signal,
       stopSignalName: rig.fired,
     });
@@ -544,6 +546,9 @@ async function cmdConfirm(args: Args): Promise<number> {
   if (!slug || !runId) {
     process.stdout?.write?.('usage: confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n');
     return 2;
+  }
+  if (args.flags.has('retry')) {
+    throw new Error('confirm 不支持 --retry；失败 run 用 resume --retry 追加一次尝试');
   }
   if (!args.flags.has('abort')) return resumeCore(args, slug, runId);
 
@@ -746,7 +751,8 @@ function cmdStatus(args: Args): number {
       // ⏸ 只在「确实停在人工门禁待确认」时提示（非终态且无在跑实例）；delivered/aborted 终态后不再指使动作；
       // ⚠ = 真孤儿（进程组确死，reconcile 对账口径）——待 resume 收敛
       const marks =
-        `${view.awaitingGate ? '  ⏸门禁待确认' : ''}${view.orphans.length > 0 ? `  ⚠${view.orphans.length} 孤儿待收敛` : ''}`;
+        `${view.awaitingGate ? '  ⏸门禁待确认' : ''}${view.orphans.length > 0 ? `  ⚠${view.orphans.length} 孤儿待收敛` : ''}` +
+        `${view.reopenable ? '  ↻可继续执行' : ''}`;
       process.stdout?.write?.(
         `${id}  ${view.graph}  ${view.runtime ?? 'dsh'}  ${view.status}  ${view.done}/${view.total} inst${marks}${task}\n`,
       );
@@ -790,6 +796,9 @@ function cmdStatus(args: Args): number {
   if (state.terminal) {
     out.push(`terminal: ${state.terminal.status} — ${state.terminal.why}`);
     if (state.terminal.mainline) out.push(`mainline: ${state.terminal.mainline}`);
+    if (state.terminal.status === 'failed' && reopenTargets(state).length > 0) {
+      out.push(`继续执行：lura resume --project ${slug} --run ${run} --retry（保留已完成节点，从失败处追加一次尝试）`);
+    }
   }
   process.stdout?.write?.(`${out.join('\n')}\n`);
   return 0;
@@ -1754,8 +1763,9 @@ const COMMAND_HELP: Record<string, string> = {
     '发起一次交付 run。缺省走 compose 两段式构图（composer 制订初始计划）；--graph 显式选图。\n' +
     '--fake = 桩跑（不调模型）；节点级覆盖（--node-*）仅显式 --graph 可用。\n',
   resume:
-    'usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n' +
-    '续跑未终态 run：重放事件日志 + 收敛孤儿实例后续跑。fake 身份缺省跟随 run_started 记录。\n',
+    'usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N] [--retry] [--home <dir>] [--presets <dir>]\n' +
+    '续跑未终态 run：重放事件日志 + 收敛孤儿实例后续跑。fake 身份缺省跟随 run_started 记录。\n' +
+    '--retry = 继续执行失败的 run（ADR-034）：保留已完成节点，从失败处追加一次尝试；每次调用只加一次，规划拒绝等无可续节点时拒绝。\n',
   confirm:
     'usage: confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n' +
     '人工门禁放行并续跑（与 resume 同一条续跑路径）；--abort = 显式放弃（run 终态 aborted）。\n',

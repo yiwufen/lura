@@ -27,6 +27,7 @@ const EVENT_KINDS_FROZEN = [
   'node_usage',
   'registered',
   'routed',
+  'run_reopened',
   'run_started',
   'run_terminal',
   'spawned',

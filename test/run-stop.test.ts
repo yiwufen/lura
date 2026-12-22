@@ -6,16 +6,18 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
 import { INST_WORDS, RUN_WORDS } from '../src/report/vocabulary.ts';
 import { startWebServer } from '../src/web/server.ts';
+import { spawnRecord } from '../src/web/spawn.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { initProject } from '../src/repo/project.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
 import { loadGraph } from '../src/graph/loader.ts';
+import { loadNamedGraph } from '../src/graph/resolve.ts';
 import type { TestContext } from 'node:test';
 
 /** node-stubs 无 fetch 声明（web.test 同局面）——本文件用到的最小面 */
 declare const fetch: (
   input: string,
-  init?: { method?: string },
+  init?: { method?: string; headers?: Record<string, string>; body?: string },
 ) => Promise<{ status: number; text(): Promise<string>; json(): Promise<unknown> }>;
 
 /** node-stubs 的 process 无 pid 字段——窄化取本进程 pid */
@@ -375,4 +377,58 @@ test('web: stop 端点——非终态 202 spawn、终态 400 预检', async (t: 
   strictEqual(done.status, 'delivered');
   const r2 = await fetch(`${api}/api/projects/demo/runs/${done.runId}/stop`, { method: 'POST' });
   strictEqual(r2.status, 400, '终态应 400（无 supervisor 可停止）');
+});
+
+test('web: resume 端点——retry:true 透传 --retry，失败 run 续跑 delivered（ADR-034）', async (t: TestContext) => {
+  const tmp = tmpRoot(t);
+  const home = join(tmp, 'home');
+  const dshHome = join(tmp, 'dshhome');
+  mkdirSync(dshHome, { recursive: true });
+  const src = await makeSrcRepo(join(tmp, 'src'), { 'README.md': 'hello\n' });
+  const proj = await initProject({ home, slug: 'demo', source: { kind: 'local', path: src.path } });
+  const registry = loadRegistry(FIXTURES);
+  const { port, close } = await startWebServer({ home, presetsDir: FIXTURES, dshHome, port: 0 });
+  t.after(() => close());
+  const api = `http://127.0.0.1:${port}`;
+
+  // 内置图按名可回查——Web 的 resume 不传 --graph，依赖 run_started 的图身份解析
+  const graph = loadNamedGraph('code-single', registry, home);
+  const failed = await runGraph({
+    root: proj.root, repoDir: proj.repoDir, base: src.head, graph,
+    task: 'web resume 续跑夹具', fake: { behaviors: { code: 'crash' } },
+    registry, home, presetsDir: FIXTURES,
+  });
+  strictEqual(failed.status, 'failed', failed.why);
+
+  // 读面：failed 且有可续目标 → reopenable（Web 据此显示「继续执行」）
+  const detail = (await (await fetch(`${api}/api/projects/demo/runs/${failed.runId}`)).json()) as {
+    summary: { reopenable: boolean };
+  };
+  strictEqual(detail.summary.reopenable, true);
+
+  // 动作面：POST resume {retry:true} → 202，spawn CLI 带 --retry，续跑 delivered
+  const r = await fetch(`${api}/api/projects/demo/runs/${failed.runId}/resume`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ retry: true }),
+  });
+  const respawn = await r.text();
+  strictEqual(r.status, 202, respawn);
+  const spawned = JSON.parse(respawn) as { pid: number };
+  // failed run 进入轮询前已带终态——须等 run_reopened 清终态后的新终态（delivered），
+  // 或 spawn 的 CLI 已退出（续命被拒 / 再次失败时终态非 delivered，死因随输出呈现）
+  const deadline = Date.now() + 90_000;
+  let status = '';
+  let rec: ReturnType<typeof spawnRecord>;
+  while (Date.now() < deadline) {
+    const d = (await (await fetch(`${api}/api/projects/demo/runs/${failed.runId}`)).json()) as {
+      terminal: { status: string } | null;
+    };
+    status = d.terminal?.status ?? '';
+    if (status === 'delivered') break;
+    rec = spawnRecord(spawned.pid);
+    if (rec?.exited && status !== '') break;
+    await new Promise((res) => setTimeout(res, 500));
+  }
+  strictEqual(status, 'delivered', `web 续跑应 delivered；spawn 输出：${rec?.output ?? '(无记录)'}`);
+  const events = readFileSync(join(home, 'projects', 'demo', 'events', `${failed.runId}.jsonl`), 'utf8');
+  ok(events.includes('"type":"run_reopened"'), '续命事件落日志');
 });

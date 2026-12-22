@@ -49,6 +49,8 @@ interface Row {
   phases: [string, InstPhaseWord][];
   orphans?: string[];
   awaitingGate?: boolean;
+  /** 缺省 false：只有 failed 终态且有可续目标才为 true（ADR-034） */
+  reopenable?: boolean;
 }
 
 const MATRIX: Row[] = [
@@ -111,6 +113,32 @@ const MATRIX: Row[] = [
     awaitingGate: true,
   },
   {
+    name: '失败终态且有失败实例 → reopenable（ADR-034：与 resume --retry 同一目标选择）',
+    events: [
+      ...BASE,
+      { type: 'exited', inst: 'dev-1', code: 1, wall_s: 3 },
+      { type: 'attempt_failed', inst: 'dev-1', kind: 'contract', retry: false, detail: '缺 patch' },
+      { type: 'run_terminal', status: 'failed', why: '重试耗尽' },
+    ],
+    supervisor: 'dead',
+    groups: {},
+    status: 'failed',
+    phases: [['dev-1', 'failed']],
+    reopenable: true,
+  },
+  {
+    name: '规划拒绝（无失败实例、无路由）→ failed 但不可续命',
+    events: [
+      { type: 'run_started', run: 'r1', graph: 'g@1', base: 'b', task: '矩阵夹具' },
+      { type: 'run_terminal', status: 'failed', why: '规划拒绝执行' },
+    ],
+    supervisor: 'dead',
+    groups: {},
+    status: 'failed',
+    phases: [],
+    reopenable: false,
+  },
+  {
     name: '探活证据不可读 → stopped-unknown（诚实降级不猜）',
     events: BASE,
     supervisor: 'unknown',
@@ -141,6 +169,7 @@ for (const row of MATRIX) {
     }
     deepStrictEqual(view.orphans, row.orphans ?? [], '真孤儿清单');
     if (row.awaitingGate !== undefined) strictEqual(view.awaitingGate, row.awaitingGate);
+    strictEqual(view.reopenable, row.reopenable ?? false, '可续命：仅 failed 且有可续目标');
   });
 }
 
