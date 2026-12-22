@@ -1103,9 +1103,9 @@ export function startWebServer(opts: {
           if (s === undefined) return jsonResponse(res, 404, { error: `no inst '${instName}' in run '${runId}'` });
           const wt = s.worktree?.path;
           if (wt === undefined) return degrade('no-worktree：实例未物化或事件日志无 worktree 记录');
-          // ADR-032 决策 7：Codex 节点会话默认 ephemeral，rollout 不进 dsh 会话读路径——诚实降级
+          // ADR-032 决策 7 / 修订四：Codex 节点会话由 Codex 落盘，Lura 读面不解析 Codex 会话档——诚实降级并指路 Codex 侧
           if (state.run?.runtime === 'codex') {
-            return degrade('unsupported-runtime：Codex 运行时的节点会话读取未支持（本版本）；节点工具与用量见运行时事件');
+            return degrade('unsupported-runtime：Lura 读面不解析 Codex 会话档；节点会话由 Codex 自行落盘（早期运行的一次性会话未保存），用 codex resume 或 Codex 桌面端按实例 worktree 目录查看；节点工具与用量见运行时事件');
           }
           const found = findSessionArchive(sessionsDir, wt);
           if (!found) {

@@ -151,7 +151,7 @@ test('codex 黑盒可执行体：`codex exec` argv 事实（POSIX：workspace-wr
   const linux = getRuntime('codex').executable({ ...base, model: 'codex/gpt-fake', effort: 'high', workspace: { spec: { outputs: {} } as never, repoDir: '/repo/x' } });
   assert.equal(linux.exe.file, 'codex');
   assert.deepEqual(linux.exe.args, [
-    'exec', '-C', cwd, '--ephemeral',
+    'exec', '-C', cwd,
     '--add-dir', '/repo/x', '-c', 'sandbox_workspace_write.network_access=true',
     '-s', 'workspace-write',
     '-m', 'gpt-fake',
@@ -162,7 +162,7 @@ test('codex 黑盒可执行体：`codex exec` argv 事实（POSIX：workspace-wr
   assert.deepEqual(linux.env, { ORCH_NODE: '1' }, '黑盒只需防递归闸');
   // 无额外写根 / 无 run 覆盖 / 无深度：型号钉目录缺省档（isDefault），其余参数缺席
   const bare = getRuntime('codex').executable(base);
-  assert.deepEqual(bare.exe.args, ['exec', '-C', cwd, '--ephemeral', '-s', 'workspace-write', '-m', 'gpt-fake', '-c', `developer_instructions=${readPresetPersona(presets, 'coder')}`, '--skip-git-repo-check', 'job 文本（含 空格与"引号"）']);
+  assert.deepEqual(bare.exe.args, ['exec', '-C', cwd, '-s', 'workspace-write', '-m', 'gpt-fake', '-c', `developer_instructions=${readPresetPersona(presets, 'coder')}`, '--skip-git-repo-check', 'job 文本（含 空格与"引号"）']);
   // 目录不可读（无 isDefault）= 钉不住 → 诚实省略 -m，交宿主自身配置（发起处另有警告）
   setCodexModelCatalogOverride({ groups: [] });
   const noCatalog = getRuntime('codex').executable(base);
@@ -174,7 +174,7 @@ test('codex 黑盒可执行体：`codex exec` argv 事实（POSIX：workspace-wr
   // win32（ADR-031 修订一）：全权限、省 --add-dir 与 network 配置
   setPlatformDialectOverride('win32');
   const win = getRuntime('codex').executable({ ...base, model: 'codex/gpt-fake', workspace: { spec: { outputs: {} } as never, repoDir: '/repo/x' } });
-  assert.deepEqual(win.exe.args, ['exec', '-C', cwd, '--ephemeral', '-s', 'danger-full-access', '-m', 'gpt-fake', '-c', `developer_instructions=${readPresetPersona(presets, 'coder')}`, '--skip-git-repo-check', 'job 文本（含 空格与"引号"）']);
+  assert.deepEqual(win.exe.args, ['exec', '-C', cwd, '-s', 'danger-full-access', '-m', 'gpt-fake', '-c', `developer_instructions=${readPresetPersona(presets, 'coder')}`, '--skip-git-repo-check', 'job 文本（含 空格与"引号"）']);
 });
 
 test('codex 增强件可执行体：随包 runner + env 配置（型号/深度/沙箱/写根/人格）；写根只在 workspace-write 下传', (t) => {
@@ -246,7 +246,7 @@ test('codex 缺省档钉住与 env 隔离：空目录诚实省略；父环境的
   // 黑盒路径不经 runner（env 只有防递归闸），型号经 -m 同样钉住
   const blackBox = getRuntime('codex').executable({ ...base, enhanced: false });
   assert.deepEqual(blackBox.env, { ORCH_NODE: '1' });
-  assert.deepEqual(blackBox.exe.args, ['exec', '-C', cwd, '--ephemeral', '-s', 'workspace-write', '-m', 'gpt-fake', '--skip-git-repo-check', 'j']);
+  assert.deepEqual(blackBox.exe.args, ['exec', '-C', cwd, '-s', 'workspace-write', '-m', 'gpt-fake', '--skip-git-repo-check', 'j']);
   setCodexModelCatalogOverride({ groups: [] });
   assert.ok(!getRuntime('codex').executable({ ...base, enhanced: false }).exe.args.includes('-m'), '空目录：黑盒同样诚实省略');
 });

@@ -97,7 +97,8 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
   const spawnCodex = opts.spawnCodex ?? defaultSpawnCodex;
 
   const fallback = async (): Promise<number> => {
-    const args = ['exec', '-C', cwd, '--ephemeral'];
+    // 不带 --ephemeral：会话由 Codex 落盘（ADR-032 修订四），与桥接路径同一口径
+    const args = ['exec', '-C', cwd];
     if (sandbox === 'workspace-write' && opts.repoDir !== undefined) {
       args.push('--add-dir', opts.repoDir, '-c', 'sandbox_workspace_write.network_access=true');
     }
@@ -182,11 +183,11 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
     return fallback();
   }
 
+  // 不传 ephemeral：会话由 Codex 落盘（ADR-032 修订四），rollout 自首轮 turn 起写进 Codex 会话目录
   const startParams: Record<string, unknown> = {
     cwd,
     approvalPolicy: 'never',
     sandbox,
-    ephemeral: true,
     ...(opts.model !== undefined ? { model: opts.model } : {}),
     ...(opts.persona !== undefined ? { developerInstructions: opts.persona } : {}),
     ...(sandbox === 'workspace-write' && opts.repoDir !== undefined

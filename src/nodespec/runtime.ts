@@ -185,7 +185,8 @@ const codexRuntime: RuntimeAdapter = {
         },
       };
     }
-    const args = ['exec', '-C', o.cwd, '--ephemeral'];
+    // 不带 --ephemeral：会话由 Codex 落盘（ADR-032 修订四），与桥接路径同一口径
+    const args = ['exec', '-C', o.cwd];
     if (sandbox === 'workspace-write' && o.workspace?.repoDir !== undefined) {
       args.push('--add-dir', o.workspace.repoDir, '-c', 'sandbox_workspace_write.network_access=true');
     }

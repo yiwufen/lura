@@ -70,7 +70,7 @@ codex --version
 codex login status   # 应显示已登录
 ```
 
-装好以后 Lura 就能把同一套 preset 跑在 Codex 上：命令行发起时带 `--runtime codex`，网页上在发起表单的「运行时」里选 Codex。节点还是那些节点（preset、人格、预算、制品契约都不变），换的只是底下执行它的 agent。Codex 侧的桥接（把 `codex app-server` 接进节点代理协议）随 Lura 发布包一起装，不需要 pnpm，也不用再跑别的安装命令；`lura doctor` 会报告 Codex 在不在、版本、登录态和桥接状态。模型和凭据都归 Codex CLI 自己管，见[模型与凭据](#模型与凭据)。还有一点和 dsh 不同：Codex 节点的会话是临时会话，不写进 `~/.codex/sessions`，所以网页的节点会话页对 Codex 节点只说明本版本不提供回放，过程看 run 页的事件与协议行。
+装好以后 Lura 就能把同一套 preset 跑在 Codex 上：命令行发起时带 `--runtime codex`，网页上在发起表单的「运行时」里选 Codex。节点还是那些节点（preset、人格、预算、制品契约都不变），换的只是底下执行它的 agent。Codex 侧的桥接（把 `codex app-server` 接进节点代理协议）随 Lura 发布包一起装，不需要 pnpm，也不用再跑别的安装命令；`lura doctor` 会报告 Codex 在不在、版本、登录态和桥接状态。模型和凭据都归 Codex CLI 自己管，见[模型与凭据](#模型与凭据)。还有一点和 dsh 不同：Codex 节点的会话由 Codex 自己保存（写进 `~/.codex/sessions`，每次尝试一条，首轮就失败的也留档），用 `codex resume` 或 Codex 桌面端按工作目录（`worktrees/<run>-<节点>`）或任务原文找；网页的节点会话页不解析 Codex 会话档，只指路 Codex 侧，过程看 run 页的事件与协议行。
 
 只装 Codex、不装 dsh 也能用：命令行发起时带 `--runtime codex`，网页上在发起表单的「运行时」里选 Codex。`presets install` 会跳过 dsh profile 的装配（输出 `node profile: 已跳过（dsh 不在场；codex 运行时不依赖 dsh profile）`），`doctor` 把 dsh 侧那几项整段跳过、只看 Codex 段。忘了带 `--runtime` 时缺省仍是 dsh，会在发车前停下并提示加 `--runtime codex`，不会先建任务再失败。图工坊（聊天构图）只支持 dsh。
 
@@ -267,7 +267,7 @@ lura web
 | `#/graphs` | 图库（注册图 + 内置图） |
 | `#/graphs/<图id>` | 图库深链：直达该图的预览 |
 | `#/p/<slug>/r/<run-id>` | run 会话（图监督） |
-| `#/p/<slug>/r/<run-id>/n/<inst>` | 节点会话（该实例内的 dsh 会话档；Codex 运行时的节点会话不落档，页面会说明本版本不提供回放，过程看 run 页的事件与协议行） |
+| `#/p/<slug>/r/<run-id>/n/<inst>` | 节点会话（该实例内的 dsh 会话档；Codex 运行时的会话由 Codex 自己保存，页面不解析、只指路 `codex resume`，过程看 run 页的事件与协议行） |
 | `#/studio` | 图工坊（聊天构图） |
 | `#/studio/<会话id>` | 构图会话（左边图画布，右边聊天） |
 
@@ -313,7 +313,7 @@ lura web
 
 ### 节点会话
 
-`…/n/<inst>`，只读回放这个节点里 agent 的工作过程：你给它的任务和它的回复（markdown 渲染，思考过程默认折叠）。工具调用不显示，只在顶部注明收起了多少条。实例还在跑时内容实时更新。会话记录不存在或者格式认不出来时，页面只显示原因。记录从 `$DSH_HOME`（默认 `~/.dsh`）读，web 只读不写。Codex 运行时的节点没有会话回放：线程是一次性的，跑完即弃，页面会直接写明原因；它做了什么看运行记录和它交付的制品。
+`…/n/<inst>`，只读回放这个节点里 agent 的工作过程：你给它的任务和它的回复（markdown 渲染，思考过程默认折叠）。工具调用不显示，只在顶部注明收起了多少条。实例还在跑时内容实时更新。会话记录不存在或者格式认不出来时，页面只显示原因。记录从 `$DSH_HOME`（默认 `~/.dsh`）读，web 只读不写。Codex 运行时的节点没有网页回放：页面会直接写明原因并指路——会话由 Codex 自己保存在 `~/.codex/sessions`，用 `codex resume` 或 Codex 桌面端打开（按工作目录 `worktrees/<run>-<节点>` 或任务原文找；worktree 被 Lura 回收后档仍在）；它做了什么也可以看运行记录和它交付的制品。
 
 ### 实时性与边界
 

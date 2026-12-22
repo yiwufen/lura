@@ -154,7 +154,7 @@ test('codex 运行时 e2e：delivered——run_started.runtime、协议行入事
   assert.equal(host.orchNode, '1', '防递归闸 1 在 codex 路径端到端生效：ORCH_NODE 经随包 runner 继承到达 codex 宿主进程');
   const ts = rec.find((r) => r.kind === 'thread/start')!.params as Record<string, unknown>;
   assert.equal(ts['approvalPolicy'], 'never');
-  assert.equal(ts['ephemeral'], true);
+  assert.equal(ts['ephemeral'], undefined, '会话落盘（ADR-032 修订四）：不传 ephemeral');
   assert.equal(ts['model'], 'gpt-fake', '无覆盖 = 钉目录缺省档（isDefault，与发起期展示/校验同一事实源），不交宿主自解析');
   assert.deepEqual(rec.find((r) => r.kind === 'thread-model')!.params, { requested: 'gpt-fake', resolved: 'gpt-fake' }, '宿主实际执行的型号 = Lura 钉住的型号（夹具宿主自身缺省是 gpt-ambient-drift）');
   assert.equal(ts['developerInstructions'], undefined, 'fixture preset 无人格 = 不传 developerInstructions');

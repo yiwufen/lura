@@ -386,19 +386,20 @@ Windows 上所有真实图节点统一使用 `danger-full-access`。此项替代
 <a id="adr-032"></a>
 ### ADR-032 · 节点运行时适配器：从 dsh 单底座到多运行时（2026-12-19）
 
-**决策**
+**决策**（第 4、7 项的会话 ephemeral 部分，由修订四替代）
 
 1. 节点形态不变。preset（node-spec.yml + node.patch.yml）仍是唯一节点形态；变的是承载节点会话的运行时（harness）：`dsh` 或 `codex`。运行时是 run 级执行基座，不是节点类型，不新增图机制、事件类型或制品信道。
 2. 运行时适配器是薄缝（`src/nodespec/runtime.ts`），只做三件事：探测（安装/版本/增强可用）、模型目录与思考深度词表（读侧与执行同源）、把 job 文本与模型/深度/沙箱映射为 `NodeExecutable`。调度、预算执法、事件折叠、契约登记、制品搬运全部复用，零分叉。
 3. Codex 增强层用桥接进程实现（`@dsh-orchestra/codex-node-runner`，随主包分发）：以 `codex app-server --stdio` 为宿主，实现与 dsh 插件同形的节点代理协议（hello/usage/turn/tool 上行，inject/cancel 下行）。桥接是增强件不是正确性前提：缺席、握手失败或 `--no-plugin` 即 `codex exec` 黑盒（墙钟 + 退出码）。
-4. Codex 黑盒命令固定为 `codex exec -C <worktree> --ephemeral [--add-dir <repoDir>] -s <policy> [-m <model>] [-c model_reasoning_effort=<effort>] [-c developer_instructions=<persona>] --skip-git-repo-check <jobText>`，job 文本仍是单个 argv 元素。Windows 与 [ADR-031 修订一](#win-permissions)同理用 `danger-full-access`（当前执行器下多写根不可用）；POSIX 用 `workspace-write` 加 `--add-dir`，并开 `sandbox_workspace_write.network_access`（网络可用）。
+4. Codex 黑盒命令固定为 `codex exec -C <worktree> [--add-dir <repoDir>] -s <policy> [-m <model>] [-c model_reasoning_effort=<effort>] [-c developer_instructions=<persona>] --skip-git-repo-check <jobText>`，job 文本仍是单个 argv 元素。Windows 与 [ADR-031 修订一](#win-permissions)同理用 `danger-full-access`（当前执行器下多写根不可用）；POSIX 用 `workspace-write` 加 `--add-dir`，并开 `sandbox_workspace_write.network_access`（网络可用）。不带 `--ephemeral`：会话由 Codex 落盘（决策 7、修订四）。
 5. 模型目录：dsh 沿用 profile patch 聚合；Codex 经 `codex app-server` 的 `model/list` 聚合（握手零模型调用），provider 固定 `codex`，复合 id `codex/<model>`，默认档取 `isDefault`。目录不可读 = 诚实空目录（`--node-model` 值域为空并在 `models` 如实呈现），不造假数据。
 6. preset 的 `environment.requires` 只声明节点进程真正依赖的可执行（如 docker），不再声明 harness；harness 在场性由运行时探针在发车处检查。内置 preset 去掉 `requires: [dsh]`。
-7. 会话读面首期诚实降级：Codex 节点会话以 ephemeral 发起（增强路径 `thread/start.ephemeral`、黑盒 `--ephemeral`），不在 `~/.codex/sessions` 落 rollout；Codex 会话档不进 dsh 会话读路径，Web 节点详情标注「Codex 会话读取未支持」，过程看 run 事件与协议行。图工坊（studio）仍只跑 dsh。二者不影响 Codex 运行时发起任务。
+7. 会话落盘与读面：Codex 节点会话由 Codex 自己持久化——增强路径 `thread/start` 不传 `ephemeral`，黑盒 `codex exec` 不带 `--ephemeral`（原「以 ephemeral 发起、不落 rollout」的形态由修订四替代）；rollout 自首轮 turn 起增量写进 Codex 会话目录（`$CODEX_HOME/sessions`，缺省 `~/.codex/sessions`），首轮即失败的尝试同样留档，`turn_context` 记宿主实际采用的型号与 provider。查看走 Codex 侧：`codex resume` 或 Codex 桌面端，按实例 worktree（`<项目>/worktrees/<run>-<inst>`）或任务原文定位；Lura GC 不触碰 Codex 会话目录，保留随 Codex 自身策略。Codex 会话档仍不进 dsh 会话读路径，Web 节点详情标注「Lura 不解析 Codex 会话档」并指路 Codex 侧；run 事件与协议行仍是 Lura 的主读面。图工坊（studio）仍只跑 dsh。
 8. `run_started.runtime` 是加法字段；resume/confirm 回放该值，不切换运行时（与节点覆盖同律）。
-9. 修订一（2026-12-20，真机验证后）：桥接在失败终态把宿主错误文本（401 / 限额 / 模型拒绝）随协议 turn 行落盘并透出到 `exited.detail.message` 与归因文案——Codex 会话是 ephemeral，不随行落盘就再也看不到；下行投递事实只认 `{"ok":true}` 回复（`{ok:false}` 不再被记成已投递）。二者均为加法，词表与事件类型不变（[节点协议 §3/§4](./node-protocol.md)）。
+9. 修订一（2026-12-20，真机验证后）：桥接在失败终态把宿主错误文本（401 / 限额 / 模型拒绝）随协议 turn 行落盘并透出到 `exited.detail.message` 与归因文案——宿主错误文本只存在于通知流，不随行落盘就再也看不到（修订四后会话档虽由 Codex 落盘，run 事件仍是不依赖会话档的主读面）；下行投递事实只认 `{"ok":true}` 回复（`{ok:false}` 不再被记成已投递）。二者均为加法，词表与事件类型不变（[节点协议 §3/§4](./node-protocol.md)）。
 10. 修订二（2026-12-20，扩大验证后）：① CLI `status` 的列表行与头行、Web run 列表带 runtime（旧日志缺 `run_started.runtime` 的按 dsh 呈现，不补写事件）；② 子命令位的 `-h`/`--help` 只打印该命令帮助并以 0 退出，不执行命令本身（含会落盘的 `presets install`）；③ 桥接的 turn.reason 归类收窄——只有输出上限与上下文窗口类的宿主文本记 `max-tokens`，鉴权、限额、配额类记 `error`（词表不变，归因更准）。
 11. 修订三（2026-12-22，真机事故后——发起期展示的全局缺省型号与节点实际执行的型号分叉）：① Codex 覆盖链末端由 Lura 解析并显式钉住。节点 spawn 时既无 run 覆盖、node-spec 也无 `model` 的节点，适配器取 `model/list` 的 `isDefault`（与发起期能力校验、`models` 标注同一事实源）显式传入桥接 `thread/start.model` 与黑盒 `-m`，不再把缺省解析委托给宿主进程去读自身配置——`~/.codex/config.toml` 可被 CC Switch 一类外部工具随时改写，委托即「Lura 展示并校验的型号」与「宿主自解析后执行的型号」在漂移中分叉，且无事件可溯源。目录不可读（无 `isDefault`）= 诚实省略，交宿主自身配置，发起处以一句警告说明。② 适配器完整拥有 `ORCH_CODEX_*` 配置键：增强路径 env 对未设项显式给空串（runner 视为缺席），型号、深度、写根、人格不从父进程环境继承——与 R5 不冲突，这些键是适配器私有配置面而非编排变量；继承面若带 `ORCH_CODEX_MODEL` / `ORCH_CODEX_REPO_DIR`，节点会跑在 Lura 未解析、未展示、未校验的型号或写根上。零新事件、零新字段、零新机制。
+12. 修订四（2026-12-22，用户裁定）：Codex 节点会话落盘，替代决策 4 与决策 7 的 ephemeral 部分。增强路径 `thread/start` 不再传 `ephemeral: true`；黑盒回退与黑盒形态的 `codex exec` 不再带 `--ephemeral`。理由：节点对话本身不在协议行里（协议只有 hello/usage/turn/tool 四类事实），ephemeral 让「节点对宿主说了什么、宿主怎么答」在 run 结束后无处可查，`codex resume` / Codex 桌面端也看不到；落盘后由 Codex 自身会话机制承担回放，Lura 不另造读面。代价：每次尝试进入用户的 Codex 会话历史，随 Codex 保留策略管理，Lura GC 不触碰；worktree 被回收后档仍在。零新事件、零新字段、零新机制——协议行与 run 事件不变，Lura 读面仍不解析 Codex 会话档（reason 码 `unsupported-runtime` 保留，文案改为指路 Codex 侧）。
 
 **理由**　通用性来自「运行时可替换」，不是「节点类型可增加」。差异收在适配器与桥接两处，图/调度/契约/事件零改动；黑盒回退让正确性不依赖增强件。选择桥接而非 `codex exec --json` 的原因是后者只给观测流，不给运行中注入与取消（N1），而预算软着陆依赖它们。
 
