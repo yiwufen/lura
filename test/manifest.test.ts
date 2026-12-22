@@ -4,7 +4,7 @@
  * 清单外新增不算（sidecar 先例）；无清单/坏清单 = 无基线跳过（诚实降级）。
  */
 import { join } from 'node:path';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert';
 import {
@@ -39,14 +39,14 @@ test('manifest: install 落清单——全量文件递归入册、清单自身�
 test('manifest: 干净副本对账无漂移', (t) => {
   const presetsDir = makePreset(t);
   writeManifest(join(presetsDir, 'demo'));
-  strictEqual(manifestDrift(presetsDir, 'demo'), null);
+  strictEqual(manifestDrift(join(presetsDir, 'demo'), 'demo'), null);
 });
 
 test('manifest: 清单内文件被改 = 漂移（哈希不符）', (t) => {
   const presetsDir = makePreset(t);
   writeManifest(join(presetsDir, 'demo'));
   writeFileSync(join(presetsDir, 'demo', 'node.patch.yml'), '- id: system-prompt\n  config: {persona: 被改过}\n');
-  const d = manifestDrift(presetsDir, 'demo')!;
+  const d = manifestDrift(join(presetsDir, 'demo'), 'demo')!;
   ok(d !== null);
   deepStrictEqual(d.issues, ['node.patch.yml（哈希不符）']);
 });
@@ -55,7 +55,7 @@ test('manifest: 清单内文件被删 = 漂移（缺失）', (t) => {
   const presetsDir = makePreset(t);
   writeManifest(join(presetsDir, 'demo'));
   rmSync(join(presetsDir, 'demo', 'skills', 'craft.md'));
-  const d = manifestDrift(presetsDir, 'demo')!;
+  const d = manifestDrift(join(presetsDir, 'demo'), 'demo')!;
   deepStrictEqual(d.issues, ['skills/craft.md（缺失）']);
 });
 
@@ -63,35 +63,44 @@ test('manifest: 清单外新增文件不算漂移（preset 目录容忍 sidecar 
   const presetsDir = makePreset(t);
   writeManifest(join(presetsDir, 'demo'));
   writeFileSync(join(presetsDir, 'demo', 'notes.sidecar'), 'x');
-  strictEqual(manifestDrift(presetsDir, 'demo'), null);
+  strictEqual(manifestDrift(join(presetsDir, 'demo'), 'demo'), null);
 });
 
 test('manifest: 无清单/坏清单/坏条目 = 无基线或跳过，不构成漂移', (t) => {
   const presetsDir = makePreset(t);
   // 无清单（存量安装）
-  strictEqual(manifestDrift(presetsDir, 'demo'), null);
+  strictEqual(manifestDrift(join(presetsDir, 'demo'), 'demo'), null);
   // 坏 JSON
   writeManifest(join(presetsDir, 'demo'));
   writeFileSync(join(presetsDir, 'demo', MANIFEST_FILE), '{oops');
-  strictEqual(manifestDrift(presetsDir, 'demo'), null);
+  strictEqual(manifestDrift(join(presetsDir, 'demo'), 'demo'), null);
   // 坏形：files 非对象
   writeFileSync(join(presetsDir, 'demo', MANIFEST_FILE), JSON.stringify({ installed_from: '1', files: 'x' }));
-  strictEqual(manifestDrift(presetsDir, 'demo'), null);
+  strictEqual(manifestDrift(join(presetsDir, 'demo'), 'demo'), null);
   // 坏条目：越界路径跳过（清单也是可编辑数据，不构成漂移事实）
   writeFileSync(
     join(presetsDir, 'demo', MANIFEST_FILE),
     JSON.stringify({ installed_from: '1', files: { '../outside.yml': 'deadbeef' } }),
   );
-  strictEqual(manifestDrift(presetsDir, 'demo'), null);
+  strictEqual(manifestDrift(join(presetsDir, 'demo'), 'demo'), null);
 });
 
-test('manifest: installPresets 为每个安装目录落清单且对账干净', (t) => {
+test('manifest: --presets 安装为每个装入目录落清单（source: custom）且对账干净；默认安装不复制随包模板、不落清单', (t) => {
   const home = tmpRoot(t);
   const res = installPresets({ home, presetsDir: repoPresetsDir() });
   ok(res.installed.length > 0);
   for (const id of res.installed) {
     const m = JSON.parse(readFileSync(join(res.presetsDir, id, MANIFEST_FILE), 'utf8')) as PresetManifest;
     ok(typeof m.installed_from === 'string' && m.installed_from.length > 0, `${id}: installed_from 非空`);
-    strictEqual(manifestDrift(res.presetsDir, id), null, `${id}: 安装即基线，对账应干净`);
+    strictEqual(m.source, 'custom', `${id}: --presets 装入标 custom`);
+    strictEqual(manifestDrift(join(res.presetsDir, id), id), null, `${id}: 安装即基线，对账应干净`);
+  }
+  // 默认安装（ADR-036）：随包直接读，不落任何清单；上面装成的定制副本让位到 .retired（清单随目录走）
+  const plain = installPresets({ home });
+  deepStrictEqual(plain.installed, []);
+  deepStrictEqual([...plain.retired].sort(), [...res.installed].sort(), '同 id 定制副本让位');
+  for (const name of readdirSync(plain.presetsDir)) {
+    if (name.startsWith('.')) continue;
+    ok(!existsSync(join(plain.presetsDir, name, MANIFEST_FILE)), `${name}: 用户层不再有带清单的副本`);
   }
 });

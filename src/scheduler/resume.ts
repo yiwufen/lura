@@ -28,6 +28,7 @@ export interface ResumeOptions {
   fake?: { behaviors?: Record<string, string> } | null;
   /** 真节点解析 dsh 资产与节点 patch 的根（fake 路径不消费） */
   home?: string;
+  /** 用户层 preset 目录（--presets）；与 runGraph 同语义 */
   presetsDir?: string;
   /** 强制黑盒（v1.5）：与 runGraph 同语义 */
   noPlugin?: boolean;

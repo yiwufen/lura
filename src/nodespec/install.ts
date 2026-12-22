@@ -1,8 +1,6 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { packageRoot } from '../pkgroot.ts';
-import { writeManifest } from './manifest.ts';
 import {
   agentDefaultModelEntry,
   profilePatchPath,
@@ -16,20 +14,23 @@ import {
   type ProviderSyncResult,
 } from './dshmodels.ts';
 import { defaultHome } from '../repo/project.ts';
-import { loadRegistry } from './registry.ts';
+import { classifyOfficialCopy, installedFromVersion, writeManifest } from './manifest.ts';
+import { repoPresetsDir, scanPresets } from './registry.ts';
 
 /**
- * 节点模板安装（roadmap T3.3）：把随包模板目录复制进 <home>/presets/<id>/。
+ * 节点模板安装（roadmap T3.3；ADR-036 分层）：官方 preset 随包直接读取、不复制进 <home>/presets/；
+ * 用户目录只承载定制与自定义 preset。presets install = 环境装配 + 用户层对齐（不复制随包模板），
+ * --presets <src> = 把源自带的 preset 装进用户目录。
  * 模板目录同时容纳 node-spec.yml（契约侧车）与 node.patch.yml（dsh 组装叠加）——
  * T3.1 实测 headless 不组装 agent-presets roster，节点人格经 --patch 送达。
  * 模型档（ADR-025）：不再物化 <home>/dsh/ 资产——全局档 = orchestra-node profile patch
  * 的 agent-default-model entry（dsh ≥0.2 公开机制），节点覆盖在 spawn 期生成单 entry patch。
  */
 
-/** 仓库随包模板目录（presets/） */
-export function repoPresetsDir(): string {
-  return join(packageRoot(), 'presets');
-}
+export { repoPresetsDir } from './registry.ts';
+
+/** 让位的定制副本存放处（注册表扫描跳过点开头目录；用户可拷回 <home>/presets/<id> 恢复） */
+export const RETIRED_DIR = '.retired';
 
 /** 冒烟档模型（roadmap D-5）：profile patch 无 agent-default-model 时的读面回落（显示/拦截基线） */
 export const SMOKE_MODEL = { provider: 'deepseek-official', model: 'deepseek-v4-flash' } as const;
@@ -109,20 +110,29 @@ export function writeNodeModelOverride(
   return patchFile;
 }
 
-/** 节点组装叠加文件：与 node-spec.yml 同目录（模板目录即安装单元） */
-export function nodePatchPath(presetsDir: string, presetId: string): string {
-  return join(presetsDir, presetId, 'node.patch.yml');
+/** 节点组装叠加文件：与 node-spec.yml 同目录（preset 来源目录即安装单元） */
+export function nodePatchPath(presetDir: string): string {
+  return join(presetDir, 'node.patch.yml');
 }
 
-export function missingNodePatch(dir: string, id: string): string | undefined {
-  const patch = nodePatchPath(dir, id);
+export function missingNodePatch(presetDir: string): string | undefined {
+  const patch = nodePatchPath(presetDir);
   return existsSync(patch) ? undefined : patch;
 }
 
 export interface InstallResult {
   home: string;
+  /** 用户层目录 <home>/presets */
   presetsDir: string;
+  /** 随包官方 preset（直接从包里读取，不复制） */
+  bundled: string[];
+  /** 本次从 --presets <src> 装进用户层的 id；默认源 = 空 */
   installed: string[];
+  /** 让位给随包版本的官方 id 副本——托管且与随包逐文件相同：删除，内容可由包复现 */
+  cleaned: string[];
+  /** 让位给随包版本的官方 id 副本——定制，或托管但与随包内容不同（旧版本 / 旧形态自定义源，包里已没有这份内容）：
+   *  移入 <home>/presets/.retired/<id>，可找回 */
+  retired: string[];
   /** 旧 <home>/dsh/settings.yaml 迁移进 profile patch 时记录（提示用户）；未迁移 = null */
   migratedFrom: string | null;
   /** 配置同步结果（ADR-025 修订决策 7：web → orchestra-node 镜像） */
@@ -161,28 +171,68 @@ function migrateLegacyModelSettings(home: string, patchFile: string): string | n
   return legacy;
 }
 
+/** 定制副本让位：移入 .retired/<id>（上一次让位件被覆盖），用户可拷回恢复 */
+function retire(presetsDir: string, id: string): void {
+  const dir = join(presetsDir, RETIRED_DIR);
+  mkdirSync(dir, { recursive: true });
+  const dest = join(dir, id);
+  rmSync(dest, { recursive: true, force: true });
+  renameSync(join(presetsDir, id), dest);
+}
+
+/**
+ * 环境装配 + 用户层对齐（ADR-036 决策 3）。presetsDir = 安装源（--presets <src>）：有则把 src 的
+ * 每个 preset 装进用户目录（同 id 旧副本让位、清单标 custom、不动其他 id）；无则把用户目录里与随包
+ * 同名的副本对齐到随包版本（托管且相同删除、其余让位）。随后迁移旧 settings、同步 provider 配置——
+ * 这两件与 profile 装配（cli.ts）一样只在显式命令里发生，读路径不写。
+ */
 export function installPresets(opts: { home?: string; presetsDir?: string; profilePatch?: string; dshHomeDir?: string } = {}): InstallResult {
   const home = opts.home ?? defaultHome();
-  const src = opts.presetsDir ?? repoPresetsDir();
-  // 模板先自检：仓库模板必须自身可加载，防止装出坏注册表（节点默认型号不校验目录——
-  // 目录是 dsh 环境聚合事实且具建议性，vision-exp 等可调用型号可不在目录内）
-  loadRegistry(src);
-
+  const bundledDir = repoPresetsDir();
   const presetsDir = join(home, 'presets');
+  // 随包与安装源先自检：必须自身可加载，防止装出坏注册表（节点默认型号不校验目录——
+  // 目录是 dsh 环境聚合事实且具建议性，vision-exp 等可调用型号可不在目录内）
+  const bundled = scanPresets(bundledDir);
   mkdirSync(presetsDir, { recursive: true });
   const installed: string[] = [];
-  for (const name of readdirSync(src)) {
-    const from = join(src, name);
-    const to = join(presetsDir, name);
-    rmSync(to, { recursive: true, force: true });
-    cpSync(from, to, { recursive: true });
-    writeManifest(to); // ADR-023：安装清单——preset@版本标签之外的内容基线
-    installed.push(name);
+  const cleaned: string[] = [];
+  const retired: string[] = [];
+  if (opts.presetsDir !== undefined) {
+    for (const id of scanPresets(opts.presetsDir).keys()) {
+      const to = join(presetsDir, id);
+      if (existsSync(to)) retire(presetsDir, id);
+      cpSync(join(opts.presetsDir, id), to, { recursive: true });
+      writeManifest(to, installedFromVersion(), 'custom');
+      installed.push(id);
+    }
+  } else {
+    for (const name of readdirSync(presetsDir)) {
+      if (name.startsWith('.') || !bundled.has(name)) continue;
+      const to = join(presetsDir, name);
+      if (!statSync(to).isDirectory()) continue;
+      const c = classifyOfficialCopy(to, join(bundledDir, name));
+      if (c.disposition === 'managed' && c.identical) {
+        rmSync(to, { recursive: true, force: true });
+        cleaned.push(name);
+      } else {
+        retire(presetsDir, name);
+        retired.push(name);
+      }
+    }
   }
 
   const patchFile = opts.profilePatch ?? profilePatchPath();
   mkdirSync(dirname(patchFile), { recursive: true });
   const migratedFrom = migrateLegacyModelSettings(home, patchFile);
   const sync = syncProviderConfigFromProfiles(patchFile, { dshHomeDir: opts.dshHomeDir });
-  return { home, presetsDir, installed, migratedFrom, sync };
+  return {
+    home,
+    presetsDir,
+    bundled: [...bundled.keys()].sort(),
+    installed: installed.sort(),
+    cleaned: cleaned.sort(),
+    retired: retired.sort(),
+    migratedFrom,
+    sync,
+  };
 }

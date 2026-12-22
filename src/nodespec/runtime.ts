@@ -51,8 +51,8 @@ export interface RuntimeProbe {
 }
 
 export interface RuntimeExecutableOptions {
-  presetsDir: string;
-  presetId: string;
+  /** 该 preset 的实际来源目录（注册表给：随包或用户目录，ADR-036） */
+  presetDir: string;
   /** job 文本恒为单个 argv 元素（指针纪律） */
   jobText: string;
   /** 节点进程 cwd（本次物化的 worktree） */
@@ -117,8 +117,7 @@ const dshRuntime: RuntimeAdapter = {
     const permissionMode = graphNodePermissionMode();
     return {
       exe: realNodeExecutable({
-        presetsDir: o.presetsDir,
-        presetId: o.presetId,
+        presetDir: o.presetDir,
         jobText: o.jobText,
         profile: o.enhanced ? 'orchestra-node' : 'headless',
         overridePatch,
@@ -167,7 +166,7 @@ const codexRuntime: RuntimeAdapter = {
     // 与发起期能力校验同一事实源；不把缺省解析委托给宿主进程去读自身配置（~/.codex/config.toml 可被外部工具
     // 随时改写，委托即「Lura 展示并校验的型号」与「宿主执行的型号」分叉）。目录不可读 = 诚实省略。
     const model = split?.[1] ?? codexDefaultModelId();
-    const persona = readPresetPersona(o.presetsDir, o.presetId);
+    const persona = readPresetPersona(o.presetDir);
     // Windows 与 ADR-031 修订一同理：多写根在当前执行器下不可用，统一全权限
     const sandbox = graphNodePermissionMode() ?? 'workspace-write';
     if (o.enhanced) {

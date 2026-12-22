@@ -12,8 +12,8 @@ export interface PresetMeta {
   description?: string;
 }
 
-export function readPresetMeta(presetsDir: string, id: string): PresetMeta {
-  const file = join(presetsDir, id, 'preset.yml');
+export function readPresetMeta(presetDir: string): PresetMeta {
+  const file = join(presetDir, 'preset.yml');
   if (!existsSync(file)) return {};
   let raw: unknown;
   try {

@@ -44,7 +44,7 @@ import { composeJob, rosterEntries, type JobInput } from '../job/compose.ts';
 import type { FakePlan, FakePluginPlan } from '../fake/plan.ts';
 import { parseBehavior } from '../fake/plan.ts';
 import { defaultHome } from '../repo/project.ts';
-import { defaultPresetsDir } from '../nodespec/registry.ts';
+import { loadRegistry } from '../nodespec/registry.ts';
 
 /**
  * 派发循环（roadmap T2.2，design §10.3）——运行时的心脏。
@@ -70,6 +70,7 @@ export interface RunGraphOptions {
   fake?: { behaviors?: Record<string, string>; plugins?: Record<string, FakePluginPlan> } | null;
   /** 真节点解析 dsh 资产与节点 patch 的根（fake 路径不消费） */
   home?: string;
+  /** 用户层 preset 目录（--presets）；未传 registry 时据此装注册表（ADR-036 分层：随包 + 用户目录） */
   presetsDir?: string;
   /** 强制黑盒（v1.5）：禁用 orchestra-node 增强探测——降级演示与对照用 */
   noPlugin?: boolean;
@@ -456,6 +457,9 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   // 保留 50% 内存，另受 CPU 与上限 8 约束；--jobs 显式覆盖优先（线性图就绪节点数天然低于槽位，行为不变）
   const memSlots = Math.floor(totalmem() / 2 / (300 * 1024 * 1024));
   const jobs = opts.jobs ?? Math.max(1, Math.min(8, memSlots, cpus().length - 1));
+  // 真节点读 preset 文件的来源（ADR-036）：注册表按 id 给来源目录（随包或用户目录）；
+  // 未传 registry 时按 home / --presets 现装一份（fake 路径不消费）
+  const registry = opts.registry ?? loadRegistry(opts.presetsDir ?? join(opts.home ?? defaultHome(), 'presets'));
   // FAKE 模式默认 10ms：桩的失败注入是瞬时的（退避面向真实供应商/进程故障的恢复时间），
   // 离线测试不必等真退避——显式传值仍可覆盖（backoff.test 以 400ms 验证语义）
   const backoffBaseMs = opts.backoffBaseMs ?? (opts.fake ? 10 : 30_000);
@@ -933,11 +937,11 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       mkdirSync(agentDir, { recursive: true });
       const adapter = getRuntime(runtime);
       const model = ovModel === undefined ? undefined : resolveRuntimeModel(runtime, ovModel);
-      // ADR-023（B 形态）：已安装副本与安装清单对账，漂移 = 一句警告——检测、警告、
-      // 不阻塞、零新事件（init 脏状态警告同型）。无清单（存量安装）= 无基线，跳过。
+      // ADR-023（B 形态）：用户目录里的定制副本与安装清单对账，漂移 = 一句警告——检测、警告、
+      // 不阻塞、零新事件（init 脏状态警告同型）。随包与无清单的手放副本 = 无基线，跳过。
       if (!driftWarned.has(node.spec.id)) {
         driftWarned.add(node.spec.id);
-        const drift = manifestDrift(opts.presetsDir ?? defaultPresetsDir(), node.spec.id);
+        const drift = manifestDrift(registry.presetDir(node.spec.id), node.spec.id);
         if (drift) {
           process.stderr.write(
             `警告：已安装副本与安装清单不符，行为可能偏离 ${node.spec.id}@${node.spec.version}` +
@@ -946,8 +950,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         }
       }
       const rt = adapter.executable({
-        presetsDir: opts.presetsDir ?? defaultPresetsDir(),
-        presetId: node.spec.id,
+        presetDir: registry.presetDir(node.spec.id),
         jobText: job.text,
         cwd: wtPath,
         enhanced: !opts.noPlugin && adapter.probe().enhanced,

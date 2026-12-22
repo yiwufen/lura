@@ -1,11 +1,10 @@
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry, type Registry } from '../src/nodespec/registry.ts';
-import { parseNodeSpec, type NodeSpec } from '../src/nodespec/schema.ts';
+import type { NodeSpec } from '../src/nodespec/schema.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
 import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { loadGraph } from '../src/graph/loader.ts';
@@ -34,15 +33,13 @@ const V2_GRAPH = join(import.meta.dirname, 'fixtures', 'graphs', 'dev-flow@1.1.0
 
 /** 发行版契约注册表（§8.33）：契约字段（id/version/consumes/produces/outputs/evidence）逐 preset 读随包
  *  presets/ 的 node-spec.yml，environment 剥除（requires:dsh 的 PATH 检查是无 dsh 环境的拒图项，
- *  环境非契约验证对象——presets.test.ts 的 checkEnv 桩掉先例同义）。由构造保证与发行版同步，零 fixtures 漂移面 */
+ *  环境非契约验证对象——presets.test.ts 的 checkEnv 桩掉先例同义）。由构造保证与发行版同步，零 fixtures 漂移面；
+ *  来源目录/标签沿用注册表（随包层） */
 function releaseContractRegistry(): Registry {
+  const base = loadRegistry(RELEASE_PRESETS);
   const specs = new Map<string, NodeSpec>();
-  for (const name of readdirSync(RELEASE_PRESETS)) {
-    const file = join(RELEASE_PRESETS, name, 'node-spec.yml');
-    const spec = parseNodeSpec(readFileSync(file, 'utf8'), file);
-    specs.set(spec.id, { ...spec, environment: { requires: [] } });
-  }
-  return { dir: RELEASE_PRESETS, specs };
+  for (const [id, spec] of base.specs) specs.set(id, { ...spec, environment: { requires: [] } });
+  return { ...base, specs };
 }
 
 interface Proj {

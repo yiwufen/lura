@@ -13,7 +13,8 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { makeFakeBin, makeSrcRepo, tmpRoot } from './helpers.ts';
-import { installPresets, repoPresetsDir } from '../src/nodespec/install.ts';
+import { installPresets } from '../src/nodespec/install.ts';
+import { loadRegistry } from '../src/nodespec/registry.ts';
 import {
   codexVersionInfo,
   resetCodexAuthCache,
@@ -79,10 +80,12 @@ function codexOnlyPath(t: TestContext, extra: readonly string[] = []): string {
   return [...extra, fakeCodexBin(t), pathWithout(['dsh', 'codex'])].join(PATH_SEP);
 }
 
-/** 隔离 home 上用产品安装器落注册表（进程内，零 pnpm）；profilePatch / dshHomeDir 一并隔离 */
+/** 隔离 home 上跑产品安装器（进程内，零 pnpm）；profilePatch / dshHomeDir 一并隔离。
+ *  ADR-036：随包直接供给、不复制——用户层目录建立即可解析到 composer */
 function installRegistry(home: string, dshHome: string): void {
-  installPresets({ home, presetsDir: repoPresetsDir(), profilePatch: join(dshHome, 'profiles', 'orchestra-node', 'cordis.patch.yml'), dshHomeDir: dshHome });
-  assert.ok(existsSync(join(home, 'presets', 'composer', 'node.patch.yml')), '注册表落盘');
+  installPresets({ home, profilePatch: join(dshHome, 'profiles', 'orchestra-node', 'cordis.patch.yml'), dshHomeDir: dshHome });
+  assert.ok(existsSync(join(home, 'presets')), '用户层目录建立');
+  assert.equal(loadRegistry(join(home, 'presets')).sources.get('composer'), 'bundled', 'composer 由随包供给');
 }
 
 async function getJson<T>(url: string): Promise<T> {
@@ -130,14 +133,15 @@ test('run --runtime dsh 显式: 两者都无 = 至少装一个，不误指 --run
 
 // ---------- presets install / doctor：dsh 不在场 ----------
 
-test('presets install: dsh 不在场 = 注册表照常落盘、跳过 orchestra-node profile 装配（不写 DSH_HOME、不跑 pnpm）', async (t) => {
+test('presets install: dsh 不在场 = 随包注册表照常可用（不复制模板）、跳过 orchestra-node profile 装配（不写 DSH_HOME、不跑 pnpm）', async (t) => {
   const { home, dshHome, env } = isolated(t);
   const r = await shAt(CLI, ['presets', 'install', '--home', home], { ...env, PATH: codexOnlyPath(t) });
   assert.equal(r.code, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /^installed: .+/m);
+  assert.match(r.stdout, /^bundled: .+\bcomposer\b/m);
   assert.match(r.stdout, /^node profile: 已跳过（dsh 不在场；codex 运行时不依赖 dsh profile）$/m);
   assert.match(r.stdout, /^codex runtime: 0\.0\.0-fake · 桥接随包$/m);
-  assert.ok(existsSync(join(home, 'presets', 'composer', 'node-spec.yml')), '注册表照常落盘');
+  assert.ok(existsSync(join(home, 'presets')), '用户层目录建立');
+  assert.ok(!existsSync(join(home, 'presets', 'composer')), '不复制随包模板进用户目录');
   assert.ok(!existsSync(join(dshHome, 'profiles', 'orchestra-node', 'package.json')), '不装配 dsh profile');
 });
 

@@ -144,7 +144,7 @@ test('sandbox unit: 黑盒与增强仅在非 Windows 平台为 Git 输出请求�
     strictEqual(graphNodePermissionMode(), platform === 'win32' ? 'danger-full-access' : undefined);
     for (const profile of ['headless', 'orchestra-node'] as const) {
       for (const outputs of cases) {
-        const exe = realNodeExecutable({ presetsDir: 'templates', presetId: 'producer', jobText, profile,
+        const exe = realNodeExecutable({ presetDir: join('templates', 'producer'), jobText, profile,
           overridePatch: 'model.yml', workspace: { spec: { outputs }, repoDir } });
         deepStrictEqual(exe.args, ['--profile', profile, '--patch', 'model.yml', '--patch',
           join('templates', 'producer', 'node.patch.yml'),
@@ -158,19 +158,16 @@ test('sandbox: 独立图工坊真实 spawn——无 workspace 不提权（继承
   const homes = isolateHomes(t);
   setPlatformDialectOverride('win32');
   t.after(() => setPlatformDialectOverride(undefined));
-  const presetsDir = join(tmpRoot(t), 'presets');
-  mkdirSync(join(presetsDir, 'composer'), { recursive: true });
-  writeFileSync(join(presetsDir, 'composer', 'node.patch.yml'), '');
   const dump = join(tmpRoot(t), 'studio-args.json');
   const bin = installFakeDsh(t, dump);
   const oldPath = process.env.PATH;
   t.after(() => { process.env.PATH = oldPath; });
   process.env.PATH = [bin, oldPath].join(delimiter);
+  // 夹具注册表的 composer 是无 node.patch.yml 的定制副本；图工坊用随包 composer（用户层缺席 = 全部随包，ADR-036）
   const session = new StudioSession({
     id: 'st-sandbox',
     home: homes.home,
-    presetsDir,
-    registry,
+    registry: loadRegistry(join(tmpRoot(t), 'presets')),
     dshHome: homes.dshHome,
     fake: false,
   });

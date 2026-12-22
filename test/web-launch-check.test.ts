@@ -60,22 +60,32 @@ test('web 预检：命令缺席、旧版本、未知版本与凭据文件缺席�
   assert.deepEqual(checkLaunch(opts).warnings, []);
 });
 
-test('web 预检：自动只查第一跳，显式图查自身，区分注册表、版本与装配文件', t => {
-  const { opts, composer, install } = fixture(t);
-  assert.equal(checkLaunch(opts).block?.kind, 'preset-missing');
+test('web 预检：自动只查第一跳，显式图查自身，区分注册表、版本与装配文件；空 home 由随包供给（ADR-036）', t => {
+  const { opts, composer, install, home } = fixture(t);
+  // 从未跑过 presets install：随包直接供给 composer，不拦、不劝装
+  assert.equal(checkLaunch(opts).block, undefined, '空 home：随包模板直接可用');
+  assert.equal(checkLaunch({ ...opts, studio: true }).block, undefined);
+  // 用户层空目录 = 坏形（有目录无 node-spec）→ registry-unreadable
   mkdirSync(composer, { recursive: true });
   assert.equal(checkLaunch(opts).block?.kind, 'registry-unreadable');
   const spec = readFileSync(join(repoPresetsDir(), 'composer', 'node-spec.yml'), 'utf8');
   writeFileSync(join(composer, 'node-spec.yml'), spec);
+  // 定制副本（无清单、与随包不同）缺 node.patch.yml → patch-missing，bundled:false（不是随包坏了）
   assert.equal(checkLaunch(opts).block?.kind, 'patch-missing');
+  assert.equal(checkLaunch(opts).block?.bundled, false);
   assert.equal(checkLaunch({ ...opts, studio: true }).block?.kind, 'patch-missing');
   install();
   assert.equal(checkLaunch(opts).block, undefined);
   assert.equal(checkLaunch({ ...opts, studio: true }).block, undefined);
-  assert.equal(checkLaunch({ ...opts, graph: 'code-loop' }).block?.kind, 'preset-missing');
+  // 显式图查自身：图引用的随包 preset 全部在场 → 不拦；图引用随包没有的 id → preset-missing（bundled:false）
+  assert.equal(checkLaunch({ ...opts, graph: 'code-loop' }).block, undefined);
+  const ghost = join(opts.home, 'ghost.yml');
+  writeFileSync(ghost, 'graph: ghost@1.0.0\nnodes:\n  n: { preset: ghost@1.x, produces: [spec] }\nedges: []\n');
+  assert.deepEqual(checkLaunch({ ...opts, graph: ghost, allowFile: true }).block, { kind: 'preset-missing', preset: 'ghost@1.x', bundled: false });
   assert.equal(checkLaunch({ ...opts, graph: 'unknown-graph' }).block?.kind, 'graph-unavailable');
+  // 定制副本版本不符 → preset-version（用户目录优先，随包版本被它挡住）
   writeFileSync(join(composer, 'node-spec.yml'), spec.replace(/^version: .+$/m, 'version: 999.0.0'));
-  assert.equal(checkLaunch(opts).block?.kind, 'preset-version');
+  assert.deepEqual(checkLaunch(opts).block, { kind: 'preset-version', preset: 'composer@1.x', bundled: false });
   assert.equal(checkLaunch({ ...opts, presetsDir: repoPresetsDir() }).block, undefined);
 });
 
@@ -105,7 +115,8 @@ test('web 预检：GET 限命名图，POST 不信旧结果或客户端结论，�
   const url = `http://127.0.0.1:${port}/api`;
   const read = () => getJson<LaunchCheck>(url + '/launch-check');
   assert.equal((await fetch(url + '/launch-check?graph=..%2Ffile')).status, 400);
-  assert.equal((await read()).block?.kind, 'preset-missing');
+  // ADR-036：从未 presets install 的空 home 也能过预检（随包供给）；装上用户层副本同样不拦
+  assert.equal((await read()).block, undefined);
   install();
   assert.equal((await read()).block, undefined);
   version('0.1.9');

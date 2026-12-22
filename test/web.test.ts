@@ -411,20 +411,20 @@ test('web 实际模型基线：/api/models 全局缺省档（型号 + 思考深�
 });
 
 test('nodespec preset.yml 人读元数据：解析与诚实降级（缺目录/坏 YAML/字段非字符串）', (t) => {
-  const shipped = readPresetMeta(PRESETS, 'arch');
+  const shipped = readPresetMeta(join(PRESETS, 'arch'));
   assert.equal(shipped.name, '架构师', '发包 preset 人读名');
   assert.ok((shipped.description ?? '').length > 0, '发包 preset 人读描述');
 
   const bad = tmpRoot(t);
-  assert.deepEqual(readPresetMeta(join(bad, 'missing'), 'arch'), {}, '目录缺失 = 空对象');
+  assert.deepEqual(readPresetMeta(join(bad, 'missing')), {}, '目录缺失 = 空对象');
 
   mkdirSync(join(bad, 'broken'), { recursive: true });
   writeFileSync(join(bad, 'broken', 'preset.yml'), 'name: [unclosed\n  description: {oops');
-  assert.deepEqual(readPresetMeta(bad, 'broken'), {}, '坏 YAML = 空对象不抛');
+  assert.deepEqual(readPresetMeta(join(bad, 'broken')), {}, '坏 YAML = 空对象不抛');
 
   mkdirSync(join(bad, 'wrongtypes'), { recursive: true });
   writeFileSync(join(bad, 'wrongtypes', 'preset.yml'), 'name: 42\ndescription:\n  nested: true\n');
-  assert.deepEqual(readPresetMeta(bad, 'wrongtypes'), {}, '字段非字符串/空 = 对应缺席');
+  assert.deepEqual(readPresetMeta(join(bad, 'wrongtypes')), {}, '字段非字符串/空 = 对应缺席');
 });
 
 test('web 制品端点：树 + 溯源 + 内容 + 路径校验', async (t) => {

@@ -7,10 +7,10 @@ import { parse as parseYaml } from 'yaml';
  * codex 运行时没有 cordis patch 消费者，把同一份事实（system-prompt.persona）映射为
  * developerInstructions。缺席/坏形 = 无人格，节点仍按 job 文本的完成标准工作。
  */
-export function readPresetPersona(presetsDir: string, presetId: string): string | undefined {
+export function readPresetPersona(presetDir: string): string | undefined {
   let raw: string;
   try {
-    raw = readFileSync(join(presetsDir, presetId, 'node.patch.yml'), 'utf8');
+    raw = readFileSync(join(presetDir, 'node.patch.yml'), 'utf8');
   } catch {
     return undefined;
   }

@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test';
-import { strictEqual, ok, deepStrictEqual } from 'node:assert';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { strictEqual, ok, deepStrictEqual, throws as assertThrows } from 'node:assert';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpRoot } from './helpers.ts';
 import {
@@ -18,6 +18,8 @@ import {
   readProfilePatch,
 } from '../src/nodespec/dshmodels.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
+import { MANIFEST_FILE, writeManifest, type PresetManifest } from '../src/nodespec/manifest.ts';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { loadBuiltinGraph } from '../src/graph/builtin.ts';
 import { realNodeExecutable } from '../src/scheduler/exec.ts';
 import { APPROACH_SECTIONS, SPEC_SECTIONS } from '../src/report/sections.ts';
@@ -90,10 +92,19 @@ test('presets: install 复制模板（不再物化 <home>/dsh 模型资产——
   const profilePatch = join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml');
   const r = installPresets({ home, profilePatch, dshHomeDir: join(home, 'dshhome') });
 
-  deepStrictEqual([...r.installed].sort(), ['arch', 'coder', 'composer', 'conflict-resolver', 'deployer', 'generalist', 'implementer', 'req-analyst', 'tester', 'ux-dev', 'ux-eval', 'verifier']);
+  // ADR-036：随包直接读、不复制进用户目录——默认安装零复制，注册表全部来自随包目录
+  const ALL = ['arch', 'coder', 'composer', 'conflict-resolver', 'deployer', 'generalist', 'implementer', 'req-analyst', 'tester', 'ux-dev', 'ux-eval', 'verifier'];
+  deepStrictEqual(r.bundled, ALL);
+  deepStrictEqual(r.installed, [], '默认安装不复制随包模板');
+  deepStrictEqual(r.cleaned, []);
+  deepStrictEqual(r.retired, []);
   strictEqual(r.migratedFrom, null, '无旧资产可迁移');
+  ok(existsSync(r.presetsDir), '用户层目录建立');
+  deepStrictEqual(readdirSync(r.presetsDir), [], '用户层无副本');
   const registry = loadRegistry(r.presetsDir);
   strictEqual(registry.specs.size, 12);
+  deepStrictEqual([...registry.sources.values()].filter((s) => s === 'user'), [], '全部由随包供给');
+  for (const id of ALL) strictEqual(registry.presetDir(id), join(repoPresetsDir(), id), `${id} 来源目录 = 随包`);
 
   // 模板契约经内置图整体验证（PATH 检查桩掉：离线测试不依赖本机装了 dsh）
   const graph = loadBuiltinGraph('dev-flow@1.3.0', registry, { checkEnv: () => [] });
@@ -133,9 +144,9 @@ test('presets: install 复制模板（不再物化 <home>/dsh 模型资产——
   ok(composerSpec.completion.includes('需求成立性'), '完成标准含需求成立性检查');
   ok(composerSpec.completion.includes('"交付充分性"'), '决策记录四维');
   ok(composerSpec.completion.includes('"form": "rejected"'), '拒绝形态写入完成标准');
-  const composerPatch = readFileSync(join(r.presetsDir, 'composer', 'node.patch.yml'), 'utf8');
+  const composerPatch = readFileSync(join(registry.presetDir('composer'), 'node.patch.yml'), 'utf8');
   ok(composerPatch.includes('form: rejected'), '人格含拒绝出口');
-  const composerPreset = readFileSync(join(r.presetsDir, 'composer', 'preset.yml'), 'utf8');
+  const composerPreset = readFileSync(join(registry.presetDir('composer'), 'preset.yml'), 'utf8');
   ok(composerPreset.includes('拒绝记录') && !composerPreset.includes('ADR-') && !composerPreset.includes('v1.3.0'), '模板描述含拒绝出口、不含 ADR 编号，也不重复版本号（版本由 version 字段钉）');
   // v5 默认路径第一跳：compose@1 与 composer 模板同批通过（ADR-010 决策 6）
   const compose = loadBuiltinGraph('compose', registry, { checkEnv: () => [] });
@@ -148,7 +159,7 @@ test('presets: install 复制模板（不再物化 <home>/dsh 模型资产——
 
   // 每个模板的组装叠加与 node-spec 同目录
   for (const id of ['arch', 'coder', 'composer', 'conflict-resolver', 'deployer', 'generalist', 'implementer', 'req-analyst', 'tester', 'ux-dev', 'ux-eval', 'verifier']) {
-    ok(existsSync(nodePatchPath(r.presetsDir, id)), `${id}/node.patch.yml`);
+    ok(existsSync(nodePatchPath(registry.presetDir(id))), `${id}/node.patch.yml`);
   }
 
   // ADR-025：<home>/dsh/ 模型资产不再物化（全局档 = profile patch 的 agent-default-model entry）
@@ -187,11 +198,55 @@ test('presets: install 单次迁移旧 <home>/dsh/settings.yaml 进 profile patc
   strictEqual(readProfilePatch(profilePatch).length, 1, '既有 patch entry 不被覆盖');
 });
 
-test('presets: 重装幂等（覆盖后仍可加载）', (t: TestContext) => {
+test('presets: 重装幂等（二次安装零动作）', (t: TestContext) => {
   const home = tmpRoot(t);
-  installPresets({ home, profilePatch: join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml'), dshHomeDir: join(home, 'dshhome') });
-  installPresets({ home, profilePatch: join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml'), dshHomeDir: join(home, 'dshhome') });
+  const profilePatch = join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml');
+  installPresets({ home, profilePatch, dshHomeDir: join(home, 'dshhome') });
+  const again = installPresets({ home, profilePatch, dshHomeDir: join(home, 'dshhome') });
+  deepStrictEqual([again.installed, again.cleaned, again.retired], [[], [], []]);
   strictEqual(loadRegistry(join(home, 'presets')).specs.size, 12);
+});
+
+test('presets: 升级场景（ADR-036）——旧版安装器落下的托管副本不再卡升级：随包接管、不读旧 node-spec；改过的副本用户目录优先', (t: TestContext) => {
+  const home = tmpRoot(t);
+  const userDir = join(home, 'presets');
+  // 旧版（如 0.7）安装器形态：req-analyst 副本 + 完整清单；node-spec 还是旧内容——声明 requires dsh（Codex-only 机器上曾把图校验卡死）
+  cpSync(join(repoPresetsDir(), 'req-analyst'), join(userDir, 'req-analyst'), { recursive: true });
+  const stale = parseYaml(readFileSync(join(userDir, 'req-analyst', 'node-spec.yml'), 'utf8')) as Record<string, unknown>;
+  stale.environment = { requires: ['dsh'] };
+  writeFileSync(join(userDir, 'req-analyst', 'node-spec.yml'), stringifyYaml(stale));
+  writeManifest(join(userDir, 'req-analyst'), '0.7.0');
+
+  // 升级后不跑任何命令：注册表直接以随包为准（旧副本被接管，不解析它的 node-spec）
+  const registry = loadRegistry(userDir);
+  strictEqual(registry.sources.get('req-analyst'), 'bundled', '托管副本由随包接管');
+  strictEqual(registry.presetDir('req-analyst'), join(repoPresetsDir(), 'req-analyst'));
+  strictEqual(registry.specs.get('req-analyst')?.version, '1.3.0', '解析的是随包 node-spec');
+  deepStrictEqual([...registry.sources.values()].filter((s) => s === 'user'), []);
+  const copy = registry.copies.find((c) => c.id === 'req-analyst')!;
+  strictEqual(copy.disposition, 'managed');
+  strictEqual(copy.installedFrom, '0.7.0');
+  // 图校验不再被旧副本的 requires dsh 卡住：checkEnv 只会被问到随包 node-spec 的环境要求（空）
+  const asked: string[] = [];
+  const graph = loadBuiltinGraph('dev-flow@1.3.0', registry, { checkEnv: (exe) => { asked.push(exe); return false; } });
+  strictEqual(graph.nodes.length, 6);
+  deepStrictEqual(asked, [], '随包 preset 零环境要求——旧副本的 requires dsh 没有被读到');
+
+  // 安装后改过（清单漂移）= 定制副本：用户目录优先，旧 node-spec 照常生效、图校验如实报缺 dsh
+  writeFileSync(join(userDir, 'req-analyst', 'node.patch.yml'), '- id: system-prompt\n  config: {persona: 手改}\n');
+  const custom = loadRegistry(userDir);
+  strictEqual(custom.sources.get('req-analyst'), 'user', '定制副本用户目录优先');
+  strictEqual(custom.presetDir('req-analyst'), join(userDir, 'req-analyst'));
+  strictEqual(custom.specs.get('req-analyst')?.environment.requires[0], 'dsh', '定制副本的 node-spec 原样生效');
+  assertThrows(() => loadBuiltinGraph('dev-flow@1.3.0', custom, { checkEnv: () => false }), /environment requires 'dsh' not found on PATH/);
+  const m = JSON.parse(readFileSync(join(userDir, 'req-analyst', MANIFEST_FILE), 'utf8')) as PresetManifest;
+  strictEqual(m.source, undefined, '旧清单无 source 字段');
+
+  // presets install 把它让位到 .retired（可拷回），随包版本回到生效
+  const r = installPresets({ home, profilePatch: join(home, 'dshhome', 'profiles', 'orchestra-node', 'cordis.patch.yml'), dshHomeDir: join(home, 'dshhome') });
+  deepStrictEqual(r.retired, ['req-analyst']);
+  ok(existsSync(join(userDir, '.retired', 'req-analyst', 'node.patch.yml')), '让位件在场');
+  strictEqual(loadRegistry(userDir).sources.get('req-analyst'), 'bundled');
 });
 
 test('presets: agent-default-model 单 entry patch 渲染（ADR-025）——往返可解析、effort 条件行', (t: TestContext) => {
@@ -210,8 +265,7 @@ test('presets: agent-default-model 单 entry patch 渲染（ADR-025）——往�
 
 test('exec: 真节点 argv——overridePatch 恒在场（ADR-025 + 黑盒回退修复）+ node.patch + job 文本单元素', () => {
   const exe = realNodeExecutable({
-    presetsDir: '/tmp/orch-home/presets',
-    presetId: 'req-analyst',
+    presetDir: '/tmp/orch-home/presets/req-analyst',
     jobText: '你是节点。\n任务：X。',
     overridePatch: '/wt/.node-agent/model.patch.yaml',
   });

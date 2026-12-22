@@ -14,8 +14,7 @@ import { defaultHome, initProject, syncMirror, classifySource } from './repo/pro
 import { git, gitOk, identityArgs, GitError } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
-import { installPresets, missingNodePatch, agentBaseModel, renderAgentDefaultModelPatch, repoPresetsDir } from './nodespec/install.ts';
-import { registryStaleness } from './nodespec/manifest.ts';
+import { installPresets, missingNodePatch, agentBaseModel, renderAgentDefaultModelPatch, repoPresetsDir, RETIRED_DIR } from './nodespec/install.ts';
 import {
   catalogIds,
   checkVisionRequirement,
@@ -246,9 +245,9 @@ function checkRealAssets(home: string, registry: Registry, graph: FrozenGraph, r
     }
   }
   for (const n of graph.nodes) {
-    const patch = missingNodePatch(registry.dir, n.preset.id);
+    const patch = missingNodePatch(registry.presetDir(n.preset.id));
     if (patch !== undefined) {
-      throw new Error(`preset '${n.preset.id}' missing node.patch.yml at ${patch}; run 'presets install' first`);
+      throw new Error(`preset '${n.preset.id}' missing node.patch.yml at ${patch}——该副本不完整：补齐文件，或删掉该副本目录改用随包版本（随包模板本身损坏则重装 Lura）`);
     }
   }
   const warning = nodePermissionWarning();
@@ -819,15 +818,31 @@ function cmdPresetsInstall(args: Args): number {
     ? setupOrchestraProfile()
     : { ok: false, dir: orchestraProfileDir(), message: '已跳过（dsh 不在场；codex 运行时不依赖 dsh profile）' };
   const codex = getRuntime('codex').probe();
+  // 用户数按注册表来源标签数（定制副本 + 自定义 preset）；随包数即 install 自检通过的那份。
+  // 用户层坏形不让已完成的装配结果丢掉：照常汇报，再如实报注册表错误、非零退出
+  let userCount = 0;
+  let registryError: string | null = null;
+  try {
+    userCount = [...loadRegistry(r.presetsDir).sources.values()].filter((src) => src === 'user').length;
+  } catch (e) {
+    registryError = (e as Error).message;
+  }
   process.stdout?.write?.(
-    `installed: ${r.installed.join(', ')}\npresets: ${r.presetsDir}\nmodel profile patch: ${profilePatchPath()}\nnode profile: ${profile.message}\n` +
+    `presets: 随包 ${r.bundled.length} 个（${repoPresetsDir()}）` +
+      (registryError === null ? `+ 用户 ${userCount} 个（${r.presetsDir}）` : `（${r.presetsDir}）`) + '\n' +
+      `bundled: ${r.bundled.join(', ')}\n` +
+      (r.installed.length > 0 ? `installed: ${r.installed.join(', ')}\n` : '') +
+      (r.retired.length > 0 ? `retired: ${r.retired.join(', ')}（与随包内容不同的副本已移入 ${join(r.presetsDir, RETIRED_DIR)}，可拷回）\n` : '') +
+      (r.cleaned.length > 0 ? `cleaned: ${r.cleaned.join(', ')}（与随包相同的副本已删，随包版本接管）\n` : '') +
+      `model profile patch: ${profilePatchPath()}\nnode profile: ${profile.message}\n` +
       `codex runtime: ${codex.installed ? `${codex.version ?? 'codex（版本未知）'}${codex.enhanced ? ' · 桥接随包' : ' · 桥接未构建（黑盒回退）'}` : '未安装（可选运行时）'}\n` +
       (r.migratedFrom !== null ? `migrated: 旧全局档 ${r.migratedFrom} → profile patch（原文件改名 .migrated 留档）\n` : '') +
       (r.sync.updatedProviders.length > 0 || r.sync.filledDefaultModel !== null
         ? `synced: llm-pi-ai ${r.sync.updatedProviders.join(', ')}${r.sync.filledDefaultModel !== null ? ` + 全局档 ${r.sync.filledDefaultModel.provider}/${r.sync.filledDefaultModel.model}` : ''}（源：${r.sync.sources.length} 个 profile patch）\n`
-        : ''),
+        : '') +
+    (registryError !== null ? `✗ preset 注册表无法加载：${registryError}——用户目录里的坏 preset 会让所有命令报错，按提示修好或删掉该目录\n` : ''),
   );
-  return 0;
+  return registryError === null ? 0 : 1;
 }
 
 /** report（T4.3）：交付报告 / 失败归因的 C端可读文案（纯读侧） */
@@ -1520,31 +1535,27 @@ function cmdDoctor(args: Args): number {
     if (codex.version === null) say('! 已找到 codex 命令，但无法核实版本。');
   }
 
-  // 注册表副本对账随包 preset（ADR-023 清单的读面）：旧版安装 / 手改 / 缺目录——只报事实与一句方向，不阻塞。
-  // 升级 0.7→0.8 后旧副本仍声明 requires dsh，会把 Codex-only 用户卡在「environment requires 'dsh'」上；
-  // 同版本装的自定义源（presets install --presets <dir>）与手改不算升级问题——方向里写明重装会覆盖，不替用户决定
-  const presets = registryStaleness(
-    args.flags.get('presets') ?? join(args.flags.get('home') ?? defaultHome(), 'presets'),
-    repoPresetsDir(),
-  );
-  if (!presets.installed) {
-    say(`- preset 注册表未安装（${presets.dir}）——首次使用先跑 lura presets install`);
-  } else {
+  // 注册表读面（ADR-036 分层）：随包为底、用户目录覆盖。官方 id 的用户副本按安装清单判身份——
+  // 托管（安装后未改）= 已由随包接管，中性一句、presets install 可清理；定制 = 用户目录优先，黄项提醒
+  // （属预期可忽略；回到随包版本用 presets install）。升级 0.7→0.8 后旧副本声明 requires dsh 把
+  // Codex-only 用户卡住的事故，自此由接管规则消失；用户层坏形照旧整份拒载，这里如实报红
+  const userDir = args.flags.get('presets') ?? join(args.flags.get('home') ?? defaultHome(), 'presets');
+  try {
+    const registry = loadRegistry(userDir);
+    const bundledCount = [...registry.sources.values()].filter((src) => src === 'bundled').length;
+    say(`preset 注册表: 随包 ${bundledCount} 个（${repoPresetsDir()}）+ 用户 ${registry.specs.size - bundledCount} 个（${registry.dir}）`);
     const current = cliVersion();
-    for (const s of presets.stale) {
-      // 方向按事实分：缺副本 → 补；旧版装的 → 升级后重装；同版本装的自定义源 / 手改 → 属预期，重装会覆盖，先说清
-      if (s.kind === 'missing') {
-        say(`- preset '${s.presetId}' 注册表缺此副本——重跑 lura presets install 补齐`);
-      } else if (s.kind === 'unreadable') {
-        say(`- preset '${s.presetId}' 注册表副本无法比对（${s.why}）——检查目录权限或符号链接；doctor 不据此判定`);
-      } else if (s.kind === 'no-manifest') {
-        say(`! preset '${s.presetId}' 无安装清单（旧版安装或手改）——重跑 lura presets install 恢复随包版本（会覆盖该副本）`);
-      } else if (s.installedFrom !== null && s.installedFrom !== current) {
-        say(`! preset '${s.presetId}' 由 ${s.installedFrom} 安装，与当前 ${current} 随包版本不一致（${s.why}）——升级后重跑 lura presets install`);
+    for (const c of registry.copies) {
+      if (c.disposition === 'managed') {
+        say(`- preset '${c.id}' 用户副本（由 ${c.installedFrom ?? '未知版本'} 安装，未修改）已由随包版本接管——lura presets install 可清理`);
       } else {
-        say(`- preset '${s.presetId}' 与随包版本不一致（${s.why}，由 ${s.installedFrom ?? '未知版本'} 安装）——来自 --presets 自定义源或手改则属预期；要恢复随包版本重跑 lura presets install（会覆盖该副本）`);
+        const stale = c.installedFrom !== null && c.installedFrom !== current ? `，与当前 ${current} 随包版本不一致` : '';
+        say(`! preset '${c.id}' 本地副本优先于随包版本（${c.why}；由 ${c.installedFrom ?? '未知来源'} 安装${stale}）——要回到随包版本重跑 lura presets install`);
       }
     }
+  } catch (e) {
+    say(`✗ preset 注册表无法加载：${(e as Error).message}——用户目录里的坏 preset 会让所有命令报错，按提示修好或删掉该目录`);
+    bad += 1;
   }
 
   // 以下全是 dsh 侧体检（profile patch / 全局档 / 递归闸 / 模型目录 / 凭据 / pi-ai / --fix 同步 / --verify 核验）：
@@ -1719,7 +1730,7 @@ const SUBCOMMANDS: readonly (readonly [string, string])[] = [
   ['status', '查看项目 / run 状态（纯事件日志推导）'],
   ['report', '输出交付报告 / 失败归因（纯读侧）'],
   ['gc', '回收 worktree / ref / 缓存 / 镜像（--dry-run 先行）'],
-  ['presets', 'preset 安装（presets install）'],
+  ['presets', '环境装配与用户 preset 安装（presets install；官方 preset 随包）'],
   ['graphs', '图注册处（list / register / save）'],
   ['models', '列出模型目录（--runtime dsh|codex；--node-model 值域）'],
   ['doctor', '运行时集成面体检（dsh / codex；--verify / --fix）'],
@@ -1798,8 +1809,9 @@ const COMMAND_HELP: Record<string, string> = {
     '--dry-run 只报不动；实清后压实对象库。\n',
   presets:
     'usage: presets install [--home <dir>] [--presets <src-dir>]\n' +
-    '安装内置 preset 到 <home>/presets 并装配 orchestra-node profile（节点代理协议实现；\n' +
-    '失败仅警告，保持黑盒模式）。顺带执行配置同步（doctor --fix 同一动作）。\n',
+    '官方 preset 随包直接读取，不需要安装。本命令做环境装配：接入 orchestra-node profile（节点代理\n' +
+    '协议实现；失败仅警告，保持黑盒模式）、同步模型配置（doctor --fix 同一动作）、让 <home>/presets 里\n' +
+    '与官方同名的旧副本对齐随包版本。--presets <src-dir> 改为把该目录的 preset 装进 <home>/presets（不动其他 preset）。\n',
   graphs:
     'usage: graphs list [--home <dir>]\n' +
     'usage: graphs register <file.yml> [--home <dir>] [--presets <dir>]\n' +
