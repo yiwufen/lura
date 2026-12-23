@@ -1117,6 +1117,7 @@ test('web-ui 正常启动不占位；缺命令、版本过旧和缺模板给对�
   }
   const custom = launchGuide({ block: { kind: 'patch-missing', preset: 'node@1.x', bundled: false }, warnings: [], customPresets: 'custom' })!;
   assert.match(JSON.stringify(custom.steps), /--presets/);
+  assert.match(JSON.stringify(custom.steps), /presets install --reset-official/);
   assert.match(JSON.stringify(custom.steps), /\.retired/, '定制副本让位可找回');
 });
 

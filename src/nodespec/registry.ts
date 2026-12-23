@@ -29,7 +29,7 @@ export type PresetSource = 'bundled' | 'user';
 export interface OfficialCopy {
   id: string;
   disposition: CopyDisposition;
-  /** 与随包逐文件相同（presets install 据此决定删除还是让位保留） */
+  /** 与随包整棵目录树相同（仅显式 --reset-official 可据此删除，其余都备份保留） */
   identical: boolean;
   /** 安装该副本的包版本（线索字段）；清单缺席/坏形 = null */
   installedFrom: string | null;

@@ -101,7 +101,7 @@ lura run --project demo --task "实现用户登录接口" --graph code-loop
 |---|---|
 | `init <git-url\|本地路径>` | 注册项目（建立 bare 基座仓） |
 | `projects` | 列全部已注册项目（slug、源、run 数、最新状态——slug 找回与跨项目概览读口） |
-| `presets install` | 首次环境装配：接入 dsh 增强模式、同步模型配置、对齐用户目录里的官方副本（官方 preset 随包直接读取，升级不需要重跑） |
+| `presets install` | 首次环境装配：接入 dsh 增强模式、同步模型配置，不改动用户 preset；`--reset-official` 显式把官方同名副本对齐随包并保留备份（官方 preset 随包直接读取，升级不需要重跑） |
 | `run --project --task` | 跑一个任务（默认 compose 两段式，可 `--graph` 指定、`--base` 选起点分支、`--runtime codex` 换运行时） |
 | `resume --project --run [--retry]` | 续跑被中断的 run（孤儿尝试按 crash 收敛）；`--retry` 对失败的 run 追加一次尝试，已完成节点不重跑 |
 | `confirm --project --run` | 人工门禁放行续跑；`--abort` 显式放弃 |

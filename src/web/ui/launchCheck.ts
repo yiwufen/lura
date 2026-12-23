@@ -91,7 +91,7 @@ export function launchGuide(check: LaunchCheck | null, studio = false): Guide | 
             ? '请选择与现有模板版本匹配的流程，或在模板目录放入该版本的模板（node-spec.yml 与 node.patch.yml）。'
             : b.kind === 'preset-missing'
               ? '内置模板随 Lura 一起安装、不会缺失；缺的是你自己放入的模板：把它放回模板目录（node-spec.yml 与 node.patch.yml 齐全），或换一个流程。'
-              : '这是模板目录里你自己放入的模板：补齐它的 node-spec.yml 和 node.patch.yml；若它与内置模板同名，删掉该副本或运行 lura presets install 即可回到内置版本（原副本移进 .retired 保留）。',
+              : '这是模板目录里你自己放入的模板：补齐它的 node-spec.yml 和 node.patch.yml；若它与内置模板同名，删掉该副本或运行 lura presets install --reset-official 即可回到内置版本（原副本移进 .retired 保留）。',
           check.customPresets ? '网页服务指定了模板目录。请检查该目录，或去掉 --presets 后重新启动。'
             : '如果是自定义模板，请向流程作者获取对应版本。',
         ] };

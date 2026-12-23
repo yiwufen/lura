@@ -239,7 +239,7 @@ retry:
   worktrees/<id>-deploy-1/
   events/<run>.jsonl               ← 事件溯源日志（按 run 分文件：多 run 并发同项目互不阻塞，R8）
   checkpoints/                     ← 运行期；run 终态归档进 artifacts ref
-~/.dsh-orchestra/presets/         ← 用户层 preset：定制副本与自定义 preset（官方 preset 随包直接读取，ADR-036；.retired/ 放让位的定制副本）
+~/.dsh-orchestra/presets/         ← 用户层 preset：定制副本与自定义 preset（官方 preset 随包直接读取，ADR-036；.retired/ 放带唯一位次的备份）
 ~/.dsh-orchestra/graphs/           ← 图注册处（v6/M21，ADR-011 决策 4）：命名注册的用户图（与内置图同一 range 解析）
 ~/.dsh-orchestra/caches/           ← 共享缓存目录，运行时只做限额 LRU 回收、不往里写
 本机 docker daemon                  ← 二进制原生仓（镜像带 run label）

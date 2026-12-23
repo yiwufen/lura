@@ -85,7 +85,7 @@ test('manifest: 无清单/坏清单/坏条目 = 无基线或跳过，不构成�
   strictEqual(manifestDrift(join(presetsDir, 'demo'), 'demo'), null);
 });
 
-test('manifest: --presets 安装为每个装入目录落清单（source: custom）且对账干净；默认安装不复制随包模板、不落清单', (t) => {
+test('manifest: --presets 安装为每个装入目录落清单（source: custom）且对账干净；默认安装不动用户层、显式重置才备份', (t) => {
   const home = tmpRoot(t);
   const res = installPresets({ home, presetsDir: repoPresetsDir() });
   ok(res.installed.length > 0);
@@ -95,12 +95,22 @@ test('manifest: --presets 安装为每个装入目录落清单（source: custom�
     strictEqual(m.source, 'custom', `${id}: --presets 装入标 custom`);
     strictEqual(manifestDrift(join(res.presetsDir, id), id), null, `${id}: 安装即基线，对账应干净`);
   }
-  // 默认安装（ADR-036）：随包直接读，不落任何清单；上面装成的定制副本让位到 .retired（清单随目录走）
+  // 默认安装（ADR-036）：随包直接读，不复制也不移动用户层副本
   const plain = installPresets({ home });
   deepStrictEqual(plain.installed, []);
-  deepStrictEqual([...plain.retired].sort(), [...res.installed].sort(), '同 id 定制副本让位');
+  deepStrictEqual(plain.cleaned, []);
+  deepStrictEqual(plain.retired, []);
   for (const name of readdirSync(plain.presetsDir)) {
     if (name.startsWith('.')) continue;
-    ok(!existsSync(join(plain.presetsDir, name, MANIFEST_FILE)), `${name}: 用户层不再有带清单的副本`);
+    ok(existsSync(join(plain.presetsDir, name, MANIFEST_FILE)), `${name}: 默认安装保留带清单的定制副本`);
+  }
+  // 显式重置：source: custom 即使内容与随包完全相同也属于用户显式来源，备份而不是自动删除
+  const reset = installPresets({ home, resetOfficial: true });
+  deepStrictEqual(reset.cleaned, []);
+  deepStrictEqual([...reset.retired].sort(), [...res.installed].sort(), '同 id 定制副本备份');
+  for (const id of res.installed) {
+    strictEqual(reset.retiredTo[id], join(reset.presetsDir, '.retired', id));
+    ok(existsSync(join(reset.retiredTo[id]!, MANIFEST_FILE)), `${id}: 备份保留清单`);
+    ok(!existsSync(join(reset.presetsDir, id)), `${id}: 活跃层副本已让位`);
   }
 });

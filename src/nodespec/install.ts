@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import {
@@ -19,8 +19,8 @@ import { repoPresetsDir, scanPresets } from './registry.ts';
 
 /**
  * 节点模板安装（roadmap T3.3；ADR-036 分层）：官方 preset 随包直接读取、不复制进 <home>/presets/；
- * 用户目录只承载定制与自定义 preset。presets install = 环境装配 + 用户层对齐（不复制随包模板），
- * --presets <src> = 把源自带的 preset 装进用户目录。
+ * 用户目录只承载定制与自定义 preset。presets install 默认只做环境装配（不改用户副本、不复制随包模板）；
+ * --reset-official = 显式对齐官方同名副本，--presets <src> = 把源自带的 preset 装进用户目录。
  * 模板目录同时容纳 node-spec.yml（契约侧车）与 node.patch.yml（dsh 组装叠加）——
  * T3.1 实测 headless 不组装 agent-presets roster，节点人格经 --patch 送达。
  * 模型档（ADR-025）：不再物化 <home>/dsh/ 资产——全局档 = orchestra-node profile patch
@@ -29,7 +29,7 @@ import { repoPresetsDir, scanPresets } from './registry.ts';
 
 export { repoPresetsDir } from './registry.ts';
 
-/** 让位的定制副本存放处（注册表扫描跳过点开头目录；用户可拷回 <home>/presets/<id> 恢复） */
+/** 让位的副本存放处（注册表扫描跳过点开头目录；唯一目标避免覆盖旧备份，可拷回恢复） */
 export const RETIRED_DIR = '.retired';
 
 /** 冒烟档模型（roadmap D-5）：profile patch 无 agent-default-model 时的读面回落（显示/拦截基线） */
@@ -128,11 +128,12 @@ export interface InstallResult {
   bundled: string[];
   /** 本次从 --presets <src> 装进用户层的 id；默认源 = 空 */
   installed: string[];
-  /** 让位给随包版本的官方 id 副本——托管且与随包逐文件相同：删除，内容可由包复现 */
+  /** 仅 --reset-official：与随包整树完全相同的托管副本已删除，内容可由包复现 */
   cleaned: string[];
-  /** 让位给随包版本的官方 id 副本——定制，或托管但与随包内容不同（旧版本 / 旧形态自定义源，包里已没有这份内容）：
-   *  移入 <home>/presets/.retired/<id>，可找回 */
+  /** 移入 .retired 的副本 id：--reset-official 的非完全一致官方副本，或 --presets 替换掉的旧副本 */
   retired: string[];
+  /** 本次备份的 id → 实际唯一目录（.retired/<id>、.retired/<id>-1…）；可据此原样恢复 */
+  retiredTo: Record<string, string>;
   /** 旧 <home>/dsh/settings.yaml 迁移进 profile patch 时记录（提示用户）；未迁移 = null */
   migratedFrom: string | null;
   /** 配置同步结果（ADR-025 修订决策 7：web → orchestra-node 镜像） */
@@ -171,22 +172,43 @@ function migrateLegacyModelSettings(home: string, patchFile: string): string | n
   return legacy;
 }
 
-/** 定制副本让位：移入 .retired/<id>（上一次让位件被覆盖），用户可拷回恢复 */
-function retire(presetsDir: string, id: string): void {
+function existsEntry(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+/** 让位到 .retired 下的下一个空位：已有 <id> 时依次用 <id>-1、<id>-2…，绝不覆盖旧备份 */
+function retire(presetsDir: string, id: string): string {
   const dir = join(presetsDir, RETIRED_DIR);
   mkdirSync(dir, { recursive: true });
-  const dest = join(dir, id);
-  rmSync(dest, { recursive: true, force: true });
+  let dest = join(dir, id);
+  for (let n = 1; existsEntry(dest); n++) dest = join(dir, `${id}-${n}`);
   renameSync(join(presetsDir, id), dest);
+  return dest;
 }
 
 /**
- * 环境装配 + 用户层对齐（ADR-036 决策 3）。presetsDir = 安装源（--presets <src>）：有则把 src 的
- * 每个 preset 装进用户目录（同 id 旧副本让位、清单标 custom、不动其他 id）；无则把用户目录里与随包
- * 同名的副本对齐到随包版本（托管且相同删除、其余让位）。随后迁移旧 settings、同步 provider 配置——
- * 这两件与 profile 装配（cli.ts）一样只在显式命令里发生，读路径不写。
+ * 环境装配 + 显式用户层变更（ADR-036 决策 3）。presetsDir = 安装源（--presets <src>）：把 src 的
+ * 每个 preset 装进用户目录（同 id 旧副本唯一备份、清单标 custom、不动其他 id）；resetOfficial =
+ * 显式把官方同名副本对齐到随包（整树完全相同的托管副本删除，其余唯一备份）；两者都没有时只装配
+ * 环境，不改写、不移动用户目录里的任何副本。随后迁移旧 settings、同步 provider 配置——这两件与
+ * profile 装配（cli.ts）一样只在显式命令里发生，读路径不写。
  */
-export function installPresets(opts: { home?: string; presetsDir?: string; profilePatch?: string; dshHomeDir?: string } = {}): InstallResult {
+export function installPresets(opts: {
+  home?: string;
+  presetsDir?: string;
+  resetOfficial?: boolean;
+  profilePatch?: string;
+  dshHomeDir?: string;
+} = {}): InstallResult {
+  if (opts.presetsDir !== undefined && opts.resetOfficial === true) {
+    throw new Error('--reset-official 不能与 --presets 同时使用');
+  }
   const home = opts.home ?? defaultHome();
   const bundledDir = repoPresetsDir();
   const presetsDir = join(home, 'presets');
@@ -197,15 +219,19 @@ export function installPresets(opts: { home?: string; presetsDir?: string; profi
   const installed: string[] = [];
   const cleaned: string[] = [];
   const retired: string[] = [];
+  const retiredTo: Record<string, string> = {};
   if (opts.presetsDir !== undefined) {
     for (const id of scanPresets(opts.presetsDir).keys()) {
       const to = join(presetsDir, id);
-      if (existsSync(to)) retire(presetsDir, id);
+      if (existsEntry(to)) {
+        retiredTo[id] = retire(presetsDir, id);
+        retired.push(id);
+      }
       cpSync(join(opts.presetsDir, id), to, { recursive: true });
       writeManifest(to, installedFromVersion(), 'custom');
       installed.push(id);
     }
-  } else {
+  } else if (opts.resetOfficial === true) {
     for (const name of readdirSync(presetsDir)) {
       if (name.startsWith('.') || !bundled.has(name)) continue;
       const to = join(presetsDir, name);
@@ -215,7 +241,7 @@ export function installPresets(opts: { home?: string; presetsDir?: string; profi
         rmSync(to, { recursive: true, force: true });
         cleaned.push(name);
       } else {
-        retire(presetsDir, name);
+        retiredTo[name] = retire(presetsDir, name);
         retired.push(name);
       }
     }
@@ -232,6 +258,7 @@ export function installPresets(opts: { home?: string; presetsDir?: string; profi
     installed: installed.sort(),
     cleaned: cleaned.sort(),
     retired: retired.sort(),
+    retiredTo,
     migratedFrom,
     sync,
   };

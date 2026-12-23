@@ -29,6 +29,22 @@ function listFiles(dir: string, base = ''): string[] {
   return out.sort();
 }
 
+/** 整棵目录树（含空目录，目录以 / 结尾标记）；仅顶层清单自身不参与一致性比较 */
+function listTree(dir: string, base = ''): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    if (base === '' && name === MANIFEST_FILE) continue;
+    const rel = base === '' ? name : `${base}/${name}`;
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) {
+      out.push(`${rel}/`, ...listTree(full, rel));
+    } else {
+      out.push(rel);
+    }
+  }
+  return out;
+}
+
 /** 安装来源包版本（package.json version；读不到 = 'unknown'——线索字段，不构成对账依据） */
 export function installedFromVersion(): string {
   try {
@@ -118,7 +134,7 @@ export type CopyDisposition = 'managed' | 'custom';
 
 export interface OfficialCopyClass {
   disposition: CopyDisposition;
-  /** 与随包逐文件相同（托管副本里「内容可由包复现」的判据：相同 = 可删，不同 = 让位保留）；比不了 = false */
+  /** 与随包整棵目录树相同（显式重置时「内容可由包完整复现」的唯一可删判据）；比不了 = false */
   identical: boolean;
   /** 安装该副本的包版本（线索字段）；清单缺席/坏形 = null */
   installedFrom: string | null;
@@ -126,14 +142,19 @@ export interface OfficialCopyClass {
   why: string;
 }
 
-/** 副本相对随包的逐文件差异（副本多出的文件不算——sidecar 先例）；随包或副本读不到 = null（比不了） */
+/** 副本相对随包的整树差异：文件/目录的增删改都算；随包或副本读不到 = null（比不了） */
 function diffAgainstBundled(copyDir: string, bundledDir: string): string[] | null {
   const diffs: string[] = [];
   try {
-    for (const rel of listFiles(bundledDir)) {
-      const copy = join(copyDir, rel);
-      if (!existsSync(copy)) diffs.push(`${rel}（副本缺失）`);
-      else if (sha256(join(bundledDir, rel)) !== sha256(copy)) diffs.push(`${rel}（内容不同）`);
+    const copyEntries = new Set(listTree(copyDir));
+    const bundledEntries = new Set(listTree(bundledDir));
+    const all = [...new Set([...copyEntries, ...bundledEntries])].sort();
+    for (const rel of all) {
+      if (!copyEntries.has(rel)) diffs.push(`${rel}（副本缺失）`);
+      else if (!bundledEntries.has(rel)) diffs.push(`${rel}（副本多出）`);
+      else if (!rel.endsWith('/') && sha256(join(bundledDir, rel)) !== sha256(join(copyDir, rel))) {
+        diffs.push(`${rel}（内容不同）`);
+      }
     }
   } catch {
     return null;
@@ -143,7 +164,8 @@ function diffAgainstBundled(copyDir: string, bundledDir: string): string[] | nul
 
 /**
  * 官方 id 的用户副本身份（ADR-036 决策 2）：托管 = 清单完整（在场、逐文件一致、source 非 custom）
- * 或与随包逐文件相同——安装后没动过，由随包版本接管；其余 = 定制副本，用户目录优先、永不自动改写。
+ * 或与随包整树相同——安装后没动过，由随包版本接管；其余 = 定制副本，用户目录优先、永不自动改写。
+ * identical 是自动删除的唯一许可：只在整棵目录树完全一致时为 true。
  */
 export function classifyOfficialCopy(copyDir: string, bundledDir: string): OfficialCopyClass {
   const m = readManifest(join(copyDir, MANIFEST_FILE));

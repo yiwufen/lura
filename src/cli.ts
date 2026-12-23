@@ -14,7 +14,7 @@ import { defaultHome, initProject, syncMirror, classifySource } from './repo/pro
 import { git, gitOk, identityArgs, GitError } from './repo/git.ts';
 import { revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
-import { installPresets, missingNodePatch, agentBaseModel, renderAgentDefaultModelPatch, repoPresetsDir, RETIRED_DIR } from './nodespec/install.ts';
+import { installPresets, missingNodePatch, agentBaseModel, renderAgentDefaultModelPatch, repoPresetsDir } from './nodespec/install.ts';
 import {
   catalogIds,
   checkVisionRequirement,
@@ -804,13 +804,18 @@ function cmdStatus(args: Args): number {
 }
 
 function cmdPresetsInstall(args: Args): number {
-  if (args.positional[0] !== 'install') {
-    process.stdout?.write?.('usage: presets install [--home <dir>] [--presets <src-dir>]\n');
+  const resetOfficial = args.flags.has('reset-official');
+  if (args.positional[0] !== 'install' || (resetOfficial && args.flags.has('presets'))) {
+    process.stdout?.write?.('usage: presets install [--home <dir>] [--presets <src-dir>] [--reset-official]\n');
+    if (resetOfficial && args.flags.has('presets')) {
+      process.stdout?.write?.('error: --reset-official 不能与 --presets 同时使用\n');
+    }
     return 2;
   }
   const r = installPresets({
     home: args.flags.get('home') ?? undefined,
     presetsDir: args.flags.get('presets') ?? undefined,
+    resetOfficial,
   });
   // v1.5：顺带装配 orchestra-node profile（协议实现插件）；失败仅警告，保持黑盒模式。
   // dsh 不在场（Codex-only）就没有 dsh profile 可装配：跳过，不往 ~/.dsh 写一份用不上的目录、不跑 pnpm
@@ -832,8 +837,8 @@ function cmdPresetsInstall(args: Args): number {
       (registryError === null ? `+ 用户 ${userCount} 个（${r.presetsDir}）` : `（${r.presetsDir}）`) + '\n' +
       `bundled: ${r.bundled.join(', ')}\n` +
       (r.installed.length > 0 ? `installed: ${r.installed.join(', ')}\n` : '') +
-      (r.retired.length > 0 ? `retired: ${r.retired.join(', ')}（与随包内容不同的副本已移入 ${join(r.presetsDir, RETIRED_DIR)}，可拷回）\n` : '') +
-      (r.cleaned.length > 0 ? `cleaned: ${r.cleaned.join(', ')}（与随包相同的副本已删，随包版本接管）\n` : '') +
+      (r.retired.length > 0 ? r.retired.map((id) => `retired: ${id}（已备份至 ${r.retiredTo[id]}，可拷回）\n`).join('') : '') +
+      (r.cleaned.length > 0 ? `cleaned: ${r.cleaned.join(', ')}（与随包整树完全一致，已删；随包版本接管）\n` : '') +
       `model profile patch: ${profilePatchPath()}\nnode profile: ${profile.message}\n` +
       `codex runtime: ${codex.installed ? `${codex.version ?? 'codex（版本未知）'}${codex.enhanced ? ' · 桥接随包' : ' · 桥接未构建（黑盒回退）'}` : '未安装（可选运行时）'}\n` +
       (r.migratedFrom !== null ? `migrated: 旧全局档 ${r.migratedFrom} → profile patch（原文件改名 .migrated 留档）\n` : '') +
@@ -1536,8 +1541,8 @@ function cmdDoctor(args: Args): number {
   }
 
   // 注册表读面（ADR-036 分层）：随包为底、用户目录覆盖。官方 id 的用户副本按安装清单判身份——
-  // 托管（安装后未改）= 已由随包接管，中性一句、presets install 可清理；定制 = 用户目录优先，黄项提醒
-  // （属预期可忽略；回到随包版本用 presets install）。升级 0.7→0.8 后旧副本声明 requires dsh 把
+  // 托管（安装后未改）= 已由随包接管，中性一句、显式重置可清理；定制 = 用户目录优先，黄项提醒
+  // （属预期可忽略；回到随包版本用 presets install --reset-official）。升级 0.7→0.8 后旧副本声明 requires dsh 把
   // Codex-only 用户卡住的事故，自此由接管规则消失；用户层坏形照旧整份拒载，这里如实报红
   const userDir = args.flags.get('presets') ?? join(args.flags.get('home') ?? defaultHome(), 'presets');
   try {
@@ -1547,10 +1552,10 @@ function cmdDoctor(args: Args): number {
     const current = cliVersion();
     for (const c of registry.copies) {
       if (c.disposition === 'managed') {
-        say(`- preset '${c.id}' 用户副本（由 ${c.installedFrom ?? '未知版本'} 安装，未修改）已由随包版本接管——lura presets install 可清理`);
+        say(`- preset '${c.id}' 用户副本（由 ${c.installedFrom ?? '未知版本'} 安装，未修改）已由随包版本接管——lura presets install --reset-official 可清理`);
       } else {
         const stale = c.installedFrom !== null && c.installedFrom !== current ? `，与当前 ${current} 随包版本不一致` : '';
-        say(`! preset '${c.id}' 本地副本优先于随包版本（${c.why}；由 ${c.installedFrom ?? '未知来源'} 安装${stale}）——要回到随包版本重跑 lura presets install`);
+        say(`! preset '${c.id}' 本地副本优先于随包版本（${c.why}；由 ${c.installedFrom ?? '未知来源'} 安装${stale}）——要回到随包版本重跑 lura presets install --reset-official`);
       }
     }
   } catch (e) {
@@ -1808,10 +1813,12 @@ const COMMAND_HELP: Record<string, string> = {
     '四层回收：终态 run 的 worktree → 实例 ref（保留 mainline/artifacts）→ 缓存 LRU → 带 run label 的镜像。\n' +
     '--dry-run 只报不动；实清后压实对象库。\n',
   presets:
-    'usage: presets install [--home <dir>] [--presets <src-dir>]\n' +
+    'usage: presets install [--home <dir>] [--presets <src-dir>] [--reset-official]\n' +
     '官方 preset 随包直接读取，不需要安装。本命令做环境装配：接入 orchestra-node profile（节点代理\n' +
-    '协议实现；失败仅警告，保持黑盒模式）、同步模型配置（doctor --fix 同一动作）、让 <home>/presets 里\n' +
-    '与官方同名的旧副本对齐随包版本。--presets <src-dir> 改为把该目录的 preset 装进 <home>/presets（不动其他 preset）。\n',
+    '协议实现；失败仅警告，保持黑盒模式）、同步模型配置（doctor --fix 同一动作）。默认不改动\n' +
+    '<home>/presets 里的用户副本。--presets <src-dir> 把该目录的 preset 装进 <home>/presets（不动其他\n' +
+    'preset，同 id 旧副本先唯一备份）；--reset-official 显式把官方同名副本对齐随包（仅整树完全相同的\n' +
+    '托管副本删除，其余先唯一备份到 .retired，不覆盖旧备份）。两者不可同时使用。\n',
   graphs:
     'usage: graphs list [--home <dir>]\n' +
     'usage: graphs register <file.yml> [--home <dir>] [--presets <dir>]\n' +

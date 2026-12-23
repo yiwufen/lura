@@ -115,7 +115,7 @@ function installCopy(bundled: string, presetsDir: string, id: string, from = '1.
   writeManifest(join(presetsDir, id), from);
 }
 
-test('classifyOfficialCopy: 清单完整 / 与随包逐文件相同 = 托管（随包接管，旧副本不卡升级）；改过 / 缺文件 / 无清单且不同 / source custom = 定制', (t) => {
+test('classifyOfficialCopy: 清单完整 / 与随包整树相同 = 托管（随包接管，旧副本不卡升级）；改过 / 缺文件 / 无清单且不同 / source custom = 定制', (t) => {
   const bundled = makeBundled(t);
   const presetsDir = join(tmpRoot(t), 'presets');
   // 清单完整 = 安装后没动过：即便随包已升级（node-spec 变了、多出文件）也算托管——旧副本的 node-spec 不再有机会卡升级
@@ -126,19 +126,31 @@ test('classifyOfficialCopy: 清单完整 / 与随包逐文件相同 = 托管（�
   writeFileSync(join(bundled, 'alpha', 'v2', 'extra.md'), '# 新版多出的文件\n');
   const upgraded = classifyOfficialCopy(join(presetsDir, 'alpha'), join(bundled, 'alpha'));
   assert.equal(upgraded.disposition, 'managed', '随包升级后清单仍完整 = 托管');
-  assert.equal(upgraded.identical, false, '内容是旧版随包——包里已没有这份内容，presets install 让位保留而不是删');
+  assert.equal(upgraded.identical, false, '内容是旧版随包——包里已没有这份内容，显式重置时备份保留而不是删');
   // 无清单但与随包逐文件相同 = 托管（installedFrom 诚实为 null）
   cpSync(join(bundled, 'beta'), join(presetsDir, 'beta'), { recursive: true });
   assert.deepEqual(classifyOfficialCopy(join(presetsDir, 'beta'), join(bundled, 'beta')), { disposition: 'managed', identical: true, installedFrom: null, why: '' });
-  // 副本多出的 sidecar 不算改动（preset 目录容忍 sidecar 先例）
+  // 无清单且副本多出文件 = 定制，不能冒充与随包完全一致（避免自动清理误删用户文件）
   writeFileSync(join(presetsDir, 'beta', 'notes.md'), '# 我的备注\n');
-  assert.equal(classifyOfficialCopy(join(presetsDir, 'beta'), join(bundled, 'beta')).disposition, 'managed');
+  const withExtra = classifyOfficialCopy(join(presetsDir, 'beta'), join(bundled, 'beta'));
+  assert.equal(withExtra.disposition, 'custom');
+  assert.equal(withExtra.identical, false);
+  assert.equal(withExtra.why, 'notes.md（副本多出）');
+  rmSync(join(presetsDir, 'beta', 'notes.md'));
   // 清单里的幽灵条目（文件不存在）：清单路判漂移，但内容与随包相同 → 仍托管
   installCopy(bundled, presetsDir, 'beta');
   const m = JSON.parse(readFileSync(join(presetsDir, 'beta', MANIFEST_FILE), 'utf8')) as PresetManifest;
   m.files['legacy.yml'] = '0'.repeat(64);
   writeFileSync(join(presetsDir, 'beta', MANIFEST_FILE), JSON.stringify(m));
   assert.equal(classifyOfficialCopy(join(presetsDir, 'beta'), join(bundled, 'beta')).disposition, 'managed', '清单幽灵条目不构成「改过」');
+  // 清单完整但用户新增文件：身份仍可为托管（漂移口径容忍 sidecar），但 identical=false，绝不自动删除
+  rmSync(join(presetsDir, 'beta', MANIFEST_FILE));
+  installCopy(bundled, presetsDir, 'beta');
+  writeFileSync(join(presetsDir, 'beta', 'notes.md'), '# 我的备注\n');
+  const extraManaged = classifyOfficialCopy(join(presetsDir, 'beta'), join(bundled, 'beta'));
+  assert.equal(extraManaged.disposition, 'managed');
+  assert.equal(extraManaged.identical, false);
+  rmSync(join(presetsDir, 'beta', 'notes.md'));
   // 改过副本（清单在场）= 定制，差异点名
   installCopy(bundled, presetsDir, 'alpha');
   writeFileSync(join(presetsDir, 'alpha', 'node.patch.yml'), '- id: system-prompt\n  config: {persona: 手改}\n');
@@ -213,18 +225,18 @@ test('loadRegistry: 随包为底、用户层覆盖——托管副本被接管（
 
 // ---------- doctor / presets install：注册表读面与对齐动作 ----------
 
-test('doctor: 空 home 直接报「随包 N + 用户 0」（不再要求先装）；托管副本中性一句；定制副本黄项不计 bad、指向 presets install；用户层坏形 = 红', async (t) => {
+test('doctor: 空 home 直接报「随包 N + 用户 0」（不再要求先装）；托管副本中性一句；定制副本黄项不计 bad、指向显式重置；用户层坏形 = 红', async (t) => {
   const { home, dshHome, env } = isolated(t);
   // 从未跑过 presets install：随包直接供给，不再有「注册表未安装」的方向
   const fresh = await sh(['doctor', '--home', home], env);
   assert.match(fresh.stdout, /^preset 注册表: 随包 \d+ 个（.+）\+ 用户 0 个（.+）$/m);
   assert.ok(!/! preset '/.test(fresh.stdout), fresh.stdout);
 
-  // 旧版安装器落下的托管副本（清单完整、安装后未改）：中性一句——随包已接管，presets install 可清理
+  // 旧版安装器落下的托管副本（清单完整、安装后未改）：中性一句——随包已接管，显式重置可清理
   installCopy(repoPresetsDir(), join(home, 'presets'), 'coder', '0.7.0');
   const managed = await sh(['doctor', '--home', home], env);
   assert.match(managed.stdout, /^preset 注册表: 随包 \d+ 个（.+）\+ 用户 0 个（.+）$/m);
-  assert.match(managed.stdout, /^- preset 'coder' 用户副本（由 0\.7\.0 安装，未修改）已由随包版本接管——lura presets install 可清理$/m);
+  assert.match(managed.stdout, /^- preset 'coder' 用户副本（由 0\.7\.0 安装，未修改）已由随包版本接管——lura presets install --reset-official 可清理$/m);
   assert.ok(!/! preset '/.test(managed.stdout), managed.stdout);
 
   // 安装后手改 = 定制副本：用户目录优先，黄项提醒不计 bad——退出码断言在确定环境里钉：
@@ -232,22 +244,28 @@ test('doctor: 空 home 直接报「随包 N + 用户 0」（不再要求先装�
   writeFileSync(join(home, 'presets', 'coder', 'node.patch.yml'), '- id: system-prompt\n  config: {persona: 手改}\n');
   const custom = await sh(['doctor', '--home', home], { ...env, PATH: fakeCodexPath(t, pathWithoutRuntimes()) });
   assert.equal(custom.code, 0, custom.stdout + custom.stderr);
-  assert.match(custom.stdout, /^! preset 'coder' 本地副本优先于随包版本（node\.patch\.yml（内容不同）；由 0\.7\.0 安装，与当前 \d+\.\d+\.\d+(?:-[\w.-]+)? 随包版本不一致）——要回到随包版本重跑 lura presets install$/m);
+  assert.match(custom.stdout, /^! preset 'coder' 本地副本优先于随包版本（node\.patch\.yml（内容不同）；由 0\.7\.0 安装，与当前 \d+\.\d+\.\d+(?:-[\w.-]+)? 随包版本不一致）——要回到随包版本重跑 lura presets install --reset-official$/m);
 
   // 用户层坏形：整份拒载 = 红
   mkdirSync(join(home, 'presets', 'broken'));
   const broken = await sh(['doctor', '--home', home], env);
   assert.equal(broken.code, 1, broken.stdout + broken.stderr);
   assert.match(broken.stdout, /^✗ preset 注册表无法加载：preset 'broken': missing node-spec\.yml in .+——用户目录里的坏 preset 会让所有命令报错，按提示修好或删掉该目录$/m);
-  // 同一坏形下 presets install：装配与对齐照常完成并汇报，再如实报注册表错误、非零退出（不丢结果、不抛栈）
+  // 同一坏形下默认 presets install：不死锁在清理上、也不移动用户副本，再如实报注册表错误、非零退出
   const inst = await sh(['presets', 'install', '--home', home], env);
   assert.equal(inst.code, 1, inst.stdout + inst.stderr);
   assert.match(inst.stdout, /^presets: 随包 \d+ 个（.+）$/m);
-  assert.match(inst.stdout, /^retired: coder（与随包内容不同的副本已移入 .+[\\/]\.retired，可拷回）$/m);
+  assert.ok(!/^(cleaned|retired):/m.test(inst.stdout), inst.stdout);
+  assert.match(readFileSync(join(home, 'presets', 'coder', 'node.patch.yml'), 'utf8'), /手改/, '默认安装保留定制副本');
   assert.match(inst.stdout, /^✗ preset 注册表无法加载：preset 'broken': missing node-spec\.yml in .+——用户目录里的坏 preset 会让所有命令报错，按提示修好或删掉该目录$/m);
+  // 显式重置才备份官方 id 副本；坏的自定义 id 仍如实报红
+  const reset = await sh(['presets', 'install', '--home', home, '--reset-official'], env);
+  assert.equal(reset.code, 1, reset.stdout + reset.stderr);
+  assert.match(reset.stdout, /^retired: coder（已备份至 .+[\\/]\.retired[\\/]coder，可拷回）$/m);
+  assert.match(reset.stdout, /^✗ preset 注册表无法加载：preset 'broken'/m);
 });
 
-test('presets install: 不再复制随包模板；托管副本删除（cleaned）、定制副本让位到 .retired（retired，可拷回）；--presets <src> 装成定制副本（用户优先）', async (t) => {
+test('presets install: 默认零改动用户层；--reset-official 才清理整树一致副本并唯一备份其余副本；--presets <src> 重复安装不覆盖旧备份', async (t) => {
   const { root, home, dshHome, env } = isolated(t);
   installCopy(repoPresetsDir(), join(home, 'presets'), 'coder', '0.7.0');
   installCopy(repoPresetsDir(), join(home, 'presets'), 'tester', '0.7.0');
@@ -256,18 +274,28 @@ test('presets install: 不再复制随包模板；托管副本删除（cleaned�
   installCopy(repoPresetsDir(), join(home, 'presets'), 'arch', '0.7.0');
   writeFileSync(join(home, 'presets', 'arch', 'node.patch.yml'), '- id: system-prompt\n  config: {persona: 旧版随包内容}\n');
   writeManifest(join(home, 'presets', 'arch'), '0.7.0');
-  const r = await sh(['presets', 'install', '--home', home], env);
+  // 默认命令只做环境装配：即使副本完全一致也不删除，更不把定制副本移出活跃层
+  const plain = await sh(['presets', 'install', '--home', home], env);
+  assert.equal(plain.code, 0, plain.stdout + plain.stderr);
+  assert.ok(!/^(cleaned|retired):/m.test(plain.stdout), plain.stdout);
+  assert.ok(existsSync(join(home, 'presets', 'coder')), '默认安装保留完全一致的旧副本');
+  assert.ok(existsSync(join(home, 'presets', 'tester')), '默认安装保留定制副本');
+  assert.ok(existsSync(join(home, 'presets', 'arch')), '默认安装保留旧版托管副本');
+  assert.equal(loadRegistry(join(home, 'presets')).sources.get('tester'), 'user', '定制副本继续在活跃用户层生效');
+
+  const r = await sh(['presets', 'install', '--home', home, '--reset-official'], env);
   assert.equal(r.code, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^presets: 随包 \d+ 个（.+）\+ 用户 0 个（.+）$/m);
   assert.match(r.stdout, /^bundled: .+\bcoder\b.+\btester\b/m);
-  assert.match(r.stdout, /^cleaned: coder（与随包相同的副本已删，随包版本接管）$/m);
-  assert.match(r.stdout, /^retired: arch, tester（与随包内容不同的副本已移入 .+[\\/]\.retired，可拷回）$/m);
-  assert.ok(!existsSync(join(home, 'presets', 'coder')), '与随包相同的托管副本已删（内容可由包复现）');
-  assert.match(readFileSync(join(home, 'presets', '.retired', 'tester', 'node.patch.yml'), 'utf8'), /手改/, '定制副本让位件在场、内容原样');
+  assert.match(r.stdout, /^cleaned: coder（与随包整树完全一致，已删；随包版本接管）$/m);
+  assert.match(r.stdout, /^retired: arch（已备份至 .+[\\/]\.retired[\\/]arch，可拷回）$/m);
+  assert.match(r.stdout, /^retired: tester（已备份至 .+[\\/]\.retired[\\/]tester，可拷回）$/m);
+  assert.ok(!existsSync(join(home, 'presets', 'coder')), '整树完全一致的托管副本已删（内容可由包复现）');
+  assert.match(readFileSync(join(home, 'presets', '.retired', 'tester', 'node.patch.yml'), 'utf8'), /手改/, '定制副本备份在场、内容原样');
   assert.ok(existsSync(join(home, 'presets', '.retired', 'arch', 'node.patch.yml')), '旧版内容的托管副本让位保留，不删');
   assert.deepEqual(readdirSync(join(home, 'presets')).filter((n) => !n.startsWith('.')), [], '用户层不再有随包副本');
-  // 幂等：再跑一次无事可做
-  const again = await sh(['presets', 'install', '--home', home], env);
+  // 幂等：再跑显式重置无事可做，也不再制造备份
+  const again = await sh(['presets', 'install', '--home', home, '--reset-official'], env);
   assert.equal(again.code, 0, again.stdout + again.stderr);
   assert.ok(!/^(cleaned|retired|installed):/m.test(again.stdout), again.stdout);
   assert.ok(existsSync(join(home, 'presets', '.retired', 'tester')), '幂等重跑不动让位件');
@@ -289,12 +317,25 @@ test('presets install: 不再复制随包模板；托管副本删除（cleaned�
   assert.match(readPresetPersona(registry.presetDir('coder')) ?? '', /自定义源/);
   const m = JSON.parse(readFileSync(join(home, 'presets', 'coder', MANIFEST_FILE), 'utf8')) as PresetManifest;
   assert.equal(m.source, 'custom');
-  // 二次 --presets 安装同 id：旧定制副本先让位（.retired 覆盖上一份）
+  // 二次 --presets 安装同 id：旧副本备份到 .retired/<id>
   const twice = await sh(['presets', 'install', '--home', home, '--presets', src], env);
   assert.equal(twice.code, 0, twice.stdout + twice.stderr);
   assert.match(twice.stdout, /^installed: coder, my-node$/m);
-  assert.ok(existsSync(join(home, 'presets', '.retired', 'coder', MANIFEST_FILE)), '同 id 旧副本让位');
-  assert.ok(existsSync(join(home, 'presets', '.retired', 'my-node')), '自定义 id 同样先让位再装入');
+  assert.match(twice.stdout, /^retired: coder（已备份至 .+[\\/]\.retired[\\/]coder，可拷回）$/m);
+  assert.match(twice.stdout, /^retired: my-node（已备份至 .+[\\/]\.retired[\\/]my-node，可拷回）$/m);
+  assert.ok(existsSync(join(home, 'presets', '.retired', 'coder', MANIFEST_FILE)), '同 id 旧副本已备份');
+  assert.ok(existsSync(join(home, 'presets', '.retired', 'my-node')), '自定义 id 同样先备份再装入');
+  // 三次安装：已有 .retired/coder 绝不覆盖，新备份走唯一位次
+  writeFileSync(join(home, 'presets', 'coder', 'marker.txt'), '第二次装入的内容');
+  const third = await sh(['presets', 'install', '--home', home, '--presets', src], env);
+  assert.equal(third.code, 0, third.stdout + third.stderr);
+  assert.match(third.stdout, /^retired: coder（已备份至 .+[\\/]\.retired[\\/]coder-1，可拷回）$/m);
+  assert.ok(existsSync(join(home, 'presets', '.retired', 'coder', 'node.patch.yml')), '第一份旧备份仍在');
+  assert.match(readFileSync(join(home, 'presets', '.retired', 'coder-1', 'marker.txt'), 'utf8'), /第二次装入的内容/, '新备份保留前一份内容');
+  // --reset-official 与 --presets 冲突时明确拒绝，不执行任何动作
+  const conflict = await sh(['presets', 'install', '--home', home, '--presets', src, '--reset-official'], env);
+  assert.equal(conflict.code, 2, conflict.stdout + conflict.stderr);
+  assert.match(conflict.stdout, /--reset-official 不能与 --presets 同时使用/);
   // 让位件不进注册表：回退随包版本的官方 id 照常解析
   assert.equal(loadRegistry(join(home, 'presets')).specs.has('my-node'), true);
 });

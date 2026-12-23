@@ -40,6 +40,7 @@ export interface LaunchCheck {
 interface CheckOptions {
   home: string;
   presetsDir?: string;
+  bundledDir?: string;
   dshHome?: string;
   pathEnv?: string;
   studio?: boolean;
@@ -61,13 +62,15 @@ function checkTemplates(opts: CheckOptions): LaunchBlock | undefined {
   const dir = opts.presetsDir ?? join(opts.home, 'presets');
   let registry: Registry;
   try {
-    registry = loadRegistry(dir);
+    registry = loadRegistry(dir, opts.bundledDir);
   } catch {
     return { kind: 'registry-unreadable' };
   }
   // 图工坊直接用构图模板，不经过任务图解析。
   if (opts.studio) {
-    return missingNodePatch(registry.presetDir('composer'))
+    const composerDir = registry.dirs.get('composer');
+    if (composerDir === undefined) return { kind: 'preset-missing', preset: 'composer', bundled: false };
+    return missingNodePatch(composerDir)
       ? { kind: 'patch-missing', preset: 'composer', bundled: registry.sources.get('composer') === 'bundled' }
       : undefined;
   }

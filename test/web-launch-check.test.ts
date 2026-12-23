@@ -89,6 +89,14 @@ test('web 预检：自动只查第一跳，显式图查自身，区分注册表�
   assert.equal(checkLaunch({ ...opts, presetsDir: repoPresetsDir() }).block, undefined);
 });
 
+test('web 预检：studio 的 composer 在注册表缺席时返回阻断结果，不向请求抛异常', t => {
+  const { opts } = fixture(t);
+  const bundled = join(opts.home, 'empty-bundled');
+  mkdirSync(bundled, { recursive: true });
+  const result = checkLaunch({ ...opts, studio: true, bundledDir: bundled });
+  assert.deepEqual(result.block, { kind: 'preset-missing', preset: 'composer', bundled: false });
+});
+
 test('web 预检：配置分歧只提示，不回传其他 profile 的内容、名称和凭据路径', t => {
   const { opts, install } = fixture(t);
   install();

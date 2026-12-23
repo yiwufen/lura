@@ -14,7 +14,7 @@ dsh 要求 ≥0.2，运行前检查版本窗口。增强路径使用 `orchestra-
 
 ### 2.2 模板、配置与换档
 
-- preset 注册表分层（[ADR-036](./decisions.md#adr-036)）：随包 `presets/` 为底层、`<home>/presets/`（或 `--presets <dir>`）为覆盖层，`loadRegistry` 合成两层并携带每个 id 的来源目录；同 id 的用户副本按安装清单判身份——清单完整或与随包相同 = 托管（随包接管，解析时不读旧副本），否则 = 定制（用户目录优先，自动路径不改写不删除）。运行时从来源目录读 `node-spec.yml` / `preset.yml`，dsh 通过 `--patch` 消费 `node.patch.yml`，所有位点经注册表取来源目录，不拼 `<home>/presets/<id>`。`presets install` 不复制随包模板：无 `--presets` 只做环境装配（profile、旧 settings 迁移、provider 同步）并让官方 id 副本让位（托管且与随包相同删除，其余移入 `.retired/`）；`--presets <src>` 把 src 装进用户目录、清单标 `source: custom`、不动其他 id。定制副本的清单与漂移警告见 [ADR-023](./decisions.md#adr-023)。
+- preset 注册表分层（[ADR-036](./decisions.md#adr-036)）：随包 `presets/` 为底层、`<home>/presets/`（或 `--presets <dir>`）为覆盖层，`loadRegistry` 合成两层并携带每个 id 的来源目录；同 id 的用户副本按安装清单判身份——清单完整或与随包整树相同 = 托管（随包接管，解析时不读旧副本），否则 = 定制（用户目录优先，默认路径不改写不删除）。运行时从来源目录读 `node-spec.yml` / `preset.yml`，dsh 通过 `--patch` 消费 `node.patch.yml`，所有位点经注册表取来源目录，不拼 `<home>/presets/<id>`。`presets install` 不复制随包模板：默认只做环境装配（profile、旧 settings 迁移、provider 同步），不改用户目录；`--reset-official` 才把官方 id 副本对齐随包——仅整树完全一致的托管副本删除，其余备份到不覆盖旧件的新 `.retired/<id>[-n]`；`--presets <src>` 把 src 装进用户目录、清单标 `source: custom`、同 id 旧副本先唯一备份、不动其他 id。定制副本的清单与漂移警告见 [ADR-023](./decisions.md#adr-023)。
 - 模型目录读取 `<DSH_HOME>/profiles/orchestra-node/cordis.patch.yml`。安装或 `doctor --fix` 同步其他 profile 的 provider，web 同名配置优先，保留目标独有项，默认模型只补缺。运行前检查只读。不要恢复旧的 settings 整文档透传。
 - 显式选图支持逐节点覆盖。型号优先级为本次覆盖、节点默认、全局默认。按声明核对图像能力。覆盖随启动事件记录，续跑复用。两条执行路径的环境 patch 都带模型、凭据插件启用行与已配置的 provider。参见 [ADR-016 修订四、五](./decisions.md#adr-016)以及 [ADR-025 决策 7 和凭据补记](./decisions.md#adr-025)。
 

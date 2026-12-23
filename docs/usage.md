@@ -97,7 +97,7 @@ lura --version          # 核对版本
 
 升级只换 CLI，preset 跟着包走：12 个官方 preset 直接从新包里读；`<home>/presets/` 里你自己放进去的定制或自定义 preset 原样保留、照常优先生效。升级后不需要再跑任何命令。
 
-0.9.1 及更早的版本会把官方 preset 复制进 `<home>/presets/`，这些旧副本不用管：安装后没改过的，自动由随包版本接管（`doctor` 用一行中性提示告诉你它们还在，想清理就跑一次 `lura presets install`，与随包相同的副本直接删掉，旧版本的移进 `.retired/`）；改过的算你的定制，优先生效，`doctor` 报黄项 `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install`。回到随包版本后，改过的副本会移进 `<home>/presets/.retired/`，需要还能找回。
+0.9.1 及更早的版本会把官方 preset 复制进 `<home>/presets/`，这些旧副本不用管：安装后没改过的，自动由随包版本接管（`doctor` 用一行中性提示告诉你它们还在；想清理就跑 `lura presets install --reset-official`，只有整棵目录树与随包完全一致的副本才会直接删除，旧版本或带新增文件的副本会备份到 `.retired/`，且不会覆盖旧备份）。改过的算你的定制，优先生效；`doctor` 报黄项 `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install --reset-official`。显式重置后，副本会备份到 `<home>/presets/.retired/`，输出会给出实际备份目录，需要时按原样拷回即可。
 
 例外是 dsh profile 层面的变化（比如 0.9.x 更名后插件包名变了）：`doctor` 报 bundles 不一致时重跑一次 `lura presets install` 重新装配 profile。另外 0.7.x 不认识 `--runtime`，带了也不报错、照 dsh 跑；如果你在旧版上带过 `--runtime codex`，那次实际是在 dsh 上跑的——`status --run <id>` 和 `report` 的头部都标运行时，以那里为准。
 
@@ -362,18 +362,19 @@ slug 是 `<home>/projects/` 下的目录名。source 是 `init` 时记下的本�
 ### presets install
 
 ```
-usage: presets install [--home <dir>] [--presets <src-dir>]
+usage: presets install [--home <dir>] [--presets <src-dir>] [--reset-official]
 ```
 
-官方 preset 不需要安装：它们随 npm 包一起装，Lura 直接从包里读（升级 Lura 即升级）。这条命令做的是环境装配和用户目录对齐，第一次装好 Lura 后跑一次即可，升级后一般不用再跑；重复执行没问题。它做三件事：
+官方 preset 不需要安装：它们随 npm 包一起装，Lura 直接从包里读（升级 Lura 即升级）。这条命令默认只做环境装配，不改动 `<home>/presets/` 里的任何用户副本；第一次装好 Lura 后跑一次即可，升级后一般不用再跑，重复执行没问题。它做这些事：
 
 - 在 `$DSH_HOME/profiles/orchestra-node` 装 orchestra-node profile（用 pnpm link 到随包的插件，最多等 180 秒）。失败只是警告（警告里带 pnpm 的错误码；Windows 上常见原因是没有符号链接权限——开「开发者模式」后重跑），退回黑盒模式。本机没装 dsh（只用 Codex）时这一步整个跳过：输出 `node profile: 已跳过（dsh 不在场；codex 运行时不依赖 dsh profile）`，不往 `$DSH_HOME` 写东西，也不跑 pnpm。
 - 把别的 dsh profile（比如 dsh web）里已经配好的模型配置，同步到这个 profile 的 `cordis.patch.yml`。旧版本留在 `<home>/dsh/settings.yaml` 里的全局配置会被一次性迁移过来，原文件改名成 `.migrated` 留着。模型和凭据见[模型与凭据](#模型与凭据)。
-- 把 `<home>/presets/` 里和官方同名的旧副本对齐到随包版本：安装后没改过的（0.9.1 及更早版本复制进去的）直接删掉，内容和包里的一样，随包版本接管；改过的算你的定制，移进 `<home>/presets/.retired/<id>` 留着，随包版本接管。想继续用某个定制副本，把它从 `.retired/` 拷回去就行。
 
-`--presets <src-dir>` 是另一种用法：把 `<src-dir>` 里的每个 preset 装进 `<home>/presets/`（同 id 的旧副本先移进 `.retired/`），不动其他 preset——自定义 preset 放进用户目录就是耐久的，不会被执行这条命令清掉。从 src 装进去的副本清单标 `custom`，即使和官方同 id 也算你的定制、优先生效。
+`--reset-official` 是显式对齐开关：检查 `<home>/presets/` 里和官方同名的副本，只有整棵目录树与随包完全一致的托管副本才直接删除；改过的、带新增文件或空目录的、缺文件或读不了的、旧版内容的、以及用 `--presets` 显式装入的副本，都会先放进 `<home>/presets/.retired/` 保留，再由随包版本接管。备份目录使用 `<id>`、`<id>-1`、`<id>-2`… 中第一个空位，绝不覆盖旧备份；命令会打印每个副本的实际备份路径，需要继续使用时把它拷回 `<home>/presets/<id>` 即可。
 
-输出 `presets:`（随包数 + 用户数）、`bundled:`（随包 id）、`retired:` / `cleaned:`（让位保留的副本 / 删掉的与随包相同的副本，有才打）、`installed:`（`--presets` 装入的 id，有才打）、`model profile patch:`、`node profile:`、`codex runtime:` 几行。
+`--presets <src-dir>` 是另一种用法：把 `<src-dir>` 里的每个 preset 装进 `<home>/presets/`；同 id 的已有目录会先备份到唯一的 `.retired/` 路径，不覆盖历史备份，其他 preset 不动。自定义 preset 放进用户目录就是耐久的，不会被执行默认安装清掉。从 src 装进去的副本清单标 `custom`，即使和官方同 id 也算你的定制、优先生效。`--reset-official` 与 `--presets` 不能同时使用。
+
+输出 `presets:`（随包数 + 用户数）、`bundled:`（随包 id）、`retired:`（保留的备份及实际目录，一条一个 id）、`cleaned:`（仅 `--reset-official` 删除的整树完全一致副本）、`installed:`（`--presets` 装入的 id）、`model profile patch:`、`node profile:`、`codex runtime:` 几行；没有对应动作的行不打印。
 
 ### run
 
@@ -563,7 +564,7 @@ zai-coding-cn
 usage: doctor [--verify] [--fix] [--home <dir>]
 ```
 
-检查节点运行时配好没有：dsh 这边逐项查，再报告 Codex 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 0.2 以上（没装 dsh 但 Codex 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex`；两个都没有才是红项）；注册表先报一行随包几个 + 用户几个，再把 `<home>/presets/` 里和官方同名的副本逐个判身份——安装后没改过的报一行中性提示（已由随包接管，`presets install` 可清理），改过的报 `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install`；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh（只用 Codex）时，dsh 侧那几项整段跳过，只打一行 `- dsh 侧检查已跳过（…）：dsh 不在场；codex 运行时不依赖这些`，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看 Codex 段和注册表对账。
+检查节点运行时配好没有：dsh 这边逐项查，再报告 Codex 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 0.2 以上（没装 dsh 但 Codex 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex`；两个都没有才是红项）；注册表先报一行随包几个 + 用户几个，再把 `<home>/presets/` 里和官方同名的副本逐个判身份——安装后没改过的报一行中性提示（已由随包接管，`presets install --reset-official` 可清理），改过的报 `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install --reset-official`；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh（只用 Codex）时，dsh 侧那几项整段跳过，只打一行 `- dsh 侧检查已跳过（…）：dsh 不在场；codex 运行时不依赖这些`，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看 Codex 段和注册表对账。
 
 - `--verify`：再跑一次 `dsh --dump-config`，核对上面那些模型配置真的被注进去了。
 - `--fix`：把别的 profile（主要是 dsh web）里的 `llm-pi-ai` 配置抄进 orchestra-node 的 patch。provider 合并，同名的以源为准，Lura 自己有的保留，源里删掉的不跟着删；全局缺省只补空缺，不覆盖已有值。`presets install` 也会做同样的同步，所以在 dsh web 里改过模型配置以后，跑一次 `doctor --fix` 就行。
@@ -827,8 +828,8 @@ lura run --project demo --source /path/to/repo --task "写一份项目结构说�
 
 注册表分两层：官方 preset 随包（Lura 直接从包里读，升级即更新）；用户目录 `<home>/presets/`（`run --presets <dir>` 可以指到别的目录）放你的 preset，一个目录一个 preset，目录名就是 `id`。两层同 id 时，用户目录里的副本优先。三件事容易踩坑：
 
-- 自定义 preset 直接放进 `<home>/presets/` 就是耐久的：`presets install` 不会清掉它，只处理和官方同名的副本。源目录建议进版本控制；想一次装齐，把源目录当 `--presets <src-dir>` 传给 `presets install`，它把 src 里的每个 preset 复制进用户目录。
-- 想改官方 preset：把它的目录从包里复制到 `<home>/presets/<id>`（包的位置：`$(npm root -g)/@lihangcz/lura/presets/<id>`），不要带 `.manifest.json`——清单完整的副本会被当成「安装后没改过」的托管副本，由随包版本接管，你的改动不生效。没有清单（或清单和文件对不上）的副本就是定制副本，优先生效；想改回官方版本，删掉该目录，或跑 `lura presets install`（它会移进 `.retired/`）。
+- 自定义 preset 直接放进 `<home>/presets/` 就是耐久的：默认 `presets install` 不会改动用户副本，只有显式 `--reset-official` 才会对齐和官方同名的副本。源目录建议进版本控制；想一次装齐，把源目录当 `--presets <src-dir>` 传给 `presets install`，它把 src 里的每个 preset 复制进用户目录。
+- 想改官方 preset：把它的目录从包里复制到 `<home>/presets/<id>`（包的位置：`$(npm root -g)/@lihangcz/lura/presets/<id>`），不要带 `.manifest.json`——清单完整的副本会被当成「安装后没改过」的托管副本，由随包版本接管，你的改动不生效。没有清单（或清单和文件对不上）的副本就是定制副本，优先生效；想改回官方版本，删掉该目录，或跑 `lura presets install --reset-official`（副本先备份到唯一的 `.retired/` 路径，输出会给出位置）。
 - 注册表下每个子目录都必须是完整的 preset。缺 `node-spec.yml`、id 和目录名对不上、字段不合法，整个注册表都加载不了，所有命令都会报错。错误会逐条带字段定位，照着改。
 
 ### 做「验证者」preset
@@ -877,7 +878,7 @@ npm 包里带四样东西：`dist/`（编译产物）、`graphs/`（内置图）
 │   ├── events/<run>.jsonl         # 事件日志，状态都从这里算出来
 │   └── worktrees/                 # 节点执行 worktree（run 结束后由 gc 回收）
 ├── graphs/                        # 图注册处（graphs register / save 写入；--graph 按名引用）
-├── presets/                       # 用户层 preset：定制副本与自定义 preset（官方 preset 随包直接读取；.retired/ 放让位的定制副本）
+├── presets/                       # 用户层 preset：定制副本与自定义 preset（官方 preset 随包直接读取；.retired/ 放带唯一位次的备份）
 └── caches/                        # 节点缓存（gc 按大小清理，默认限额 10 GiB）
 ```
 
@@ -914,7 +915,7 @@ refs/run/<id>/artifacts          # 制品树（文件制品 + 溯源，report �
 | `preset '<id>' not installed (looked in <用户目录> + 随包)` | 图引用的 preset 既不在随包也不在用户目录：自定义 preset 放进 `<home>/presets/`，或用 `--presets` 指到正确目录 |
 | `graph <名>@<版本> rejected (N errors): …` | 图没过校验，错误会全列出来，带节点和边的位置：类型接不上（`type break — …`）、成环（`cycle in edges …`）、路由缺 `max`、preset 版本对不上等。照着清单改 |
 | `environment requires 'dsh' not found on PATH（随包 preset 已不要求 dsh 在 PATH；报错来自用户目录里的定制副本时，改该副本或删掉它）` | 要求 dsh 的是 `<home>/presets/<id>` 里你自己改过的定制副本（随包 preset 不要求 dsh）。改该副本的 `environment`，或删掉它改用随包版本；确实要用 dsh 运行时而没装 dsh，再去[环境与安装](#环境与安装)装，或者发起时带 `--runtime codex` |
-| `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install`（doctor） | `<home>/presets/<id>` 是你改过的副本，它优先于随包版本。属预期就忽略；要回到随包版本重跑 `presets install`（副本移进 `.retired/`，可找回） |
+| `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install --reset-official`（doctor） | `<home>/presets/<id>` 是你改过的副本，它优先于随包版本。属预期就忽略；要回到随包版本跑 `presets install --reset-official`，副本先备份到唯一的 `.retired/` 目录并打印实际路径，可原样找回 |
 | `node '<节点>' 需要 vision（model_requires），有效型号 '…' 无 image 输入声明…--node-model <节点>=<provider>/<型号>` | 这个节点要能看图，它的型号却只声明了文本输入。用 `--node-model` 换成 `models` 里标 `· vision` 的型号，或者改用不带 `model_requires: [vision]` 的 preset |
 | `codex 环境检查未过：未定位到 codex 命令…` | 带了 `--runtime codex` 但 Codex CLI 不在 PATH。按[装 Codex](#装-codex可选第二运行时)装好；本机装有 dsh 的话也可以去掉 `--runtime` 用 dsh 跑 |
 | `dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到 codex（…）：加 --runtime codex 发起…` | 本机只有 Codex、发起时没带 `--runtime`。加 `--runtime codex`（网页上把运行时选 Codex），或者按[装 dsh 与配模型凭据](#装-dsh-与配模型凭据)装 dsh；提示「codex 也不在 PATH」则是两个都没装，至少装一个 |
