@@ -1,49 +1,85 @@
-# Lura plugins
+![Lura Plugins · Live Unbound, Roam Anywhere.](readme.jpg)
 
-Lura 的 agent 插件市场。本仓库是**自动发布的产物仓**（源在私有主仓，每次 sync 提交为当前文件快照，不含源仓历史）——可随时删除重建，请勿在此提交。
+# 在对话里委托 Lura
 
-## 安装
+在 **Claude Code、Codex、ZCode 或 dsh** 里点名 Lura，把代码任务交给它。你的 Agent 会拟好验收标准、推荐流程、估算用量，等你确认后再启动。任务完成后，在原对话里看验证结果，决定是否合并。
+
+**[安装插件](#安装插件)** · [运行环境](#准备运行环境) · [90 秒演示](https://github.com/user-attachments/assets/76bb2f71-7016-4954-9732-47dc5acf6dd6)
+
+## 第一次委托，可以这样说
+
+> 交给 Lura 做。给订单列表加 CSV 导出，只导出当前筛选结果。用带逗号和换行的订单备注做测试，安排独立验证。先给我看方案，完成后先别合并。
+
+启动前，先和 Agent 确认三件事。
+
+1. **导出多少？** 「当前筛选结果」是当前页，还是所有符合条件的订单？
+2. **怎么验收？** 先核对订单与筛选条件，再读回 CSV，检查带逗号或换行的备注是否仍在同一单元格。
+3. **怎么执行？** 选 `code-loop`，让另一个 Agent 独立验证。核对起点分支、模型和预计用量。
+
+插件只在你明确委托时介入。普通的「修一下这个错误」仍由当前 Agent 处理。
+
+## 安装插件
+
+按你平时聊天的客户端选一项。**添加市场后，记得再安装 `lura` 插件。**
+
+### Claude Code
+
+在 Claude Code 会话里添加市场，然后输入 `/plugin`，从 `lura` 市场安装同名插件。
+
+```text
+/plugin marketplace add yiwufen/lura-plugins
+```
+
+### Codex
+
+在终端添加市场，再打开插件列表，选择 **Lura plugins → Lura** 并安装。
 
 ```bash
-# Claude Code（.claude-plugin/marketplace.json；Codex desktop 兼容同一份）
-/plugin marketplace add yiwufen/lura-plugins
-
-# Codex CLI（.agents/plugins/marketplace.json）
 codex plugin marketplace add yiwufen/lura-plugins
-# 浏览器：codex /plugins → 选择市场 → 安装
+codex /plugins
+```
 
-# ZCode
-# Plugin Marketplace → Add → 粘贴本仓库地址
+### ZCode
 
-# dsh（委托操作面原生插件，git 子路径安装；前置同下）
-# web 换成你启动 dsh 会话用的 profile 名（dsh --profile <name> 的那个 <name>）
+打开 **Plugin Marketplace → Add**，粘贴下面的仓库地址，添加后选择 **Lura** 安装。
+
+```text
+https://github.com/yiwufen/lura-plugins
+```
+
+### dsh
+
+把 `web` 换成你平时启动 dsh 会话用的 profile 名称。插件只在这个 profile 中生效。
+
+```bash
 dsh plugin --profile web add github:yiwufen/lura-plugins#path:dsh-delegate
 ```
 
-dsh 形态：装进哪个 profile，哪个 profile 的会话获得 Lura 操作手册 skill；防递归三道闸（节点 spawn env 恒注入 `ORCH_NODE`、前言红线行、doctor 对账红灯）使 Lura 节点侧永不触发。注意 profile 是组合单元不是安装槽——别为装插件新建裸 profile 当日常会话（全新初始化只含 dsh-base）。
+## 准备运行环境
 
-前置：`lura` CLI ≥ 0.8.1（`npm i -g @lihangcz/lura`；skill 发车前会探测版本，未装/过旧会征得同意后安装或升级）；真跑还需 `dsh` ≥ 0.2 在 PATH、模型凭据在 `~/.dsh` 原位——环境拿不准跑 `lura doctor` 体检指路（配置在别处时 `doctor --fix` 自动镜像同步）。
+**插件负责对话，Lura CLI 负责执行。** 即使从 Codex 或 Claude Code 发起委托，插件的默认流程也使用 dsh 运行节点。请准备 [Lura CLI](https://www.npmjs.com/package/@lihangcz/lura) ≥ 0.8.1。
 
-## ▶ 90s 看懂它
+1. 准备 Node.js 24+、Git 和至少有一次提交的项目。先提交任务依赖的改动。
+2. 按插件默认流程，安装 dsh 0.2+（`npm install -g @deepseek-ai/dsh@latest`），运行 `dsh web` 配置模型。密钥只填在模型设置里。
+3. 在另一个终端安装并检查 Lura。也可以让 Agent 在首次委托时检查，缺少 CLI 或版本过旧时，它会先征得你的同意。
 
-https://github.com/user-attachments/assets/76bb2f71-7016-4954-9732-47dc5acf6dd6
+```bash
+npm install -g @lihangcz/lura
+lura presets install
+lura doctor
+```
 
-片尾讲了插件派发：装好插件，对 agent 说一句话就能发车——发车单确认 → 交付环运行 → PR 回来等你审。
+> [!WARNING]
+> 启动任务会消耗模型额度。Windows 原生环境下，所有真实节点都请求 `danger-full-access`，可用当前账户权限修改工作区外的文件。仅向可信仓库委托可信任务。
 
-## 什么时候用
+## 哪些事需要你决定
 
-一句话法则：**值得开一个 PR 的变更，才值得走流水线**。适合：功能+测试 / 修复 / 重构 / 页面改进等要独立验证证据的交付；大型可分解任务要并行推进；规模不确定的任务（composer 现场决策结构粒度）；无人值守的过夜交付（run 10min–1h+，验证红自动回炉，崩溃可 resume）。不适合：分钟级微变更（就地直接改更快）、问答 / 调研 / 代码审阅（不产出代码变更，agent 直接做）、非 git 仓库或任务依赖未提交内容。
+- **启动前**，核对任务和验收标准。注册新项目、全局安装或升级 CLI 都需你同意。
+- **执行中**，`code-loop` 验证失败会在本次任务内自动退回修改。遇到人工确认步骤，Agent 会停下来等你。整次任务失败后，由你决定是否重跑。
+- **交付后**，先看改动和验证结论，尤其是保留项、未验证项。合并、推送或开 PR 都需要单独授权。
 
-## 装完第一步
+---
 
-对 agent 说一句话即可（任一形态都会触发）：
+[插件指令](lura/skills/lura/SKILL.md) · [命令参考](lura/skills/lura/references/commands.md) · [流程选择](lura/skills/lura/references/graphs.md) · [故障排查](lura/skills/lura/references/errors.md)
 
-> 「把这个任务端到端交付掉，要独立验证」／「交给交付流水线」／直接点名 Lura
-
-或使用插件自带的 `lura` 斜杠命令。agent 按手册走发车单（任务书、图推荐、节点模型、成本量级）经你确认才发车；门禁放行、合并 / 开 PR、装机升级等关键动作永远逐次等你拍板。
-
-## 插件内容
-
-**lura**（v0.4.0）——端到端交付运行时的 agent 操作手册 skill：把代码任务委托给多节点流水线（需求 → 实现 ⇄ 独立验证，大型任务走并行流水线），产出经独立验证、可审阅可回退的 mainline 分支。**仅显式委托触发**（点名产品或明确委托语义）；agent 按手册走发车单确认、通知驱动监控、门禁与集成授权全流程。红线：永不代用户确认门禁、永不自动重跑、外发动作逐次征得同意。
-
-**dsh-delegate**（v0.1.0）——`@lura/delegate` 函数插件（仅 dsh 形态，git `#path:` 安装）：把 Lura skill 注册进 dsh 会话目录（`ctx.skills.register`），仅显式委托触发语义与四宿主单源一致；防递归三道闸 = 节点 spawn env 恒注入 `ORCH_NODE` 使节点侧静默失效 + doctor 对账红灯 + 前言红线行。纯产物目录（无构建脚本），随源仓重建发布。
+演示视频保留了更名前的界面。本仓库由 Lura 主仓自动发布，直接提交的改动会在下次同步时被覆盖。

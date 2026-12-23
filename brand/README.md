@@ -1,5 +1,20 @@
 # Lura 品牌资产
 
+## 品牌签名
+
+![Lura](svg/lura-signature-primary.svg)
+
+两条蓝色路径组成首字母 L，右上角的绿色块代表交付制品。字标中 L 和 r 的末端沿用图形的斜切角。SVG 已将字形转为路径，无需额外字体。
+
+| 使用场景 | 浅底 | 深底 |
+|---|---|---|
+| 横版，建议宽度至少 96 px | [主标志](svg/lura-signature-primary.svg) | [反白字标组合](svg/lura-signature-reverse.svg) |
+| 独立图形，建议宽度至少 16 px | [浅底图形](svg/lura-symbol-primary.svg) | [深底图形](svg/lura-symbol-reverse.svg) |
+
+文件按图形边界裁切。使用时四周各留出至少一个绿色块高度的空间，等比缩放。下方微标仍用于当前网站和 Web 界面。
+
+## 现用界面微标
+
 **微 logo**：两条并行轨上的智能单元（圆），汇入一件经过验证的交付制品（方）。
 
 ![mark](svg/mark.svg)
