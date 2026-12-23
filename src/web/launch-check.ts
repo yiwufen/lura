@@ -5,7 +5,7 @@ import { parseGraph, type PresetRef } from '../graph/schema.ts';
 import { resolvePreset } from '../graph/validate.ts';
 import { dshEnvIssues, dshVersionInfo, profilePatchPathIn } from '../nodespec/dshmodels.ts';
 import { graphNodePermissionMode } from '../scheduler/process.ts';
-import { missingNodePatch, repoPresetsDir } from '../nodespec/install.ts';
+import { missingNodePatch } from '../nodespec/install.ts';
 import { credentialFile, dshHome } from '../nodespec/profile.ts';
 import { loadRegistry, type Registry } from '../nodespec/registry.ts';
 import { resolveExecutable } from '../pathenv.ts';
@@ -40,6 +40,7 @@ export interface LaunchCheck {
 interface CheckOptions {
   home: string;
   presetsDir?: string;
+  bundledDir?: string;
   dshHome?: string;
   pathEnv?: string;
   studio?: boolean;
@@ -61,13 +62,17 @@ function checkTemplates(opts: CheckOptions): LaunchBlock | undefined {
   const dir = opts.presetsDir ?? join(opts.home, 'presets');
   let registry: Registry;
   try {
-    registry = loadRegistry(dir);
+    registry = loadRegistry(dir, opts.bundledDir);
   } catch {
     return { kind: 'registry-unreadable' };
   }
   // 图工坊直接用构图模板，不经过任务图解析。
   if (opts.studio) {
-    return missingNodePatch(dir, 'composer') ? { kind: 'patch-missing', preset: 'composer', bundled: true } : undefined;
+    const composerDir = registry.dirs.get('composer');
+    if (composerDir === undefined) return { kind: 'preset-missing', preset: 'composer', bundled: false };
+    return missingNodePatch(composerDir)
+      ? { kind: 'patch-missing', preset: 'composer', bundled: registry.sources.get('composer') === 'bundled' }
+      : undefined;
   }
   let refs: PresetRef[];
   try {
@@ -77,10 +82,10 @@ function checkTemplates(opts: CheckOptions): LaunchBlock | undefined {
   }
   for (const ref of refs) {
     const { spec, problem } = resolvePreset(registry, ref);
-    const kind = problem ?? (missingNodePatch(dir, ref.id) ? 'patch-missing' : undefined);
+    const kind = problem ?? (missingNodePatch(registry.presetDir(ref.id)) ? 'patch-missing' : undefined);
     if (kind) {
-      const bundled = existsSync(join(repoPresetsDir(), ref.id, 'node-spec.yml'));
-      return { kind, preset: ref.raw, bundled };
+      // 随包 id 不会再缺（随包永远在场）；bundled 只标「该 id 由随包供给」，定制副本坏形 bundled=false
+      return { kind, preset: ref.raw, bundled: registry.sources.get(ref.id) === 'bundled' };
     }
   }
   return undefined;

@@ -80,7 +80,7 @@ export function graphCatalogLines(catalog: readonly GraphCatalogEntry[]): string
 /** 注册表 → roster 素材面（run 侧与 studio 首轮共用）：preset.yml 元数据搬运，零路由判断（node-spec 预算档位已退役，ADR-035） */
 export function rosterEntries(registry: Registry): RosterEntry[] {
   return [...registry.specs.values()].map((spec) => {
-    const meta = readPresetMeta(registry.dir, spec.id);
+    const meta = readPresetMeta(registry.presetDir(spec.id));
     return {
       preset: `${spec.id}@${spec.version}`,
       consumes: [...spec.consumes],

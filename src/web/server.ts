@@ -617,7 +617,6 @@ export function startWebServer(opts: {
           s = new StudioSession({
             id: newStudioSessionId(),
             home,
-            presetsDir: presetsDir ?? join(home, 'presets'),
             registry: studioRegistry(),
             dshHome: opts.dshHome,
             fake,
@@ -712,12 +711,12 @@ export function startWebServer(opts: {
     }
     if (req.method === 'GET' && parts.length === 2 && parts[1] === 'presets') {
       // 全字段契约（node-spec 原文事实 + preset.yml 人读元数据 join）：图节点详情「能做什么/产出什么」的数据源（design §18 契约读面）
-      const presetsDirResolved = presetsDir ?? join(home, 'presets');
-      const registry = loadRegistry(presetsDirResolved);
+      // 两层合成（ADR-036）：随包 + 用户目录；preset.yml 按该 id 的来源目录取
+      const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
       const presets = [...registry.specs.values()].map((s) => ({
         id: s.id,
         version: s.version,
-        ...readPresetMeta(presetsDirResolved, s.id),
+        ...readPresetMeta(registry.presetDir(s.id)),
         consumes: s.consumes,
         produces: s.produces,
         outputs: s.outputs,

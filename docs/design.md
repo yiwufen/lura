@@ -74,7 +74,7 @@
 - 一份契约（Node Spec 全系统只有一种）；
 - 一个调度缝：每个节点 = 一次 headless spawn，job 文本恒为单个 argv 元素；承载会话的运行时由 run 选择（`dsh` 或 `codex`，[ADR-032](./decisions.md#adr-032)），差异收在运行时适配器——探测、模型目录、argv 映射三件事，调度/预算/事件/契约不分叉；
 - 天然的事件溯源状态；
-- 可分发的目录单元：node-spec.yml + preset.yml + node.patch.yml，`presets install` 整目录拷入 `<home>/presets/`。
+- 可分发的目录单元：node-spec.yml + preset.yml + node.patch.yml。官方 preset 随包直接读取（升级 Lura 即升级），用户目录 `<home>/presets/` 是覆盖层——同 id 的定制副本优先、安装后未改动的官方副本由随包接管（[ADR-036](./decisions.md#adr-036)）。
 
 边界处理：
 
@@ -192,7 +192,7 @@ retry:
 1. **用户显式选图**——`--graph <name|path>`：内置名（含版本 range）或本地图文件，用户已做决策，composer 不复核、不覆盖；显式选择之外不设第二种用户构图方式（改图 = 改数据文件；v6 起另有图注册处与独立构图会话，见本项增补与本节末）；**v6 增补（[ADR-011](./decisions.md#adr-011) 决策 4）：图注册处 `<home>/graphs/`（M21，v6 重排前为 M20，[ADR-012](./decisions.md#adr-012) 决策 4）**——命名注册的用户图与内置图走同一 range 解析（裸名取最高版本），内置名保留（注册拒重名，解析无遮蔽歧义）；resume/confirm 图回查扩展到注册处（已注册图免重传）；「改图 = 改数据文件」语义不变（注册处里就是数据文件）；
 2. **组合节点（composer）**——默认路径（无显式图）任务图的第一个节点，本身也是一个 preset 节点：读任务 + 读可用 Node Spec 清单（每行带用途说明与吃进/产出）+ 读可用图清单（每行带 description 与文件路径），按**先需求成立性、再交付充分性、后 token 成本 × 失败面 × 归因难度**的次序做结构粒度经济决策，产出图制品 + 决策记录制品（routing-decision：选中形态、四维权衡理由、否决项）；拿不准时向结构更多的一侧取。v5 定稿见 [ADR-010](./decisions.md#adr-010)（2026-12-20 修订）：判据 = 纯模型判断（原则进人格，不设硬规则/打分表）；输入五信号——任务文本、Node Spec 清单、可用图清单（内置 + 注册处命名图并列，指针纪律不内联内容；文件全文兼作图文档 schema 的合格示例指针）、本机资源档位、run 级预算；执行 = 两段式（run 先跑内置单节点图 compose@1，图制品过同一套静态验证、决策记录过形式检查，通过后经 graph_adopted 事件冻结为执行图续跑；不合法 = contract 失败重试打回重写，重写文本带上次失败原因，exhausted = 诚实地板，无静默回退）；需求不成立时 composer 写拒绝记录、不产图，run 以 failed 终态结束并带出理由（ADR-010 决策 11）。
 
-图与 preset 的来源：内置图随包出厂（`graphs/`），用户图经 `graphs register`、`graphs save` 或图工坊定稿进 `<home>/graphs/`；preset 目录随包出厂，`presets install` 拷入 `<home>/presets/`。图与 preset 都是随包或注册分发的数据，可版本化、可审计。
+图与 preset 的来源：内置图随包出厂（`graphs/`），用户图经 `graphs register`、`graphs save` 或图工坊定稿进 `<home>/graphs/`；preset 目录随包出厂并直接从包里读取，用户目录 `<home>/presets/` 只承载定制与自定义 preset（同 id 用户副本优先，[ADR-036](./decisions.md#adr-036)）。图与 preset 都是随包或注册分发的数据，可版本化、可审计。
 
 **v6 增补（[ADR-011](./decisions.md#adr-011) 决策 5）：独立构图会话（来源 2 的交互形态，M22，v6 重排前为 M21，[ADR-012](./decisions.md#adr-012) 决策 4）**——构图是 run 之外的轻交互会话（不设 run 内暂停形态，不动 interrupt 词汇）：会话多轮产图制品 + 决策记录、每轮过同一静态验证，定稿命名入图注册处；默认两段式路径原样保留；run 永远引用一张有身份的图（内置/注册/会话产物统一形态），纠偏重跑 = 改注册图再跑，自然闭合。
 
@@ -239,7 +239,7 @@ retry:
   worktrees/<id>-deploy-1/
   events/<run>.jsonl               ← 事件溯源日志（按 run 分文件：多 run 并发同项目互不阻塞，R8）
   checkpoints/                     ← 运行期；run 终态归档进 artifacts ref
-~/.dsh-orchestra/presets/         ← preset 注册表（presets install 装入）
+~/.dsh-orchestra/presets/         ← 用户层 preset：定制副本与自定义 preset（官方 preset 随包直接读取，ADR-036；.retired/ 放带唯一位次的备份）
 ~/.dsh-orchestra/graphs/           ← 图注册处（v6/M21，ADR-011 决策 4）：命名注册的用户图（与内置图同一 range 解析）
 ~/.dsh-orchestra/caches/           ← 共享缓存目录，运行时只做限额 LRU 回收、不往里写
 本机 docker daemon                  ← 二进制原生仓（镜像带 run label）

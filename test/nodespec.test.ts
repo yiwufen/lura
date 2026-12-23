@@ -3,11 +3,24 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { deepStrictEqual, ok, strictEqual, throws } from 'node:assert';
 import { parseNodeSpec, type NodeSpec } from '../src/nodespec/schema.ts';
-import { defaultPresetsDir, loadRegistry } from '../src/nodespec/registry.ts';
+import { defaultPresetsDir, loadRegistry, repoPresetsDir, scanPresets } from '../src/nodespec/registry.ts';
 import { tmpRoot } from './helpers.ts';
 import type { TestContext } from 'node:test';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'agent-presets');
+
+/** 用户层缺席/为空时，注册表恰等于随包层（id 集与来源目录） */
+function assertBundledOnly(userDir: string): void {
+  const reg = loadRegistry(userDir);
+  const bundled = scanPresets(repoPresetsDir());
+  deepStrictEqual([...reg.specs.keys()].sort(), [...bundled.keys()].sort());
+  for (const id of bundled.keys()) {
+    strictEqual(reg.sources.get(id), 'bundled', `${id}: 来源 = 随包`);
+    strictEqual(reg.presetDir(id), join(repoPresetsDir(), id));
+  }
+  deepStrictEqual(reg.copies, []);
+}
+
 
 function fixture(name: string): NodeSpec {
   return parseNodeSpec(readFileSync(join(FIXTURES, name, 'node-spec.yml'), 'utf8'));
@@ -148,14 +161,22 @@ test('node-spec: evidence 与 environment 校验', () => {
   throws(() => parseNodeSpec(`${head}${outs}environment: {docker: true}\n`), /environment\.docker: unknown field/);
 });
 
-test('registry: 扫描夹具目录，容忍其他 sidecar', () => {
+test('registry: 扫描夹具目录，容忍其他 sidecar；与随包同名的夹具副本是定制副本（用户层优先），随包独有的 id 由随包供给（ADR-036）', () => {
   const reg = loadRegistry(FIXTURES);
-  ok(
-    reg.specs.has('req-analyst') && reg.specs.has('coder') && reg.specs.has('tester') &&
-    reg.specs.has('reviewer') && reg.specs.has('arch') && reg.specs.has('resolver') && reg.specs.has('parallel-coder') &&
-    reg.specs.has('deployer') && reg.specs.has('composer') && reg.specs.has('generalist'),
-  );
-  strictEqual(reg.specs.size, 11); // v1 四夹具 + v3 三夹具 + v4 deployer + v5 composer/generalist（ADR-010）+ M28 vision-eval（能力拦截用例）
+  // v1 四夹具 + v3 三夹具 + v4 deployer + v5 composer/generalist（ADR-010）+ M28 vision-eval（能力拦截用例）
+  const fixtureIds = ['req-analyst', 'coder', 'tester', 'reviewer', 'arch', 'resolver', 'parallel-coder', 'deployer', 'composer', 'generalist', 'vision-eval'];
+  for (const id of fixtureIds) {
+    ok(reg.specs.has(id), id);
+    strictEqual(reg.sources.get(id), 'user', `${id}: 夹具副本优先于随包同名 preset`);
+    strictEqual(reg.presetDir(id), join(FIXTURES, id));
+  }
+  for (const id of ['conflict-resolver', 'implementer', 'ux-dev', 'ux-eval', 'verifier']) {
+    strictEqual(reg.sources.get(id), 'bundled', `${id}: 随包独有，由随包供给`);
+  }
+  strictEqual(reg.specs.size, fixtureIds.length + 5);
+  // 夹具里与随包同名的 7 个副本：无清单、内容不同 = 定制
+  strictEqual(reg.copies.length, 7);
+  ok(reg.copies.every((c) => c.disposition === 'custom' && !c.identical));
 });
 
 test('registry: 目录缺 node-spec.yml / id 与目录名不符 / 坏 YAML 均被拒', (t: TestContext) => {
@@ -177,14 +198,17 @@ test('registry: 目录缺 node-spec.yml / id 与目录名不符 / 坏 YAML 均�
   throws(() => loadRegistry(join(root, 'broken', 'agent-presets')), /YAML parse failed/);
 });
 
-test('registry: 不存在的目录与散落文件返回空表；默认目录指向 <home>/presets', (t: TestContext) => {
+test('registry: 不存在的目录与散落文件 = 用户层为空（全部由随包供给）；默认目录指向 <home>/presets', (t: TestContext) => {
   const dir = join(tmpRoot(t), 'nope');
-  strictEqual(loadRegistry(dir).specs.size, 0);
+  const usersOnly = (d: string): number => [...loadRegistry(d).sources.values()].filter((s) => s === 'user').length;
+  strictEqual(usersOnly(dir), 0);
+  assertBundledOnly(dir);
 
   const dir2 = join(tmpRoot(t), 'agent-presets');
   mkdirSync(dir2, { recursive: true });
   writeFileSync(join(dir2, 'README.md'), 'not a preset');
-  strictEqual(loadRegistry(dir2).specs.size, 0);
+  strictEqual(usersOnly(dir2), 0);
+  assertBundledOnly(dir2);
 
   ok(defaultPresetsDir().endsWith(join('.dsh-orchestra', 'presets')));
 });

@@ -14,10 +14,10 @@ export function needsGitOutput(spec: Pick<NodeSpec, 'outputs'>): boolean {
  * ADR-016 修订：节点级模型/思考深度覆盖由调用方在 spawn 期生成单 entry patch（loop），
  * 经 overridePatch 插在节点叠加之前。ADR-025：全局模型档 = profile patch 的
  * agent-default-model（无覆盖节点直接继承用户 profile 配置），不再有全局模型 patch。
+ * ADR-036：presetDir = 该 preset 的实际来源目录（注册表给：随包或用户目录），不是注册表根。
  */
 export function realNodeExecutable(opts: {
-  presetsDir: string;
-  presetId: string;
+  presetDir: string;
   jobText: string;
   /** 默认 headless（黑盒）；orchestra-node 装配了协议实现（hello/usage/终态归因） */
   profile?: 'headless' | 'orchestra-node';
@@ -34,7 +34,7 @@ export function realNodeExecutable(opts: {
       opts.profile ?? 'headless',
       ...(opts.overridePatch !== undefined ? ['--patch', opts.overridePatch] : []),
       '--patch',
-      nodePatchPath(opts.presetsDir, opts.presetId),
+      nodePatchPath(opts.presetDir),
       ...(workspace && needsGitOutput(workspace.spec) ? ['--add-dir', workspace.repoDir] : []),
       opts.jobText,
     ],

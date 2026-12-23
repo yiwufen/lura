@@ -104,7 +104,6 @@ export class StudioSession {
   readonly id: string;
   readonly dir: string;
   private readonly home: string;
-  private readonly presetsDir: string;
   private readonly registry: Registry;
   private readonly sessionsDir: string;
   private readonly dshHome: string | undefined;
@@ -116,7 +115,7 @@ export class StudioSession {
   constructor(opts: {
     id: string;
     home: string;
-    presetsDir: string;
+    /** 注册表按 id 给 composer 的来源目录（随包或用户目录，ADR-036） */
     registry: Registry;
     /** $DSH_HOME 语义（真会话 spawn env 注入与真档读根）；缺省 ~/.dsh；FAKE 档与 DSH_HOME 无关（落会话目录本地） */
     dshHome?: string;
@@ -126,14 +125,22 @@ export class StudioSession {
     this.id = opts.id;
     this.home = opts.home;
     this.dir = join(studioDir(opts.home), opts.id);
-    this.presetsDir = opts.presetsDir;
     this.registry = opts.registry;
     this.dshHome = opts.dshHome;
     this.sessionsDir = dshSessionsDir(opts.dshHome);
     this.fake = opts.fake;
     this.fakePlan = opts.fakePlan ?? [];
-    if (!this.fake && missingNodePatch(opts.presetsDir, 'composer')) {
-      throw new Error('真会话前置缺失（composer node.patch.yml）——先 presets install');
+    if (!this.fake) {
+      // composer 随包自带；只有用户目录里不完整的定制副本才会缺 node.patch.yml
+      const dir = this.registry.dirs.get('composer');
+      const patch = dir === undefined ? undefined : missingNodePatch(dir);
+      if (dir === undefined || patch !== undefined) {
+        throw new Error(
+          dir === undefined
+            ? '真会话前置缺失（composer 不在注册表）——随包自带 composer，检查安装是否完整'
+            : `真会话前置缺失（composer node.patch.yml：${patch}）——补齐该副本的 node.patch.yml，或删掉用户目录里的 composer 副本改用随包版本`,
+        );
+      }
     }
   }
 
@@ -186,7 +193,7 @@ export class StudioSession {
         },
       }
       : (() => {
-        const e = realNodeExecutable({ presetsDir: this.presetsDir, presetId: 'composer', jobText: task });
+        const e = realNodeExecutable({ presetDir: this.registry.presetDir('composer'), jobText: task });
         return { file: e.file, args: e.args, env: baseEnv };
       })();
     return new Promise((resolve) => {

@@ -78,23 +78,27 @@ export function launchGuide(check: LaunchCheck | null, studio = false): Guide | 
     case 'registry-unreadable':
       return { title: '无法加载节点模板。', steps: [
         '请检查模板目录的读取权限。每个模板子目录都需要有效的 node-spec.yml，名称要和目录一致。',
-        '若使用内置模板，请先备份本地修改，再按安装时的目录重新安装。',
+        '内置模板随 Lura 一起安装、不需要单独装入；报错多半来自模板目录里你自己放入的模板，按提示修好或删掉它。',
       ] };
     default: {
       const title = b.kind === 'preset-version' ? `流程需要其他版本的模板：${b.preset}。`
         : b.kind === 'patch-missing' ? `模板 ${b.preset} 缺少运行文件。` : `流程缺少模板 ${b.preset}。`;
-      if (check.customPresets || !b.bundled || b.kind === 'preset-version') {
+      // ADR-036：内置模板随包永远在场且完整——版本不符、或报错的是用户目录里的定制/自定义模板，
+      // 都不是「没安装」；只有随包模板自身坏形才指向重装 Lura
+      if (b.kind === 'preset-version' || !b.bundled) {
         return { title, steps: [
-          '请选择与现有模板匹配的流程，或在模板目录中补齐对应版本的 node-spec.yml 和 node.patch.yml。',
+          b.kind === 'preset-version'
+            ? '请选择与现有模板版本匹配的流程，或在模板目录放入该版本的模板（node-spec.yml 与 node.patch.yml）。'
+            : b.kind === 'preset-missing'
+              ? '内置模板随 Lura 一起安装、不会缺失；缺的是你自己放入的模板：把它放回模板目录（node-spec.yml 与 node.patch.yml 齐全），或换一个流程。'
+              : '这是模板目录里你自己放入的模板：补齐它的 node-spec.yml 和 node.patch.yml；若它与内置模板同名，删掉该副本或运行 lura presets install --reset-official 即可回到内置版本（原副本移进 .retired 保留）。',
           check.customPresets ? '网页服务指定了模板目录。请检查该目录，或去掉 --presets 后重新启动。'
             : '如果是自定义模板，请向流程作者获取对应版本。',
         ] };
       }
-      const cmd = 'lura presets install';
       return { title, steps: [
-        '在本机终端安装内置模板。安装会替换同名模板，如有本地修改请先备份。',
-        ...(check.customHome ? ['安装时指定启动网页服务所用的编排目录，将下方命令中的“编排目录”换成实际路径。',
-          cmd + ' --home "编排目录"'] : [{ command: cmd }]),
+        '内置模板随 Lura 安装包分发，正常不会缺失或损坏。重新安装 Lura 后重启网页服务。',
+        { command: 'npm install -g @lihangcz/lura@latest' },
       ] };
     }
   }

@@ -53,11 +53,13 @@ codex login
 
 ```bash
 npm install -g @lihangcz/lura
-lura presets install
+lura presets install                  # 首次装配：接入 dsh 增强模式、同步模型配置（官方 preset 随包，不需要安装）
 lura web
 ```
 
 打开 [本机工作台](http://127.0.0.1:8787)，点「＋ 添加项目」，选择仓库根目录。环境检查有提示时，按提示操作或运行 `lura doctor`。
+
+从旧版升级：`npm i -g @lihangcz/lura@latest` 即可，不用重跑 `lura presets install`。官方 preset 随包直接读取，升级自动跟进；`<home>/presets/` 里你自己放进去的定制或自定义 preset 原样保留、照常优先生效。旧版本复制进去的官方副本不用管：没改过的自动由随包版本接管，改过的算你的定制（`doctor` 会提示）。详见[升级](docs/usage.md#升级)。
 
 > [!WARNING]
 > 提交任务会消耗模型额度。Windows 原生环境下，所有真实节点都请求 `danger-full-access`，可用当前账户权限修改工作区外的文件。只运行可信的仓库、任务和模板。[权限说明](docs/usage.md#windows-permissions)

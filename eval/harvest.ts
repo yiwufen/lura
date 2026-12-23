@@ -118,7 +118,9 @@ export async function harvest(opts: HarvestOptions): Promise<Harvest> {
   const registry: RegistryRow[] = [];
   for (const id of [...ids].sort()) {
     const repo = repoPresets ? versionOf(join(repoPresets, id, 'node-spec.yml')) : null;
-    const installed = versionOf(join(installedPresets, id, 'node-spec.yml'));
+    // ADR-036：注册表分层——用户目录无副本 = 随包版本生效。有副本按副本记（托管旧副本产品侧已由随包
+    // 接管，这里不判身份——评估器不 import src/，可能报成「落后」，以「实际用到」一列为准）
+    const installed = versionOf(join(installedPresets, id, 'node-spec.yml')) ?? repo;
     const used: Record<string, number> = {};
     // presets 以节点名为键、值是 <id>@<版本>：按 id 解析出实际用到的版本
     for (const d of recent) {
@@ -129,7 +131,7 @@ export async function harvest(opts: HarvestOptions): Promise<Harvest> {
     }
     const cmp = repo !== null && installed !== null ? compareVersion(installed, repo) : 0;
     const status: RegistryRow['status'] =
-      installed === null ? (repo !== null ? 'not-installed' : 'repo-only') : repo === null ? 'repo-only' : cmp < 0 ? 'behind' : cmp > 0 ? 'ahead' : 'current';
+      installed === null || repo === null ? 'repo-only' : cmp < 0 ? 'behind' : cmp > 0 ? 'ahead' : 'current';
     registry.push({ id, repo, installed, used, status });
   }
 

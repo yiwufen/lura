@@ -147,7 +147,7 @@ test('codex 黑盒可执行体：`codex exec` argv 事实（POSIX：workspace-wr
   const root = tmpRoot(t);
   const presets = repoPresetsDir();
   const cwd = join(root, 'wt');
-  const base = { presetsDir: presets, presetId: 'coder', jobText: 'job 文本（含 空格与"引号"）', cwd, enhanced: false, agentDir: join(root, 'agent') };
+  const base = { presetDir: join(presets, 'coder'), jobText: 'job 文本（含 空格与"引号"）', cwd, enhanced: false, agentDir: join(root, 'agent') };
   const linux = getRuntime('codex').executable({ ...base, model: 'codex/gpt-fake', effort: 'high', workspace: { spec: { outputs: {} } as never, repoDir: '/repo/x' } });
   assert.equal(linux.exe.file, 'codex');
   assert.deepEqual(linux.exe.args, [
@@ -156,25 +156,25 @@ test('codex 黑盒可执行体：`codex exec` argv 事实（POSIX：workspace-wr
     '-s', 'workspace-write',
     '-m', 'gpt-fake',
     '-c', 'model_reasoning_effort=high',
-    '-c', `developer_instructions=${readPresetPersona(presets, 'coder')}`,
+    '-c', `developer_instructions=${readPresetPersona(join(presets, 'coder'))}`,
     '--skip-git-repo-check', 'job 文本（含 空格与"引号"）',
   ]);
   assert.deepEqual(linux.env, { ORCH_NODE: '1' }, '黑盒只需防递归闸');
   // 无额外写根 / 无 run 覆盖 / 无深度：型号钉目录缺省档（isDefault），其余参数缺席
   const bare = getRuntime('codex').executable(base);
-  assert.deepEqual(bare.exe.args, ['exec', '-C', cwd, '-s', 'workspace-write', '-m', 'gpt-fake', '-c', `developer_instructions=${readPresetPersona(presets, 'coder')}`, '--skip-git-repo-check', 'job 文本（含 空格与"引号"）']);
+  assert.deepEqual(bare.exe.args, ['exec', '-C', cwd, '-s', 'workspace-write', '-m', 'gpt-fake', '-c', `developer_instructions=${readPresetPersona(join(presets, 'coder'))}`, '--skip-git-repo-check', 'job 文本（含 空格与"引号"）']);
   // 目录不可读（无 isDefault）= 钉不住 → 诚实省略 -m，交宿主自身配置（发起处另有警告）
   setCodexModelCatalogOverride({ groups: [] });
   const noCatalog = getRuntime('codex').executable(base);
   assert.ok(!noCatalog.exe.args.includes('-m'), '空目录不传 -m');
   setCodexModelCatalogOverride(FAKE_CATALOG);
   // 无人格的 preset：不传 developer_instructions
-  const noPersona = getRuntime('codex').executable({ ...base, presetId: 'no-such-preset' });
+  const noPersona = getRuntime('codex').executable({ ...base, presetDir: join(presets, 'no-such-preset') });
   assert.ok(!noPersona.exe.args.some((a) => String(a).startsWith('developer_instructions=')));
   // win32（ADR-031 修订一）：全权限、省 --add-dir 与 network 配置
   setPlatformDialectOverride('win32');
   const win = getRuntime('codex').executable({ ...base, model: 'codex/gpt-fake', workspace: { spec: { outputs: {} } as never, repoDir: '/repo/x' } });
-  assert.deepEqual(win.exe.args, ['exec', '-C', cwd, '-s', 'danger-full-access', '-m', 'gpt-fake', '-c', `developer_instructions=${readPresetPersona(presets, 'coder')}`, '--skip-git-repo-check', 'job 文本（含 空格与"引号"）']);
+  assert.deepEqual(win.exe.args, ['exec', '-C', cwd, '-s', 'danger-full-access', '-m', 'gpt-fake', '-c', `developer_instructions=${readPresetPersona(join(presets, 'coder'))}`, '--skip-git-repo-check', 'job 文本（含 空格与"引号"）']);
 });
 
 test('codex 增强件可执行体：随包 runner + env 配置（型号/深度/沙箱/写根/人格）；写根只在 workspace-write 下传', (t) => {
@@ -182,9 +182,9 @@ test('codex 增强件可执行体：随包 runner + env 配置（型号/深度/�
   const root = tmpRoot(t);
   const presets = repoPresetsDir();
   const cwd = join(root, 'wt');
-  const persona = readPresetPersona(presets, 'coder');
+  const persona = readPresetPersona(join(presets, 'coder'));
   const run = (extra: Record<string, unknown>) =>
-    getRuntime('codex').executable({ presetsDir: presets, presetId: 'coder', jobText: 'j', cwd, enhanced: true, agentDir: join(root, 'agent'), ...extra });
+    getRuntime('codex').executable({ presetDir: join(presets, 'coder'), jobText: 'j', cwd, enhanced: true, agentDir: join(root, 'agent'), ...extra });
   const full = run({ model: 'codex/gpt-fake', effort: 'xhigh', workspace: { spec: { outputs: {} } as never, repoDir: '/repo/x' } });
   assert.equal(full.exe.file, process.execPath, '以当前 node 直启随包 runner（与 FAKE_SCRIPT 同型）');
   assert.deepEqual(full.exe.args, [codexRunnerEntry('runner'), 'j'], 'job 文本恒为单个 argv 元素');
@@ -216,7 +216,7 @@ test('codex 缺省档钉住与 env 隔离：空目录诚实省略；父环境的
   const root = tmpRoot(t);
   const cwd = join(root, 'wt');
   // 无人格的 preset：persona 也走「未设项置空」分支
-  const base = { presetsDir: repoPresetsDir(), presetId: 'no-such-preset', jobText: 'j', cwd, enhanced: true, agentDir: join(root, 'agent') };
+  const base = { presetDir: join(repoPresetsDir(), 'no-such-preset'), jobText: 'j', cwd, enhanced: true, agentDir: join(root, 'agent') };
   // 父环境带满适配器私有键（Lura 自身跑在 codex 节点内 / 用户 shell 导出过）——runner 一个都不该收到
   const saved: Record<string, string | undefined> = {};
   for (const k of ['ORCH_CODEX_MODEL', 'ORCH_CODEX_EFFORT', 'ORCH_CODEX_REPO_DIR', 'ORCH_CODEX_PERSONA']) {
@@ -254,7 +254,7 @@ test('codex 缺省档钉住与 env 隔离：空目录诚实省略；父环境的
 test('codex 运行时型号纪律：非 codex provider / 非复合形态 fail-loud（不静默换底座）', (t) => {
   isolated(t);
   const root = tmpRoot(t);
-  const base = { presetsDir: repoPresetsDir(), presetId: 'coder', jobText: 'j', cwd: root, enhanced: true, agentDir: join(root, 'agent') };
+  const base = { presetDir: join(repoPresetsDir(), 'coder'), jobText: 'j', cwd: root, enhanced: true, agentDir: join(root, 'agent') };
   assert.throws(() => getRuntime('codex').executable({ ...base, model: 'deepseek-official/deepseek-v4-pro' }), /codex 运行时不提供 provider 'deepseek-official'/);
   assert.throws(() => getRuntime('codex').executable({ ...base, model: 'gpt-fake' }), /须为 <provider>\/<型号> 复合形态/);
   // 黑盒形态同一纪律
@@ -280,7 +280,7 @@ test('dsh 适配器回归：词表/基线/可执行体形态不变（运行时�
   const dsh = getRuntime('dsh');
   assert.deepEqual([...dsh.efforts()], ['off', 'high', 'max']);
   const exe = dsh.executable({
-    presetsDir: repoPresetsDir(), presetId: 'coder', jobText: 'j', cwd: root, enhanced: false, agentDir: join(root, 'agent'),
+    presetDir: join(repoPresetsDir(), 'coder'), jobText: 'j', cwd: root, enhanced: false, agentDir: join(root, 'agent'),
     model: 'deepseek-official/deepseek-v4-pro', effort: 'high',
   });
   assert.equal(exe.env['ORCH_NODE'], '1', '防递归闸恒注入');
@@ -296,17 +296,17 @@ test('persona 抽取：system-prompt.config.persona；缺席/坏形/非数组 = 
   const dir = join(root, 'presets');
   mkdirSync(join(dir, 'p1'), { recursive: true });
   writeFileSync(join(dir, 'p1', 'node.patch.yml'), '- id: tool-web\n  disabled: true\n- id: system-prompt\n  config:\n    persona: "  你是评审  "\n- id: other\n  config:\n    persona: "不是首个"\n');
-  assert.equal(readPresetPersona(dir, 'p1'), '  你是评审  ', '原样透传（不裁剪）');
+  assert.equal(readPresetPersona(join(dir, 'p1')), '  你是评审  ', '原样透传（不裁剪）');
   mkdirSync(join(dir, 'p2'), { recursive: true });
   writeFileSync(join(dir, 'p2', 'node.patch.yml'), '- id: system-prompt\n  config:\n    persona: "   "\n');
-  assert.equal(readPresetPersona(dir, 'p2'), undefined, '空白人格 = 无');
+  assert.equal(readPresetPersona(join(dir, 'p2')), undefined, '空白人格 = 无');
   writeFileSync(join(dir, 'p2', 'node.patch.yml'), 'id: system-prompt\nconfig:\n  persona: x\n');
-  assert.equal(readPresetPersona(dir, 'p2'), undefined, '非数组文档 = 无');
+  assert.equal(readPresetPersona(join(dir, 'p2')), undefined, '非数组文档 = 无');
   writeFileSync(join(dir, 'p2', 'node.patch.yml'), '- id: system-prompt\n  config: [1, 2]\n');
-  assert.equal(readPresetPersona(dir, 'p2'), undefined, 'config 非对象 = 无');
+  assert.equal(readPresetPersona(join(dir, 'p2')), undefined, 'config 非对象 = 无');
   writeFileSync(join(dir, 'p2', 'node.patch.yml'), '- [unclosed\n');
-  assert.equal(readPresetPersona(dir, 'p2'), undefined, '坏 YAML = 无');
-  assert.equal(readPresetPersona(dir, 'missing'), undefined, '无 patch 文件 = 无');
+  assert.equal(readPresetPersona(join(dir, 'p2')), undefined, '坏 YAML = 无');
+  assert.equal(readPresetPersona(join(dir, 'missing')), undefined, '无 patch 文件 = 无');
   // 发包 preset：coder 有人格，generalist 等 person 都能读
-  assert.ok((readPresetPersona(repoPresetsDir(), 'coder') ?? '').includes('编码工程师'));
+  assert.ok((readPresetPersona(join(repoPresetsDir(), 'coder')) ?? '').includes('编码工程师'));
 });

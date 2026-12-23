@@ -1100,16 +1100,25 @@ test('web-ui 正常启动不占位；缺命令、版本过旧和缺模板给对�
     assert.ok(guide.steps.some(s => typeof s !== 'string' && s.command === 'npm install -g @deepseek-ai/dsh@latest'));
     assert.doesNotMatch(guide.title, /凭据|密钥/);
   }
-  const block = { kind: 'patch-missing', preset: 'node@1.x', bundled: true } as const;
-  const guide = launchGuide({ block, warnings: [] })!;
-  assert.match(guide.title, /node@1.x/);
-  assert.ok(guide.steps.some(s => typeof s !== 'string' && s.command === 'lura presets install'));
-  const custom = launchGuide({ block, warnings: [], customHome: 'private-home' })!;
-  assert.match(JSON.stringify(custom.steps), /--home/);
-  assert.doesNotMatch(JSON.stringify(custom.steps), /private-home/);
-  for (const check of [{ block, customPresets: 'custom' }, { block: { ...block, bundled: false } }]) {
-    assert.doesNotMatch(JSON.stringify(launchGuide({ ...check, warnings: [] })), /presets install/);
+  // ADR-036：内置模板随包永远在场——随包模板自身坏形 = 安装包问题，指向重装 Lura；不再是「没装模板」
+  const shipped = launchGuide({ block: { kind: 'patch-missing', preset: 'node@1.x', bundled: true }, warnings: [] })!;
+  assert.match(shipped.title, /node@1\.x/);
+  assert.ok(shipped.steps.some(s => typeof s !== 'string' && s.command === 'npm install -g @lihangcz/lura@latest'));
+  assert.doesNotMatch(JSON.stringify(shipped.steps), /presets install/);
+  // 用户目录里的定制/自定义副本坏形、版本不符：指向模板目录里的副本，不劝重装、不回传外部输入
+  for (const check of [
+    { block: { kind: 'patch-missing', preset: 'node@1.x', bundled: false }, customPresets: 'custom' },
+    { block: { kind: 'patch-missing', preset: 'node@1.x', bundled: false }, customHome: 'private-home' },
+    { block: { kind: 'preset-version', preset: 'node@2.x', bundled: true } },
+  ] as const) {
+    const guide = launchGuide({ ...check, warnings: [] })!;
+    assert.doesNotMatch(JSON.stringify(guide.steps), /npm install -g @lihangcz\/lura/);
+    assert.doesNotMatch(JSON.stringify(guide.steps), /private-home/);
   }
+  const custom = launchGuide({ block: { kind: 'patch-missing', preset: 'node@1.x', bundled: false }, warnings: [], customPresets: 'custom' })!;
+  assert.match(JSON.stringify(custom.steps), /--presets/);
+  assert.match(JSON.stringify(custom.steps), /presets install --reset-official/);
+  assert.match(JSON.stringify(custom.steps), /\.retired/, '定制副本让位可找回');
 });
 
 test('web-ui 密钥指引给出登录、环境变量与重启路径，不把凭据文件缺席当成密钥无效', () => {

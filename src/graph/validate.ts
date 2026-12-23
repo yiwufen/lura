@@ -127,7 +127,7 @@ export function validateGraph(
     const ref = decl.preset;
     const { spec, problem } = resolvePreset(registry, ref);
     if (problem === 'preset-missing') {
-      errors.push(`node '${name}': preset '${ref.id}' not installed (looked in ${registry.dir})`);
+      errors.push(`node '${name}': preset '${ref.id}' not installed (looked in ${registry.dir} + 随包)`);
       continue;
     }
     if (problem === 'preset-version') {
@@ -409,7 +409,7 @@ export function validateGraph(
         // 随包 preset 不要求 dsh 在 PATH（节点跑在发起时选的运行时上）——撞到这条多半是旧版注册表副本，给方向
         const hint =
           exe === 'dsh'
-            ? '（随包 preset 已不要求 dsh 在 PATH；若从旧版升级，请重跑 lura presets install）'
+            ? '（随包 preset 已不要求 dsh 在 PATH；报错来自用户目录里的定制副本时，改该副本或删掉它）'
             : '';
         errors.push(`node '${name}' (${spec.id}@${spec.version}): environment requires '${exe}' not found on PATH${hint}`);
       }

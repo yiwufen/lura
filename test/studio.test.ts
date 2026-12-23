@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { zstdDecompressSync } from 'node:zlib';
 import { tmpRoot, stubDshOnPath } from './helpers.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
@@ -41,7 +41,6 @@ test('studio FAKE 全链：三轮对话（ok→invalid→fix）→ 工件验证�
   const session = new StudioSession({
     id: newStudioSessionId(),
     home,
-    presetsDir: PRESETS,
     registry,
     dshHome,
     fake: true,
@@ -153,11 +152,15 @@ test('studio buildTaskText：首条含完成标准/素材面；后续轮注入�
 test('studio 真会话前置缺失如实拒绝；无产物工件诚实呈现', async (t) => {
   const root = tmpRoot(t);
   const home = join(root, 'home');
-  const registry = loadRegistry(PRESETS);
-  // ADR-025：前置收敛为节点组装叠加（全局模型档 = profile patch，无安装期物化资产）
+  // ADR-025：前置收敛为节点组装叠加；ADR-036：随包自带 composer——只有用户目录里不完整的定制副本才会缺 node.patch.yml
+  const userDir = join(root, 'presets');
+  mkdirSync(join(userDir, 'composer'), { recursive: true });
+  writeFileSync(join(userDir, 'composer', 'node-spec.yml'), readFileSync(join(PRESETS, 'composer', 'node-spec.yml')));
+  const registry = loadRegistry(userDir);
+  assert.equal(registry.sources.get('composer'), 'user', '夹具：无清单、缺 node.patch.yml 的定制副本优先生效');
   assert.throws(
-    () => new StudioSession({ id: 'st1', home, presetsDir: join(root, 'no-presets'), registry, fake: false }),
-    /presets install/,
+    () => new StudioSession({ id: 'st1', home, registry, fake: false }),
+    /composer node\.patch\.yml/,
     '真会话前置（composer node.patch.yml）缺失即拒',
   );
   const artifact = readArtifact(join(root, 'nowhere'), registry);
@@ -174,7 +177,6 @@ test('studio FAKE fail 行为：真轮秒死形态（stderr 死因 + exit 1 + �
   const session = new StudioSession({
     id: newStudioSessionId(),
     home,
-    presetsDir: PRESETS,
     registry,
     dshHome,
     fake: true,

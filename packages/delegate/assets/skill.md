@@ -110,7 +110,7 @@ description: >-
    未安装 / 版本过旧**都先向用户呈现检测结果**（现版本、需要的版本、缺的读口），
    **征得同意后**才执行 `npm install -g @lihangcz/lura@latest`（装机与升级
    同属外发动作，逐次征得同意；网络或权限失败如实转达，不自行换源、不 sudo）。
-2. 真跑前一次性装配：`lura presets install`（幂等；装内置 preset 与模型配置）
+2. 首次装配（幂等，升级后不用重跑）：`lura presets install`——接入 dsh 增强模式、同步模型配置；官方 preset 随包直接读取，不需要安装
 3. dsh 在 PATH、模型凭据在 `~/.dsh` 原位即可——**你永远不碰、不复制、不要求用户提供
    `~/.dsh` 的内容**
 
