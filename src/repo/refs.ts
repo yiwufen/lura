@@ -53,3 +53,9 @@ export async function revParse(repoDir: string, ref: string): Promise<string | n
     return null;
   }
 }
+
+/** 图版本存档（ADR-037）：refs/run/<id>/graphs/r<rev>/graph.yml */
+export function graphsRef(run: string): string {
+  assertRefComponent(run);
+  return `refs/run/${run}/graphs`;
+}

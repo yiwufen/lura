@@ -8,7 +8,7 @@
 2. 它自己会不会重试，看图里 `retry` 字段给这个节点声明了几次，没声明的节点不重试。内置图的额度写在[内置图](#内置图)每张图的细读里，比如 code-loop 的 dev 崩溃重试 1 次、verify 2 次。重试时节点会收到一行「上一次尝试（第 N 次）未通过：<种类>：<详情>」，照着上次的失败原因改；工作区仍是全新的。
 3. 额度用完，图里给这个节点声明了后续路由（`failure_routes`）就转过去；没声明，run 就失败了。
 4. 验证判红（verdict red）不是节点崩溃，是另一条路：带着验证报告回去重修，最多图里声明的轮数（code-loop 是 3 轮）。轮数用完还是红，又没有别的路由，run 同样失败。
-5. 接着跑：失败的 run 还没作废。`lura resume --project <slug> --run <id> --retry` 给失败的节点追加一次尝试，已完成的节点不重跑，制品、历史和用量都保留（网页上点「继续执行」）。每次调用只追加一次；验证红回环额度用完时，续命会带着报告再给一轮修复。规划拒绝执行这类没有可续目标的失败会被拒绝，按原因修任务或图后重新发起。想彻底重做就重新发起一个新 run；需要接着上次某个成功节点的产出，用 `--base` 指到该实例分支（`run/<id>/<inst>`），见[拆成多次 run（原子图接力）](#拆成多次-run原子图接力)。
+5. 接着跑：失败的 run 还没作废。`lura resume --project <slug> --run <id> --retry` 给失败的节点追加一次尝试，已完成的节点不重跑，制品、历史和用量都保留（网页上点「继续执行」）。每次调用只追加一次；验证红回环额度用完时，续命会带着报告再给一轮修复。规划拒绝执行这类没有可续目标的普通续命会被拒绝；需要保留当前 run 时，用 `resume --graph <name|path> --retry` 提交新图并继续。想彻底重做就重新发起一个新 run；需要接着上次某个成功节点的产出，用 `--base` 指到该实例分支（`run/<id>/<inst>`），见[拆成多次 run（原子图接力）](#拆成多次-run原子图接力)。
 6. 规划拒绝执行：不选图时，composer 发现需求不成立（当前仓库不可行、验收自相矛盾或说不出做完长什么样、决定性歧义、与仓库既有验收冲突而任务未取舍）就不产图，run 以 failed 结束，原因以「规划拒绝执行：」开头，不重试、不进入执行。按原因补全或澄清任务后重新发起，或者显式 `--graph` 选一张图跳过规划；不要原样重发。
 
 ### 报错对照
@@ -32,7 +32,7 @@
 | `environment daemons '<exe>' not alive ('<exe> info' failed) — 启动守护进程后重试` | 图里要求的守护进程没在跑 |
 | `project '<slug>' not initialized at …; pass --source <git-url\|path> or run init first` | 先 `init`，或者 run 时带 `--source` |
 | `no event log for run '<id>' at <path>` | 这个 run id 不属于该项目。用 `status --project <slug>` 查所有的 run id |
-| `run '<id>' used graph '…' which is neither registered nor builtin; …` | resume 或 confirm 找不到这个 run 用过的自定义图。重传 `--graph`，或者先 `graphs register`，注册后按 id 就能自动找到 |
+| `run '<id>' used graph '…' which is neither archived, adopted, registered nor builtin; …` | 找不到这个 run 的当前图。用 `resume --graph` 重传并作为新修订接受，或者先 `graphs register`，注册后按 id 就能自动找到 |
 | `project '<slug>' 没有 delivered run——无可拉取的 mainline` | fetch、merge、pr 只认 delivered 的 run |
 | `本地分支 run/<id>/mainline 已存在且 tip 不一致…不覆盖` | 你动过这条分支。确定不要旧的，`git branch -f run/<id>/mainline <sha>` 重置后重试 |
 | `镜像中解析不到 main…传 --base <ref> 显式指定起点` | 源仓库没有 main 分支（或者是空仓库），又没写 `--base`。默认起点就是 main，不会自动换成别的分支 |

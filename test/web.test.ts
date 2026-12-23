@@ -289,7 +289,7 @@ test('web 图端点三形态：内置图 / 采纳图 / 显式路径图诚实降�
     decision?: unknown;
   };
   assert.equal(adoptedJson.available, true);
-  assert.equal(adoptedJson.source, 'adopted');
+  assert.equal(adoptedJson.source, 'archive');
   assert.ok(Object.keys(adoptedJson.graph.nodes).length >= 1);
   const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${adopted.runId}`)).json()) as { decision: { form?: string } | null };
   assert.ok(detail.decision !== null, 'composer 决策记录随采纳图可读');
@@ -1025,6 +1025,71 @@ test('web 会话读面：SSE stream 增量快照（追加帧到达新折叠行�
   assert.equal(last.rows[1]!.text, '交付摘要');
 });
 
+test('web ADR-037：修订摘要、历史图端点、resume 转发与 confirm 拒绝', async (t: TestContext) => {
+  const ctx = await setup(t);
+  const baseText = 'graph: web-revision@1.0.0\nnodes:\n  first: { preset: req-analyst@1.x, produces: [spec] }\nedges: []\n';
+  const first = await runGraph({
+    root: ctx.root, repoDir: ctx.repoDir, base: ctx.base, graph: loadGraph(baseText, ctx.registry),
+    graphText: baseText, task: 'web 修订', jobs: 1, nodeTimes: { first: 5 },
+    fake: { behaviors: { first: 'timeout' } }, registry: ctx.registry, home: ctx.home, presetsDir: PRESETS,
+  });
+  assert.equal(first.status, 'failed');
+  const runId = first.runId;
+  const eventsFile = join(ctx.root, 'events', `${runId}.jsonl`);
+  const candidate = join(ctx.tmp, 'web-candidate.yml');
+  const candidateText = 'graph: web-revision@2.0.0\nnodes:\n  first: { preset: req-analyst@1.x, produces: [spec] }\n  extra: { preset: req-analyst@1.x, produces: [spec] }\nedges: []\n';
+  writeFileSync(candidate, candidateText);
+
+  const resumed = await j(`${ctx.api}/api/projects/demo/runs/${runId}/resume`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ graph: candidate, retry: true }),
+  });
+  assert.equal(resumed.status, 202);
+  await until(() => {
+    try {
+      return readFileSync(eventsFile, 'utf8').includes('"status":"delivered"');
+    } catch {
+      return false;
+    }
+  });
+  const events = readFileSync(eventsFile, 'utf8').trim().split(/\r?\n/).map((line) => JSON.parse(line) as { type: string; rev?: number; inst?: string });
+  assert.equal(events.filter((e) => e.type === 'graph_revised').length, 1);
+  assert.ok(events.some((e) => e.type === 'spawned' && e.inst === 'extra-1'));
+
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    summary: { graphRev: number; revisions: { rev: number; parent: number; graph: string }[] };
+    insts: { inst: string; rev: number }[];
+  };
+  assert.equal(detail.summary.graphRev, 2);
+  assert.deepEqual(detail.summary.revisions.map((r) => [r.rev, r.parent, r.graph]), [[2, 1, 'web-revision@2.0.0']]);
+  assert.equal(detail.insts.find((i) => i.inst === 'extra-1')?.rev, 2);
+
+  const current = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/graph`)).json()) as {
+    available: boolean; source: string; rev: number; graphId: string; graph: { version: string; nodes: Record<string, unknown> };
+  };
+  assert.equal(current.available, true);
+  assert.equal(current.source, 'archive');
+  assert.equal(current.rev, 2);
+  assert.equal(current.graphId, 'web-revision@2.0.0');
+  assert.ok(current.graph.nodes.extra);
+
+  const historical = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/graph?rev=1`)).json()) as {
+    available: boolean; source: string; rev: number; graphId: string; graph: { version: string; nodes: Record<string, unknown> };
+  };
+  assert.equal(historical.available, true);
+  assert.equal(historical.source, 'archive');
+  assert.equal(historical.rev, 1);
+  assert.equal(historical.graphId, 'web-revision@1.0.0', '历史端点返回所请求修订的身份，不冒用当前版本');
+  assert.equal(historical.graph.nodes.extra, undefined);
+  const missing = await j(`${ctx.api}/api/projects/demo/runs/${runId}/graph?rev=3`);
+  assert.equal(missing.status, 404);
+
+  const rejected = await j(`${ctx.api}/api/projects/demo/runs/${runId}/confirm`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ graph: candidate }),
+  });
+  assert.equal(rejected.status, 400);
+  assert.ok(((await rejected.json()) as { error: string }).error.includes('confirm 不接受 graph'));
+});
 test('web 图库与注册图（M21）：清单 source / 单图预览 / run 图 registered 形态 / save-graph 沉淀', async (t) => {
   const { mkdirSync, writeFileSync, existsSync } = await import('node:fs');
   const ctx = await setup(t);
@@ -1086,10 +1151,10 @@ test('web 图库与注册图（M21）：清单 source / 单图预览 / run 图 r
   assert.equal(graphJson.available, true);
   assert.equal(graphJson.source, 'registered');
 
-  // save-graph：无采纳图（dev-flow 门禁 run）→ 400 如实拒绝
+  // save-graph：普通 run 不再要求 adopted 锚点；派发 CLI 后同样返回 202
   const gated = await gatedRun(ctx);
-  const bad = await j(`${ctx.api}/api/projects/demo/runs/${gated}/save-graph`, { method: 'POST' });
-  assert.equal(bad.status, 400);
+  const plainSave = await j(`${ctx.api}/api/projects/demo/runs/${gated}/save-graph`, { method: 'POST' });
+  assert.equal(plainSave.status, 202);
 
   // save-graph：两段式 run → 202 spawn → 沉淀文件出现并进图库清单
   const adopted = await runGraph({

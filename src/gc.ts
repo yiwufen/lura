@@ -2,7 +2,7 @@
  * gc（v4 全量，ADR-009 决策 6）：
  * - worktree 层（T4.1）：无事件日志引用的目录、已终态 run 的残留、无实例对应的目录；
  *   非终态 run 的目录一律保留——fold 无法区分"在跑"与"中断孤儿"，回收会与活跃 supervisor 竞争。
- * - ref 层（v4）：成功 run 保 mainline + artifacts（交付历史与证据，长期），清实例分支（已并入
+ * - ref 层（v4）：成功 run 保 mainline + artifacts + graphs（交付历史、证据与图版本，长期），清实例分支（已并入
  *   mainline 无独立价值）；失败/aborted run 全量保留最近 keepFailedRuns 个（归因价值），更早整 run 清；
  *   非终态 run 一律不碰；无事件日志的 run 整清（无日志即无状态）。dry-run 只报不动磁盘。
  */
@@ -14,7 +14,7 @@ import { fold } from './events/fold.ts';
 import { EventLog } from './events/log.ts';
 import { removeWorktree } from './repo/worktree.ts';
 import { git } from './repo/git.ts';
-import { artifactsRef, mainlineBranch } from './repo/refs.ts';
+import { artifactsRef, graphsRef, mainlineBranch } from './repo/refs.ts';
 
 export interface GcOptions {
   root: string;
@@ -143,8 +143,9 @@ export async function gcRefs(opts: RefGcOptions): Promise<RefGcResult> {
     if (state.terminal.status === 'delivered') {
       const keepMainline = mainlineBranch(id);
       const keepArtifacts = artifactsRef(id);
+      const keepGraphs = graphsRef(id);
       for (const ref of refs) {
-        if (ref === keepMainline || ref === keepArtifacts) {
+        if (ref === keepMainline || ref === keepArtifacts || ref === keepGraphs) {
           result.kept.push({ ref, why: '成功 run 交付历史/证据，长期保留（ADR-009 决策 6）' });
         } else {
           // 实例分支：已并入 mainline，无独立价值

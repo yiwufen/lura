@@ -173,7 +173,7 @@ test('cli e2e: resume 对活锁诚实拒绝（9/7 双 supervisor 场景回归）
   plant(projRoot(), runId, JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() }) + '\n');
   const res = await sh(process.execPath, [
     CLI, 'resume', '--project', 'lockrefuse', '--run', runId,
-    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES, '--fake',
+    '--home', home, '--presets', FIXTURES, '--fake',
   ]);
   strictEqual(res.code, 1, '活锁下 resume 必须非零退出');
   ok(res.stdout.includes(process.pid.toString()), `拒绝原因须带持有者 pid：${res.stdout}`);
@@ -185,7 +185,7 @@ test('cli e2e: confirm --abort 对活锁诚实拒绝', async (t: TestContext) =>
   plant(projRoot(), runId, JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() }) + '\n');
   const res = await sh(process.execPath, [
     CLI, 'confirm', '--project', 'abortrefuse', '--run', runId, '--abort',
-    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES, '--fake',
+    '--home', home, '--presets', FIXTURES, '--fake',
   ]);
   strictEqual(res.code, 1, '活锁下 confirm --abort 必须非零退出（abort 是独立写者）');
   ok(res.stdout.includes(process.pid.toString()), res.stdout);
@@ -198,7 +198,7 @@ test('cli e2e: 死锁自动接管，run 照常续走（终态幂等返回）', a
   plant(projRoot(), runId, JSON.stringify({ pid, acquiredAt: '2026-09-07T14:41:33Z' }) + '\n');
   const res = await sh(process.execPath, [
     CLI, 'resume', '--project', 'locktakeover', '--run', runId,
-    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES, '--fake',
+    '--home', home, '--presets', FIXTURES, '--fake',
   ]);
   strictEqual(res.code, 0, res.stderr + res.stdout);
   ok(res.stdout.includes('delivered'), `终态幂等返回：${res.stdout}`);
@@ -230,7 +230,7 @@ test('cli e2e: 真活 supervisor 期间 resume 被拒，SIGKILL 崩溃后接管�
   // 9/7 场景真实复刻：supervisor 活着时 resume → 拒绝，信息带真实 pid，锁不被破坏
   const res = await sh(process.execPath, [
     CLI, 'resume', '--project', 'liverace', '--run', runId,
-    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES, '--fake',
+    '--home', home, '--presets', FIXTURES, '--fake',
   ]);
   strictEqual(res.code, 1, '活 supervisor 期间 resume 必须非零退出');
   ok(res.stdout.includes(holderPid.toString()), `拒绝原因须带真实持有者 pid：${res.stdout}`);
@@ -244,7 +244,7 @@ test('cli e2e: 真活 supervisor 期间 resume 被拒，SIGKILL 崩溃后接管�
   // 死锁接管续走：孤儿收敛（requirement attempt 1 按 crash）→ retry attempt 2 走 ok → delivered
   const res2 = await sh(process.execPath, [
     CLI, 'resume', '--project', 'liverace', '--run', runId,
-    '--graph', V2_GRAPH, '--home', home, '--presets', FIXTURES, '--fake',
+    '--home', home, '--presets', FIXTURES, '--fake',
   ]);
   strictEqual(res2.code, 0, res2.stderr + res2.stdout);
   ok(res2.stdout.includes('delivered'), `崩溃恢复续跑应 delivered：${res2.stdout}`);
@@ -275,7 +275,7 @@ test('cli e2e: interrupted run 植死锁，resume 接管放行到 delivered', as
   plant(projRoot, runId, JSON.stringify({ pid, acquiredAt: '2026-09-07T14:41:33Z' }) + '\n');
   const r2 = await sh(process.execPath, [
     CLI, 'resume', '--project', 'gatetakeover', '--run', runId,
-    '--graph', graphFile, '--home', home, '--presets', FIXTURES, '--fake',
+    '--home', home, '--presets', FIXTURES, '--fake',
   ]);
   strictEqual(r2.code, 0, r2.stderr + r2.stdout);
   ok(r2.stdout.includes('delivered'), `接管放行应 delivered：${r2.stdout}`);

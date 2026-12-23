@@ -368,9 +368,9 @@ test('report: 头行带运行时——run_started 记 codex 则 codex，旧账�
     return log.readAll();
   };
   const codex = await buildRunReport({ repoDir: src.path, runId: 'rcodex00001', events: mk('rcodex00001', 'codex') });
-  assert.match(codex, /^图：code-single@1\.0\.0\s+运行时：codex\s+状态：/m);
+  assert.match(codex, /^图：code-single@1\.0\.0\s+修订：r1\s+运行时：codex\s+状态：/m);
   const legacy = await buildRunReport({ repoDir: src.path, runId: 'rlegacy0001', events: mk('rlegacy0001') });
-  assert.match(legacy, /^图：code-single@1\.0\.0\s+运行时：dsh\s+状态：/m);
+  assert.match(legacy, /^图：code-single@1\.0\.0\s+修订：r1\s+运行时：dsh\s+状态：/m);
 });
 
 // ---------- models / doctor：codex 未登录 ----------

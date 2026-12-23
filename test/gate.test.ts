@@ -220,7 +220,6 @@ test('cli v4: run 暂停 awaiting-confirm（退出码 0）→ confirm 续跑 del
     CLI, 'confirm',
     '--project', 'gate-cli',
     '--run', runId!,
-    '--graph', graphFile,
     '--home', home,
     '--presets', FIXTURES,
     '--fake',
@@ -269,7 +268,7 @@ test('cli v5: confirm 不带 --fake 缺省跟随 run_started 身份（T18.5 回�
   // 修复后缺省跟随 run_started 记录的 fake 身份走桩收尾
   const confirmRes = await sh(process.execPath, [
     CLI, 'confirm', '--project', 'gate-follow', '--run', runId!,
-    '--graph', graphFile, '--home', home, '--presets', FIXTURES,
+    '--home', home, '--presets', FIXTURES,
   ]);
   strictEqual(confirmRes.code, 0, confirmRes.stderr + confirmRes.stdout);
   ok(confirmRes.stdout.includes('fake 身份跟随'), confirmRes.stdout);

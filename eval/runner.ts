@@ -115,6 +115,8 @@ function emptyFacts(): RunFacts {
   return {
     runId: null,
     graph: null,
+    graphRev: 1,
+    graphRevisions: 0,
     base: null,
     task: null,
     fake: false,

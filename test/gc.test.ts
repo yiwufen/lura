@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
@@ -7,7 +7,7 @@ import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadV2Graph } from './helpers.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages, type DockerOps } from '../src/gc.ts';
-import { revParse, mainlineBranch, artifactsRef, instBranch } from '../src/repo/refs.ts';
+import { revParse, mainlineBranch, artifactsRef, graphsRef, instBranch } from '../src/repo/refs.ts';
 import { git } from '../src/repo/git.ts';
 import { EventLog } from '../src/events/log.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
@@ -106,6 +106,7 @@ test('gc-refs: 成功 run 清实例分支、保 mainline+artifacts；dry-run 不
   const graph = loadV2Graph(registry);
   const r = await runGraph({
     root: p.root, repoDir: p.repoDir, base: p.base, graph, task: 'ref 分层',
+    graphText: readFileSync(join(import.meta.dirname, 'fixtures', 'graphs', 'dev-flow@1.1.0.yml'), 'utf8'),
     fake: { behaviors: {} },
   });
   strictEqual(r.status, 'delivered');
@@ -121,6 +122,8 @@ test('gc-refs: 成功 run 清实例分支、保 mainline+artifacts；dry-run 不
   ok(!await revParse(p.repoDir, `run/${r.runId}/coding-1`), '实例分支已清（已并入 mainline）');
   ok(await revParse(p.repoDir, mainlineBranch(r.runId)), 'mainline 保留（交付历史）');
   ok(await revParse(p.repoDir, artifactsRef(r.runId)), 'artifacts ref 保留（证据）');
+  ok(await revParse(p.repoDir, graphsRef(r.runId)), 'graphs ref 保留（图版本历史）');
+  ok(real.kept.some((k) => k.ref === graphsRef(r.runId)));
   ok(real.compacted, '实清后对象库压实');
 });
 

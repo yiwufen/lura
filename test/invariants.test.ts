@@ -19,6 +19,7 @@ const EVENT_KINDS_FROZEN = [
   'enforcement_gap',
   'exited',
   'graph_adopted',
+  'graph_revised',
   'interrupt_fired',
   'merge_checked',
   'node_hello',

@@ -12,6 +12,8 @@ import type { RuntimeId } from '../../nodespec/runtime.ts';
 export interface RunSummary {
   run: string;
   graph: string;
+  graphRev: number;
+  revisions: { rev: number; parent: number; graph: string; path: string; by: 'user'; source: string; seq: number; reopen?: true }[];
   status: string;
   done: number;
   total: number;
@@ -117,6 +119,7 @@ export interface RunDetail {
     inst: string;
     node: string;
     attempt: number;
+    rev?: number;
     slot?: number;
     phase: string;
     branch?: string;
@@ -137,6 +140,7 @@ export interface GraphResp {
   available: boolean;
   source?: string;
   graphId: string;
+  rev?: number;
   reason?: string;
   graph?: GraphDoc;
 }
@@ -376,7 +380,8 @@ export const api = {
     const qs = params.length > 0 ? `?${params.join('&')}` : '';
     return request<Integration>(`${runBase(slug, runId)}/integration${qs}`);
   },
-  graph: (slug: string, runId: string) => request<GraphResp>(`${runBase(slug, runId)}/graph`),
+  graph: (slug: string, runId: string, rev?: number) =>
+    request<GraphResp>(`${runBase(slug, runId)}/graph${rev !== undefined ? `?rev=${encodeURIComponent(String(rev))}` : ''}`),
   graphById: (id: string) => request<GraphResp>(`/api/graphs/${encodeURIComponent(id)}`),
   artifacts: (slug: string, runId: string) => request<ArtifactsResp>(`${runBase(slug, runId)}/artifacts`),
   artifactText: async (slug: string, runId: string, path: string): Promise<string> => {
@@ -390,11 +395,14 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(abort ? { abort: true } : {}),
     }),
-  resume: (slug: string, runId: string, opts?: { retry?: boolean }) =>
+  resume: (slug: string, runId: string, opts?: { retry?: boolean; graph?: string }) =>
     request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/resume`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(opts?.retry === true ? { retry: true } : {}),
+      body: JSON.stringify({
+        ...(opts?.retry === true ? { retry: true } : {}),
+        ...(opts?.graph !== undefined && opts.graph.trim() !== '' ? { graph: opts.graph } : {}),
+      }),
     }),
   stop: (slug: string, runId: string) =>
     request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/stop`, {

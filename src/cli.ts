@@ -32,14 +32,16 @@ import { codexLoggedIn } from './nodespec/codexmodels.ts';
 import { setupOrchestraProfile, credentialFile, orchestraProfileDir } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
-import { builtinGraphNames, loadNamedGraph, registeredGraphDir, graphCatalog } from './graph/resolve.ts';
+import { builtinGraphNames, loadNamedGraph, loadNamedGraphSource, registeredGraphDir, graphCatalog, type GraphSource } from './graph/resolve.ts';
 import { parseGraph } from './graph/schema.ts';
 import { builtinGraphDir } from './graph/locations.ts';
 import { checkDaemonsAlive } from './graph/validate.ts';
 import { artifactsRef } from './repo/refs.ts';
+import { readGraphVersion, readGraphVersionText } from './repo/graphs.ts';
 import { runGraph, abortRun, genRunId, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
 import { reopenTargets } from './scheduler/reopen.ts';
+import { currentRevision, graphAdoptionPending } from './scheduler/revision.ts';
 import { acquireRunLock, readRunLock } from './scheduler/runlock.ts';
 import { awaitPidExit, graphNodePermissionMode, probePid, requestSupervisorStop } from './scheduler/process.ts';
 import { resolveExecutable, spawnPlan } from './pathenv.ts';
@@ -78,37 +80,60 @@ function parseArgs(argv: readonly string[]): Args {
 }
 
 /** --graph 取文件路径（存在即加载）或图名（注册处 → 内置 双目录解析，走同一 loader——图是数据） */
-function loadGraphArg(nameOrPath: string, registry: Registry, home: string): FrozenGraph {
+function loadGraphArg(nameOrPath: string, registry: Registry, home: string): GraphSource {
   if (existsSync(nameOrPath)) {
-    return loadGraph(readFileSync(nameOrPath, 'utf8'), registry, { ctx: nameOrPath });
+    const text = readFileSync(nameOrPath, 'utf8');
+    return { graph: loadGraph(text, registry, { ctx: nameOrPath }), text, source: nameOrPath };
   }
-  return loadNamedGraph(nameOrPath, registry, home);
+  return loadNamedGraphSource(nameOrPath, registry, home);
 }
 
-/**
- * resume/confirm 的图回查（v5，ADR-010 决策 6；M21 扩展注册处）：优先级 = 显式 --graph（用户重传）>
- * 采纳图制品（graph_adopted 既存——现场构图无内置名可查，从 run 登记树重载）>
- * 日志 graph id 回查注册处/内置（已注册图免重传）。
- */
+interface CurrentGraph {
+  graph: FrozenGraph;
+  /** 仅存档或采纳制品中的原文可用于补齐历史版本。 */
+  text?: string;
+  historicalText: boolean;
+  source: string;
+  unavailable?: boolean;
+}
+
+/** 当前图只从历史事实回读；resume --graph 的候选图不在此函数中解析。 */
 async function resolveRunGraph(
   repoDir: string,
   runId: string,
-  graphArg: string | undefined,
   state: FoldState,
   registry: Registry,
   home: string,
-): Promise<FrozenGraph> {
-  if (graphArg !== undefined) return loadGraphArg(graphArg, registry, home);
+): Promise<CurrentGraph> {
+  const archived = await readGraphVersion(repoDir, runId, registry, currentRevision(state));
+  // composer 的 r1 存档先于 graph_adopted 落盘；该窗口内仍须回到规划图完成采纳事件。
+  const adoptionPending =
+    archived !== null &&
+    graphAdoptionPending(state, {
+      rev: archived.rev,
+      graphId: archived.graph.id,
+      nodeNames: archived.graph.nodes.map((n) => n.name),
+    });
+  if (archived !== null && !adoptionPending) {
+    return { graph: archived.graph, text: archived.text, historicalText: true, source: `run 图存档 ${archived.path}` };
+  }
   if (state.adopted) {
     const content = await git(['show', `${artifactsRef(runId)}:${state.adopted.path}`], { gitDir: repoDir });
-    return loadGraph(content, registry, { ctx: `采纳图制品 ${state.adopted.path}` });
+    return {
+      graph: loadGraph(content, registry, { ctx: `采纳图制品 ${state.adopted.path}` }),
+      text: content,
+      historicalText: true,
+      source: `采纳图制品 ${state.adopted.path}`,
+    };
   }
   try {
-    return loadNamedGraph(state.run!.graph, registry, home);
+    const named = loadNamedGraphSource(state.run!.graph, registry, home);
+    return { graph: named.graph, text: named.text, historicalText: false, source: named.source };
   } catch (e: unknown) {
     throw new Error(
-      `run '${runId}' used graph '${state.run!.graph}' which is neither registered nor builtin; ` +
-        `pass --graph <name|path>, or register the file ('graphs register <file.yml>') to enable id lookup (${(e as Error).message})`,
+      `run '${runId}' used graph '${state.run!.graph}' which is neither archived, adopted, registered nor builtin; ` +
+        `register the file ('graphs register <file.yml>') to enable id lookup and plain resume, ` +
+        `or pass --graph <name|path> to submit it as a graph revision (ADR-037) (${(e as Error).message})`,
     );
   }
 }
@@ -350,7 +375,10 @@ async function cmdRun(args: Args): Promise<number> {
   // 默认路径（v5，ADR-010 决策 5）：无 --graph 时第一跳 = 内置 compose（composer 制订初始计划，
   // 两段式换图见 scheduler）；显式 --graph = 用户已决策，composer 不介入
   const graphArg = args.flags.get('graph');
-  const graph = graphArg !== undefined ? loadGraphArg(graphArg, registry, home) : loadNamedGraph('compose', registry, home);
+  const initialGraph = graphArg !== undefined
+    ? loadGraphArg(graphArg, registry, home)
+    : loadNamedGraphSource('compose', registry, home);
+  const graph = initialGraph.graph;
   const budgetArg = args.flags.get('budget');
   const runBudgetTokens = budgetArg !== undefined ? parseBudget(budgetArg) : undefined;
   // 节点级覆盖（ADR-016 修订三：型号/思考深度/预算/墙钟）：键 = 节名，仅显式 --graph 的 run 可用（现场构图节点未定）；
@@ -424,6 +452,7 @@ async function cmdRun(args: Args): Promise<number> {
       repoDir,
       base,
       graph,
+      ...(graphArg !== undefined ? { graphText: initialGraph.text } : {}),
       task,
       jobs: args.flags.get('jobs') ? Number(args.flags.get('jobs')) : undefined,
       fake,
@@ -493,46 +522,66 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
   }
   // run 锁（§6.11）：先锁后读——拿到锁 ⇒ 无并发写者 ⇒ 后续 fold/resumeRun 读到的必是终局
   const lock = await acquireRunLock(root, runId);
-  const state = fold(new EventLog(eventsFile).readAll());
-  if (!state.run) {
-    throw new Error(`event log for run '${runId}' lacks run_started; cannot resume`);
-  }
-
-  const presetsDir = args.flags.get('presets');
-  const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
-  // v5（ADR-010 决策 6）：采纳图从 run 登记树重载（现场构图无内置名）；未采纳回查注册处/内置（M21）
-  const graph = await resolveRunGraph(repoDir, runId, args.flags.get('graph'), state, registry, home);
-  const fake = resolveRunFake(args, state.run.fake);
-  const noPlugin = args.flags.has('no-plugin');
-  if (!fake) {
-    checkRealAssets(home, registry, graph, state.run.runtime ?? 'dsh');
-    const daemonErr = await checkDaemonsAlive(graph.nodes.map((n) => n.spec));
-    if (daemonErr !== null) throw new Error(daemonErr);
-  }
-
-  const rig = attachSignal();
-  let result: RunResult;
   try {
-    result = await resumeRun({
-      root,
-      repoDir,
-      runId,
-      graph,
-      jobs: args.flags.get('jobs') ? Number(args.flags.get('jobs')) : undefined,
-      fake,
-      home,
-      presetsDir: registry.dir,
-      noPlugin,
-      registry,
-      retry: args.flags.has('retry'),
-      signal: rig.signal,
-      stopSignalName: rig.fired,
-    });
+    const state = fold(new EventLog(eventsFile).readAll());
+    if (!state.run) throw new Error(`event log for run '${runId}' lacks run_started; cannot resume`);
+
+    const presetsDir = args.flags.get('presets');
+    const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
+    const graphArg = args.flags.get('graph');
+    // 候选图先独立加载；非法候选不进入收敛、归档或事件写入。
+    const revision = graphArg !== undefined ? loadGraphArg(graphArg, registry, home) : undefined;
+    let currentGraph: CurrentGraph;
+    try {
+      currentGraph = await resolveRunGraph(repoDir, runId, state, registry, home);
+    } catch (e: unknown) {
+      if (revision === undefined) throw e;
+      currentGraph = {
+        graph: revision.graph,
+        historicalText: false,
+        source: `旧图不可回读：${(e as Error).message}`,
+        unavailable: true,
+      };
+    }
+    const graph = revision?.graph ?? currentGraph.graph;
+    const fake = resolveRunFake(args, state.run.fake);
+    const noPlugin = args.flags.has('no-plugin');
+    if (!fake) {
+      checkRealAssets(home, registry, graph, state.run.runtime ?? 'dsh');
+      const daemonErr = await checkDaemonsAlive(graph.nodes.map((n) => n.spec));
+      if (daemonErr !== null) throw new Error(daemonErr);
+    }
+
+    const rig = attachSignal();
+    let result: RunResult;
+    try {
+      result = await resumeRun({
+        root,
+        repoDir,
+        runId,
+        graph: currentGraph.graph,
+        ...(currentGraph.historicalText ? { graphText: currentGraph.text } : {}),
+        currentGraphUnavailable: currentGraph.unavailable,
+        ...(revision !== undefined
+          ? { revision: { graph: revision.graph, text: revision.text, source: revision.source } }
+          : {}),
+        jobs: args.flags.get('jobs') ? Number(args.flags.get('jobs')) : undefined,
+        fake,
+        home,
+        presetsDir: registry.dir,
+        noPlugin,
+        registry,
+        retry: args.flags.has('retry'),
+        signal: rig.signal,
+        stopSignalName: rig.fired,
+      });
+    } finally {
+      rig.detach();
+    }
+    return printResult(result, rig);
   } finally {
     lock.release();
   }
-  rig.detach();
-  return printResult(result, rig);
 }
 
 /**
@@ -543,11 +592,14 @@ async function cmdConfirm(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const runId = args.flags.get('run');
   if (!slug || !runId) {
-    process.stdout?.write?.('usage: confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n');
+    process.stdout?.write?.('usage: confirm --project <slug> --run <id> [--abort] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
   if (args.flags.has('retry')) {
     throw new Error('confirm 不支持 --retry；失败 run 用 resume --retry 追加一次尝试');
+  }
+  if (args.flags.has('graph')) {
+    throw new Error('confirm 不支持 --graph；调整 run 图只能用 resume --graph <name|path>（ADR-037）');
   }
   if (!args.flags.has('abort')) return resumeCore(args, slug, runId);
 
@@ -574,7 +626,7 @@ async function cmdConfirm(args: Args): Promise<number> {
     const presetsDir = args.flags.get('presets');
     const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
     // v5（ADR-010 决策 6）：与 resume 同一图回查语义（abort 不执行图，但 ctx 形态一致）
-    const graph = await resolveRunGraph(repoDir, runId, args.flags.get('graph'), state, registry, home);
+    const graph = (await resolveRunGraph(repoDir, runId, state, registry, home)).graph;
     const gate = state.gates[0];
     const why = gate
       ? `用户显式放弃（confirm --abort）：人工门禁 edge ${gate.from}->${gate.to}（${gate.on}）待确认`
@@ -1436,15 +1488,30 @@ async function cmdGraphs(args: Args): Promise<number> {
       throw new Error(`no event log for run '${runId}' at ${eventsFile}`);
     }
     const state = fold(new EventLog(eventsFile).readAll());
-    if (state.adopted === null) {
-      throw new Error(`run '${runId}' has no adopted graph (非 composer 两段式路径，或尚未采纳)`);
-    }
-    const content = await git(['show', `${artifactsRef(runId)}:${state.adopted.path}`], { gitDir: repoDir });
+    if (!state.run) throw new Error(`event log for run '${runId}' lacks run_started`);
     const registry = loadRegistry(args.flags.get('presets') ?? join(home, 'presets'));
-    const r = registerGraphContent(content, home, registry, `run ${runId} 采纳图制品 ${state.adopted.path}`);
+    const archived = await readGraphVersionText(repoDir, runId, currentRevision(state));
+    let content: string;
+    let source: string;
+    if (archived !== null) {
+      content = archived.text;
+      source = `run ${runId} 当前图存档 ${archived.path}`;
+    } else if (state.adopted !== null) {
+      content = await git(['show', `${artifactsRef(runId)}:${state.adopted.path}`], { gitDir: repoDir });
+      source = `run ${runId} 采纳图制品 ${state.adopted.path}`;
+    } else {
+      const named = loadNamedGraphSource(state.run.graph, registry, home);
+      // 起始图仍是规划段（composer 未采纳）时没有可沉淀的执行图。
+      if (named.graph.nodes.some((n) => n.spec.produces.includes('graph'))) {
+        throw new Error(`run '${runId}' has no adopted graph（composer 尚未采纳执行图，无可沉淀的当前图）`);
+      }
+      content = named.text;
+      source = `run ${runId} 当前图身份 ${state.run.graph}（${named.source}）`;
+    }
+    const r = registerGraphContent(content, home, registry, source);
     process.stdout?.write?.(
       (r.skipped ? `already registered (identical content): ${r.id}\n` : `registered: ${r.id}\n`) +
-        `file: ${r.dest}\nsource: run ${runId} 采纳图（${state.adopted.graph}）\n`,
+        `file: ${r.dest}\nsource: ${source}\n`,
     );
     return 0;
   }
@@ -1781,10 +1848,12 @@ const COMMAND_HELP: Record<string, string> = {
   resume:
     'usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N] [--retry] [--home <dir>] [--presets <dir>]\n' +
     '续跑未终态 run：重放事件日志 + 收敛孤儿实例后续跑。fake 身份缺省跟随 run_started 记录。\n' +
+    '--graph 是调整 run 图的唯一入口：无在途实例时切换修订，复用语义未变的成功节点；failed run 必须同时带 --retry。\n' +
     '--retry = 继续执行失败的 run（ADR-034）：保留已完成节点，从失败处追加一次尝试；每次调用只加一次，规划拒绝等无可续节点时拒绝。\n',
   confirm:
-    'usage: confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n' +
-    '人工门禁放行并续跑（与 resume 同一条续跑路径）；--abort = 显式放弃（run 终态 aborted）。\n',
+    'usage: confirm --project <slug> --run <id> [--abort] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n' +
+    '人工门禁放行并续跑（与 resume 同一条续跑路径）；--abort = 显式放弃（run 终态 aborted）。\n' +
+    '不接受 --graph；调整 run 图只能用 resume --graph。\n',
   stop:
     'usage: stop --project <slug> --run <id> [--home <dir>]\n' +
     '向在跑 run 的 supervisor 转发 SIGINT 优雅停止（Ctrl-C 语义）；停止后可 resume 续跑或 confirm --abort 放弃。\n',
@@ -1824,7 +1893,7 @@ const COMMAND_HELP: Record<string, string> = {
     'usage: graphs register <file.yml> [--home <dir>] [--presets <dir>]\n' +
     'usage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]\n' +
     '图注册处 <home>/graphs/ 的读口与写入口：list 并列枚举注册图与内置图；register 注册本地图文件\n' +
-    '（过与运行时相同的静态验证，内置名保留、同 id 拒重名）；save 把 run 采纳图制品沉淀为命名资产。\n' +
+    '（过与运行时相同的静态验证，内置名保留、同 id 拒重名）；save 默认把 run 当前修订图沉淀为命名资产（当前修订存档优先，其次采纳制品与当前图身份）。\n' +
     '删除 = 删文件。\n',
   models:
     'usage: models [--runtime <dsh|codex>] [--home <dir>]\n' +

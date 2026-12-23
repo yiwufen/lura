@@ -10,6 +10,7 @@ import { lsArtifacts, sortArtifactsByInst } from '../repo/artifacts/materialize.
 import { gitBuffer } from '../repo/git.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { reopenTargets } from '../scheduler/reopen.ts';
+import { currentRevision, instanceRevision, revisionHashes, revisionRelevant } from '../scheduler/revision.ts';
 import { basename } from 'node:path';
 import type { Envelope } from '../events/types.ts';
 import type { InstVerdict } from './verdicts.ts';
@@ -95,8 +96,14 @@ export async function buildRunReport(opts: {
   out.push(`交付报告 · run ${runId}`);
   out.push(`任务：${state.run?.task ?? '(未记录)'}`);
   out.push(
-    `图：${state.run?.graph ?? '?'}    运行时：${state.run?.runtime ?? 'dsh'}    状态：${status}    总时长：${wall}`,
+    `图：${state.run?.graph ?? '?'}    修订：r${currentRevision(state)}    运行时：${state.run?.runtime ?? 'dsh'}    状态：${status}    总时长：${wall}`,
   );
+  for (const revision of state.graphRevisions ?? []) {
+    out.push(
+      `图修订：r${revision.parent} → r${revision.rev}    ${revision.graph}    ${revision.path}    来源：${revision.source}` +
+        (revision.reopen === true ? '    同时重开失败 run' : ''),
+    );
+  }
   // ADR-034：续命轮数与最近一次续命目标（事件日志即可见，零新增状态）
   const reopened = events.filter((ev): ev is Extract<Envelope, { type: 'run_reopened' }> => ev.type === 'run_reopened');
   if (reopened.length > 0) {
@@ -198,6 +205,7 @@ export async function buildRunReport(opts: {
   // ── 节点时间线：每节点逐 attempt（成功 = 制品与耗时；失败 = kind 与缺失明细）
   // fanout 实例行带实例名轨标识（多轨同 attempt 失败行否则不可区分）
   out.push('── 节点时间线 ──');
+  const revTag = (rev: number): string => (state.graphRevisions?.length ?? 0) > 0 ? `[r${rev}] ` : '';
   for (const [node, fact] of state.nodeFacts) {
     const insts = [...state.insts.entries()]
       .filter(([, s]) => s.node === node)
@@ -215,19 +223,19 @@ export async function buildRunReport(opts: {
         const files = rec.registered.blobs.map((b) => b.p).join('、');
         const secs = rec.exited ? `${rec.exited.wall_s}s` : '-';
         const usage = s.usage ? `  用量 ${fmtTokens(s.usage.tokens)}` : '';
-        out.push(`  ${track}#${s.attempt} ✓ 交付 ${secs}${usage}  制品：${files || '(git 信道，分支上)'}`);
+        out.push(`  ${revTag(instanceRevision(s))}${track}#${s.attempt} ✓ 交付 ${secs}${usage}  制品：${files || '(git 信道，分支上)'}`);
       } else if (rec.failed) {
         const missing = rec.contract && !rec.contract.ok ? `缺失：${rec.contract.missing.join('；')}` : '';
         const plugin =
           rec.exited?.detail?.reason !== undefined
             ? `；插件 reason=${rec.exited.detail.reason}${rec.exited.detail.message !== undefined ? `：${rec.exited.detail.message}` : ''}`
             : '';
-        out.push(`  ${track}#${s.attempt} ✗ ${rec.failed.kind}${missing ? `（${missing}）` : ''}${plugin}${rec.failed.retry ? '（已安排重试）' : ''}`);
+        out.push(`  ${revTag(instanceRevision(s))}${track}#${s.attempt} ✗ ${rec.failed.kind}${missing ? `（${missing}）` : ''}${plugin}${rec.failed.retry ? '（已安排重试）' : ''}`);
       } else if (s.phase === 'running') {
         const usage = s.usage ? `（实时用量 ${fmtTokens(s.usage.tokens)}）` : '';
-        out.push(`  ${track}#${s.attempt} … 在跑${usage}（supervisor 中断后未收敛，resume 可续跑）`);
+        out.push(`  ${revTag(instanceRevision(s))}${track}#${s.attempt} … 在跑${usage}（supervisor 中断后未收敛，resume 可续跑）`);
       } else {
-        out.push(`  ${track}#${s.attempt} ${s.phase}`);
+        out.push(`  ${revTag(instanceRevision(s))}${track}#${s.attempt} ${s.phase}`);
       }
     }
   }
@@ -272,10 +280,12 @@ export async function buildRunReport(opts: {
   // ── 失败归因（failed）：终态 why 为纲，逐失败 attempt 列证据
   if (state.terminal?.status === 'failed') {
     out.push('── 失败归因 ──');
+    const currentHashes = revisionHashes(state, currentRevision(state));
     out.push(`  ${state.terminal.why}`);
     for (const [inst, rec] of byInst) {
       if (!rec.failed) continue;
       const s = state.insts.get(inst);
+      if (s !== undefined && currentHashes !== undefined && !revisionRelevant(state, s, currentHashes)) continue;
       const missing = rec.contract && !rec.contract.ok ? `；缺失：${rec.contract.missing.join('；')}` : '';
       out.push(`  ${inst}（${s?.node ?? '?'} 第 ${s?.attempt ?? '?'} 次）：${rec.failed.kind}${missing}${rec.failed.retry ? '（已安排重试）' : ''}`);
     }
@@ -283,6 +293,10 @@ export async function buildRunReport(opts: {
     if (reopenTargets(state).length > 0) {
       const cmd = `lura resume ${opts.slug !== undefined ? `--project ${opts.slug} ` : ''}--run ${runId} --retry`;
       out.push(`  继续执行：${cmd}（保留已完成节点，从失败处追加一次尝试）`);
+    }
+    if (reopenTargets(state).length === 0) {
+      const cmd = `lura resume ${opts.slug !== undefined ? `--project ${opts.slug} ` : ''}--run ${runId} --graph <name|path> --retry`;
+      out.push(`  调整后继续：${cmd}（failed run 改图必须同时带 --retry；语义未变的成功节点会复用）`);
     }
     // 重跑建议（T18.2，ADR-010 决策 4 + D-9）：升级边默认不产、M17 对账复用挂起——
     // composer 选中单节点图后终态失败，显式图重跑是误路由唯一补救

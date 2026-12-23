@@ -9,6 +9,7 @@ import { fold, type FoldState, type InstState } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import { readRunLock } from '../scheduler/runlock.ts';
 import { reopenTargets } from '../scheduler/reopen.ts';
+import { currentRevision, currentRevisionGates, instanceRevision } from '../scheduler/revision.ts';
 import { probeGroup, probePid, type GroupVerdict } from '../scheduler/process.ts';
 import { type InstPhaseWord, type RunStatusWord } from './vocabulary.ts';
 
@@ -30,6 +31,8 @@ export interface InstView {
   inst: string;
   node: string;
   attempt: number;
+  /** 实例所属图修订；旧日志缺省 r1 */
+  rev: number;
   slot?: number;
   phase: InstPhaseWord;
   worktree?: { path: string; branch: string };
@@ -43,6 +46,10 @@ export interface InstView {
 export interface RunView {
   runId: string;
   graph: string;
+  /** 当前执行图修订；旧日志缺省 r1 */
+  graphRev: number;
+  /** 显式修订历史，不含 run_started / graph_adopted 隐含的 r1 */
+  revisions: { rev: number; parent: number; graph: string; path: string; by: 'user'; source: string; seq: number; reopen?: true }[];
   status: RunStatusWord;
   awaitingGate: boolean;
   /** 失败 run 可续命（ADR-034）：failed 终态且有可追加尝试的目标——与 resume --retry 同一目标选择（reopen.ts） */
@@ -91,8 +98,9 @@ export const localLiveness: Liveness = {
 
 /** 组探活目标集合：fold 相位 running 且有 pid 的实例（pid 集来自日志——组探活故为编排第三步） */
 export function groupPidsOf(state: FoldState): number[] {
+  const rev = currentRevision(state);
   return [...state.insts.values()]
-    .filter((s) => s.phase === 'running' && s.spawnPid !== undefined)
+    .filter((s) => s.phase === 'running' && s.spawnPid !== undefined && instanceRevision(s) === rev)
     .map((s) => s.spawnPid!);
 }
 
@@ -102,10 +110,11 @@ export function groupPidsOf(state: FoldState): number[] {
  * 吸收态（succeeded/failed/终态）不因探活改写——持久事实优先（顺序契约的合并侧）。
  */
 export function reconcile(state: FoldState, facts: LivenessSnapshot): RunView {
+  const rev = currentRevision(state);
   const awaitingGate =
-    state.gates.length > 0 &&
+    currentRevisionGates(state).length > 0 &&
     state.terminal === null &&
-    ![...state.insts.values()].some((s) => s.phase === 'running');
+    ![...state.insts.values()].some((s) => s.phase === 'running' && instanceRevision(s) === rev);
   let status: RunStatusWord;
   if (state.terminal !== null) status = state.terminal.status;
   else if (awaitingGate) status = 'interrupted';
@@ -115,13 +124,14 @@ export function reconcile(state: FoldState, facts: LivenessSnapshot): RunView {
 
   const insts: InstView[] = [...state.insts.entries()].map(([inst, s]) => {
     let phase: InstPhaseWord = s.phase; // fold InstPhase ⊆ INST_WORDS（除 orphan 由下面对账产生）
-    if (phase === 'running' && s.spawnPid !== undefined && facts.groups[s.spawnPid] === 'dead') {
+    if (phase === 'running' && instanceRevision(s) === rev && s.spawnPid !== undefined && facts.groups[s.spawnPid] === 'dead') {
       phase = 'orphan';
     }
     return {
       inst,
       node: s.node,
       attempt: s.attempt,
+      rev: instanceRevision(s),
       ...(s.slot !== undefined ? { slot: s.slot } : {}),
       phase,
       ...(s.worktree !== undefined ? { worktree: s.worktree } : {}),
@@ -135,12 +145,14 @@ export function reconcile(state: FoldState, facts: LivenessSnapshot): RunView {
   return {
     runId: state.run?.id ?? '',
     graph: state.run?.graph ?? '?',
+    graphRev: rev,
+    revisions: state.graphRevisions ?? [],
     status,
     awaitingGate,
     reopenable: state.terminal?.status === 'failed' && reopenTargets(state).length > 0,
     done: insts.filter((i) => i.phase === 'succeeded' || i.phase === 'failed').length,
     total: insts.length,
-    orphans: insts.filter((i) => i.phase === 'orphan').map((i) => i.inst),
+    orphans: insts.filter((i) => i.phase === 'orphan' && i.rev === rev).map((i) => i.inst),
     ...(state.run?.task !== undefined ? { task: state.run.task } : {}),
     ...(state.run?.runtime !== undefined ? { runtime: state.run.runtime } : {}),
     insts,

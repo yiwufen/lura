@@ -121,6 +121,21 @@ export interface StopRequestedEvent {
   /** 触发信号（stop 命令 = SIGINT；库层无 rig 名时缺省——仅记录，不参与推导） */
   signal?: 'SIGINT' | 'SIGTERM';
 }
+/** 图修订（ADR-037）：无在途实例的安全边界切换当前执行图；历史版本永久不可变。
+ * node_hashes / prev_node_hashes 决定旧成功结果能否复用；reopen=true 只用于 failed run 同时续命。 */
+export interface GraphRevisedEvent {
+  type: 'graph_revised';
+  rev: number;
+  parent: number;
+  graph: string;
+  /** graphs ref 内相对路径：r<rev>/graph.yml */
+  path: string;
+  by: 'user';
+  source: string;
+  node_hashes: Record<string, string>;
+  prev_node_hashes: Record<string, string>;
+  reopen?: true;
+}
 /** 图采纳（v5，ADR-010 决策 6）：compose 阶段的 graph 制品过静态验证后冻结为执行图——
  * 两段式各是冻结图，切换发生在段间；adopted 既存 = 后续节点/终态都以采纳图为执行对象 */
 export interface GraphAdoptedEvent {
@@ -192,6 +207,7 @@ export type Event =
   | InterruptFiredEvent
   | StopRequestedEvent
   | GraphAdoptedEvent
+  | GraphRevisedEvent
   | RunTerminalEvent
   | RunReopenedEvent
   | NodeHelloEvent
@@ -213,6 +229,7 @@ export const EVENT_KIND: Record<Event['type'], EventKind> = {
   interrupt_fired: 'control',
   stop_requested: 'control',
   graph_adopted: 'control',
+  graph_revised: 'control',
   registered: 'control',
   attempt_failed: 'control',
   run_terminal: 'control',

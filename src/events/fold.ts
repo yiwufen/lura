@@ -6,6 +6,8 @@ export type InstPhase = 'ready' | 'running' | 'succeeded' | 'failed' | 'cancelle
 export interface InstState {
   node: string;
   attempt: number;
+  /** 实例所属图修订（ADR-037）；旧日志与手工夹具缺省 = r1 */
+  rev?: number;
   /** fanout 实例轨（v3，ADR-008）：node_ready 推导；非 fanout 节点 undefined */
   slot?: number;
   phase: InstPhase;
@@ -30,6 +32,8 @@ export interface InstState {
   failedDetail?: string;
   /** 人工续命创建的 ready 实例（run_reopened 推导，ADR-034）：首个尝试不继承自动重试退避 */
   reopened?: boolean;
+  /** 本实例的验证结论（contract_checked 推导，ADR-037）：旧修订的全局 verdict 不污染当前修订 */
+  verdict?: 'green' | 'red';
 }
 
 export interface Registration {
@@ -50,6 +54,20 @@ export interface NodeFact {
   attempts: number;
   /** 最新交付 verdict（contract_checked 推导，v2 ADR-007）：when 出口谓词求值源 */
   verdict?: 'green' | 'red';
+}
+
+/** ADR-037 图修订事实：由 graph_revised 推导，不持久化。 */
+export interface GraphRevisionState {
+  rev: number;
+  parent: number;
+  graph: string;
+  path: string;
+  by: 'user';
+  source: string;
+  nodeHashes: Record<string, string>;
+  prevNodeHashes: Record<string, string>;
+  seq: number;
+  reopen?: true;
 }
 
 export interface FoldState {
@@ -87,6 +105,14 @@ export interface FoldState {
   adopted: { graph: string; inst: string; path: string } | null;
   nodeFacts: Map<string, NodeFact>;
   terminal: { status: 'delivered' | 'failed' | 'aborted'; mainline?: string; why: string } | null;
+  /** 当前图修订号（ADR-037）；旧日志与手工夹具缺省按 r1 解释 */
+  graphRev?: number;
+  /** 显式修订历史；r1 由 run_started / graph_adopted 隐式表达 */
+  graphRevisions?: GraphRevisionState[];
+  /** 与 routes 同下标的修订号侧表；旧日志全部按 r1 */
+  routeRevs?: number[];
+  /** 与 gates 同下标的修订号侧表；旧日志全部按 r1 */
+  gateRevs?: number[];
 }
 
 function regKey(run: string, node: string, slot: number | undefined, attempt: number): string {
@@ -105,6 +131,10 @@ export function fold(events: Envelope[]): FoldState {
     adopted: null,
     nodeFacts: new Map(),
     terminal: null,
+    graphRev: 1,
+    graphRevisions: [],
+    routeRevs: [],
+    gateRevs: [],
   };
   const facts = (node: string): NodeFact => {
     let f = state.nodeFacts.get(node);
@@ -114,9 +144,10 @@ export function fold(events: Envelope[]): FoldState {
     }
     return f;
   };
+  const revNow = (): number => state.graphRev ?? 1;
 
   for (const ev of events) {
-    const inst = ev.inst !== undefined ? state.insts.get(ev.inst) : undefined;
+    const inst = 'inst' in ev && typeof ev.inst === 'string' ? state.insts.get(ev.inst) : undefined;
     switch (ev.type) {
       case 'run_started':
         state.run = {
@@ -137,6 +168,7 @@ export function fold(events: Envelope[]): FoldState {
         state.insts.set(ev.inst, {
           node: ev.node,
           attempt: ev.attempt,
+          rev: revNow(),
           phase: 'ready',
           readySeq: ev.seq,
           ...(ev.slot !== undefined ? { slot: ev.slot } : {}),
@@ -160,8 +192,12 @@ export function fold(events: Envelope[]): FoldState {
         }
         break;
       case 'contract_checked':
-        // 观测事实：终态判定由 registered / attempt_failed 控制
-        if (ev.verdict !== undefined && inst) facts(inst.node).verdict = ev.verdict;
+        // 观测事实：终态判定由 registered / attempt_failed 控制；verdict 同时落到实例，
+        // 使当前修订的出口求值不会读到旧定义留下的全局 verdict。
+        if (ev.verdict !== undefined) {
+          if (inst) inst.verdict = ev.verdict;
+          if (inst) facts(inst.node).verdict = ev.verdict;
+        }
         break;
       case 'node_hello':
         if (inst && ev.impl) inst.enhancedBy = ev.impl;
@@ -188,6 +224,7 @@ export function fold(events: Envelope[]): FoldState {
         break;
       case 'routed':
         state.routes.push({ from: ev.from, to: ev.to, on: ev.on, with: ev.with, seq: ev.seq });
+        state.routeRevs!.push(revNow());
         // verdict 回路由不是失败：goto 节点的尝试标记清零，输入满足即重新派发（design §10.4）
         facts(ev.to).lastReadySeq = 0;
         break;
@@ -201,11 +238,33 @@ export function fold(events: Envelope[]): FoldState {
         break;
       case 'interrupt_fired':
         state.gates.push({ from: ev.edge.from, to: ev.edge.to, on: ev.on, seq: ev.seq });
+        state.gateRevs!.push(revNow());
         break;
       case 'graph_adopted':
         if (state.run) state.run.graph = ev.graph;
         state.adopted = { graph: ev.graph, inst: ev.inst, path: ev.path };
         break;
+      case 'graph_revised': {
+        if (state.run) state.run.graph = ev.graph;
+        state.graphRev = ev.rev;
+        state.graphRevisions!.push({
+          rev: ev.rev,
+          parent: ev.parent,
+          graph: ev.graph,
+          path: ev.path,
+          by: ev.by,
+          source: ev.source,
+          nodeHashes: { ...ev.node_hashes },
+          prevNodeHashes: { ...ev.prev_node_hashes },
+          seq: ev.seq,
+          ...(ev.reopen !== undefined ? { reopen: ev.reopen } : {}),
+        });
+        if (ev.reopen === true) {
+          if (state.run) state.run.status = 'running';
+          state.terminal = null;
+        }
+        break;
+      }
       case 'run_reopened':
         // ADR-034：失败 run 续命——终态不是永久吸收，显式重开后按 node_ready 同语义派发。
         // 一个事件同时完成"清终态 + 建就绪实例"，避免两事件之间断电留下悬置窗口。
@@ -214,6 +273,7 @@ export function fold(events: Envelope[]): FoldState {
         state.insts.set(ev.inst, {
           node: ev.node,
           attempt: ev.attempt,
+          rev: revNow(),
           phase: 'ready',
           readySeq: ev.seq,
           reopened: true,

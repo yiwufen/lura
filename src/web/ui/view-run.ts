@@ -424,7 +424,24 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   };
   window.addEventListener('keydown', onKey);
 
-  /** M21：采纳图沉淀入注册处（spawn CLI graphs save，幂等；202 = 子进程已起） */
+  /** ADR-037：修订历史折叠区——r1 与每次 graph_revised 的来源。 */
+  function revisionHistory(summary: RunSummary): HTMLElement {
+    const revisions = summary.revisions ?? [];
+    const details = el('details', { class: 'revisionHistory' }, [
+      el('summary', {}, [`修订历史 · r${summary.graphRev ?? 1}`]),
+    ]);
+    details.append(
+      el('div', { class: 'muted' }, [`初始图 r1 · ${summary.graph}`]),
+      ...revisions.map((r) =>
+        el('div', { class: 'muted' }, [
+          `r${r.parent} → r${r.rev} · ${r.graph} · ${r.source}${r.reopen === true ? ' · 同时重开失败 run' : ''}`,
+        ]),
+      ),
+    );
+    return details;
+  }
+
+  /** M21：当前修订图沉淀入注册处（spawn CLI graphs save，幂等；202 = 子进程已起） */
   function saveGraphBtn(): HTMLElement {
     const btn = el('button', {}, [saveGraphNote === 'busy' ? '沉淀中…' : '沉淀入图库']);
     if (saveGraphNote === 'busy') btn.disabled = true;
@@ -559,7 +576,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       headTask.title = '';
       headTask.hidden = true;
     }
-    headGraph.textContent = d.adopted?.graph ?? d.summary.graph;
+    headGraph.textContent = `${d.summary.graph} · r${d.summary.graphRev ?? 1}`;
     headGraph.title = d.summary.graph;
     // 这次 run 用的节点运行时：事实在 run_started（旧日志缺席 = dsh），头行如实呈现，不靠发起草稿猜
     headRuntime.textContent = `运行时 ${runtimeLabel(d.run?.runtime)}`;
@@ -713,6 +730,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           el('span', { class: 'slabel' }, ['流程']),
           el('div', { class: 'sbody' }, [
             el('span', { class: 'muted', title: d.adopted.inst }, [`自动规划 · ${d.adopted.graph}`]),
+            el('span', { class: 'muted' }, [`当前图 · ${d.summary.graph} · r${d.summary.graphRev ?? 1}`]),
+            revisionHistory(d.summary),
             saveGraphBtn(),
             ...(saveGraphNote !== null ? [el('span', { class: 'muted' }, [saveGraphNote])] : []),
           ]),
@@ -723,6 +742,18 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         el('div', { class: 'statusRow' }, [
           el('span', { class: 'slabel' }, ['流程']),
           el('div', { class: 'sbody' }, [el('span', { class: 'muted' }, ['自动规划 · 拒绝（未产图，任务未进入执行）'])]),
+        ]),
+      );
+    } else {
+      statusRows.push(
+        el('div', { class: 'statusRow' }, [
+          el('span', { class: 'slabel' }, ['流程']),
+          el('div', { class: 'sbody' }, [
+            el('span', { class: 'muted' }, [`当前图 · ${d.summary.graph} · r${d.summary.graphRev ?? 1}`]),
+            revisionHistory(d.summary),
+            saveGraphBtn(),
+            ...(saveGraphNote !== null ? [el('span', { class: 'muted' }, [saveGraphNote])] : []),
+          ]),
         ]),
       );
     }
@@ -1101,7 +1132,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           ...filesZone,
           ...dvView,
           el('div', { class: 'kv muted' }, [
-            `第 ${i.attempt} 次尝试${i.slot !== undefined ? ` · 并行任务 ${i.slot}` : ''}`,
+            `第 ${i.attempt} 次尝试${i.slot !== undefined ? ` · 并行任务 ${i.slot}` : ''}${(d.summary.graphRev ?? 1) > 1 ? ` · 图 r${i.rev ?? 1}` : ''}`,
           ]),
           ...(i.branch !== undefined ? [el('div', { class: 'kv mono muted' }, [i.branch])] : []),
           ...(i.usage !== undefined ? [el('div', { class: 'kv' }, [`token ${i.usage}`])] : []),
@@ -1163,7 +1194,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       tbody.append(
         el('tr', {}, [
           el('td', { class: 'mono' }, [i.inst]),
-          el('td', {}, [i.slot !== undefined ? `${i.node}[i${i.slot}]` : i.node]),
+          el('td', {}, [`${i.slot !== undefined ? `${i.node}[i${i.slot}]` : i.node}${(d.summary.graphRev ?? 1) > 1 ? ` [r${i.rev ?? 1}]` : ''}`]),
           el('td', {}, [String(i.attempt)]),
           el('td', {}, [el('span', { class: `badge ${phaseClass(i.phase)}`, title: i.phase }, [statusLabel(i.phase)])]),
           el('td', { class: 'mono' }, [i.branch ?? '']),

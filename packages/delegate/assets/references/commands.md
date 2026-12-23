@@ -80,20 +80,38 @@ usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>
 ### resume
 
 ```
-usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]
+usage: resume --project <slug> --run <id> [--graph <name|path>] [--retry] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]
 ```
 
-接着跑一个没结束的 run（中断、崩溃、断电之后）。用哪张图按这个顺序找：`--graph` 给的；现场构图那次采纳的图；run 日志里记的图 id，去注册图和内置图里找。所以注册过的自定义图不用重传；当时按临时路径加载、没注册的图，要重传 `--graph`，或者先 `graphs register`。
+接着跑一个没结束的 run（中断、崩溃、断电之后）。不传 `--graph` 时，当前执行图按这个顺序找：当前修订存档；现场构图那次采纳的图；run 日志里记的图 id，去注册图和内置图里找。新 run 会在发起或采纳时把起始执行图存进 git，所以通常不用重传。旧日志里按临时路径加载、没注册且没有存档的图，需要重传 `--graph` 并将其作为新修订接受，或者先 `graphs register`。
 
-中断时还在跑的那些实例按崩溃处理：节点有崩溃重试额度就重试，没有就判失败。对已经结束的 run，`resume` 什么都不做，直接返回原来的终态。
+中断时还在跑的那些实例按崩溃处理：节点有崩溃重试额度就重试，没有就判失败。对已经 `delivered` 或 `aborted` 的 run，`resume` 不做任何修改，直接返回原来的终态。run 所在进程仍持有写锁时，不能从另一边改图。
+
+`--graph <name|path>` 是提交图修订的唯一入口，见[调整流程后继续](#调整流程后继续)。`--retry` 对已失败的 run 追加一次尝试，已完成且仍适配当前图的节点不重跑。
 
 ### confirm
 
 ```
-usage: confirm --project <slug> --run <id> [--abort] [--graph <name|path>] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]
+usage: confirm --project <slug> --run <id> [--abort] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]
 ```
 
-处理停在人工门禁的 run。不带参数是放行，接着往下跑；`--abort` 是放弃，run 的终态是 `aborted`（不算失败），退出码 0，后面的节点不再执行。对已经结束的 run 什么都不做。
+处理停在人工门禁的 run。不带参数是放行，接着往下跑；`--abort` 是放弃，run 的终态是 `aborted`（不算失败），退出码 0，后面的节点不再执行。对已经结束的 run 什么都不做。`confirm` 不接受 `--graph`，要调整当前图请用 `resume --graph`。
+
+### 调整流程后继续
+
+run 停住或中断后，可以保留同一个 run，显式提交一份新图：
+
+```bash
+lura resume --project demo --run <run-id> --graph my-flow@1.1.0
+# 已 failed 的 run 必须同时明确重试：
+lura resume --project demo --run <run-id> --graph ./my-flow.yml --retry
+```
+
+`resume --graph <name|path>` 是修订当前图的唯一入口。新图先走与发起时相同的解析和静态校验，非法候选不会写事件或改变图版本。supervisor 仍在运行时不能改图；孤儿和未收集的尝试会先按旧图收敛，只有全部在途实例收尾后才切换。`interrupted` 可以直接修订，进入时已经 `failed` 必须带 `--retry`，`delivered` 与 `aborted` 不接受修订，`confirm` 也不接受 `--graph`。
+
+切换后，节点定义、preset 与直接上游语义都未变的有效成功结果会直接复用，原有分支和制品不重跑。新增节点、定义变化的节点，以及上游语义变化的下游节点会重新执行。候选图与当前图只有名称、版本或排列顺序等展示差异时，不追加修订事件。移除节点不会阻塞新图收敛，它的历史实例、分支、制品和事件仍保留。
+
+修订历史保存在 run 的 git 存档中，已接受版本不可覆盖。`report` 和网页 run 页显示当前图及 `r<修订号>`，节点时间线标出实例所属修订；网页图接口可用 `rev=N` 回读历史版本。`graphs save` 默认沉淀当前修订。自动重试与路由预算按 run 跨修订累计，改图不会清零已经消耗的额度。
 
 ### stop
 
@@ -205,7 +223,7 @@ usage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]
 
 - `list`：列注册图和内置图。同一个名字在两处都有会各列一行，用来源标签区分。每行是 `name@version  来源  N 节点  [⏸门禁]  description`。节点数、门禁和 description 读的是图文件本身；`list` 不做完整校验，YAML 坏了的行会标出来。
 - `register`：把一个图文件注册成能按名字引用的图。先过和运行时一样的静态校验；内置图的名字（`compose`、`dev-flow` 等）不能占用；同一个 id 同内容重复注册会跳过，内容不同会拒绝，提示你改版本号或者先删旧文件。通过后原样写到 `<home>/graphs/<名>@<版本>.yml`。注册以后 `--graph <名>` 就能用，resume 和 confirm 能自动找到，图库里能预览。
-- `save`：把一次现场构图的 run 采纳的那张图存成命名图，校验和重名规则同 `register`。不是现场构图的 run、或者还没采纳，都会拒绝。网页 run 页的「沉淀入图库」按钮就是这个命令。
+- `save`：把 run 当前的图修订存成命名图，校验和重名规则同 `register`。优先取当前修订的存档原文，没有存档时回退到现场构图采纳的制品或按当前图身份回查。拿不到原始图文本时诚实拒绝。网页 run 页的「沉淀入图库」按钮就是这个命令。
 
 ### models
 

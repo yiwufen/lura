@@ -82,9 +82,9 @@ test('eval reader: bill 四桶原样相加（ADR-017 修订一）——缓存读
   assert.equal(bill(u), 1000 + 100 + 50 + 10000);
 });
 
-test('eval reader: 事件类型闭集 19 类，与产品冻结清单同长', () => {
-  assert.equal(EVENT_TYPES.length, 19);
-  assert.equal(new Set(EVENT_TYPES).size, 19);
+test('eval reader: 事件类型闭集 20 类，与产品冻结清单同长', () => {
+  assert.equal(EVENT_TYPES.length, 20);
+  assert.equal(new Set(EVENT_TYPES).size, 20);
 });
 
 test('eval reader: run_reopened 清终态回未终态，续命后的新终态为准（ADR-034）', () => {
@@ -104,6 +104,26 @@ test('eval reader: run_reopened 清终态回未终态，续命后的新终态为
   assert.equal(done.reopened, 1);
 });
 
+
+test('eval reader: graph_revised 推进当前修订，实例保留所属版本，reopen 清旧终态', () => {
+  const started = JSON.stringify({ seq: 0, type: 'run_started', run: 'r2', graph: 'g@1', base: 'b', fake: true });
+  const ready = JSON.stringify({ seq: 1, type: 'node_ready', node: 'dev', inst: 'dev-1', attempt: 1 });
+  const failed = JSON.stringify({ seq: 2, type: 'run_terminal', status: 'failed', why: '失败' });
+  const revised = JSON.stringify({
+    seq: 3, type: 'graph_revised', rev: 2, parent: 1, graph: 'g@2', path: 'r2/graph.yml',
+    by: 'user', source: 'g@2.yml', node_hashes: { dev: 'new' }, prev_node_hashes: { dev: 'old' }, reopen: true,
+  });
+  const reopened = JSON.stringify({ seq: 4, type: 'run_reopened', by: 'user', inst: 'dev-2', node: 'dev', attempt: 2 });
+  const f = foldEvents([started, ready, failed, revised, reopened]);
+  assert.deepEqual(f.invalid, []);
+  assert.equal(f.graph, 'g@2');
+  assert.equal(f.graphRev, 2);
+  assert.equal(f.graphRevisions, 1);
+  assert.equal(f.status, null);
+  assert.deepEqual(f.nodes.map((n) => [n.inst, n.rev]), [['dev-1', 1], ['dev-2', 2]]);
+  const bad = foldEvents([started, JSON.stringify({ seq: 1, type: 'graph_revised', rev: 3, parent: 2, graph: 'g@3', path: 'r3/graph.yml', by: 'user', source: 'x', node_hashes: {}, prev_node_hashes: {} })]);
+  assert.ok(bad.invalid.some((x) => x.includes('修订序非法')));
+});
 test('eval reader: 未知事件类型 → invalid，且不被消费', () => {
   const f = foldEvents([
     JSON.stringify({ seq: 0, type: 'run_started', run: 'r1', graph: 'g@1', base: 'b', fake: true }),
