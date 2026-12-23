@@ -28,6 +28,23 @@ export async function lsArtifacts(
 }
 
 /**
+ * 读面排序：`ls-tree` 恒按路径字母序返回，用户要按实际流程顺序（事件日志 node_ready 派发序）看。
+ * instOrder 给实例派发序；不在序内的实例（日志外制品）保持原序殿后，组内相对顺序不变。
+ */
+export function sortArtifactsByInst<T extends { path: string }>(
+  items: readonly T[],
+  instOrder: Iterable<string>,
+): T[] {
+  const rank = new Map<string, number>();
+  for (const inst of instOrder) if (!rank.has(inst)) rank.set(inst, rank.size);
+  const unknown = rank.size;
+  return items
+    .map((item, i) => ({ item, i, rank: rank.get(item.path.split('/')[0] ?? '') ?? unknown }))
+    .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    .map((x) => x.item);
+}
+
+/**
  * 把制品树内容物化到消费者工作区（如 <worktree>/inputs/）。
  * paths 省略 = 全部 blob。返回写入清单（供事件记录）。
  */
