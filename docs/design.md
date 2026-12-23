@@ -190,7 +190,7 @@ retry:
 ### 6.4 编排的两个来源，同一个消费接口
 
 1. **用户显式选图**——`--graph <name|path>`：内置名（含版本 range）或本地图文件，用户已做决策，composer 不复核、不覆盖；显式选择之外不设第二种用户构图方式（改图 = 改数据文件；v6 起另有图注册处与独立构图会话，见本项增补与本节末）；**v6 增补（[ADR-011](./decisions.md#adr-011) 决策 4）：图注册处 `<home>/graphs/`（M21，v6 重排前为 M20，[ADR-012](./decisions.md#adr-012) 决策 4）**——命名注册的用户图与内置图走同一 range 解析（裸名取最高版本），内置名保留（注册拒重名，解析无遮蔽歧义）；resume/confirm 图回查扩展到注册处（已注册图免重传）；「改图 = 改数据文件」语义不变（注册处里就是数据文件）；
-2. **组合节点（composer）**——默认路径（无显式图）任务图的第一个节点，本身也是一个 preset 节点：读任务 + 读可用 Node Spec 清单（每行带用途说明与预算）+ 读可用图清单（每行带 description 与文件路径），按**先需求成立性、再交付充分性、后 token 成本 × 失败面 × 归因难度**的次序做结构粒度经济决策，产出图制品 + 决策记录制品（routing-decision：选中形态、四维权衡理由、否决项）；拿不准时向结构更多的一侧取。v5 定稿见 [ADR-010](./decisions.md#adr-010)（2026-12-20 修订）：判据 = 纯模型判断（原则进人格，不设硬规则/打分表）；输入五信号——任务文本、Node Spec 清单、可用图清单（内置 + 注册处命名图并列，指针纪律不内联内容；文件全文兼作图文档 schema 的合格示例指针）、本机资源档位、run 级预算；执行 = 两段式（run 先跑内置单节点图 compose@1，图制品过同一套静态验证、决策记录过形式检查，通过后经 graph_adopted 事件冻结为执行图续跑；不合法 = contract 失败重试打回重写，重写文本带上次失败原因，exhausted = 诚实地板，无静默回退）；需求不成立时 composer 写拒绝记录、不产图，run 以 failed 终态结束并带出理由（ADR-010 决策 11）。
+2. **组合节点（composer）**——默认路径（无显式图）任务图的第一个节点，本身也是一个 preset 节点：读任务 + 读可用 Node Spec 清单（每行带用途说明与吃进/产出）+ 读可用图清单（每行带 description 与文件路径），按**先需求成立性、再交付充分性、后 token 成本 × 失败面 × 归因难度**的次序做结构粒度经济决策，产出图制品 + 决策记录制品（routing-decision：选中形态、四维权衡理由、否决项）；拿不准时向结构更多的一侧取。v5 定稿见 [ADR-010](./decisions.md#adr-010)（2026-12-20 修订）：判据 = 纯模型判断（原则进人格，不设硬规则/打分表）；输入五信号——任务文本、Node Spec 清单、可用图清单（内置 + 注册处命名图并列，指针纪律不内联内容；文件全文兼作图文档 schema 的合格示例指针）、本机资源档位、run 级预算；执行 = 两段式（run 先跑内置单节点图 compose@1，图制品过同一套静态验证、决策记录过形式检查，通过后经 graph_adopted 事件冻结为执行图续跑；不合法 = contract 失败重试打回重写，重写文本带上次失败原因，exhausted = 诚实地板，无静默回退）；需求不成立时 composer 写拒绝记录、不产图，run 以 failed 终态结束并带出理由（ADR-010 决策 11）。
 
 图与 preset 的来源：内置图随包出厂（`graphs/`），用户图经 `graphs register`、`graphs save` 或图工坊定稿进 `<home>/graphs/`；preset 目录随包出厂，`presets install` 拷入 `<home>/presets/`。图与 preset 都是随包或注册分发的数据，可版本化、可审计。
 
@@ -549,19 +549,21 @@ while run 未终态:
 | 模型与工具配置 | `model` 是节点默认型号，`model_requires: [vision]` 声明图像输入要求。显式选图后可逐节点覆盖型号、思考深度、token 上限、墙钟秒数。覆盖写入 `run_started`，续跑回放。能力按所选运行时的模型目录声明判定（dsh = profile patch 聚合；codex = `model/list`，[ADR-032](./decisions.md#adr-032)），发起时检查。 | [ADR-016](./decisions.md#adr-016) 含修订五、[ADR-025](./decisions.md#adr-025)、[ADR-032](./decisions.md#adr-032) |
 | `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性；v4 增 daemon 存活探测（如 `docker info` 退出码，[ADR-009](./decisions.md#adr-009) 决策 8）。只声明节点进程真正依赖的可执行；harness（dsh/codex）在场性由运行时探针在发车处检查（[ADR-032](./decisions.md#adr-032) 决策 6） | 已定（v4 增补，ADR-032 修订） |
 | 权限边界 | Windows 上每个真实图节点均请求 dsh 全权限，worktree 只隔离工作文件，不限制进程对其他目录的访问。见 [ADR-031 修订一](./decisions.md#win-permissions) | 长期布局待裁定（[ADR-031](./decisions.md#adr-031) 第 7 项） |
-| 成本档位 | `budget` 必填正数 `wall_clock_s`，可选 `max_attempts`、正整数 `max_tokens`。重试以图为准。增强模式用量按未命中输入、输出、缓存写、缓存读四桶原样相加（ADR-017 修订一），默认 80% 时注入一次收尾指令，硬限取消，宽限后终止。墙钟两段（[ADR-009](./decisions.md#adr-009) 决策 10）：到软目标 S = H − min(max(900, 0.25·H), 0.5·H) 时注入一次收尾指令（与 token 软线共用一次注入），到 H 才终止。黑盒以墙钟兜底。run 预算只汇总展示、供 composer 参考。显式图可覆盖节点墙钟与 token 上限，续跑回放。同类连续失败退避从 30 秒起，指数增长至 5 分钟，契约失败不退避。 | [ADR-009 及主链档位修订](./decisions.md#adr-009)、[ADR-016](./decisions.md#adr-016)、[ADR-017](./decisions.md#adr-017)。各节点数值见 [preset 清单](../presets/) |
+| 成本档位 | 时间与 token 两项分别处理（[ADR-035](./decisions.md#adr-035)，规则见下表）。preset 的 `budget` 整体可选：`wall_clock_s` / `max_tokens` 是退役字段，只解析不执法；`max_attempts` 只解析，重试以图为准。只有 run 级 `--node-time` / `--node-budget` 是显式约束，写入 `run_started`、续跑回放。未指定的项走异常兜底：墙钟 24 小时（到点终止、不定时收尾）、token 1 亿（四桶原样相加，ADR-017 修订一；80% 注入一次收尾指令，触顶取消，宽限后终止）。显式 `--node-time` 到软目标 S = H − min(max(900, 0.25·H), 0.5·H) 注入一次收尾指令（与 token 软线共用一次），到 H 才终止。黑盒以墙钟兜底。run 预算只汇总展示、供 composer 参考。同类连续失败退避从 30 秒起，指数增长至 5 分钟，契约失败不退避。 | [ADR-035](./decisions.md#adr-035)（替代 [ADR-009](./decisions.md#adr-009) 决策 7、10 的默认档位与 [ADR-017](./decisions.md#adr-017) 决策 3）、[ADR-016](./decisions.md#adr-016) |
 
 <a id="node-budget-policy"></a>
-#### 节点预算的目标契约（已决策，待实现）
+#### 节点预算策略（ADR-035，已实现）
 
-上表「成本档位」描述现行实现。按 [ADR-035](./decisions.md#adr-035) 迁移后，每次节点尝试分别处理时间和 token 两项约束，自动构图与显式选图遵循同一默认策略。
+每次节点尝试分别处理时间和 token 两项约束，自动构图与显式选图遵循同一默认策略。事实源在 `src/budget-policy.ts`（supervisor 与 web 读面共用），执法沿用现有 BudgetGuard 与墙钟定时器（[实现 §6.10](./implementation.md)）。
 
 | 约束来源 | 墙钟时间 | Token 用量 |
 |---|---|---|
-| 用户未指定该项 | 取消按角色设置的常规时限和定时收尾。仅保留防止进程长期不退出的宽松安全时限 | 取消按角色设置的常规额度。增强模式仅在接近异常消耗上限时提示收尾，触顶请求取消 |
-| 用户显式指定该项 | 沿用 `--node-time` 的收尾和到点终止语义，不自动延长 | 沿用 `--node-budget` 的用量提醒和触顶取消语义，按 [ADR-017](./decisions.md#adr-017) 计量 |
+| 用户未指定该项 | 异常兜底 24 小时（86,400 秒）：到点终止，不定时收尾，只防止进程长期不退出 | 异常兜底 1 亿（四桶原样相加，[ADR-017](./decisions.md#adr-017) 修订一）：8,000 万时注入一次收尾指令，触顶请求取消，宽限后终止 |
+| 用户显式指定该项 | `--node-time <节点>=<秒>`：到软目标 S = H − min(max(900, 0.25·H), 0.5·H) 注入一次收尾指令，到 H 才终止，不自动延长 | `--node-budget <节点>=<tokens>`：80% 注入一次收尾指令，到上限取消，按 [ADR-017](./decisions.md#adr-017) 计量 |
 
-只指定一项时，另一项仍走默认策略。黑盒无实时用量读数，只能执行墙钟限制，界面和报告不得承诺 token 硬限已生效。run 级 `--budget` 继续供 composer 规划参考。耗时和用量照常展示，用户可主动停止。节点仍须满足原交付契约，重试与反馈回环次数仍由图约束。
+只指定一项时，另一项仍走兜底。黑盒无实时用量读数，只能执行墙钟限制，界面和报告不得承诺 token 硬限已生效。run 级 `--budget` 继续供 composer 规划参考。耗时和用量照常展示，用户可主动停止。节点仍须满足原交付契约，重试与反馈回环次数仍由图约束。
+
+兼容规则（ADR-035 修订一）：preset 的 `budget.wall_clock_s` / `max_tokens` 一律不再执法，写了仍按正整数解析，自定义 preset 不必改写；内置 preset 已删除这两个字段。存量 run 续跑时，没有显式覆盖的节点按本策略执行，有显式覆盖的从 `run_started` 回放。
 
 ### 13.2 Artifact Contract（交付四元组）
 
@@ -613,7 +615,7 @@ while run 未终态:
 | 3 | Node Spec / Artifact Contract schema | 完成标准、证据伴随、retry、failure_routes、preset 版本已定；谓词词汇经 v2–v6 扩充（verdict / kind / exhausted、`max`、`when`、`multiple: true`） | §13、[ADR-007](./decisions.md#adr-007)、[ADR-008](./decisions.md#adr-008) |
 | 4 | 图 schema 与静态验证 | 节点 consumes/produces 与 node-spec 对账；边类型兼容与双生产者拒绝；数据流边 DAG，环只由路由边闭合且必填 `max` | §6.2、[ADR-007](./decisions.md#adr-007) |
 | 5 | 薄运行时模块清单 | 进程组 + 信号序列；节点级软着陆 / 硬限 / kill 三层；run 级汇总不执法 | [实现 §4、§6.10](./implementation.md) |
-| 6 | composer 经济决策模型 | 纯模型判断（先需求成立性、再交付充分性、后结构成本；拿不准向结构多的一侧取），五信号输入（清单带用途与预算），两段式执行；采纳时形式检查决策记录，需求不成立可拒绝，重写带上次失败原因；升级边默认不产 | §6.4、[ADR-010](./decisions.md#adr-010) |
+| 6 | composer 经济决策模型 | 纯模型判断（先需求成立性、再交付充分性、后结构成本；拿不准向结构多的一侧取），五信号输入（清单带用途与吃进/产出），两段式执行；采纳时形式检查决策记录，需求不成立可拒绝，重写带上次失败原因；升级边默认不产 | §6.4、[ADR-010](./decisions.md#adr-010) |
 | 7 | 验证节点可靠性认证 | **不做**：没有认证字段，可靠性来自接线独立性与证据呈现 | §11 |
 | 8 | fanout 轨间可见性与包间构建依赖 | 兄弟轨已提交内容物理可见；纯 preset 纪律：验证借用合法（不进提交）、分支继承非法（一分支一轨贡献） | [ADR-008](./decisions.md#adr-008) 决策 11 |
 | 9 | web 模式与图资产 | 界面层非机制层；图注册处 `<home>/graphs/`；fetch / init 受限界面化，gc / presets install 不界面化 | §18、[ADR-011](./decisions.md#adr-011)、[ADR-014](./decisions.md#adr-014)、[ADR-021](./decisions.md#adr-021) |

@@ -54,6 +54,7 @@ Node ≥24 直接运行可擦除 TypeScript，相对导入带 `.ts`。系统 Git
 | 节点输入、契约与登记 | [job](../src/job/)、[contract](../src/contract/)、[artifacts](../src/repo/artifacts/) | §6.2–4，登记即信任边界 |
 | 仓库、工作树、集成、回收 | [src/repo](../src/repo/)、[gc.ts](../src/gc.ts) | 设计 §7–9，交付出口见 §7 |
 | 调度、控制和恢复 | [src/scheduler](../src/scheduler/)、[src/events](../src/events/) | §6.5–12、§6.14–15，只有事件可持久化运行事实 |
+| 节点预算策略（兜底常量、显式覆盖解析） | [src/budget-policy.ts](../src/budget-policy.ts) | 设计 §13.1、[ADR-035](./decisions.md#adr-035)。supervisor 与 web 读面共用的唯一事实源，零依赖 |
 | 节点增强 | [packages/node-plugin](../packages/node-plugin/)、[packages/codex-node-runner](../packages/codex-node-runner/) | §6.10、§10.1、[节点协议](./node-protocol.md)、设计 §10.9。双方零 import |
 | 运行时适配器 | [src/nodespec/runtime.ts](../src/nodespec/runtime.ts) | §2.4、[ADR-032](./decisions.md#adr-032)。探测/模型目录/argv 映射三件事，不进调度与契约 |
 | 状态、报告与 Web | [report](../src/report/)、[web](../src/web/)、[studio](../src/studio/) | §6.13、[ADR-019](./decisions.md#adr-019)、[ADR-020 决策 4（探活修订）](./decisions.md#adr-020)及设计 §18，写动作复用 CLI |
@@ -76,7 +77,7 @@ completion: "全量测试绿且全部工作已提交到实例分支"
 evidence:                     # 证据伴随（design §8.3）：键∈produces，目标∈outputs
   patch: { requires: test-report }
 environment: {}               # requires: [可执行名] → 图加载时 PATH 检查
-budget: { wall_clock_s: 1800, max_attempts: 2 }   # 图 retry 是重试权威，max_attempts 仅解析
+budget: { max_attempts: 2 }   # 可选；wall_clock_s / max_tokens 已退役不执法（ADR-035），max_attempts 仅解析，图 retry 是重试权威
 ```
 
 安装后各取所需：运行时读 `node-spec.yml` 做静态验证与收集，dsh 经 `--patch` 消费 `node.patch.yml`（persona + 工具裁剪；headless 无 roster，见 §2.2）。**completion 原文进 job 文本——真实模板必须把产出路径与 JSON 形态写进 completion**（这是模型得知输出约定的唯一来源，见 §6.2）。
@@ -95,7 +96,7 @@ budget: { wall_clock_s: 1800, max_attempts: 2 }   # 图 retry 是重试权威，
 
 指针纪律的模板化；不内联任何制品内容。文件输入指针 = `inputs/<生产实例>/<basename>`，与制品树地址同构（design §8.3）——生产实例由派发时就绪态解析（该生产节点最新成功登记的实例，§6.9）。
 
-**规划节点的输入面（[ADR-010](./decisions.md#adr-010) 决策 3、9）**：产 graph 制品的节点在输入清单之后另带三段事实行——「可用 Node Spec」每行 `preset@version：description（consumes […]，produces […]；预算 <秒>s / <token 上限>）`（description 取 preset.yml，缺席省略；预算取 node-spec）；「可用图」每行 `id（来源）：description——文件路径`；机器事实一行（并发槽、总内存、run 级预算）。构图会话首轮复用同一组渲染函数（studio 与 run 侧单源）。
+**规划节点的输入面（[ADR-010](./decisions.md#adr-010) 决策 3、9）**：产 graph 制品的节点在输入清单之后另带三段事实行——「可用 Node Spec」每行 `preset@version：description（consumes […]，produces […]）`（description 取 preset.yml，缺席省略；节点预算档位已退役，不再进清单，ADR-035）；「可用图」每行 `id（来源）：description——文件路径`；机器事实一行（并发槽、总内存、run 级预算）。构图会话首轮复用同一组渲染函数（studio 与 run 侧单源）。
 
 **重试反馈（[ADR-010](./decisions.md#adr-010) 决策 12）**：重试派发的 job 文本在输入清单之后带一行「上一次尝试（第 N 次）未通过：<种类>：<详情>」。来源是 fold 从 `attempt_failed.detail` 推导出的同节点（fanout 节点同轨）上一次尝试——仅当它是失败且带详情时才有反馈行，中间夹成功（如 verdict 红重臂）即无反馈行；resume 重放得到同一文本。worktree 仍全新物化。
 
@@ -177,8 +178,8 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **时序事实**：hello 到达即增强（无窗口）；usage 经 500ms 轮询实时落事件；进程退出时 `tail.flush()` 终读补落（短命节点可能在首个轮询周期前退出，M5 实测修正）后折叠归因；resume 孤儿收敛同样读残留尾部。
 - **双模式切换**：`orchestra-node` 专有 profile（bundles = dsh-base + dsh-headless + node-runner，`presets install` 顺带 pnpm link 装配，失败仅警告）；spawn 探测该 profile 即切换，`--no-plugin` 强制黑盒。
 - **安装资产**：`src/nodespec/profile.ts`——DSH_HOME 解析（$DSH_HOME > ~/.dsh）、profile 目录/探测/装配。
-- **预算执行（M6 增补）**：`src/scheduler/budget.ts` BudgetGuard——node-spec `budget.max_tokens`（design §13.1）声明时启用；软线 80% 经协议 `inject` 收尾（幂等一次）、硬限 `cancel`；guard 驱动挂在 tail 回调与 handleExit flush 终读（审计兜底）；supervisor 主动 cancel 的退出归因 budget-exhausted。时序语义：注入只在轮次边界生效，打不断当前轮，单轮超支只能靠 cancel 或墙钟止损；硬限 cancel 发出后节点仍合格交付时判 delivered；cancel 追不上已完成轮是常态。实测底账在 Git 历史。（2026-09-11 增补：`node_injected` 增可选 `delivered` 字段记录协议下行投递事实，见 §6.14。）
-- **墙钟软目标（2026-12-20 增补，[ADR-009](./decisions.md#adr-009) 决策 10）**：`src/scheduler/budget.ts` `softTargetOf(H)` 纯函数（S = H − min(max(900, 0.25·H), 0.5·H)）；`launchNode` opts 增 `softTargetS` 与 `onSoftTarget`，到 S 调用一次（进程已退即不触发，S ≥ H 不设）；`loop.ts` 派发处做注入决策：已 cancel 跳过、`BudgetGuard.didInject` 为真跳过（token 软线已注入），否则 `markInjected()` 后经 `sendCommand` 投递含剩余秒数的收尾指令，落 `node_injected { level:'soft', scope:'wall-clock', used:S, max:H, delivered }`。到 H 的终止序列零改动；`node_injected.scope` 为加法字段，缺省 = token 软线。回归：`softTargetOf` 单元 + FAKE obey/defy/覆盖/黑盒四例。
+- **预算执行（M6 增补；预算来源按 [ADR-035](./decisions.md#adr-035)）**：`src/budget-policy.ts` 是唯一事实源——`resolveNodeBudget(node, { nodeTimes, nodeBudgets })` 把时间与 token 两项各自解析为 `{ wallClockS, softTargetS?, maxTokens, timeSource, tokenSource }`，显式覆盖即执法值，未覆盖走异常兜底（墙钟 86,400 秒、token 1 亿），preset 的 `budget.wall_clock_s` / `max_tokens` 不执法。`src/scheduler/budget.ts` BudgetGuard 恒建（黑盒无读数不动作）：软线 80% 经协议 `inject` 收尾（幂等一次）、硬限 `cancel`；guard 驱动挂在 tail 回调与 handleExit flush 终读（审计兜底）；supervisor 主动 cancel 的退出归因 budget-exhausted。时序语义：注入只在轮次边界生效，打不断当前轮，单轮超支只能靠 cancel 或墙钟止损；硬限 cancel 发出后节点仍合格交付时判 delivered；cancel 追不上已完成轮是常态。实测底账在 Git 历史。（2026-09-11 增补：`node_injected` 增可选 `delivered` 字段记录协议下行投递事实，见 §6.14。）
+- **墙钟软目标（2026-12-20 增补，[ADR-009](./decisions.md#adr-009) 决策 10；ADR-035 起只对显式 `--node-time` 生效，兜底时限不定时收尾）**：`src/budget-policy.ts` `softTargetOf(H)` 纯函数（S = H − min(max(900, 0.25·H), 0.5·H)），只在墙钟来自显式覆盖时给出 `softTargetS`；`launchNode` opts 增 `softTargetS` 与 `onSoftTarget`，到 S 调用一次（进程已退即不触发，S ≥ H 不设）；`loop.ts` 派发处做注入决策：已 cancel 跳过、`BudgetGuard.didInject` 为真跳过（token 软线已注入），否则 `markInjected()` 后经 `sendCommand` 投递含剩余秒数的收尾指令，落 `node_injected { level:'soft', scope:'wall-clock', used:S, max:H, delivered }`。到 H 的终止序列零改动；`node_injected.scope` 为加法字段，缺省 = token 软线。回归：`resolveNodeBudget` / `softTargetOf` 单元 + FAKE obey/defy/覆盖/黑盒 + 兜底执法与「preset 声明不执法」用例。
 
 ### 6.11 run 级单写者锁（2026-09-10）
 

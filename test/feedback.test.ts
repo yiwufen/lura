@@ -214,19 +214,10 @@ test('e2e v2: 预算软着陆在修复轮生效——多轮任务的 guard 逐 i
   const src = join(root, 'src');
   await makeSrcRepo(src, { 'README.md': '# toy\n', 'app.js': 'console.log(1);\n' });
   const proj = await initProject({ home: join(root, 'home'), source: { kind: 'local', path: src } });
-  const presets = join(root, 'presets-v2-budget');
-  cpSync(FIXTURES, presets, { recursive: true });
-  const coderSpec = join(presets, 'coder', 'node-spec.yml');
-  writeFileSync(
-    coderSpec,
-    readFileSync(coderSpec, 'utf8').replace(
-      'budget: { wall_clock_s: 1800, max_attempts: 2 }',
-      'budget: { wall_clock_s: 600, max_tokens: 30000 }',
-    ),
-  );
-  const reg = loadRegistry(presets);
+  const reg = loadRegistry(FIXTURES);
 
-  // ADR-017 修订一：3000+3500+20000 = 26500 落软线区间 [24000, 30000)
+  // ADR-017 修订一：3000+3500+20000 = 26500 落软线区间 [24000, 30000)；
+  // 上限来自显式 --node-budget（ADR-035：preset 档位不执法，run 覆盖是唯一显式约束）
   const usage = { uncachedInputTokens: 3000, outputTokens: 3500, cacheReadTokens: 20_000, cacheWriteTokens: 0 };
   const result = await runGraph({
     root: proj.root,
@@ -238,6 +229,7 @@ test('e2e v2: 预算软着陆在修复轮生效——多轮任务的 guard 逐 i
       behaviors: { testing: 'red-first' },
       plugins: { coding: { reasons: ['completed'], usage: [usage] } },
     },
+    nodeBudgets: { coding: 30_000 },
   });
   strictEqual(result.status, 'delivered', result.why);
 

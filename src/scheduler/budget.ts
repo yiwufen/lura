@@ -6,18 +6,13 @@
  * 计量口径（ADR-017 修订一）：未命中输入 + 输出 + 缓存写 + 缓存读，四桶原样相加——
  * 缓存读是真实消耗的 token，不折算；纯缓存读的失控循环仍被护栏接住。
  * 黑盒模式无实时读数：本模块不动作（协议公理 3——缺席无损，墙钟兜底）。
+ * 预算来源（ADR-035）：preset 的 budget.wall_clock_s / max_tokens 是退役的角色档位，不执法；
+ * 只有 run 级 --node-time / --node-budget 是用户显式约束，其余走 budget-policy.ts 的异常兜底。
  */
 import { connect, type Socket } from 'node:net';
 import type { Event } from '../events/types.ts';
 
 export const SOFT_LIMIT_RATIO = 0.8;
-
-/** 墙钟软目标（ADR-009 决策 10）：S = H − min(max(900, 0.25·H), 0.5·H)。
- *  余量下限 900 秒、上限半墙钟——H ≤ 1800 时 S = H/2，H = 3600 时 S = 2700。 */
-export function softTargetOf(wallClockS: number): number {
-  const margin = Math.min(Math.max(900, 0.25 * wallClockS), 0.5 * wallClockS);
-  return wallClockS - margin;
-}
 
 /** 预算口径用量（ADR-017 修订一）：插件上报的四桶原始读数原样相加，未知字段不计入 */
 export function budgetTokens(tokens: Record<string, number>): number {

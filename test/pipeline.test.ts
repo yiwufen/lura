@@ -164,17 +164,13 @@ test('e2e: verdict 回路由一轮（red-first）——routed 恰一次，coding
 
 test('e2e: 注入超时——kind=timeout、不在 retry.on 内即不重试、run 失败归因可读', async (t: TestContext) => {
   const p = await setup(t);
-  // coder 夹具墙钟改 1s：复制夹具到临时目录改预算
-  const presets = join(p.home, '..', 'presets-fast');
-  cpSync(FIXTURES, presets, { recursive: true });
-  const coderYml = join(presets, 'coder', 'node-spec.yml');
-  writeFileSync(coderYml, readFileSync(coderYml, 'utf8').replace('wall_clock_s: 1800', 'wall_clock_s: 1'));
-  const reg = loadRegistry(presets);
-  const graph = loadV2Graph(reg);
+  // 显式 --node-time 1s（ADR-035：preset 墙钟不执法）
+  const graph = loadV2Graph(registry);
 
   const result = await runGraph({
     root: p.root, repoDir: p.repoDir, base: p.base, graph, task: 't',
     fake: { behaviors: { coding: 'timeout' } },
+    nodeTimes: { coding: 1 },
   });
   strictEqual(result.status, 'failed');
   ok(result.why.includes('timeout') && result.why.includes('coding'), result.why);

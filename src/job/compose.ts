@@ -25,8 +25,6 @@ export interface RosterEntry {
   produces: readonly string[];
   /** preset.yml 的 description（缺席省略） */
   description?: string;
-  /** node-spec 预算：wall_clock_s 必有、max_tokens 可选 */
-  budget?: { wallClockS: number; maxTokens?: number };
 }
 
 /** 机器事实（v5，ADR-010 决策 3）：并发槽/总内存/run 级预算——输入不是门槛，权衡在 composer 判断 */
@@ -46,15 +44,6 @@ export interface GraphCatalogEntry {
   description?: string;
 }
 
-/** 预算后缀：只写声明了的项；两项都没有 = 空后缀 */
-function budgetSuffix(budget: RosterEntry['budget']): string {
-  if (budget === undefined) return '';
-  const parts: string[] = [];
-  if (budget.wallClockS !== undefined) parts.push(`${budget.wallClockS}s`);
-  if (budget.maxTokens !== undefined) parts.push(`${budget.maxTokens} tokens`);
-  return parts.length > 0 ? `；预算 ${parts.join(' / ')}` : '';
-}
-
 /** description 单行化：YAML 块标量可带换行，拼进 job 文本会伪造清单行 */
 function oneLineDescription(description: string): string {
   return description.replace(/\s+/g, ' ').trim();
@@ -67,7 +56,7 @@ export function rosterLines(roster: readonly RosterEntry[]): string[] {
     ...roster.map((r) => {
       const desc = r.description === undefined ? '' : oneLineDescription(r.description);
       const head = desc.length > 0 ? `${r.preset}：${desc}` : r.preset;
-      return `- ${head}（consumes [${r.consumes.join(', ')}]，produces [${r.produces.join(', ')}]${budgetSuffix(r.budget)}）`;
+      return `- ${head}（consumes [${r.consumes.join(', ')}]，produces [${r.produces.join(', ')}]）`;
     }),
   ];
 }
@@ -88,7 +77,7 @@ export function graphCatalogLines(catalog: readonly GraphCatalogEntry[]): string
   ];
 }
 
-/** 注册表 → roster 素材面（run 侧与 studio 首轮共用）：preset.yml 元数据与 node-spec 预算搬运，零路由判断 */
+/** 注册表 → roster 素材面（run 侧与 studio 首轮共用）：preset.yml 元数据搬运，零路由判断（node-spec 预算档位已退役，ADR-035） */
 export function rosterEntries(registry: Registry): RosterEntry[] {
   return [...registry.specs.values()].map((spec) => {
     const meta = readPresetMeta(registry.dir, spec.id);
@@ -97,10 +86,6 @@ export function rosterEntries(registry: Registry): RosterEntry[] {
       consumes: [...spec.consumes],
       produces: [...spec.produces],
       ...(meta.description !== undefined ? { description: meta.description } : {}),
-      budget: {
-        wallClockS: spec.budget.wall_clock_s,
-        ...(spec.budget.max_tokens !== undefined ? { maxTokens: spec.budget.max_tokens } : {}),
-      },
     };
   });
 }

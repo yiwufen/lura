@@ -199,24 +199,19 @@ test('e2e 黑盒回归：无协议行为 → 零 node_* 事件，行为与 v1 �
 
 test('e2e 半写兜底：插件已报 completed 但进程挂死被杀 → timeout 归因（观察权威）', async (t: TestContext) => {
   const p = await setup(t);
-  // coder 夹具墙钟改 2s（既有模式：复制夹具改预算）。v5 收紧：1s 在全量套件并行负载下
+  // 显式 --node-time 2s（ADR-035：preset 墙钟不执法）。v5 收紧：1s 在全量套件并行负载下
   // 与桩进程启动+写协议行赛跑（先杀后写 = 归因路径不在本测试语义内），2s 消除竞态且语义不变
-  const presets = join(p.home, '..', 'presets-fast');
-  cpSync(FIXTURES, presets, { recursive: true });
-  const coderYml = join(presets, 'coder', 'node-spec.yml');
-  writeFileSync(coderYml, readFileSync(coderYml, 'utf8').replace('wall_clock_s: 1800', 'wall_clock_s: 2'));
-  const reg = loadRegistry(presets);
-
   const result = await runGraph({
     root: p.root,
     repoDir: p.repoDir,
     base: p.base,
-    graph: loadV2Graph(reg),
+    graph: loadV2Graph(registry),
     task: 't',
     fake: {
       behaviors: { coding: 'timeout' },
       plugins: { coding: { reasons: ['completed'] } },
     },
+    nodeTimes: { coding: 2 },
   });
   strictEqual(result.status, 'failed');
   const events = eventsOf(p, result);

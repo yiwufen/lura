@@ -104,15 +104,19 @@ test('presets: install 复制模板（不再物化 <home>/dsh 模型资产——
   // 纪律修法（ADR-024 决策 6）：tester 伴随输出 verify-code（outputs ⊋ produces 的伴随先例，零类型流变更）
   // 环境事实沉淀纪律（design ADR-023 增补 2026-11-12）：tester@1.2.0
   // 判据对账纪律（ADR-027 2026-11-27）：tester@1.3.0、implementer@1.2.0
-  // 预算档位修订（ADR-009 决策 10，2026-12-20）：req-analyst@1.3.0、arch@1.3.0，墙钟 900 → 3600
+  // 预算档位修订（ADR-009 决策 10，2026-12-20）：req-analyst@1.3.0、arch@1.3.0
   const tester = registry.specs.get('tester')!;
   strictEqual(tester.version, '1.3.0');
   strictEqual(tester.outputs['verify-code']?.path, '.dsh-outputs/verify-code.test.ts');
   strictEqual(registry.specs.get('req-analyst')?.version, '1.3.0');
-  strictEqual(registry.specs.get('req-analyst')?.budget.wall_clock_s, 3600, '需求节点墙钟档位（Codex 下 900 s 曾误杀）');
   strictEqual(registry.specs.get('arch')?.version, '1.3.0');
-  strictEqual(registry.specs.get('arch')?.budget.wall_clock_s, 3600);
   strictEqual(registry.specs.get('implementer')?.version, '1.2.0');
+  // 角色档位退役（ADR-035）：内置 preset 不再声明 wall_clock_s / max_tokens——预算来源只有 run 覆盖与异常兜底
+  for (const spec of registry.specs.values()) {
+    strictEqual(spec.budget?.wall_clock_s, undefined, `${spec.id} 不声明墙钟档位`);
+    strictEqual(spec.budget?.max_tokens, undefined, `${spec.id} 不声明 token 档位`);
+  }
+  strictEqual(registry.specs.get('implementer')?.budget?.max_attempts, 2, 'max_attempts 仍解析（仅记录，重试权威在图）');
   // 思路制品增补（design §13.1 2026-11-12）：解题型生产者声明 approach 伴随输出；
   // 验证/评估者与机械执行节点不产（独立验证角色/无方案选择空间）；composer 例外（routing-decision 即思路同构物）
   for (const id of ['arch', 'coder', 'conflict-resolver', 'generalist', 'implementer', 'ux-dev']) {
@@ -121,9 +125,10 @@ test('presets: install 复制模板（不再物化 <home>/dsh 模型资产——
   for (const id of ['composer', 'deployer', 'req-analyst', 'tester', 'ux-eval', 'verifier']) {
     strictEqual(registry.specs.get(id)?.outputs.approach, undefined, `${id} 不产思路制品`);
   }
-  // ADR-010 决策 10/11/12：composer@1.3.0——graph 可选输出（拒绝出口）+ 四维决策记录 + 需求成立性先行
+  // ADR-010 决策 10/11/12：composer——graph 可选输出（拒绝出口）+ 四维决策记录 + 需求成立性先行；
+  // 1.4.0：roster 不再携带预算（ADR-035）
   const composerSpec = registry.specs.get('composer')!;
-  strictEqual(composerSpec.version, '1.3.0');
+  strictEqual(composerSpec.version, '1.4.0');
   strictEqual(composerSpec.outputs['graph']?.optional, true, 'graph 为可选输出（不产图时只写决策记录）');
   ok(composerSpec.completion.includes('需求成立性'), '完成标准含需求成立性检查');
   ok(composerSpec.completion.includes('"交付充分性"'), '决策记录四维');

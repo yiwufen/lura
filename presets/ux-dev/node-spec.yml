@@ -21,4 +21,3 @@ completion: |-
   ——它把②中的会话计划落盘为人审依据，各维度有则必述，无则不硬凑。
   提交保持纯净——inputs/ 与 .dsh-outputs/ 是流水线内部目录，永不进分支；
   不要写 .dsh/skills/（经验执笔归 ux-eval，你只消费）。
-budget: { wall_clock_s: 3600, max_tokens: 60000000 }  # 3600：2026-09-09 rmttt5jernjsc 撞 1800 墙钟（任务未竟非故障），用户拍板放宽
