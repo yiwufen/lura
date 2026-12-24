@@ -123,7 +123,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 
 事件词表见 [events/types.ts](../src/events/types.ts)，追加和回放分别见 [log.ts](../src/events/log.ts)、[fold.ts](../src/events/fold.ts)。调度状态只从事件推导，展示状态见 §6.13。启动事件记录本次任务、基线、图、桩身份与覆盖项。恢复时跟随已记录的身份，旧日志缺身份时按真跑处理并提示。人工门禁确认沿用 `interrupt_fired`，显式放弃记 `run_terminal` 的 aborted 状态。失败详情随 `attempt_failed.detail` 落日志（重试反馈的求值源），超长按码点截断到 4000。
 
-图修订使用 control 事件 `graph_revised`（[ADR-037](./decisions.md#adr-037)），事件闭集共 20 类。该事件记录单调修订号、父修订、当前图身份、`graphs` ref 内相对路径、来源、节点执行语义哈希与前一版哈希，failed run 同时续命时带 `reopen: true`。`graph_adopted` 只代表初始执行图 r1，`state.adopted` 保持 composer 决策锚点不被修订覆盖。fold 在消费事件时给 `node_ready` 与 `run_reopened` 实例赋当前修订号，并保留与事件序号对齐的路由、门禁修订侧表；不改变既有 `routes`、`gates`、`nodeFacts` 对象的形状，不持久化修订状态。旧日志没有 `graph_revised` 时全部按 r1 单版本语义重放。instance verdict 也随 `contract_checked` 落到实例，调度不再直接采用可能来自旧定义的全局 verdict。`graph_revised {reopen:true}` 清终态并把 run 置回 running，后续 `run_reopened` 清除待补齐语义，崩溃窗口见 §6.9.1。
+图修订使用 control 事件 `graph_revised`（[ADR-037](./decisions.md#adr-037)），事件闭集共 20 类。该事件记录单调修订号、父修订、当前图身份、`graphs` ref 内相对路径、来源、节点执行语义哈希与前一版哈希，failed run 同时续命时带 `reopen: true`。`graph_adopted` 只代表初始执行图 r1，`state.adopted` 保持 composer 决策锚点不被修订覆盖。fold 在消费事件时给 `node_ready` 与 `run_reopened` 实例赋当前修订号，并保留与事件序号对齐的路由、门禁修订侧表；不改变既有 `routes`、`gates`、`nodeFacts` 对象的形状，不持久化修订状态。修订相关性的纯查询收口在 `src/scheduler/revision.ts`：实例相关 = 定义兼容（任意相位，`revisionRelevant`）；路由相关 = 触发端在路由发生修订与当前修订的哈希一致（`relevantRoutes`，goto 定义变化不抹掉已触发义务）；门禁相关 = 两端哈希一致（`relevantGates`）。就绪扫描把兼容节点的旧修订 ready 以新实例名重新就绪，节点最近就绪取全部相关实例，复用成功不跳过新鲜度与路由消费判定；终态判定逐节点取唯一归宿。旧日志没有 `graph_revised` 时全部按 r1 单版本语义重放。instance verdict 也随 `contract_checked` 落到实例，调度不再直接采用可能来自旧定义的全局 verdict。`graph_revised {reopen:true}` 清终态并把 run 置回 running，后续 `run_reopened` 清除待补齐语义，崩溃窗口见 §6.9.1。
 
 ### 6.5.1 图修订哈希与存档
 
@@ -177,8 +177,8 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - 写侧 `resumeRun` 在 `resume --retry` 且进入时已 failed 时：先按普通 resume 收敛孤儿与未收集 attempt（续命路径收敛失败不止步，避免重开后遗留 running 相位落死锁判定），再对每个目标追加一条 `run_reopened` control 事件——原子清终态并生成 ready 实例，随后交 `runGraph` 按既有就绪/派发/路由语义续跑。`delivered`/`aborted` 保持幂等零事件；非终态 run 带 `--retry` 等价普通 resume。
 - fold 给 `run_reopened` 创建的实例标 `reopened`（推导字段，非持久）：该首个尝试不继承自动重试退避（`retryBackoffMs` 前置短路），人已经等过、点击即派发；之后的自动重试仍按图退避。
 - 读面共用同一目标选择：`reconcile` 的 `RunView.reopenable`（failed ∧ 有可续目标）供 Web 按钮与 `status` 列表标记；`report`/`status` 在失败终态后给出 `lura resume … --retry` 命令。
-- 配合图修订时，`resume --graph <name|path>` 是唯一入口（[ADR-037](./decisions.md#adr-037)）。候选图静态验证通过后，先用旧图收敛孤儿与未收集 attempt 并确认无在途实例，再归档并落 `graph_revised`。进入时已 failed 且带 `--retry` 时，修订事件带 `reopen: true`，随后按新图调用 `reopenTargets` 并为每个目标落 `run_reopened`。failed 带新图但无 `--retry` 明确拒绝，delivered 与 aborted 拒绝修订，非终态 interrupted 可修订后继续。
-- `graph_revised {reopen:true}` 已落盘而 `run_reopened` 未落的崩溃窗口必须可确定性补齐：再次 resume 时识别当前修订上待完成的 failed 重开，按新图重算目标并补 `run_reopened`，已有目标实例则不再重复追加。新图移除原失败节点时无目标，修订事件清除旧终态后直接按新图继续；若原失败节点保留未变，即使同时新增其他节点，续命目标也不能丢失。
+- 配合图修订时，`resume --graph <name|path>` 是唯一入口（[ADR-037](./decisions.md#adr-037)）。候选图静态验证通过后，先用旧图收敛孤儿与未收集 attempt 并确认无在途实例，再归档并落 `graph_revised`。进入时已 failed 且带 `--retry` 时，修订事件带 `reopen: true`，随后按新图调用 `reopenTargets` 并为每个目标落 `run_reopened`。failed 带新图但无 `--retry` 明确拒绝，delivered 与 aborted 拒绝修订，非终态 interrupted 可修订后继续；收敛过程使 run 转为 failed 时同样拒绝本次修订（零修订事件，带 `--retry` 重新提交）。run 仍在规划段（`adopted === null` 且当前图含构图节点）或候选图含构图节点时拒绝修订。`confirm --abort` 不解析执行图：`abortRun` 只需 run、日志、repo 与在途表，旧图不可回读也可放弃。
+- `graph_revised {reopen:true}` 已落盘而 `run_reopened` 未落的崩溃窗口必须可确定性补齐：再次 resume 时以最后一条 `graph_revised`（须带 `reopen` 且其后无 `run_terminal`）自己的节点哈希为准，逐轨补仍停在旧修订的失败轨，没有失败轨时补路由回退目标；已在重开修订上就绪的目标不重复追加。新图移除原失败节点时无目标，修订事件清除旧终态后直接按新图继续；若原失败节点保留未变，即使同时新增其他节点，续命目标也不能丢失。
 
 ### 6.10 节点代理协议落地（v1.5 / M5）
 

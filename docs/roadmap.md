@@ -78,7 +78,7 @@
 | 关卡 | 已有证据 | 剩余工作与限制 |
 |---|---|---|
 | 文档先行 | ADR-037 九项决策；设计 §6.5 派发期冻结与修订感知就绪；实现 §5 / §6.5.1 / §6.9 / §6.9.1；usage / README / 插件 references 同步（`skill:refs:check` 零漂移） | — |
-| 实现与离线回归 | `graph_revised` 事件与 fold 推导（修订号、实例修订、路由/门禁修订侧表）；`refs/run/<id>/graphs` 追加式存档与孤儿版本回收；执行语义哈希与兼容复用；旧 ready/running 隔离、预算跨修订累计、实例名避让历史；崩溃窗口确定性补齐 `run_reopened`。`test/revision.test.ts` 钉住复用、传播、隔离、预算、命名与终态拒绝；并行 fanout 红回授全轨重臂回归保持通过 | 未做真模型冒烟：桩已覆盖修订、复用、隔离与崩溃恢复路径，本次无新增真跑授权 |
+| 实现与离线回归 | `graph_revised` 事件与 fold 推导（修订号、实例修订、路由/门禁修订侧表）；`refs/run/<id>/graphs` 追加式存档与孤儿版本回收；执行语义哈希与兼容复用；旧 ready/running 隔离、预算跨修订累计、实例名避让历史；崩溃窗口确定性补齐 `run_reopened`。`test/revision.test.ts` 钉住复用、传播、隔离、预算、命名与终态拒绝；并行 fanout 红回授全轨重臂回归保持通过。2026-12-24 评审修复（ADR-037 修订一）：修订后调度态推导与直接 resume 等价（旧 ready 轨重排、未消费路由延续、门禁确认延续、终态逐节点）、规划段拒绝修订、收敛致 failed 须 `--retry`、abort 不解析图，差分回归见 `test/revision-parity.test.ts` | 未做真模型冒烟：桩已覆盖修订、复用、隔离与崩溃恢复路径，本次无新增真跑授权 |
 | 读面与出口 | report 头行 `修订：r<n>` 与修订历史；Web run 页修订记录、`GET /graph?rev=N`、resume 转发与 confirm 拒绝；reconcile / eval reader 识别 `graph_revised`；gc 长期保留 graphs ref | 旧日志无存档时读面诚实降级；规划图与采纳图同名的采纳窗口按「r1 已有成功实例不在存档图中」判定 |
 
 <a id="authorization"></a>

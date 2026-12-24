@@ -268,22 +268,24 @@
 **状态**　现行。第二期「调整后继续」按 [ADR-037](#adr-037) 落地为显式提交新图修订，节点级参数仍作为 run 既定事实不原地覆盖。
 
 <a id="adr-037"></a>
-### ADR-037 · run 图修订：派发期冻结与显式版本切换（2026-12-23）
+### ADR-037 · run 图修订：派发期冻结与显式版本切换（2026-12-23；修订一 2026-12-24）
 
 **决策**
 1. **冻结粒度是单次派发及其在途集合。** 当前图修订在派发开始到全部在途实例收尾之间不回变。运行中的节点永远只按一个定义执行。历史实例、分支、制品、事件与已接受过的图版本永久不回变。run 可以在没有在途实例的安全边界接受新的图修订，既有 run、基线、任务与已完成结果继续存在。
-2. **唯一修订入口是 `resume --graph <name|path>`。** 活跃 supervisor 持有写锁期间不能改图。`interrupted` 可直接提交修订。进入时已 `failed` 的 run 必须同时传 `--retry`，缺 `--retry` 时明确拒绝而不静默忽略图参数。`delivered` 与 `aborted` 拒绝修订。`confirm` 不接受 `--graph`，避免绕过唯一写入口。
-3. **修订前先验证并收敛旧修订。** 候选图走与初始图相同的解析和静态验证。非法图不产生事件、不改变图版本。孤儿与未收集 attempt 先用旧图按 crash 收敛并移除 worktree，确认无在途实例后才能切换。候选图与当前图执行语义相同则不落修订事件，保持幂等。
+2. **唯一修订入口是 `resume --graph <name|path>`。** 活跃 supervisor 持有写锁期间不能改图。`interrupted` 可直接提交修订。进入时已 `failed` 的 run 必须同时传 `--retry`，缺 `--retry` 时明确拒绝而不静默忽略图参数。`delivered` 与 `aborted` 拒绝修订。`confirm` 不接受 `--graph`，避免绕过唯一写入口。修订只作用于执行图：run 仍在规划段（composer 尚未采纳执行图）时拒绝修订，候选图含构图节点（产出 graph 制品）时也拒绝——规划只在发起时进行，修订不重新引入规划。
+3. **修订前先验证并收敛旧修订。** 候选图走与初始图相同的解析和静态验证。非法图不产生事件、不改变图版本。孤儿与未收集 attempt 先用旧图按 crash 收敛并移除 worktree，确认无在途实例后才能切换。收敛使 run 转为 failed 时（在途实例按 crash 判死且无重试与路由可走）本次修订不被接受：failed 的修订必须显式带 `--retry`（决策 2），收敛事件本身是事实、保留。候选图与当前图执行语义相同则不落修订事件，保持幂等。
 4. **新增 control 事件 `graph_revised`。** 形态为 `{ type, rev, parent, graph, path, by: 'user', source, node_hashes, prev_node_hashes, reopen? }`。`graph_adopted` 继续只表示初始执行图 r1，`state.adopted` 继续保留 composer 原始决策锚点，不在修订后覆盖。修订号与实例所属修订由 fold 依事件发生时序推导，`node_ready` 与 `run_reopened` 的字段形态不变，不新增持久状态。事件闭集扩为 20 类，仍属于运行时原有 control 事实。
-5. **执行语义哈希决定复用。** 节点哈希覆盖节点名、解析后的 preset id/version、NodeSpec、数据入边及 when、fanout、retry、与该节点相关的 failure routes 与 interrupts，并纳入直接数据上游的节点哈希，使上游语义变化沿依赖传播。图名、版本号和 `description` 等纯展示元数据不进入哈希。当前修订中哈希未变且已有有效成功实例的节点复用既有制品与分支，不重新派发。新加入、定义变化或受变化上游影响的节点重跑。已移除节点不阻塞终态、不派发，历史与制品保留。
-6. **历史隔离，预算累计。** 旧修订的 ready/running 实例不得进入当前修订派发。旧定义产生的 verdict、升级放弃、conflict、门禁与路由重臂事实不污染当前修订。自动重试次数与路由反馈预算跨修订累计，改图不能重置已消耗额度。新 attempt 与 fanout 实例名避开该 run 全部历史实例名。
-7. **失败重开跨修订保持原子性语义。** 对 failed run 提交修订并 `--retry` 时，`graph_revised` 可带 `reopen: true` 清除旧终态。随后按新图当前定义计算续命目标并落 `run_reopened`。若旧失败节点已被移除，清除终态后新图可独立收敛。若崩溃落在 `graph_revised` 与 `run_reopened` 之间，再次 resume 必须确定性补齐缺少的 `run_reopened`，且不得重复追加。
+5. **执行语义哈希决定复用。** 节点哈希覆盖节点名、解析后的 preset id/version、NodeSpec、数据入边及 when、fanout、retry、与该节点相关的 failure routes 与 interrupts，并纳入直接数据上游的节点哈希，使上游语义变化沿依赖传播。图名、版本号和 `description` 等纯展示元数据不进入哈希。哈希未变的节点，其历史成功实例继续作为下游输入与反馈证据的来源（复用是制品查询，不等于节点完成）。节点是否完成由事件时序推导，与普通 resume 同一判定：全部期望轨（fanout 为首次物化解析出的 1…N）的最新实例都已成功登记，没有晚于其最近一次就绪的上游重登记，也没有尚未被后续就绪消费的兼容路由。新加入、定义变化或受变化上游影响的节点重跑。已移除节点不阻塞终态、不派发，历史与制品保留。
+6. **历史隔离，预算累计。** 旧修订的 ready/running 实例不得进入当前修订派发；定义未变节点的旧修订 ready 轨是尚未执行的工作包，在当前修订以新实例名重新就绪。旧修订的 routed（verdict 回环、升级放弃、conflict）只要触发端节点定义未变，就是同一执行语义下的事实，按事件时序参与重臂、放弃与 conflict 阻断，并被该节点之后的新就绪消费；触发端定义已变的旧事实隔离，旧定义产生的 verdict 不参与当前出口求值。人工门禁两端节点定义都未变时已确认事实延续，任一端变化须重新确认（[ADR-009](#adr-009) 决策 3）。自动重试次数与路由反馈预算跨修订累计，改图不能重置已消耗额度。新 attempt 与 fanout 实例名避开该 run 全部历史实例名。
+7. **失败重开跨修订保持原子性语义。** 对 failed run 提交修订并 `--retry` 时，`graph_revised` 可带 `reopen: true` 清除旧终态。随后按新图当前定义计算续命目标并落 `run_reopened`。若旧失败节点已被移除，清除终态后新图可独立收敛。若崩溃落在 `graph_revised` 与 `run_reopened` 之间，再次 resume 必须确定性补齐缺少的 `run_reopened`，且不得重复追加：补齐以带 `reopen` 的那次修订事件自己的节点哈希为准，逐轨补仍停在旧修订的失败轨；没有失败轨时同样补路由回退目标。一条 `run_reopened` 只代表一条轨，已在重开修订上就绪的目标不重复追加。
 8. **图版本存于 git。** run 级 `refs/run/<id>/graphs` 以追加提交保存 `r<rev>/graph.yml`。同路径同内容幂等，已接受版本的不同内容拒绝覆盖。首次修订至少归档旧图 r1 与新图。不含 composer 的显式起始图在 `run_started` 时归档 r1；含 composer 的起始图属于规划段，composer 在 `graph_adopted` 时归档采纳图为执行图 r1。若崩溃发生在新图存档与 `graph_revised` 之间，该存档尚未被接受，下次修订可回收该孤儿版本；已接受版本不回退。旧日志若显式路径图从未存档，读面诚实降级，不伪造历史原文。`gcRefs` 对 delivered run 长期保留 mainline、artifacts 与 graphs。
 9. **读面呈现修订历史。** `reconcile`、report、Web detail 与 eval reader 识别 `graph_revised`。报告和 run 页显示当前图与 `r<rev>`，保留原 composer 采纳记录，节点时间线标注实例修订。Web `GET /graph?rev=N` 回读历史版本，缺省读当前修订。`graphs save` 默认沉淀当前修订，可回读最新存档时优先用它。
 
 **理由**　冻结要保护的是确定性重放、回归因审计、派发一致性、结果复用和预算公平，不是要求一张图陪 run 走到永久。把冻结放宽到整次派发期，既保住在途实例看到稳定定义，也允许用户修掉失败节点、调整后续流程、替换失效分支或删去不必要节点。复用以有效输入语义而非节点名字为依据，避免整图重跑浪费已完成工作；旧事实按定义隔离，避免已失效的 verdict 或路由继续影响新图；预算全局累计，避免通过改图刷额度。
 
-**状态**　现行。运行时的六项资产、图是数据、状态由 fold 推导、attempt 间零共享状态与登记信任边界均不变。
+**修订一理由（2026-12-24）**　首版把「修订感知」实现成「只认当前修订号」：旧 ready 轨被排除后 fanout 期望基数塌缩（三轨只剩一轨即判完备，提前交付）；旧路由被隔离后未消费的回环不再重臂，红报告之后的修复与复验丢失；门禁确认丢失后重复暂停；可复用成功被当成完成判定，复验读到旧红。原则收口为：修改图中无关部分后，其余部分的执行行为应与直接 resume 一致——复用（制品查询）、完成（新鲜度 + 未决义务 + 期望轨）与可派发性（只认当前修订实例）分开推导。附带收口：规划段拒绝修订、收敛致 failed 须显式 `--retry`、`confirm --abort` 不解析执行图（放弃不执行图，旧图不可回读也可放弃）。
+
+**状态**　现行（修订一替代决策 2、3、5、6、7 的相应表述）。运行时的六项资产、图是数据、状态由 fold 推导、attempt 间零共享状态与登记信任边界均不变。
 
 ## 四、节点、预算、模型与平台
 
@@ -293,7 +295,7 @@
 **决策**
 1. interrupt 词汇封闭：`on` 取值 `manual-confirm`（人工门禁）与 `env-changed`（词汇预留，解析合法、运行时永假）。未知值 parse 层拒绝。
 2. 触发时点 = 消费者派发时：输入边满足、`when` 先行，fan-in 试合并与 worktree 物化之前。被拦的消费者不 spawn、不消耗 attempt、不触发试合并。
-3. 暂停语义：已 spawn 实例自然跑完并登记；被挡下游不再派发；无在跑且无就绪可派发时派发循环退出，run 处 interrupted（非终态）。`interrupt_fired` 记 edge 与 on 原文，awaiting 由 fold 推导。一次性门禁：已落 `interrupt_fired` 的边 run 内视为已确认，重臂后不重复拦。
+3. 暂停语义：已 spawn 实例自然跑完并登记；被挡下游不再派发；无在跑且无就绪可派发时派发循环退出，run 处 interrupted（非终态）。`interrupt_fired` 记 edge 与 on 原文，awaiting 由 fold 推导。一次性门禁：已落 `interrupt_fired` 的边 run 内视为已确认，重臂后不重复拦；跨图修订的延续与失效见 [ADR-037](#adr-037) 决策 6。
 4. 放行与放弃：`confirm` 放行续跑；`confirm --abort` 显式放弃，下游 cancelled，run_terminal 为 `aborted`（主动放弃不是失败，mainline 停在已集成位置）；`resume` 对 interrupted 态与 confirm 等价。
 5. 静态规则：interrupts 只能挂数据边 leg；同边重复声明拒绝；与出环边 `when` 可共存（when 先、gate 后）。
 6. 回收细则：成功 run 长期保留 `run/<id>/mainline` 与 `run/<id>/artifacts`，实例分支 gc 时清；失败与 aborted run 全量保留最近 5 个，更早整 run 清；镜像 label `org.dsh-orchestra.run=<runId>`，gc 清该 label 且 run 已终态或查不到事件日志的镜像；共享缓存默认限额 10 GiB、超限 LRU、可配置；gc 动作输出明细，支持 `--dry-run` 预览。

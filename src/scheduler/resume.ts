@@ -12,9 +12,9 @@ import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import type { FrozenGraph } from '../graph/loader.ts';
 import type { Registry } from '../nodespec/registry.ts';
-import { fold, type FoldState } from '../events/fold.ts';
+import { fold, type FoldState, type InstState } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
-import type { Envelope } from '../events/types.ts';
+import type { Envelope, GraphRevisedEvent } from '../events/types.ts';
 import { removeWorktree } from '../repo/worktree.ts';
 import { archiveGraphVersion, discardUnacceptedGraphVersion, listGraphVersions, readGraphVersionText } from '../repo/graphs.ts';
 import { graphNodeHashes, graphPlanHash } from '../graph/revision.ts';
@@ -22,7 +22,14 @@ import { runGraph, failAttemptNow, type RunCtx, type RunResult } from './loop.ts
 import { reopenTargets, type ReopenTarget } from './reopen.ts';
 import { ensureGroupDead } from './process.ts';
 import { NodeEventTail, pluginTurnText, refineFailureKind } from './nodeevents.ts';
-import { currentRevision, instanceRevision, nextAttempt, revisionHashes, revisionRelevant } from './revision.ts';
+import {
+  currentRevision,
+  instanceRevision,
+  nextAttempt,
+  relevantRoutes,
+  revisionHashes,
+  revisionRelevant,
+} from './revision.ts';
 
 export interface GraphRevisionRequest {
   graph: FrozenGraph;
@@ -63,43 +70,49 @@ export interface ResumeOptions {
   retry?: boolean;
 }
 
-function pendingGraphReopen(events: Envelope[]): Envelope | null {
-  let last: Envelope | null = null;
+type PendingReopen = GraphRevisedEvent & Envelope;
+
+/** graph_revised{reopen:true} 已落而 run_reopened 未全落：其后无 run_terminal 的最后一条带 reopen 的修订事件。 */
+function pendingGraphReopen(events: Envelope[]): PendingReopen | null {
+  let last: PendingReopen | null = null;
   for (const ev of events) {
-    if (ev.type === 'graph_revised' && ev.reopen === true) last = ev;
-    else if (ev.type === 'run_terminal') last = null;
+    if (ev.type === 'run_terminal') last = null;
+    else if (ev.type === 'graph_revised') last = ev.reopen === true ? ev : null;
   }
   return last;
 }
 
-/** graph_revised{reopen:true} 与 run_reopened 之间崩溃：只补仍未在当前修订出现的失败轨。 */
-function pendingReopenTargets(state: FoldState, graph: FrozenGraph): ReopenTarget[] {
-  const hashes = graphNodeHashes(graph);
-  const rev = currentRevision(state);
-  const latest = new Map<string, { inst: string; node: string; attempt: number; slot?: number; phase: string; rev: number }>();
-  for (const [name, s] of state.insts) {
-    if (!graph.nodes.some((n) => n.name === s.node)) continue;
-    if (!revisionRelevant(state, s, hashes)) continue;
+/**
+ * 崩溃窗口补齐（规则同 reopen.ts）：以重开修订事件自己的节点哈希为准，逐轨补最新实例仍停在旧修订的失败轨；
+ * 没有失败轨时补路由回退目标。已在重开修订上出现的轨不重复追加。
+ */
+function pendingReopenTargets(state: FoldState, pending: PendingReopen): ReopenTarget[] {
+  const hashes = pending.node_hashes;
+  const rev = pending.rev;
+  const stale = (s: InstState): boolean => instanceRevision(s) !== rev;
+  const latest = new Map<string, InstState>();
+  for (const s of state.insts.values()) {
+    if (!Object.hasOwn(hashes, s.node) || !revisionRelevant(state, s, hashes)) continue;
     const key = `${s.node}#${s.slot ?? 0}`;
     const cur = latest.get(key);
-    if (!cur || s.attempt > cur.attempt) {
-      latest.set(key, {
-        inst: name,
-        node: s.node,
-        attempt: s.attempt,
-        ...(s.slot !== undefined ? { slot: s.slot } : {}),
-        phase: s.phase,
-        rev: instanceRevision(s),
-      });
-    }
+    if (!cur || s.attempt > cur.attempt) latest.set(key, s);
   }
-  const out: ReopenTarget[] = [];
-  for (const s of latest.values()) {
-    if (s.phase !== 'failed' || s.rev === rev) continue;
+  const targetOf = (s: InstState): ReopenTarget => {
     const next = nextAttempt(state, s.node, s.slot);
-    out.push({ node: s.node, attempt: next.attempt, ...(s.slot !== undefined ? { slot: s.slot } : {}), inst: next.inst });
+    return { node: s.node, attempt: next.attempt, ...(s.slot !== undefined ? { slot: s.slot } : {}), inst: next.inst };
+  };
+  const failed = [...latest.values()].filter((s) => s.phase === 'failed' && stale(s));
+  if (failed.length > 0) {
+    return failed
+      .sort((a, b) => a.node.localeCompare(b.node) || (a.slot ?? 0) - (b.slot ?? 0))
+      .map(targetOf);
   }
-  return out;
+  const routes = relevantRoutes(state, hashes);
+  const lastRouted = routes[routes.length - 1];
+  if (lastRouted === undefined) return [];
+  const tracks = [...latest.values()].filter((s) => s.node === lastRouted.to);
+  if (tracks.length !== 1 || tracks[0]!.slot !== undefined || !stale(tracks[0]!)) return [];
+  return [targetOf(tracks[0]!)];
 }
 
 export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
@@ -112,9 +125,10 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
   let state = fold(existing);
 
   // ADR-037 崩溃窗口：graph_revised{reopen:true} 已落而 run_reopened 未全落。
-  // 先按当前图补齐缺少的失败轨；已有当前修订实例的轨不重复追加。
-  if (pendingGraphReopen(existing) !== null && state.terminal === null && state.run) {
-    for (const target of pendingReopenTargets(state, opts.graph)) {
+  // 以该事件自己的节点哈希补齐缺少的 run_reopened；已在重开修订上出现的轨不重复追加。
+  const pendingReopen = pendingGraphReopen(existing);
+  if (pendingReopen !== null && state.terminal === null && state.run) {
+    for (const target of pendingReopenTargets(state, pendingReopen)) {
       if (!state.insts.has(target.inst)) {
         log.append({ type: 'run_reopened', by: 'user', ...target });
       }
@@ -140,6 +154,17 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     if (entryFailed && opts.retry !== true) {
       throw new Error(
         `resume --graph：run '${opts.runId}' 已 failed，修订图必须同时带 --retry（ADR-037）`,
+      );
+    }
+    // 修订只作用于执行图：规划只在发起时进行一次，不重新引入 composer。
+    if (opts.revision.graph.nodes.some((n) => n.spec.produces.includes('graph'))) {
+      throw new Error(
+        `resume --graph：候选图 '${opts.revision.graph.id}' 含构图节点（产出 graph 制品），不能作为修订——规划只在发起时进行（ADR-037）`,
+      );
+    }
+    if (state.adopted === null && opts.graph.nodes.some((n) => n.spec.produces.includes('graph'))) {
+      throw new Error(
+        `resume --graph：run '${opts.runId}' 仍在规划段（执行图尚未采纳），不能修订——待规划采纳后再提交修订（ADR-037）`,
       );
     }
   } else if (state.terminal?.status && !reopenEligible) {
@@ -246,6 +271,14 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
 
   state = fold(log.readAll());
 
+  // 修订前收敛把 run 判成 failed（在途实例按 crash 判死且无重试与路由可走）：failed 的修订必须显式 --retry。
+  // 收敛事件本身是事实、保留；本次不接受修订（零修订事件、零存档）。
+  if (revising && opts.retry !== true && state.terminal?.status === 'failed') {
+    throw new Error(
+      `resume --graph：修订前按旧图收敛使 run '${opts.runId}' 转为 failed，本次修订未被接受；请带 --retry 重新提交（ADR-037）`,
+    );
+  }
+
   // ADR-037 图修订：候选图已过同一静态验证；此处归档并落 graph_revised。同语义候选已按普通 resume 走下方路径。
   if (revising) {
     const revision = opts.revision!;
@@ -276,9 +309,9 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     }
     await archiveGraphVersion(opts.repoDir, opts.runId, nextRev, revision.text);
 
-    // 进入时已 failed 的 run 已在上方强制要求 --retry；非终态 run 在收敛中判失败时，
-    // 修订即继续（设计 §6.9.1：非终态 interrupted 可修订后继续），由新图决定失败轨是否获得新尝试。
-    const reopen = entryFailed || state.terminal?.status === 'failed';
+    // failed 的修订已在上方强制要求 --retry（进入时已 failed，或收敛中判失败）：修订事件带 reopen 清除终态，
+    // 随后按新图计算续命目标（设计 §6.9.1）。
+    const reopen = state.terminal?.status === 'failed';
     log.append({
       type: 'graph_revised',
       rev: nextRev,

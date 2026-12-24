@@ -207,7 +207,7 @@ retry:
 | 实例数动态（图同构） | `fanout: {source, count}`——分解制品的结构化字段声明工作包，N 在节点首次就绪时解析（[ADR-008](./decisions.md#adr-008)）。**结构不变，基数是派发参数**（实例轨，不扩图） | v3 |
 | 路由选择动态 | 走哪条**已声明的**边，由 verdict 现场决定 | v2 |
 | 初始计划动态 | 组合节点产出图制品 → 静态验证 → `graph_adopted` 采纳为执行图 r1（两段式，[ADR-010](./decisions.md#adr-010)）。自动规划不修改已进入执行的 run。拒绝记录 → 诚实地板终态，不进执行 | v5 |
-| 安全边界的显式图修订 | 没有在途实例时，用户经 `resume --graph` 提交经同一静态验证的新修订（[ADR-037](./decisions.md#adr-037)）。历史版本永久只读，语义未变且上游未变的成功结果复用，变化节点重跑，重试与路由预算跨修订累计。活跃派发期间不读新定义 | 现行 |
+| 安全边界的显式图修订 | 没有在途实例时，用户经 `resume --graph` 提交经同一静态验证的新修订（[ADR-037](./decisions.md#adr-037)）。历史版本永久只读，语义未变且上游未变的成功结果复用，变化节点重跑，重试与路由预算跨修订累计。修订后定义未变节点的续跑与直接 resume 等价：未派发的就绪轨、未消费的回环路由、已确认的门禁与已放弃节点都按事件时序延续；规划段与 failed（无 `--retry`）拒绝修订。活跃派发期间不读新定义 | 现行 |
 | 执行中结构突变 | **永不做**——在途实例始终只跑单一修订，调度器不在派发中途插入或移除节点。结构变化只发生在图成为该修订执行对象之前，或全部在途实例收尾后的显式安全边界。这是薄执行器能守住的原因 | — |
 
 **不做子图**：图不能当节点，执行器不递归调用自己。跨 run 的编排（接力、持环、发散多验证）由会话层承担（[ADR-024](./decisions.md#adr-024) 决策 5、[ADR-026](./decisions.md#adr-026) 决策 3）。
@@ -441,7 +441,7 @@ while run 未终态:
 - **单写者由 run 级锁构造性强制（2026-09-10 增补）**：每个 run 至多一个 supervisor 进程——写者入口（run / resume / confirm / confirm --abort）在触碰事件日志前先取 `locks/<run>.lock`（O_EXCL 创建，内容 = 持有者 pid + 时刻）；已存在则 `kill(pid, 0)` 探活：活着 → 诚实拒绝（拒绝信息带 pid 与锁路径），死了 → 接管（unlink 后重建）。防线全在获取侧，正确性不依赖释放（崩溃残留死锁由下次探活自动接管；pid 复用只会误判"活"→ 拒绝，保守方向安全）。先锁后读关死"重放过期快照"窗口：拿到锁 ⇒ 无并发写者 ⇒ 读到的必是终局。多 run 并发不受影响（per-run 锁，R8 语义）。**运行基座口径**：进程管理承诺 POSIX 语义（进程组、信号序列、signal 0 探活）；v1–v6 未以 Windows 为目标，2026-09-11 起立项，现行方言与权限见 [ADR-020](./decisions.md#adr-020)、[ADR-031](./decisions.md#adr-031)。
 - **stop = Ctrl+C 语义的命令化（2026-09-10 增补）**：`stop` 把终端 Ctrl+C 开放为命令/web 动作——生命周期信号转发，**非写者**（不取写者锁、不落节点事件、不动图与参数）。语义：读锁探活 → 活 supervisor 则发 SIGINT（优雅关闭：终止子进程组、run 驻留非终态）→ 等退出后报告后续动作（resume 续跑 / confirm --abort 放弃）；无 supervisor（终态幂等 / interrupted / 崩溃遗留）则诚实报告状态与下一步。优雅关闭路径落 control 事件 `stop_requested`（"为什么停"从猜测变为日志事实，stop 与 Ctrl+C 同受益）。**中间态对账**：stop 不发明新状态种类——被杀 attempt 留孤儿（resume 收敛）、登记中途停无半登记（CAS 构造）、worktree 驻留非终态（resume 重物化 / gc 保守保留）、死锁探活接管，全部落在既有崩溃恢复收敛面内。与"执行中干预"红线的关系：干预指改冻结图/参数/路由；停止是生命周期动作，不越线（[ADR-011](./decisions.md#adr-011) 决策 3 增补）。
 - **失败 run 续命（[ADR-034](./decisions.md#adr-034)）**：`failed` 不再是永久吸收终态——用户显式动作（`resume --retry` / Web「继续执行」）落一条 `run_reopened` control 事件，原子清除终态并为失败轨各生成一个 ready 实例（fanout 多轨同失败全部重臂；无失败轨时回退最后一条 routed 的 goto）。续命沿用当前图修订与 resume 收敛面：兼容当前定义且上游未变的已完成节点不重跑、制品与历史保留、run ID 不变；每次调用只加一次，不自动循环；`delivered`/`aborted` 保持幂等。目标选择是 `reopenTargets` 纯函数，写侧与读面（reconcile 的 `reopenable`、report/status 提示）共用。
-- **run 图修订（[ADR-037](./decisions.md#adr-037)）**：唯一写入口是 `resume --graph <name|path>`。候选图先走完整静态验证，旧修订的孤儿与未收集 attempt 先按原图收敛且确认无在途实例，然后落 `graph_revised` control 事件。事件记录父修订、当前图身份、存档路径、来源、各节点执行语义哈希与旧哈希，failed run 同时续命时可带 `reopen: true`。fold 按事件时序给实例赋所属修订号，当前派发、门禁、conflict、verdict 与重臂只认兼容当前定义的实例或事实，自动重试和路由预算则跨修订累计。图版本经 `refs/run/<id>/graphs` append-only 保存到 git，当前图与历史版本都由读面回读，缺失旧存档时诚实降级。
+- **run 图修订（[ADR-037](./decisions.md#adr-037)）**：唯一写入口是 `resume --graph <name|path>`。候选图先走完整静态验证，旧修订的孤儿与未收集 attempt 先按原图收敛且确认无在途实例，然后落 `graph_revised` control 事件。事件记录父修订、当前图身份、存档路径、来源、各节点执行语义哈希与旧哈希，failed run 同时续命时可带 `reopen: true`。fold 按事件时序给实例赋所属修订号；派发只认当前修订实例，复用、重臂、门禁、conflict、放弃与终态判定按定义兼容性跨修订延续（旧 ready 以新实例在当前修订重新就绪），自动重试和路由预算则跨修订累计。图版本经 `refs/run/<id>/graphs` append-only 保存到 git，当前图与历史版本都由读面回读，缺失旧存档时诚实降级。
 - 登记以 `(run, node, attempt)` 为键，崩溃重放后已登记的直接跳过；
 - 子进程孤儿在重放时按未完成 attempt 处理；
 - dsh 会话本身持久化（headless profile），运行时重启后按事件日志对账。

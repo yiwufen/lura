@@ -246,6 +246,34 @@ test('cli v4: run 暂停 awaiting-confirm（退出码 0）→ confirm 续跑 del
   ok(abortRes.stdout.includes('delivered'), abortRes.stdout);
 });
 
+test('cli: confirm --abort 不解析执行图——旧图不可回读的 run 也能放弃（ADR-037 修订一）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# abort without graph\n' });
+  const home = join(root, 'home');
+  const p = await initProject({ home, slug: 'gate-abort', source: { kind: 'local', path: src } });
+  const runId = 'abort-unresolved';
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(join(p.root, 'events'), { recursive: true });
+  const log = new EventLog(join(p.root, 'events', `${runId}.jsonl`));
+  log.append({ type: 'run_started', run: runId, graph: 'ghost@1.0.0', base: p.base!, task: '图不可回读', fake: true });
+  log.append({ type: 'node_ready', node: 'testing', inst: 'testing-1', attempt: 1 });
+  log.append({ type: 'interrupt_fired', edge: { from: 'coding', to: 'testing' }, on: 'manual-confirm' });
+
+  // 前提：该 run 的执行图确实不可回读——普通 resume 被拒
+  const resumeRes = await sh(process.execPath, [
+    CLI, 'resume', '--project', 'gate-abort', '--run', runId, '--home', home, '--presets', FIXTURES,
+  ]);
+  ok(resumeRes.code !== 0 && /neither archived, adopted, registered nor builtin/.test(resumeRes.stderr + resumeRes.stdout), resumeRes.stderr + resumeRes.stdout);
+
+  const abortRes = await sh(process.execPath, [
+    CLI, 'confirm', '--project', 'gate-abort', '--run', runId, '--abort', '--home', home, '--presets', FIXTURES,
+  ]);
+  strictEqual(abortRes.code, 0, abortRes.stderr + abortRes.stdout);
+  ok(abortRes.stdout.includes('aborted'), abortRes.stdout);
+  ok(new EventLog(log.file).readAll().some((e) => e.type === 'run_terminal' && e.status === 'aborted'));
+});
+
 test('cli v5: confirm 不带 --fake 缺省跟随 run_started 身份（T18.5 回归）', async (t: TestContext) => {
   const root = tmpRoot(t);
   const src = join(root, 'src');

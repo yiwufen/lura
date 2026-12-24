@@ -9,7 +9,7 @@ import { fold, type FoldState, type InstState } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import { readRunLock } from '../scheduler/runlock.ts';
 import { reopenTargets } from '../scheduler/reopen.ts';
-import { currentRevision, currentRevisionGates, instanceRevision } from '../scheduler/revision.ts';
+import { currentRevision, instanceRevision, relevantGates, revisionHashes } from '../scheduler/revision.ts';
 import { probeGroup, probePid, type GroupVerdict } from '../scheduler/process.ts';
 import { type InstPhaseWord, type RunStatusWord } from './vocabulary.ts';
 
@@ -112,7 +112,7 @@ export function groupPidsOf(state: FoldState): number[] {
 export function reconcile(state: FoldState, facts: LivenessSnapshot): RunView {
   const rev = currentRevision(state);
   const awaitingGate =
-    currentRevisionGates(state).length > 0 &&
+    relevantGates(state, revisionHashes(state, rev)).length > 0 &&
     state.terminal === null &&
     ![...state.insts.values()].some((s) => s.phase === 'running' && instanceRevision(s) === rev);
   let status: RunStatusWord;

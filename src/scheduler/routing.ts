@@ -1,7 +1,7 @@
 import type { FoldState } from '../events/fold.ts';
 import type { FrozenGraph, FrozenGraphNode } from '../graph/loader.ts';
 import type { FailureRouteDecl, RetryKind } from '../graph/schema.ts';
-import { currentRevision, instanceCompatible } from './revision.ts';
+import { instanceCompatible, nodeCompatibleAt } from './revision.ts';
 
 /**
  * 条件边求值器（v2，ADR-007）：纯函数查表——输入契约 verdict、失败 kind、fold 事实，
@@ -61,14 +61,17 @@ export function routeFiredCount(state: FoldState, route: FailureRouteDecl, trigg
   return state.routes.filter((r) => r.from === trigger && r.to === route.goto && r.on === route.on.raw).length;
 }
 
-/** 节点是否被升级路由放弃（v2 终态定界，ADR-007）：当前修订 ∃ routed{from: N} 且谓词为升级类 */
-export function isAbandoned(state: FoldState, node: string): boolean {
-  const rev = currentRevision(state);
+/**
+ * 节点是否被升级路由放弃（v2 终态定界，ADR-007）：∃ routed{from: N} 且谓词为升级类。
+ * ADR-037：触发端 N 定义未变的旧修订放弃仍是同一执行语义的事实；缺当前哈希时只认当前修订。
+ */
+export function isAbandoned(state: FoldState, node: string, currentHashes?: Readonly<Record<string, string>>): boolean {
+  const hashes = currentHashes ?? {};
   return state.routes.some(
     (r, i) =>
-      (state.routeRevs?.[i] ?? 1) === rev &&
       r.from === node &&
-      (r.on === 'exhausted' || r.on.startsWith('kind:')),
+      (r.on === 'exhausted' || r.on.startsWith('kind:')) &&
+      nodeCompatibleAt(state, r.from, state.routeRevs?.[i] ?? 1, hashes),
   );
 }
 
@@ -105,16 +108,23 @@ export function conflictRouteFor(g: FrozenGraph, consumer: string): FailureRoute
   );
 }
 
-/** conflict 路由是否已触发（fold routes 推导；身份 = 触发生产者 + goto + 谓词原文）。只认当前修订。 */
-export function conflictFired(state: FoldState, route: FailureRouteDecl): boolean {
+/**
+ * conflict 路由是否已触发（fold routes 推导；身份 = 触发生产者 + goto + 谓词原文）。
+ * ADR-037：触发生产者定义未变的旧修订触发仍是同一执行语义的事实；缺当前哈希时只认当前修订。
+ */
+export function conflictFired(
+  state: FoldState,
+  route: FailureRouteDecl,
+  currentHashes?: Readonly<Record<string, string>>,
+): boolean {
   if (route.scope.kind !== 'edge') return false;
-  const rev = currentRevision(state);
+  const hashes = currentHashes ?? {};
   return state.routes.some(
     (x, i) =>
-      (state.routeRevs?.[i] ?? 1) === rev &&
       x.from === route.scope.from &&
       x.to === route.goto &&
-      x.on === 'conflict',
+      x.on === 'conflict' &&
+      nodeCompatibleAt(state, x.from, state.routeRevs?.[i] ?? 1, hashes),
   );
 }
 
@@ -130,7 +140,7 @@ export function conflictBlocked(
 ): boolean {
   const route = conflictRouteFor(g, consumer);
   if (!route) return false;
-  if (!conflictFired(state, route)) return false;
+  if (!conflictFired(state, route, currentHashes)) return false;
   return latestSucceededInstOf(state, route.goto, currentHashes) === null;
 }
 
@@ -142,7 +152,7 @@ export function conflictOverride(
   currentHashes?: Readonly<Record<string, string>>,
 ): string | null {
   const route = conflictRouteFor(g, consumer);
-  if (!route || !conflictFired(state, route)) return null;
+  if (!route || !conflictFired(state, route, currentHashes)) return null;
   return latestSucceededInstOf(state, route.goto, currentHashes) !== null ? route.goto : null;
 }
 

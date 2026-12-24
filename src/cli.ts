@@ -623,15 +623,12 @@ async function cmdConfirm(args: Args): Promise<number> {
       process.stdout?.write?.(`${state.terminal.status}: ${state.terminal.why}\nrun: ${runId}\n`);
       return state.terminal.status === 'delivered' ? 0 : 1;
     }
-    const presetsDir = args.flags.get('presets');
-    const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
-    // v5（ADR-010 决策 6）：与 resume 同一图回查语义（abort 不执行图，但 ctx 形态一致）
-    const graph = (await resolveRunGraph(repoDir, runId, state, registry, home)).graph;
+    // 放弃不执行图：不解析执行图（旧图不可回读也可放弃）
     const gate = state.gates[0];
     const why = gate
       ? `用户显式放弃（confirm --abort）：人工门禁 edge ${gate.from}->${gate.to}（${gate.on}）待确认`
       : '用户显式放弃（confirm --abort）：run 未终态';
-    const result = await abortRun({ run: runId, graph, repoDir, log, inflight: new Map() }, why);
+    const result = await abortRun({ run: runId, repoDir, log, inflight: new Map() }, why);
     process.stdout?.write?.(`aborted: ${result.why}\nrun: ${result.runId}\n`);
     return 0;
   } finally {

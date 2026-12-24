@@ -18,11 +18,7 @@ import { fold } from '../src/events/fold.ts';
 import type { Envelope } from '../src/events/types.ts';
 import { runGraph } from '../src/scheduler/loop.ts';
 import { resumeRun } from '../src/scheduler/resume.ts';
-import {
-  currentRevision,
-  currentRevisionRoutes,
-  nextAttempt,
-} from '../src/scheduler/revision.ts';
+import { currentRevision, nextAttempt, relevantRoutes } from '../src/scheduler/revision.ts';
 import { conflictFired, exitHolds, isAbandoned, routeFiredCount, verdictRouteOf } from '../src/scheduler/routing.ts';
 import { runGraphText } from '../src/report/verdicts.ts';
 import { loadV2Graph, makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
@@ -128,7 +124,7 @@ test('graph archive: 已接受版本不可覆盖，未接受孤儿版本可回�
   strictEqual((await readGraphVersionText(p.repoDir, runId, 2))?.text, candidateText);
 });
 
-test('resume --graph: 兼容成功节点复用，新增节点与兼容失败轨继续执行', async (t) => {
+test('resume --graph: 收敛致 failed 须 --retry；兼容成功节点复用，新增节点与兼容失败轨继续执行', async (t) => {
   const p = await setup(t);
   const graph = graphOf(BASE);
   const ac = new AbortController();
@@ -141,15 +137,29 @@ test('resume --graph: 兼容成功节点复用，新增节点与兼容失败轨�
   });
   strictEqual(first.status, 'interrupted');
   const candidateText = BASE.replace('edges:\n', '  extra: { preset: req-analyst@1.x, produces: [spec] }\nedges:\n');
+  const revision = { graph: graphOf(candidateText), text: candidateText, source: 'candidate.yml' };
+  // 在途实例按 crash 收敛且无重试可走 ⇒ run 转为 failed ⇒ 修订必须显式 --retry（收敛事实保留）
+  const before = readFileSync(logOf(p.root, first.runId).file, 'utf8');
+  await rejects(
+    resumeRun({ root: p.root, repoDir: p.repoDir, runId: first.runId, graph, graphText: BASE, revision, fake: { behaviors: {} } }),
+    /转为 failed.*--retry/,
+  );
+  const converged = eventsOf(p.root, first.runId);
+  ok(converged.some((e) => e.type === 'attempt_failed' && e.inst === 'second-1' && e.retry === false), '收敛事件保留');
+  strictEqual(converged.filter((e) => e.type === 'graph_revised').length, 0, '本次修订未被接受');
+  deepStrictEqual(await listGraphVersions(p.repoDir, first.runId).then((v) => v.map((x) => x.rev)), [1], '零新存档');
+  ok(readFileSync(logOf(p.root, first.runId).file, 'utf8').length > before.length);
+
   const result = await resumeRun({
-    root: p.root, repoDir: p.repoDir, runId: first.runId, graph, graphText: BASE,
-    revision: { graph: graphOf(candidateText), text: candidateText, source: 'candidate.yml' },
-    fake: { behaviors: {} },
+    root: p.root, repoDir: p.repoDir, runId: first.runId, graph, graphText: BASE, revision,
+    retry: true, fake: { behaviors: {} },
   });
   strictEqual(result.status, 'delivered', result.why);
   const events = eventsOf(p.root, first.runId);
   const state = fold(events);
   strictEqual(currentRevision(state), 2);
+  ok(events.some((e) => e.type === 'graph_revised' && e.reopen === true), 'failed run 的修订带 reopen');
+  ok(events.some((e) => e.type === 'run_reopened' && e.inst === 'second-2'), '兼容失败轨是续命目标');
   strictEqual(events.filter((e) => e.type === 'graph_revised').length, 1);
   strictEqual(spawnedOf(events, 'first-1'), 1, '兼容成功节点不重跑');
   ok(state.insts.has('second-2'), '兼容失败轨获得新尝试');
@@ -180,7 +190,7 @@ test('resume --graph: 上游定义变化使已成功的上游与下游按新语�
   const result = await resumeRun({
     root: p.root, repoDir: p.repoDir, runId: first.runId, graph, graphText: BASE,
     revision: { graph: graphOf(candidateText), text: candidateText, source: 'candidate.yml' },
-    fake: { behaviors: {} },
+    retry: true, fake: { behaviors: {} },
   });
   strictEqual(result.status, 'delivered', result.why);
   const events = eventsOf(p.root, first.runId);
@@ -264,7 +274,7 @@ edges: []
   ok(events.some((e) => e.type === 'spawned' && e.inst === 'replacement-1'));
 });
 
-test('resume --graph: 旧 ready/running 不进入新修订，孤儿先按旧图收敛', async (t) => {
+test('resume --graph: 旧 ready/running 不进入新修订，孤儿先按旧图收敛，收敛致 failed 的修订须 --retry', async (t) => {
   const p = await setup(t);
   const initialText = `graph: old-active@1.0.0
 nodes:
@@ -288,15 +298,26 @@ edges: []
     branch: `run/${runId}/first-1`,
   });
   log.append({ type: 'spawned', inst: 'first-1', pid: 4_000_000, job_sha: 'old' });
+  const revision = { graph: graphOf(candidateText), text: candidateText, source: 'replacement.yml' };
+  await rejects(
+    resumeRun({ root: p.root, repoDir: p.repoDir, runId, graph, graphText: initialText, revision, fake: { behaviors: {} } }),
+    /转为 failed.*--retry/,
+  );
+  const converged = eventsOf(p.root, runId);
+  ok(converged.some((e) => e.type === 'attempt_failed' && e.inst === 'first-1'), '孤儿先按旧图收敛（事实保留）');
+  ok(converged.some((e) => e.type === 'run_terminal' && e.status === 'failed'));
+  strictEqual(converged.filter((e) => e.type === 'graph_revised').length, 0, '收敛致 failed 的修订未被接受：零修订事件');
+  deepStrictEqual(await listGraphVersions(p.repoDir, runId), [], '零存档');
   const result = await resumeRun({
-    root: p.root, repoDir: p.repoDir, runId, graph, graphText: initialText,
-    revision: { graph: graphOf(candidateText), text: candidateText, source: 'replacement.yml' },
-    fake: { behaviors: {} },
+    root: p.root, repoDir: p.repoDir, runId, graph, graphText: initialText, revision,
+    retry: true, fake: { behaviors: {} },
   });
   strictEqual(result.status, 'delivered', result.why);
   const events = eventsOf(p.root, runId);
   const revisedAt = events.findIndex((e) => e.type === 'graph_revised');
   ok(revisedAt > events.findIndex((e) => e.type === 'attempt_failed' && e.inst === 'first-1'), '先收敛旧 running');
+  const revised = events[revisedAt]!;
+  ok(revised.type === 'graph_revised' && revised.reopen === true, 'failed run 的修订带 reopen');
   strictEqual(spawnedOf(events, 'parked-1'), 0, '旧 ready 永不派发');
   deepStrictEqual(
     events.slice(revisedAt + 1).filter((e) => e.type === 'spawned').map((e) => e.inst),
@@ -362,7 +383,14 @@ test('revision routing: 旧 verdict/放弃/conflict/路由重臂隔离，路由�
   };
   const next = fold([...raw, revised, current]);
   strictEqual(routeFiredCount(next, verdictRoute, 'testing'), 2, '路由预算跨修订累计');
-  strictEqual(currentRevisionRoutes(next).length, 1, '只有当前修订路由参与重臂');
+  strictEqual(relevantRoutes(next).length, 1, '缺当前哈希时只认当前修订路由');
+  strictEqual(relevantRoutes(next, { coding: 'old', testing: 'old' }).length, 4, '触发端定义未变：旧修订路由全部延续');
+  strictEqual(relevantRoutes(next, { coding: 'old', testing: 'new' }).length, 2, 'testing 定义已变：其触发的旧路由隔离，coding 触发的 conflict 延续');
+  strictEqual(relevantRoutes(next, { coding: 'new', testing: 'old' }).length, 3, 'goto 定义变化不抹掉 testing 触发的已触发义务');
+  strictEqual(isAbandoned(state, 'testing', { coding: 'old', testing: 'new' }), false, '升级路由触发端定义已变 ⇒ 旧放弃隔离');
+  strictEqual(isAbandoned(state, 'testing', { coding: 'new', testing: 'old' }), true, '升级路由触发端定义未变 ⇒ 放弃延续');
+  strictEqual(conflictFired(state, conflictRoute, { coding: 'old', testing: 'new' }), true, 'conflict 触发端定义未变 ⇒ 已触发事实延续');
+  strictEqual(conflictFired(state, conflictRoute, { coding: 'new', testing: 'old' }), false, 'conflict 触发端定义已变 ⇒ 隔离');
   strictEqual(conflictFired(next, conflictRoute), false);
 
   const reverted = fold([
