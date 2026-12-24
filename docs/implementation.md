@@ -52,6 +52,7 @@ Node ≥24 直接运行可擦除 TypeScript，相对导入带 `.ts`。系统 Git
 | 图加载、解析、静态验证 | [src/graph](../src/graph/) | 设计 §6，图先验证再冻结。实例、反馈与收敛见 §6.9 和 ADR-007、008；图修订语义哈希见 §6.5.1 与 [ADR-037](./decisions.md#adr-037) |
 | preset 注册表（分层解析）、安装、型号与配置检查 | [src/nodespec](../src/nodespec/) | §2、§6.1、[ADR-036](./decisions.md#adr-036) 和设计 §13，覆盖不得改变图语言 |
 | 节点输入、契约与登记 | [job](../src/job/)、[contract](../src/contract/)、[artifacts](../src/repo/artifacts/) | §6.2–4，登记即信任边界 |
+| 用户任务输入快照 | [src/repo/task-input.ts](../src/repo/task-input.ts) | 设计 §8.4.1、ADR-039。Git 对象、manifest 校验、run input ref 单一入口 |
 | 仓库、工作树、集成、回收 | [src/repo](../src/repo/)、[gc.ts](../src/gc.ts) | 设计 §7–9，交付出口见 §7；run 图版本存档（`graphs.ts`）见 §6.5.1 |
 | 调度、控制和恢复 | [src/scheduler](../src/scheduler/)、[src/events](../src/events/) | §6.5–12、§6.14–15，只有事件可持久化运行事实；失败续跑与图修订入口见 §6.9.1；运行中节点参数修订（mailbox、派发边界生效）见 §6.9.2 |
 | 节点参数修订（有效参数叠加、校验、mailbox 消费） | [src/scheduler/params.ts](../src/scheduler/params.ts) | [ADR-038](./decisions.md#adr-038)、§6.9.2。只有持锁者调用 drain；参数不进节点哈希、不持久化 |
@@ -102,6 +103,14 @@ budget: { max_attempts: 2 }   # 可选；wall_clock_s / max_tokens 已退役不�
 **重试反馈（[ADR-010](./decisions.md#adr-010) 决策 12）**：重试派发的 job 文本在输入清单之后带一行「上一次尝试（第 N 次）未通过：<种类>：<详情>」。来源是 fold 从 `attempt_failed.detail` 推导出的同节点（fanout 节点同轨）上一次尝试——仅当它是失败且带详情时才有反馈行，中间夹成功（如 verdict 红重臂）即无反馈行；resume 重放得到同一文本。worktree 仍全新物化。
 
 **分层规则**：运行时只陈述事实（身份/输入指针/工作区），交付契约（产出落位、是否提交、纯度）**单源**于 node-spec 的 completion——通用尾句「完成后所有产出落在约定位置并提交」曾对 file 信道节点构成不可能指令，已删除；新 preset 的 completion 自洽陈述交付方式即可（规则停在原理层，不按信道形态枚举条款——枚举随新形态漂移，原理不漂移）。
+
+### 6.2.1 用户输入快照与附件（ADR-039）
+
+`src/repo/task-input.ts` 是唯一写入口。Web multipart 在 `src/web/multipart.ts` 做有界流式解析，CLI 文件路径与 Web 临时文件都转换为同一附件输入；对象写入不使用共享 index，不经过 shell。manifest v1 是 Web、CLI、job 与运行时插件的共同契约，字段校验与上限在该模块单源。
+
+有 input 的 run 在每次 worktree 建立后、节点 spawn 前，把 commit 物化到 `.lura-input/`。job 增加“用户附件”指针段；节点是否具备视觉能力由有效模型目录派生，文本模型节点收到明确能力警示。dsh 插件通过 `NODE_AGENT_INPUT_DIR` 找到快照，用 dsh attachment store 保存原生引用后以 `agent.inject` 放入首个 pre-step，禁止先发一个独立图片 turn；Codex 桥接首轮直接构造 `localImage`，黑盒加 `--image`。
+
+Web 草稿的文件字节在 IndexedDB，元数据仍走 launchDraft。上传使用 XHR 以取得真实进度。run 读面从 input commit 读取 manifest 和内容，路径与响应类型受服务端约束，不接受任意 Git 对象或绝对路径。
 
 ### 6.3 制品登记（无工作区的 git plumbing 序列）
 

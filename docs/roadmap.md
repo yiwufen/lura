@@ -62,6 +62,17 @@
 | 读面 | run 读面带 runtime；`status` 列表行与头行、Web run 列表带 runtime（旧日志按 dsh 呈现）；Codex 节点会话页诚实降级；网页发起表单「运行时」chip 与预检在真实浏览器核验（切到 Codex 后预检重跑，本机无 Codex 告警，缺模板阻断照常显示） | 见 §8 |
 | 自动模式预算修复（2026-12-20） | Codex 首个自动模式 run：composer 1220 s / 61.5 万当量 token 采纳 `arch-latency-loop@1`；requirement 903 s 撞 900 s 墙钟被杀（token 仅 28.5%），`retry.on` 不含 timeout → run failed。[ADR-009](./decisions.md#adr-009) 决策 10：墙钟两段（软目标收尾 → 到点终止，`node_injected.scope=wall-clock`），req-analyst / arch 墙钟 900 → 3600 s（1.3.0），超时不再默认重试 | 后续策略已由 [ADR-035](./decisions.md#adr-035) 落地，见 §3.28 |
 
+### 3.31 M39 · 多模态任务输入与附件（ADR-039）｜当前状态：进行中
+
+用户于 2026-12-24 授权完整交付首期附件机制，优先用户体验与产品可维护性。M38 的评估关卡不因本任务改变。
+
+| 任务 | 验收条件 |
+|---|---|
+| 设计先行 | Git 输入快照、manifest、草稿、上传事务、运行时原生图片路径、能力边界、读面与保留规则落入 ADR-039 / 设计 / 实现指南 |
+| 后端与运行时 | multipart 流式上传与校验；CLI/Web 同一快照入口；每次 attempt 物化；dsh/Codex 图片与文件真实协议路径；retry/resume/图修订保持输入；GC 与交付防误提交 |
+| Web 体验 | 组合输入框、多选/拖拽/粘贴、长文本折叠、卡片排序/重命名/说明、缩略图与安全预览、上传进度、失败重试、草稿恢复、重新发起复用、run 详情附件读面 |
+| 验证 | 零模型回归覆盖异常、边界、并发与兼容；实际浏览器走桌面/窄屏、图片/文档、草稿恢复、失败保留与重新发起关键路径；文档、README 与生成 references 同步 |
+
 ### 3.28 节点预算策略落地（ADR-035）｜当前状态：已收口
 
 用户 2026-12-22 拍板：取消按角色设置的常规节点预算，只保留异常兜底与 run 级显式约束。决策与兼容规则见 [ADR-035 修订一](./decisions.md#adr-035)，规则见[设计 §13.1](./design.md#node-budget-policy)，落点见[实现 §6.10](./implementation.md)。
