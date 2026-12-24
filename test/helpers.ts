@@ -41,6 +41,19 @@ export function stubDshOnPath(): void {
 }
 
 /**
+ * 隔离 DSH_HOME 并写入确定性的 orchestra-node profile patch：目录聚合（readModelCatalog）缺省读本机
+ * ~/.dsh——真机目录因人而异、CI 只有 deepseek 缺省，测试一旦引用具体型号就与机器耦合。
+ * 设 process.env.DSH_HOME（进程内调用与子进程继承同源）；name 区分目录，避免并行文件互相覆盖 patch。
+ */
+export function stubDshHome(name: string, patchYaml: string): string {
+  const dir = join(tmpdir(), `lura-fake-dshhome-${name}`);
+  mkdirSync(join(dir, 'profiles', 'orchestra-node'), { recursive: true });
+  writeFileSync(join(dir, 'profiles', 'orchestra-node', 'cordis.patch.yml'), patchYaml);
+  process.env.DSH_HOME = dir;
+  return dir;
+}
+
+/**
  * 跨平台可执行假体（C4，替代 #!/bin/sh + chmod 夹具）：写 node 脚本 + 启动 shim——
  * win32 生成同名 .cmd（`node <script> %*`），POSIX 写 shebang 直跑。返回可执行文件路径
  * （PATH 前插或直接传 --gh 等显式参数消费）。body 为完整 node 脚本文本（cjs 语义）。

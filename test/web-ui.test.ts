@@ -5,7 +5,7 @@ import { relativeTimeLabel, dotClass } from '../src/web/ui/util.ts';
 import { escapeHtml, truncate, debounce, phaseClass, taskExcerpt, splitUsage, fmtDuration, failureKindLabel, instsStatLabel, runtimeLabel, runtimeTag } from '../src/web/ui/util.ts';
 import { layoutGraph, aggregateInsts, graphSVG } from '../src/web/ui/graph.ts';
 import { specOf, outputLine, fmtTokenCap, presetDescLine } from '../src/web/ui/nodeinfo.ts';
-import { effectiveModel, effectiveEffort, shortModel, launchModelTags, runNodeModelTags, overrideBodyFields, visionOverrideWarning } from '../src/web/ui/graphConfig.ts';
+import { effectiveModel, effectiveEffort, shortModel, launchModelTags, runNodeModelTags, runNodeParamTags, overrideBodyFields, visionOverrideWarning } from '../src/web/ui/graphConfig.ts';
 import { renderMarkdown } from '../src/web/ui/markdown.ts';
 import { partitionRuns } from '../src/web/ui/view-dashboard.ts';
 import { searchExcerpt, searchRun, sortProjectsByActivity } from '../src/web/ui/sidebar.ts';
@@ -245,6 +245,30 @@ test('web-ui graph SVG：节点实际模型标注（.gmodel）——有标注四
   assert.ok(plain.includes('height="76"'), '无标注时容纳三行');
   assert.ok(plain.includes('width="168"'), '无标注时保持默认框宽');
   assert.ok(plain.includes('class="goverlay"') && plain.includes('>1k</text>'), '无标注调用叠加行原样');
+  assert.ok(!plain.includes('gparam'), '不传参数标注 = 无 .gparam 行（几何与缺省一致）');
+});
+
+test('web-ui graph SVG：节点参数覆盖标注（.gparam，ADR-038）——型号行下另占一行，框随之增高/放宽', () => {
+  const doc = mkDoc(['a', 'b'], [{ from: 'a', to: 'b' }]);
+  const fired = { gates: [], routes: [] };
+  const overlay = new Map([['a', { tracks: 1, attempt: 1, phase: 'succeeded' as const, token: '1k' }]]);
+  const paramTags = { a: '深度 max · ≤60k · ⏱20m' };
+  // 只有参数覆盖：preset 行下直接画 .gparam（型号行缺席不占位），框高 76 + 18
+  const paramOnly = graphSVG(doc, overlay, fired, null, undefined, paramTags);
+  assert.ok(paramOnly.includes('class="gparam"') && paramOnly.includes('>深度 max · ≤60k · ⏱20m</text>'), '参数行原文');
+  assert.ok(paramOnly.includes('<title>深度 max · ≤60k · ⏱20m</title>'), '悬停 title 带全文（窄图截断时可读）');
+  assert.ok(paramOnly.includes('height="94"'), '仅参数行：框高 94');
+  assert.ok(!paramOnly.includes('class="gmodel"'), '无型号标注不画型号行');
+  assert.ok(paramOnly.includes('width="173"'), '参数行比缺省框宽 → 放宽到 173（整行不截断）');
+  // 型号 + 参数：两行各占一行（76 + 36），参数行在型号行之后
+  const both = graphSVG(doc, overlay, fired, null, { a: 'deepseek-v4-flash', b: 'deepseek-v4-flash' }, paramTags);
+  assert.ok(both.includes('height="112"'), '型号 + 参数：框高 112');
+  assert.ok(both.indexOf('class="gmodel"') < both.indexOf('class="gparam"'), '参数行紧跟型号行');
+  // 五列紧凑图：参数行按框宽截断，title 仍带全文
+  const wide = mkDoc(['a', 'b', 'c', 'd', 'e'], [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }, { from: 'c', to: 'd' }, { from: 'd', to: 'e' }]);
+  const compact = graphSVG(wide, new Map(), fired, null, undefined, { a: '深度 max · ≤60k · ⏱20m' });
+  assert.ok(compact.includes('<title>深度 max · ≤60k · ⏱20m</title>') && !compact.includes('>深度 max · ≤60k · ⏱20m</text>'), '紧凑框 136 宽容不下整行 → 截断，title 兜底');
+  assert.ok(compact.includes('height="94"'), '紧凑图同样为参数行增高');
 });
 
 test('web-ui graph SVG：文本与框宽兼容——常态无省略号，长名放宽/截断由 title 悬停兜底', () => {
@@ -804,6 +828,19 @@ test('web-ui run 读面：runNodeModelTags 消费 run_started.node_models——r
     runNodeModelTags(doc, specs, models, { a: 'zai-coding-cn/glm-5.2' }),
     { a: 'glm-5.2', b: 'deepseek-v4-flash-vision-exp' },
   );
+});
+
+test('web-ui run 读面：runNodeParamTags 只列非默认的深度/预算/时限（ADR-038）——型号覆盖不重复，走 .gmodel 行', () => {
+  const doc = mkDoc(['coding', 'testing'], [{ from: 'coding', to: 'testing' }]);
+  assert.deepEqual(runNodeParamTags(doc, undefined), {}, '无参数 = 无标注行');
+  assert.deepEqual(runNodeParamTags(doc, { nodeModels: { coding: 'deepseek-official/deepseek-v4-pro' } }), {}, '只有型号覆盖：参数行不重复型号');
+  assert.deepEqual(runNodeParamTags(doc, { nodeEfforts: {}, nodeBudgets: {}, nodeTimes: {} }), {}, '空覆盖表 = 无标注行');
+  // 写法与发起面板覆盖 chips 同一：深度 x · ≤N · ⏱T（token 千位缩写、时长 20m）
+  assert.deepEqual(
+    runNodeParamTags(doc, { nodeEfforts: { coding: 'max' }, nodeBudgets: { coding: 60_000 }, nodeTimes: { coding: 1200 } }),
+    { coding: '深度 max · ≤60k · ⏱20m' },
+  );
+  assert.deepEqual(runNodeParamTags(doc, { nodeTimes: { testing: 90 } }), { testing: '⏱1m30s' }, '单项覆盖只列该项');
 });
 
 test('web-ui 图配置面板：overrideBodyFields 只带显式项，全跟随 = 零字段', () => {

@@ -11,7 +11,8 @@ import type { Registry } from '../nodespec/registry.ts';
 import { manifestDrift } from '../nodespec/manifest.ts';
 import type { OutputConvention } from '../nodespec/schema.ts';
 import type { FailureRouteDecl } from '../graph/schema.ts';
-import { fold, type FoldState, type InstState } from '../events/fold.ts';
+import { fold, instParamsOf, type FoldState, type InstState } from '../events/fold.ts';
+import { describeParamDelta, drainParamRequests } from './params.ts';
 import { EventLog } from '../events/log.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { addWorktree, removeWorktree } from '../repo/worktree.ts';
@@ -119,6 +120,9 @@ export interface RunGraphOptions {
   onSpawned?: (info: { inst: string; node: string; worktree: string }) => void;
   /** 重试退避基值 ms（v4，ADR-009 决策 7）：同 kind 连续失败翻倍封顶 5min；默认 30s，测试可注入小值 */
   backoffBaseMs?: number;
+  /** 在途实例存续期间的参数修订轮询 ms（ADR-038）：每轮回到派发循环顶部消费 run 级 mailbox；
+   *  缺省 1000，测试可调小，0 = 关闭（只在新事件到达时重新扫描） */
+  paramPollMs?: number;
 }
 
 export interface RunResult {
@@ -309,6 +313,18 @@ function signalFired(signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
   return new Promise((resolve) => {
     signal.onabort = () => resolve();
+  });
+}
+
+/** 在途等待的三种唤醒词（ADR-038 短轮询加入后与退出、信号并列；symbol 防与实例名撞型） */
+const WOKE_EXIT = Symbol('exit');
+const WOKE_SIGNAL = Symbol('signal');
+const WOKE_POLL = Symbol('poll');
+
+/** ADR-038 在途等待的短轮询：unref 使 run 收尾时不被残留定时器拖住 */
+function pollTimer(ms: number): Promise<typeof WOKE_POLL> {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve(WOKE_POLL), ms).unref();
   });
 }
 
@@ -976,6 +992,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         opts.fake.behaviors?.[node.name] ??
           (isComposer ? 'compose-single' : isFanoutSource ? 'arch-plan' : 'ok'),
       );
+      const instParams = instParamsOf(state.nodeParams, node.name);
       const plan: FakePlan = {
         preset: `${node.spec.id}@${node.spec.version}`,
         node: node.name,
@@ -991,6 +1008,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
           : {}),
         ...(mergeQueue.length > 0 ? { mergeQueue } : {}),
         ...(behavior.mode === 'compose-echo-job' ? { jobText: job.text } : {}),
+        // ADR-038：桩把当次派发的参数覆盖写进产物，测试据此断言「哪次 attempt 用了什么」
+        ...(instParams !== undefined ? { params: instParams } : {}),
       };
       exe = { file: process.execPath, args: [FAKE_SCRIPT] };
       env = { FAKE_NODE_PLAN: JSON.stringify(plan) };
@@ -1001,8 +1020,9 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       // 模型覆盖（ADR-016 修订 → ADR-025）：run 覆盖 > spec 声明的节点默认型号；覆盖链末端
       // = 运行时缺省档，两运行时都由适配器显式钉住（dsh 恒生成 agent-default-model patch；
       // codex 取目录 isDefault 显式传 -m / thread/start.model，ADR-032 修订三）
-      const ovModel = nodeModels?.[node.name] ?? node.spec.model;
-      const ovEffort = nodeEfforts?.[node.name];
+      // 有效参数读 fold 推导态（ADR-038）：run_started 初始覆盖 ∘ 运行中修订，派发那一刻定下本次 attempt 的参数
+      const ovModel = state.nodeParams.nodeModels?.[node.name] ?? node.spec.model;
+      const ovEffort = state.nodeParams.nodeEfforts?.[node.name];
       mkdirSync(agentDir, { recursive: true });
       const adapter = getRuntime(runtime);
       const model = ovModel === undefined ? undefined : resolveRuntimeModel(runtime, ovModel);
@@ -1056,7 +1076,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
 
     // 节点预算（ADR-035）：preset 档位不执法，只有 run 覆盖是显式约束，其余走异常兜底；
     // 软目标只在显式 --node-time 时存在（ADR-009 决策 10），兜底时限不定时收尾
-    const { wallClockS, softTargetS, maxTokens } = resolveNodeBudget(node.name, { nodeTimes, nodeBudgets });
+    const { wallClockS, softTargetS, maxTokens } = resolveNodeBudget(node.name, state.nodeParams);
     let guard: BudgetGuard | null = null;
     const launched = launchNode(exe, {
       cwd: wtPath,
@@ -1123,7 +1143,21 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   };
 
   while (true) {
-    let state = fold(log.readAll());
+    const eventsNow = log.readAll();
+    let state = fold(eventsNow);
+    // ADR-038：每轮派发前消费 run 级 mailbox——参数修订只在派发边界生效；终态与规划段在此拒绝并回写结果。
+    // 单写者：本函数始终在持锁 supervisor 内运行，mailbox 不是状态，事件是唯一事实。
+    const revised = await drainParamRequests({ root: opts.root, run, graph: g, runtime, log, events: eventsNow, state });
+    if (revised.length > 0) {
+      for (const r of revised) {
+        process.stdout.write(
+          r.ok
+            ? `节点参数已修订（${r.requestId}）：${describeParamDelta(r.delta ?? {})}；在途实例不变，下一次派发生效\n`
+            : `节点参数修订被拒绝（${r.requestId}）：${r.error ?? '未知原因'}\n`,
+        );
+      }
+      state = fold(log.readAll());
+    }
     if (state.terminal?.status) {
       // 已终态（resume 场景防御）：直接按既有终态返回
       return {
@@ -1473,11 +1507,15 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
 
     // ③ 等最早退出的进程，处理后再评估（失败终态由处理器经 failRun 直接返回）；
     // 关闭信号唤醒时只终止进程组、不落节点事件——attempt 留作孤儿由 resume 收敛
+    // ADR-038：在途等待带短轮询——无实例退出时也回到循环顶部消费参数修订请求（缺省 1s）
+    const pollMs = opts.paramPollMs ?? 1000;
+    const poll = pollMs > 0 ? pollTimer(pollMs) : new Promise<typeof WOKE_POLL>(() => undefined);
+    const anyExit = (): Promise<typeof WOKE_EXIT> =>
+      Promise.race([...inflight.values()].map((f) => f.launched.done.catch(() => undefined))).then(() => WOKE_EXIT);
     if (opts.signal) {
-      await Promise.race([
-        Promise.race([...inflight.values()].map((f) => f.launched.done.catch(() => undefined))),
-        signalFired(opts.signal),
-      ]);
+      const woke = await Promise.race([anyExit(), signalFired(opts.signal).then(() => WOKE_SIGNAL), poll]);
+      // 轮询唤醒时信号已到：不再绕一圈（否则多派发一轮），直接走关闭路径
+      if (woke === WOKE_POLL && !opts.signal.aborted) continue;
       if (opts.signal.aborted) {
         // stop_requested（§6.12）："为什么停"落日志——stop 命令与 Ctrl+C 同路径同受益
         log.append({
@@ -1502,13 +1540,16 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         };
       }
     }
-    const doneInst = await Promise.race(
-      [...inflight.keys()].map(async (name) => {
+    const woke = await Promise.race([
+      ...[...inflight.keys()].map(async (name) => {
         const f = inflight.get(name)!;
         await f.launched.done.catch(() => undefined);
         return name;
       }),
-    );
+      poll,
+    ]);
+    if (woke === WOKE_POLL) continue;
+    const doneInst = woke as string;
     const f = inflight.get(doneInst)!;
     inflight.delete(doneInst);
     const result = await handleExit(f, await f.launched.done);

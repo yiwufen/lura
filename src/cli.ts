@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 命令入口（implementation §7 命令面：init / presets install / run / resume / confirm / status /
+ * 命令入口（implementation §7 命令面：init / presets install / run / resume / revise / confirm / status /
  * report / fetch / merge / pr（M25 交付出口，ADR-015）/ gc / graphs（M21 图注册处）/ web）。
  * 手写 argv 解析，零依赖；run 经 runGraph，status = 纯 fold 展示（T2.5），
  * resume = 重放 + 孤儿收敛（T4.2），report = 纯读侧文案（T4.3），
@@ -40,6 +40,16 @@ import { artifactsRef } from './repo/refs.ts';
 import { readGraphVersion, readGraphVersionText } from './repo/graphs.ts';
 import { runGraph, abortRun, genRunId, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
+import {
+  describeParamDelta,
+  drainParamRequests,
+  hasAnyParam,
+  paramResultPath,
+  readParamResult,
+  writeParamRequest,
+  type ParamRevisionResult,
+} from './scheduler/params.ts';
+import type { NodeParamDelta } from './events/fold.ts';
 import { reopenTargets } from './scheduler/reopen.ts';
 import { currentRevision, graphAdoptionPending } from './scheduler/revision.ts';
 import { acquireRunLock, readRunLock } from './scheduler/runlock.ts';
@@ -215,6 +225,35 @@ function parseNodeBudgets(spec: string): Record<string, number> {
     out[m[1]!] = n;
   }
   return out;
+}
+
+/** 修订语义的 `--node-*` 解析（ADR-038）：`node=`（空值）= 清除该节点该项覆盖，其余项交给发起期同一解析器
+ *  校验值域——清除不经过值域（回退到默认无需目录事实） */
+function parseWithClear<T extends string | number>(spec: string, parse: (s: string) => Record<string, T>): Record<string, T | null> {
+  const out: Record<string, T | null> = {};
+  const rest: string[] = [];
+  for (const part of spec.split(',')) {
+    const m = /^([a-z0-9-]+)=$/.exec(part.trim());
+    if (m) out[m[1]!] = null;
+    else rest.push(part.trim());
+  }
+  if (rest.length > 0) Object.assign(out, parse(rest.join(',')));
+  return out;
+}
+
+/** `--node-model/--node-effort/--node-budget/--node-time` → 修订增量（ADR-038：revise 与 resume --node-* 共用；
+ *  `node=` = 清除；值域按运行时目录校验，节点名由消费侧按当前图校验） */
+function parseNodeParams(args: Args, runtime: RuntimeId): NodeParamDelta {
+  const modelArg = args.flags.get('node-model');
+  const effortArg = args.flags.get('node-effort');
+  const budgetArg = args.flags.get('node-budget');
+  const timeArg = args.flags.get('node-time');
+  return {
+    ...(modelArg !== undefined ? { nodeModels: parseWithClear(modelArg, (s) => parseNodeModels(s, runtime)) } : {}),
+    ...(effortArg !== undefined ? { nodeEfforts: parseWithClear(effortArg, (s) => parseNodeEfforts(s, runtime)) } : {}),
+    ...(budgetArg !== undefined ? { nodeBudgets: parseWithClear(budgetArg, parseNodeBudgets) } : {}),
+    ...(timeArg !== undefined ? { nodeTimes: parseWithClear(timeArg, parseNodeTimes) } : {}),
+  };
 }
 
 /** --fake / --inject → fake 选项；注入仅 fake 模式下有意义 */
@@ -481,7 +520,7 @@ async function cmdResume(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   const runId = args.flags.get('run');
   if (!slug || !runId) {
-    process.stdout?.write?.('usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N] [--retry] [--home <dir>] [--presets <dir>]\n');
+    process.stdout?.write?.(COMMAND_HELP.resume!);
     return 2;
   }
   return resumeCore(args, slug, runId);
@@ -546,6 +585,9 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
     const graph = revision?.graph ?? currentGraph.graph;
     const fake = resolveRunFake(args, state.run.fake);
     const noPlugin = args.flags.has('no-plugin');
+    // ADR-038：--node-* 与续跑同提交——resumeRun 在收敛后落 node_params_revised（effective 图 = 修订图 ?? 当前图）
+    const nodeParams = parseNodeParams(args, state.run.runtime ?? 'dsh');
+    const wantsParams = hasAnyParam(nodeParams);
     if (!fake) {
       checkRealAssets(home, registry, graph, state.run.runtime ?? 'dsh');
       const daemonErr = await checkDaemonsAlive(graph.nodes.map((n) => n.spec));
@@ -572,13 +614,19 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
         noPlugin,
         registry,
         retry: args.flags.has('retry'),
+        ...(wantsParams ? { nodeParams } : {}),
         signal: rig.signal,
         stopSignalName: rig.fired,
       });
     } finally {
       rig.detach();
     }
-    return printResult(result, rig);
+    const code = printResult(result, rig);
+    // ADR-038：failed run 不带 --retry 时终态不变但参数已落事件——告诉用户下一步
+    if (wantsParams && result.status === 'failed' && !args.flags.has('retry')) {
+      process.stdout?.write?.(`节点参数已修订：${describeParamDelta(nodeParams)}——用 resume --retry 续跑即按新参数派发\n`);
+    }
+    return code;
   } finally {
     lock.release();
   }
@@ -600,6 +648,11 @@ async function cmdConfirm(args: Args): Promise<number> {
   }
   if (args.flags.has('graph')) {
     throw new Error('confirm 不支持 --graph；调整 run 图只能用 resume --graph <name|path>（ADR-037）');
+  }
+  for (const flag of ['node-model', 'node-effort', 'node-budget', 'node-time']) {
+    if (args.flags.has(flag)) {
+      throw new Error(`confirm 不支持 --${flag}；调整节点参数用 revise，或随 resume --retry 一并提交（ADR-038）`);
+    }
   }
   if (!args.flags.has('abort')) return resumeCore(args, slug, runId);
 
@@ -631,6 +684,97 @@ async function cmdConfirm(args: Args): Promise<number> {
     const result = await abortRun({ run: runId, repoDir, log, inflight: new Map() }, why);
     process.stdout?.write?.(`aborted: ${result.why}\nrun: ${result.runId}\n`);
     return 0;
+  } finally {
+    lock.release();
+  }
+}
+
+/** 修订结果行 → 退出码：0 = 已生效，1 = 被拒绝（原因照原样打印，与 usage 报错对照同文） */
+function printReviseResult(r: ParamRevisionResult): number {
+  if (r.ok) {
+    process.stdout?.write?.(
+      `节点参数已修订（事件 #${r.seq}）：${describeParamDelta(r.delta ?? {})}；在途实例不变，下一次派发生效\n`,
+    );
+    return 0;
+  }
+  process.stdout?.write?.(`revise：${r.error ?? '未知原因'}\n`);
+  return 1;
+}
+
+/** supervisor 在跑：写 run 级 mailbox 请求，按 --wait 轮询结果文件（0 = 不等） */
+async function reviseViaMailbox(root: string, runId: string, params: NodeParamDelta, waitMs: number): Promise<number> {
+  const req = writeParamRequest(root, runId, params, 'revise');
+  process.stdout?.write?.(`已提交修订请求 ${req.requestId}（supervisor 在下一轮派发前应用）\n`);
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const result = readParamResult(root, runId, req.requestId);
+    if (result !== null) return printReviseResult(result);
+    if (Date.now() >= deadline) {
+      process.stdout?.write?.(
+        `仍在等待生效（${waitMs}ms 内未得结果）；结果稍后见 ${paramResultPath(root, runId, req.requestId)}\n`,
+      );
+      return 0;
+    }
+    await new Promise<void>((r) => setTimeout(r, 200));
+  }
+}
+
+/**
+ * revise（ADR-038）：运行中调整节点参数——只改参数，不启动也不续跑 run。
+ * supervisor 活着 = 它持锁，请求经 mailbox 交给它在下一轮派发循环顶部消费（落事件、写结果）；
+ * 无 supervisor = 本进程取锁后直接消费（单写者纪律：事件只能在持锁者内落）。退出码 0 = 已生效 / 仍待生效，1 = 被拒绝。
+ */
+async function cmdRevise(args: Args): Promise<number> {
+  const slug = args.flags.get('project');
+  const runId = args.flags.get('run');
+  if (!slug || !runId) {
+    process.stdout?.write?.(COMMAND_HELP.revise!);
+    return 2;
+  }
+  const home = args.flags.get('home') ?? defaultHome();
+  const root = join(home, 'projects', slug);
+  const repoDir = join(root, 'repo.git');
+  const eventsFile = join(root, 'events', `${runId}.jsonl`);
+  if (!existsSync(repoDir) || !existsSync(eventsFile)) {
+    throw new Error(`no event log for run '${runId}' at ${eventsFile}`);
+  }
+  const log = new EventLog(eventsFile);
+  const state = fold(log.readAll());
+  if (!state.run) throw new Error(`event log for run '${runId}' lacks run_started; cannot revise`);
+  const runtime = state.run.runtime ?? 'dsh';
+  const params = parseNodeParams(args, runtime);
+  if (!hasAnyParam(params)) {
+    throw new Error('revise 需要至少一个 --node-model / --node-effort / --node-budget / --node-time');
+  }
+  const waitRaw = args.flags.get('wait');
+  const waitMs = waitRaw === undefined ? 10_000 : Number(waitRaw);
+  if (!Number.isInteger(waitMs) || waitMs < 0) throw new Error('--wait 须为非负整数毫秒');
+
+  // 先探活：活 supervisor 是持锁者 → mailbox；否则本进程取锁消费（死锁接管语义沿用 §6.11）
+  const aliveNow = (): boolean => {
+    const l = readRunLock(root, runId);
+    return l !== null && probePid(l.pid);
+  };
+  if (aliveNow()) return reviseViaMailbox(root, runId, params, waitMs);
+  let lock: Awaited<ReturnType<typeof acquireRunLock>>;
+  try {
+    lock = await acquireRunLock(root, runId);
+  } catch (e: unknown) {
+    // 探活与取锁之间 supervisor 刚起（或 pid 复用误判）：锁被活进程持有即回到 mailbox，错误方向安全
+    if (aliveNow()) return reviseViaMailbox(root, runId, params, waitMs);
+    throw e;
+  }
+  try {
+    const registry = loadRegistry(args.flags.get('presets') ?? join(home, 'presets'));
+    const current = await resolveRunGraph(repoDir, runId, state, registry, home);
+    const drain = (): ReturnType<typeof drainParamRequests> =>
+      drainParamRequests({ root, run: runId, graph: current.graph, runtime, log, events: log.readAll() });
+    // 先消费 mailbox 残留（Web 在 supervisor 退出前后写入的请求，结果照常回写），再落本次请求——事件序 = 提交序
+    await drain();
+    const req = writeParamRequest(root, runId, params, 'revise');
+    const results = await drain();
+    const result = results.find((r) => r.requestId === req.requestId) ?? { requestId: req.requestId, ok: false, error: '请求未被消费' };
+    return printReviseResult(result);
   } finally {
     lock.release();
   }
@@ -1792,6 +1936,7 @@ const SUBCOMMANDS: readonly (readonly [string, string])[] = [
   ['run', '发起一次交付 run（缺省走 compose 两段式构图）'],
   ['resume', '续跑未终态 run（重放 + 孤儿收敛）'],
   ['confirm', '人工门禁放行续跑；--abort 显式放弃'],
+  ['revise', '运行中调整节点参数（模型 / 思考深度 / token 上限 / 时限）'],
   ['stop', '向在跑 run 的 supervisor 转发停止信号（Ctrl-C 语义）'],
   ['fetch', '把已交付 run 的 mainline 物化为用户仓库分支'],
   ['merge', '把 mainline 合入用户仓库（本地集成出口）'],
@@ -1843,14 +1988,22 @@ const COMMAND_HELP: Record<string, string> = {
     '发起一次交付 run。缺省走 compose 两段式构图（composer 制订初始计划）；--graph 显式选图。\n' +
     '--fake = 桩跑（不调模型）；节点级覆盖（--node-*）仅显式 --graph 可用。\n',
   resume:
-    'usage: resume --project <slug> --run <id> [--graph <name|path>] [--fake] [--jobs N] [--retry] [--home <dir>] [--presets <dir>]\n' +
+    'usage: resume --project <slug> --run <id> [--graph <name|path>] [--retry] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n' +
     '续跑未终态 run：重放事件日志 + 收敛孤儿实例后续跑。fake 身份缺省跟随 run_started 记录。\n' +
     '--graph 是调整 run 图的唯一入口：无在途实例时切换修订，复用语义未变的成功节点；failed run 必须同时带 --retry。\n' +
-    '--retry = 继续执行失败的 run（ADR-034）：保留已完成节点，从失败处追加一次尝试；每次调用只加一次，规划拒绝等无可续节点时拒绝。\n',
+    '--retry = 继续执行失败的 run（ADR-034）：保留已完成节点，从失败处追加一次尝试；每次调用只加一次，规划拒绝等无可续节点时拒绝。\n' +
+    '--node-model/--node-effort/--node-budget/--node-time = 随续跑一并调整节点参数（ADR-038）：已完成的节点不重跑，新参数从下一次派发开始用；failed run 不带 --retry 时参数照常记下，之后 resume --retry 生效。\n' +
+    '值留空（如 --node-budget coder=）= 清除该项覆盖，回到节点默认 / 全局基线。\n',
   confirm:
     'usage: confirm --project <slug> --run <id> [--abort] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n' +
     '人工门禁放行并续跑（与 resume 同一条续跑路径）；--abort = 显式放弃（run 终态 aborted）。\n' +
-    '不接受 --graph；调整 run 图只能用 resume --graph。\n',
+    '不接受 --graph；调整 run 图只能用 resume --graph。不接受 --node-*；调整节点参数用 revise。\n',
+  revise:
+    'usage: revise --project <slug> --run <id> --node-model <node>=<model>[,...] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--wait <ms>] [--home <dir>] [--presets <dir>]\n' +
+    '运行中调整节点参数（ADR-038）：只改参数，不启动也不续跑 run；不改图结构，已完成的节点不重跑，\n' +
+    '在途尝试按原参数跑完，新参数从下一次派发开始用。supervisor 在跑时请求经 run 级 mailbox 交给它，\n' +
+    '缺省最多等 10 秒看结果（--wait 0 不等）；supervisor 不在时直接写入。退出码 0 = 已生效，1 = 被拒绝。\n' +
+    '值留空（如 --node-budget coder=）= 清除该项覆盖，回到节点默认 / 全局基线。\n',
   stop:
     'usage: stop --project <slug> --run <id> [--home <dir>]\n' +
     '向在跑 run 的 supervisor 转发 SIGINT 优雅停止（Ctrl-C 语义）；停止后可 resume 续跑或 confirm --abort 放弃。\n',
@@ -1936,6 +2089,7 @@ async function main(): Promise<void> {
   else if (cmd === 'run') code = await cmdRun(args);
   else if (cmd === 'resume') code = await cmdResume(args);
   else if (cmd === 'confirm') code = await cmdConfirm(args);
+  else if (cmd === 'revise') code = await cmdRevise(args);
   else if (cmd === 'stop') code = await cmdStop(args);
   else if (cmd === 'status') code = cmdStatus(args);
   else if (cmd === 'report') code = await cmdReport(args);

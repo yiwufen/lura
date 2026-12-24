@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { platform } from 'node:os';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import type { TestContext } from 'node:test';
 import { tmpRoot, makeSrcRepo, makeFakeBin, stubDshOnPath } from './helpers.ts';
@@ -17,6 +17,7 @@ import { probeGroup } from '../src/scheduler/process.ts';
 import { startWebServer } from '../src/web/server.ts';
 import { EventLog } from '../src/events/log.ts';
 import type { Event } from '../src/events/types.ts';
+import { drainParamRequests } from '../src/scheduler/params.ts';
 import { registerArtifacts } from '../src/repo/artifacts/registry.ts';
 import { parsePrList, pickPr, githubSlug } from '../src/repo/integration.ts';
 import { packageRoot } from '../src/pkgroot.ts';
@@ -2020,4 +2021,94 @@ test('web 会话证据限精确工作区及单一完整归档，坏行、撕裂�
   writeFileSync(file, full);
   await plantSession(dshHome, wt, lines, options);
   assert.equal((await read()).complete, false);
+});
+
+test('web ADR-038：POST revise 值域 400（节点/型号/空请求/已交付）；无 supervisor 走 CLI（null = 清除）；活锁走 mailbox 按 requestId 回读', async (t: TestContext) => {
+  const ctx = await setup(t);
+  const text = 'graph: web-params@1.0.0\nnodes:\n  first: { preset: req-analyst@1.x, produces: [spec] }\n  second: { preset: arch@1.x, consumes: [spec], produces: [arch] }\nedges:\n  - { from: first, to: second }\n';
+  const graph = loadGraph(text, ctx.registry);
+  const failed = await runGraph({
+    root: ctx.root, repoDir: ctx.repoDir, base: ctx.base, graph, graphText: text, task: 'web 参数修订', jobs: 1,
+    fake: { behaviors: { second: 'crash' } }, registry: ctx.registry, home: ctx.home, presetsDir: PRESETS,
+  });
+  assert.equal(failed.status, 'failed');
+  const runId = failed.runId;
+  const eventsFile = join(ctx.root, 'events', `${runId}.jsonl`);
+  const MODEL = 'deepseek-official/deepseek-v4-pro';
+  const post = (id: string, body: unknown) =>
+    j(`${ctx.api}/api/projects/demo/runs/${id}/revise`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+  const revisions = (): number => (readFileSync(eventsFile, 'utf8').match(/"node_params_revised"/g) ?? []).length;
+
+  // 服务端即时校验（与发起期同口径）：节点不在当前图 / 未知型号 / 非正整数 / 空请求——零事件
+  const unknownNode = await post(runId, { nodeModels: { nope: MODEL } });
+  assert.equal(unknownNode.status, 400);
+  assert.ok(((await unknownNode.json()) as { error: string }).error.includes("不存在的节点 'nope'"));
+  const badModel = await post(runId, { nodeModels: { second: 'turbo' } });
+  assert.equal(badModel.status, 400);
+  const badBudget = await post(runId, { nodeBudgets: { second: 0 } });
+  assert.equal(badBudget.status, 400);
+  const empty = await post(runId, { nodeModels: {} });
+  assert.equal(empty.status, 400);
+  assert.equal(revisions(), 0);
+
+  // 无 supervisor：spawn CLI revise（CLI 自己取锁直写）；详情透出有效参数与修订历史
+  const set = await post(runId, { nodeTimes: { second: 600 }, nodeModels: { second: MODEL } });
+  assert.equal(set.status, 202);
+  assert.equal(((await set.json()) as { mode: string }).mode, 'cli');
+  await until(() => revisions() === 1);
+  const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    nodeParams: { nodeModels?: Record<string, string>; nodeTimes?: Record<string, number> };
+    paramRevisions: { seq: number; source?: string }[];
+  };
+  assert.deepEqual(detail.nodeParams, { nodeTimes: { second: 600 }, nodeModels: { second: MODEL } });
+  assert.equal(detail.paramRevisions.length, 1);
+  assert.equal(detail.paramRevisions[0]!.source, 'revise');
+
+  // null = 清除：时限覆盖回退，模型覆盖保留；修订历史原样记增量
+  const clear = await post(runId, { nodeTimes: { second: null } });
+  assert.equal(clear.status, 202);
+  await until(() => revisions() === 2);
+  const after = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
+    nodeParams: Record<string, unknown>;
+    paramRevisions: { nodeTimes?: Record<string, number | null> }[];
+  };
+  assert.deepEqual(after.nodeParams, { nodeModels: { second: MODEL } });
+  assert.deepEqual(after.paramRevisions[1]!.nodeTimes, { second: null });
+
+  // 活 supervisor（锁文件指向本测试进程 = 探活为真）：写 run 级 mailbox → 202 + requestId；
+  // 结果先 pending，持锁者消费后可读（事件 seq 对账）
+  const locks = join(ctx.root, 'locks');
+  mkdirSync(locks, { recursive: true });
+  const lockFile = join(locks, `${runId}.lock`);
+  writeFileSync(lockFile, JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() }) + '\n');
+  try {
+    const queued = await post(runId, { nodeEfforts: { second: 'max' } });
+    assert.equal(queued.status, 202);
+    const { mode, requestId } = (await queued.json()) as { mode: string; requestId: string };
+    assert.equal(mode, 'mailbox');
+    const pending = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/revise/${requestId}`)).json()) as { pending?: boolean };
+    assert.equal(pending.pending, true);
+    const log = new EventLog(eventsFile);
+    const [r] = await drainParamRequests({ root: ctx.root, run: runId, graph, runtime: 'dsh', log, events: log.readAll() });
+    assert.equal(r!.ok, true, r!.ok ? '' : r!.error);
+    const done = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}/revise/${requestId}`)).json()) as { ok: boolean; seq: number };
+    assert.equal(done.ok, true);
+    assert.equal(done.seq, r!.seq);
+    const bad = await j(`${ctx.api}/api/projects/demo/runs/${runId}/revise/bad_request`);
+    assert.equal(bad.status, 404, '非法 request id 诚实 404');
+  } finally {
+    unlinkSync(lockFile);
+  }
+
+  // delivered 后：服务端 400（不进 mailbox、不起 CLI）
+  const doneRun = await runGraph({
+    root: ctx.root, repoDir: ctx.repoDir, base: ctx.base, graph, graphText: text, task: 'web 参数修订-交付', jobs: 1,
+    fake: { behaviors: {} }, registry: ctx.registry, home: ctx.home, presetsDir: PRESETS,
+  });
+  assert.equal(doneRun.status, 'delivered', doneRun.why);
+  const late = await post(doneRun.runId, { nodeTimes: { second: 600 } });
+  assert.equal(late.status, 400);
+  assert.ok(((await late.json()) as { error: string }).error.includes('delivered'));
 });

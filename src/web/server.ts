@@ -35,6 +35,8 @@ import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { spawnCli, spawnRecord } from './spawn.ts';
 import { checkLaunch } from './launch-check.ts';
 import { graphNodePermissionMode } from '../scheduler/process.ts';
+import { readParamResult, writeParamRequest } from '../scheduler/params.ts';
+import type { NodeParamDelta } from '../events/fold.ts';
 import { EventTail } from './tail.ts';
 import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSIONS } from './dshsessions.ts';
 import { ArchiveTail, dshSessionsDir, findSessionArchive, listSessionArchives, readSessionSnapshot } from './dshsessions-io.ts';
@@ -88,17 +90,35 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
+type NodeOverrideParse =
+  | {
+      ok: true;
+      models: Map<string, string | null>;
+      efforts: Map<string, string | null>;
+      budgets: Map<string, number | null>;
+      times: Map<string, number | null>;
+    }
+  | { ok: false; error: string };
+
 /** POST runs 的节点级覆盖校验（ADR-016 修订二/三）：模型 = <provider>/<型号> ∈ dsh 环境聚合目录、
- * 深度 ∈ REASONING_EFFORTS、预算为正整数 tokens、时限为正整数秒；键合法性（节点名 ∈ 图）由 CLI 在图解析后判 */
+ * 深度 ∈ REASONING_EFFORTS、预算为正整数 tokens、时限为正整数秒；键合法性（节点名 ∈ 图）由 CLI 在图解析后判。
+ * allowClear（ADR-038 revise）：值为 null = 清除该节点该项覆盖——发起期不开此口。 */
 function parseNodeOverrides(
   b: Record<string, unknown>,
   runtime: RuntimeId,
   profilePatch: string,
-): { ok: true; models: Map<string, string>; efforts: Map<string, string>; budgets: Map<string, number>; times: Map<string, number> } | { ok: false; error: string } {
-  const models = new Map<string, string>();
-  const efforts = new Map<string, string>();
-  const budgets = new Map<string, number>();
-  const times = new Map<string, number>();
+): { ok: true; models: Map<string, string>; efforts: Map<string, string>; budgets: Map<string, number>; times: Map<string, number> } | { ok: false; error: string };
+function parseNodeOverrides(
+  b: Record<string, unknown>,
+  runtime: RuntimeId,
+  profilePatch: string,
+  allowClear: true,
+): NodeOverrideParse;
+function parseNodeOverrides(b: Record<string, unknown>, runtime: RuntimeId, profilePatch: string, allowClear = false): NodeOverrideParse {
+  const models = new Map<string, string | null>();
+  const efforts = new Map<string, string | null>();
+  const budgets = new Map<string, number | null>();
+  const times = new Map<string, number | null>();
   const catalog = runtime === 'codex' ? readCodexModelCatalog() : readModelCatalog({ profilePatch });
   const known = catalogIds(catalog);
   const knownEfforts = getRuntime(runtime).efforts();
@@ -107,6 +127,10 @@ function parseNodeOverrides(
       return { ok: false, error: 'nodeModels must be an object of node → model' };
     }
     for (const [node, model] of Object.entries(b.nodeModels as Record<string, unknown>)) {
+      if (model === null && allowClear) {
+        models.set(node, null);
+        continue;
+      }
       if (typeof model !== 'string') return { ok: false, error: `nodeModels.${node} must be a provider/model string` };
       if (splitComposite(model) === null || !known.includes(model)) {
         return { ok: false, error: `nodeModels.${node} 未知模型 '${model}'（值域 = <provider>/<型号>，已知：${known.join(', ')}）` };
@@ -119,6 +143,10 @@ function parseNodeOverrides(
       return { ok: false, error: 'nodeEfforts must be an object of node → effort' };
     }
     for (const [node, effort] of Object.entries(b.nodeEfforts as Record<string, unknown>)) {
+      if (effort === null && allowClear) {
+        efforts.set(node, null);
+        continue;
+      }
       if (typeof effort !== 'string') return { ok: false, error: `nodeEfforts.${node} must be an effort string` };
       if (!knownEfforts.includes(effort)) {
         return { ok: false, error: `nodeEfforts.${node} 未知思考深度 '${effort}'（运行时 ${runtime}，已知：${knownEfforts.join(', ')}）` };
@@ -131,6 +159,10 @@ function parseNodeOverrides(
       return { ok: false, error: 'nodeBudgets must be an object of node → tokens' };
     }
     for (const [node, tokens] of Object.entries(b.nodeBudgets as Record<string, unknown>)) {
+      if (tokens === null && allowClear) {
+        budgets.set(node, null);
+        continue;
+      }
       if (typeof tokens !== 'number' || !Number.isInteger(tokens) || tokens <= 0) {
         return { ok: false, error: `nodeBudgets.${node} must be a positive integer (tokens)` };
       }
@@ -142,6 +174,10 @@ function parseNodeOverrides(
       return { ok: false, error: 'nodeTimes must be an object of node → seconds' };
     }
     for (const [node, seconds] of Object.entries(b.nodeTimes as Record<string, unknown>)) {
+      if (seconds === null && allowClear) {
+        times.set(node, null);
+        continue;
+      }
       if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds <= 0) {
         return { ok: false, error: `nodeTimes.${node} must be a positive integer (seconds)` };
       }
@@ -967,6 +1003,9 @@ export function startWebServer(opts: {
             gates: state.gates,
             routes: state.routes,
             orphans: view.orphans,
+            // ADR-038：当前有效节点参数与修订历史（fold 推导）；run 页「调整参数」面板预填与历史用
+            nodeParams: view.nodeParams,
+            paramRevisions: view.paramRevisions,
             terminal: state.terminal,
             durationS: t1 - t0 > 0 ? Math.round((t1 - t0) / 1000) : 0,
             tokens: { total: fmtTokens(sum), covered: usageInsts.length, of: state.insts.size },
@@ -988,6 +1027,7 @@ export function startWebServer(opts: {
               ...(i.failedKind && exits.has(i.inst) ? { exit: exits.get(i.inst) } : {}),
               ...(i.failedKind === 'contract' && checks.has(i.inst) ? { contractProblems: checks.get(i.inst) } : {}),
               ...(i.exitReason ? { exitReason: i.exitReason } : {}),
+              ...(i.params ? { params: i.params } : {}),
             })),
           });
         }
@@ -1260,6 +1300,75 @@ export function startWebServer(opts: {
           const args = ['stop', '--project', slug, '--run', runId, '--home', home];
           const pid = spawnCli(args);
           return jsonResponse(res, 202, { ok: true, pid });
+        }
+
+        // POST /runs/:id/revise —— 运行中调整节点参数（ADR-038）：值域即时 400（与发起期同一校验），
+        // 节点名按当前图校验（图不可回读交 CLI 权威拒绝）；delivered/aborted 拒绝，failed 允许。
+        // supervisor 活着 = 它持锁消费 mailbox → 返回 requestId 供 GET 回读；否则 spawn CLI revise
+        // （CLI 自己取锁消费，CLI 是唯一写路径）。
+        if (req.method === 'POST' && parts.length === 6 && parts[5] === 'revise') {
+          if (state.terminal?.status === 'delivered' || state.terminal?.status === 'aborted') {
+            return jsonResponse(res, 400, {
+              error: `run 已 ${state.terminal.status}，不再接受节点参数修订——要重做请重新发起`,
+            });
+          }
+          const body = await readBody(req);
+          if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+            return jsonResponse(res, 400, { error: 'body must be a JSON object' });
+          }
+          const runtime = state.run?.runtime ?? 'dsh';
+          // 值为 null = 清除该项覆盖（ADR-038）：面板「默认」在有覆盖时提交 null
+          const overrides = parseNodeOverrides(
+            body as Record<string, unknown>,
+            runtime,
+            opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
+            true,
+          );
+          if (!overrides.ok) return jsonResponse(res, 400, { error: overrides.error });
+          const delta: NodeParamDelta = {
+            ...(overrides.models.size > 0 ? { nodeModels: Object.fromEntries(overrides.models) } : {}),
+            ...(overrides.efforts.size > 0 ? { nodeEfforts: Object.fromEntries(overrides.efforts) } : {}),
+            ...(overrides.budgets.size > 0 ? { nodeBudgets: Object.fromEntries(overrides.budgets) } : {}),
+            ...(overrides.times.size > 0 ? { nodeTimes: Object.fromEntries(overrides.times) } : {}),
+          };
+          const touched = new Set([
+            ...overrides.models.keys(), ...overrides.efforts.keys(), ...overrides.budgets.keys(), ...overrides.times.keys(),
+          ]);
+          if (touched.size === 0) return jsonResponse(res, 400, { error: 'nodeModels/nodeEfforts/nodeBudgets/nodeTimes 至少一项' });
+          // 节点名 ∈ 当前图：预检尽力而为（图不可回读时不拦，CLI/消费侧权威拒绝并回写原因）
+          try {
+            const hit = await runGraphText({ repoDir, runId, events: loaded.events, home });
+            if (hit !== null) {
+              const names = new Set(Object.keys(parseGraph(hit.text).nodes));
+              const unknown = [...touched].filter((n) => !names.has(n));
+              if (unknown.length > 0) {
+                return jsonResponse(res, 400, { error: `节点参数修订引用了当前图 '${state.run?.graph ?? '?'}' 中不存在的节点 '${unknown.join("', '")}'` });
+              }
+            }
+          } catch {
+            // 图不可解析：交 CLI 诚实拒绝
+          }
+          if (supervisor === 'alive') {
+            const req = writeParamRequest(projectRoot(home, slug), runId, delta, 'web');
+            return jsonResponse(res, 202, { ok: true, mode: 'mailbox', requestId: req.requestId });
+          }
+          const args = ['revise', '--project', slug, '--run', runId, '--home', home];
+          // null → `node=`（CLI 修订语义：空值 = 清除）
+          for (const [n, m] of overrides.models) args.push('--node-model', `${n}=${m ?? ''}`);
+          for (const [n, e] of overrides.efforts) args.push('--node-effort', `${n}=${e ?? ''}`);
+          for (const [n, b] of overrides.budgets) args.push('--node-budget', `${n}=${b ?? ''}`);
+          for (const [n, s] of overrides.times) args.push('--node-time', `${n}=${s ?? ''}`);
+          if (presetsDir !== undefined) args.push('--presets', presetsDir);
+          const pid = spawnCli(args);
+          return jsonResponse(res, 202, { ok: true, mode: 'cli', pid });
+        }
+
+        // GET /runs/:id/revise/:requestId —— mailbox 请求结果回读（pending = supervisor 尚未消费）
+        if (req.method === 'GET' && parts.length === 7 && parts[5] === 'revise') {
+          const requestId = parts[6]!;
+          if (!/^[A-Za-z0-9-]{1,64}$/.test(requestId)) return jsonResponse(res, 404, { error: 'bad request id' });
+          const result = readParamResult(projectRoot(home, slug), runId, requestId);
+          return jsonResponse(res, 200, result ?? { requestId, pending: true });
         }
 
         // POST /runs/:id/save-graph —— 当前修订图沉淀入注册处（CLI 负责同序回读与幂等）

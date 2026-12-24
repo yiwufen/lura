@@ -86,6 +86,8 @@ export interface FakePlan {
   jobText?: string;
   /** timeout 模式挂死秒数（默认远超墙钟，等运行时杀） */
   hangS?: number;
+  /** ADR-038：本次派发实际使用的节点参数覆盖快照（supervisor 注入；桩原样写进产物，回归据此断言哪次 attempt 用了什么） */
+  params?: { model?: string; effort?: string; budget?: number; time?: number };
   /** v1.5 协议上行行为（省略 = 黑盒节点，v1 语义） */
   plugin?: FakePluginPlan;
 }

@@ -80,14 +80,14 @@ usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>
 ### resume
 
 ```
-usage: resume --project <slug> --run <id> [--graph <name|path>] [--retry] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]
+usage: resume --project <slug> --run <id> [--graph <name|path>] [--retry] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]
 ```
 
 接着跑一个没结束的 run（中断、崩溃、断电之后）。不传 `--graph` 时，当前执行图按这个顺序找：当前修订存档；现场构图那次采纳的图；run 日志里记的图 id，去注册图和内置图里找。新 run 会在发起或采纳时把起始执行图存进 git，所以通常不用重传。旧日志里按临时路径加载、没注册且没有存档的图，需要重传 `--graph` 并将其作为新修订接受，或者先 `graphs register`。
 
 中断时还在跑的那些实例按崩溃处理：节点有崩溃重试额度就重试，没有就判失败。对已经 `delivered` 或 `aborted` 的 run，`resume` 不做任何修改，直接返回原来的终态。run 所在进程仍持有写锁时，不能从另一边改图。
 
-`--graph <name|path>` 是提交图修订的唯一入口，见[调整流程后继续](#调整流程后继续)。`--retry` 对已失败的 run 追加一次尝试，已完成且仍适配当前图的节点不重跑。
+`--graph <name|path>` 是提交图修订的唯一入口，见[调整流程后继续](#调整流程后继续)。`--retry` 对已失败的 run 追加一次尝试，已完成且仍适配当前图的节点不重跑。`--node-model` 等四个 `--node-*` 旗标在续跑的同时修订节点参数（见[运行中调整节点参数](#运行中调整节点参数)），可以和 `--graph` 一起提交；run 已 `delivered` 或 `aborted` 时和 `--graph` 一样被拒绝。
 
 ### confirm
 
@@ -112,6 +112,38 @@ lura resume --project demo --run <run-id> --graph ./my-flow.yml --retry
 切换后，节点定义、preset 与直接上游语义都未变的有效成功结果会直接复用，原有分支和制品不重跑。新增节点、定义变化的节点，以及上游语义变化的下游节点会重新执行。候选图与当前图只有名称、版本或排列顺序等展示差异时，不追加修订事件。移除节点不会阻塞新图收敛，它的历史实例、分支、制品和事件仍保留。定义没变的节点按原来的节奏继续：已就绪但还没派发的工作包会重新排队；验证红之后还没来得及跑的修复会接着跑并重新验证；已确认过的人工门禁不再询问，门禁两端的节点定义变了才需要重新确认。
 
 修订历史保存在 run 的 git 存档中，已接受版本不可覆盖。`report` 和网页 run 页显示当前图及 `r<修订号>`，节点时间线标出实例所属修订；网页图接口可用 `rev=N` 回读历史版本。`graphs save` 默认沉淀当前修订。自动重试与路由预算按 run 跨修订累计，改图不会清零已经消耗的额度。
+
+### 运行中调整节点参数
+
+run 跑着的时候想换模型、改思考深度、放宽或收紧 token 上限和时限，不用停下来重发。参数不是流程结构：改它不换图版本，已经完成的节点不重跑，正在跑的那次尝试也按原来的参数跑完；**新参数从下一次派发开始用**——还没轮到的节点、失败后的自动重试、点「继续执行」补的那次尝试。
+
+网页上，run 页点执行图里的节点，右侧抽屉顶部的「参数」卡就是这个节点的模型、思考深度、token 上限和时限，改哪项就提交哪项；token 上限是档位下拉——默认、低（1M）、中（5M）、高（20M）或自定义（按 token 填，旁边即时显示缩写），不必先弄清 token 的计量单位；时限填数字再选小时、分钟或秒。选回「默认」或清空数字框，就是撤销那项覆盖，回到节点默认值。有改动时「应用」才亮起，点下去后卡片里会显示等待生效、已生效，或者被拒绝的原因。命令行：
+
+```bash
+# supervisor 还在跑：写进这个 run 的请求箱，它在下一轮派发前应用
+lura revise --project demo --run <run-id> --node-model coder=zai-coding-cn/glm-4.7 --node-effort coder=high
+lura revise --project demo --run <run-id> --node-time testing=1800 --node-budget coder=2000000
+# 撤销某项覆盖：值留空，回到节点默认
+lura revise --project demo --run <run-id> --node-budget coder=
+```
+
+```
+usage: revise --project <slug> --run <id> --node-model <node>=<model>[,...] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--wait <ms>] [--home <dir>] [--presets <dir>]
+```
+
+`revise` 只改参数，不启动也不续跑 run。supervisor 不在时（已停止、等门禁、崩溃之后），它直接写入，之后 `resume` 或「继续执行」按新参数派发；supervisor 在时，它把请求交给 run，缺省最多等 10 秒看结果（`--wait 0` 不等）。退出码 0 表示已生效或仍在等待生效，1 表示被拒绝，原因照原样打印。四个 `--node-*` 的值留空（如 `--node-budget coder=`）就是清除那项覆盖。
+
+停着的 run 也可以在续跑时一步改好：
+
+```bash
+lura resume --project demo --run <run-id> --retry --node-model coder=zai-coding-cn/glm-4.7
+```
+
+这些情况会被拒绝：run 已经 `delivered` 或 `aborted`；还在自动规划、执行图没定下来；节点不在当前图里；型号或思考深度不在当前运行时的目录里；要看图的节点选了不支持图片的型号。被拒绝的修订不写事件，页面和命令行都会说明原因。失败的 run 可以改参数（终态不变），改完点「继续执行」或 `resume --retry`，重试就按新参数跑。
+
+想马上换掉正在跑的那个节点：参数修订不打断在途尝试，要等它跑完或失败。先 `stop`（被终止的尝试按崩溃收敛），再 `resume`，重试就用新参数了。
+
+每次修订都记在 run 的事件里：「流程」行的修订历史列出改了什么，节点卡上能看到每次尝试实际用的参数。
 
 ### stop
 

@@ -8,6 +8,7 @@ import type { Integration } from '../../repo/integration.ts';
 import type { ChatRow, SessionHeaderLine } from '../dshsessions.ts';
 import type { LaunchCheck } from '../launch-check.ts';
 import type { RuntimeId } from '../../nodespec/runtime.ts';
+import type { InstParams, NodeParamDelta, NodeParamSet, ParamRevisionState } from '../../events/fold.ts';
 
 export interface RunSummary {
   run: string;
@@ -112,6 +113,10 @@ export interface RunDetail {
   gates: { from: string; to: string; on: string; seq: number }[];
   routes: { from: string; to: string; on: string; with: string[]; seq: number }[];
   orphans: string[];
+  /** 当前有效节点参数（ADR-038，fold 推导）：run_started 初始覆盖 ∘ 运行中修订——「调整参数」面板预填与覆盖行的数据源 */
+  nodeParams?: NodeParamSet;
+  /** 参数修订历史（node_params_revised 推导）；旧服务端缺席 */
+  paramRevisions?: ParamRevisionState[];
   terminal: { status: string; mainline?: string; why: string } | null;
   durationS: number;
   tokens: { total: string; covered: number; of: number };
@@ -133,8 +138,27 @@ export interface RunDetail {
     exitReason?: string;
     /** worktree 绝对路径（worktree_added 事件留存；FAKE/未物化实例缺省）——节点会话定位用 */
     worktree?: string;
+    /** 本次尝试派发时实际使用的节点参数覆盖（ADR-038，spawned 推导）；无覆盖 = 缺席 */
+    params?: InstParams;
   }[];
 }
+
+/** 节点参数修订请求（ADR-038）：只带改动的项；值 null = 清除该节点该项覆盖（回到节点默认 / 全局基线） */
+export interface ReviseBody {
+  nodeModels?: Record<string, string | null>;
+  nodeEfforts?: Record<string, string | null>;
+  nodeBudgets?: Record<string, number | null>;
+  nodeTimes?: Record<string, number | null>;
+}
+
+/** POST /runs/:id/revise 的 202 形态：supervisor 在跑 = 写 run 级 mailbox（按 requestId 回读结果）；
+ *  否则 spawn CLI revise（CLI 自己取锁消费，按 pid 轮询） */
+export type ReviseResp = { ok: true; mode: 'mailbox'; requestId: string } | { ok: true; mode: 'cli'; pid: number };
+
+/** GET /runs/:id/revise/:requestId：pending = supervisor 尚未消费（下一轮派发前应用） */
+export type ReviseResultResp =
+  | { requestId: string; pending: true }
+  | { requestId: string; ok: boolean; error?: string; seq?: number; delta?: NodeParamDelta; applied?: NodeParamSet };
 
 export interface GraphResp {
   available: boolean;
@@ -410,6 +434,15 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
     }),
+  /** 运行中调整节点参数（ADR-038）：只改参数不改图，在途尝试不变，新参数从下一次派发开始用 */
+  revise: (slug: string, runId: string, body: ReviseBody) =>
+    request<ReviseResp>(`${runBase(slug, runId)}/revise`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  reviseResult: (slug: string, runId: string, requestId: string) =>
+    request<ReviseResultResp>(`${runBase(slug, runId)}/revise/${encodeURIComponent(requestId)}`),
   saveGraph: (slug: string, runId: string) =>
     request<{ ok: boolean; pid: number }>(`${runBase(slug, runId)}/save-graph`, {
       method: 'POST',

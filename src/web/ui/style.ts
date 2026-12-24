@@ -594,6 +594,8 @@ pre {
 .gsvg .gnode.gsel rect { stroke: var(--info); stroke-width: 1.75; }
 .gsvg .gname { font: 600 13.5px var(--font-sans); fill: var(--ink); }
 .gsvg .gpreset, .gsvg .gmodel { font: 11.5px var(--font-sans); fill: var(--ink-2); }
+/* 运行中调过参数的节点：覆盖行用信息色与「已调整」徽标同色，扫一眼就认得出哪些节点不是默认 */
+.gsvg .gparam { font: 500 11.5px var(--font-sans); fill: var(--info); }
 .gsvg .goverlay { font: 11px var(--font-mono); fill: var(--ink-2); }
 .gsvg .gstatus { fill: var(--ink-3); }
 .gsvg .gn-ok .gstatus { fill: var(--ok); }
@@ -849,6 +851,9 @@ pre {
 .launchCard .row { margin-top: 12px; }
 .launchCard label { display: block; font-size: 12px; color: var(--dsw-alias-label-tertiary); margin-bottom: 4px; }
 .launchCard textarea { min-height: 96px; resize: vertical; }
+.launchCard input[type='number'] { appearance: textfield; -moz-appearance: textfield; }
+.launchCard input[type='number']::-webkit-inner-spin-button,
+.launchCard input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .launchCard .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
 /* 前置条件 chip 行（项目/图/起点分支）：一行三列排定不换行——项目/起点定宽、图占余宽；
  * flex-wrap 的自然换行会把第三个 chip 挤到第二行（浏览器验收实锤），grid 列模板消歧 */
@@ -873,9 +878,11 @@ pre {
 }
 .launchGraphTitle { font-size: 12px; margin-bottom: 8px; }
 .launchGraphFallback { padding: 8px 4px; font-size: 12.5px; }
-.launchNodeCfg { margin-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 10px; }
+.launchNodeCfg { margin-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 10px; container-type: inline-size; }
 .launchNodeCfgHead { display: flex; gap: 10px; align-items: baseline; font-size: 13px; margin-bottom: 8px; }
-.launchNodeCfgRow { display: grid; grid-template-columns: minmax(0, 1fr) 110px 140px 130px; gap: 10px; }
+/* 节点配置格：token 档位 + 自定义、时限数字 + 单位都是双控件，窄容器（弹窗 / 工作台内嵌）一行放不下四格 → 2×2，控件保持单行 */
+.launchNodeCfgRow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+@container (min-width: 640px) { .launchNodeCfgRow { grid-template-columns: minmax(0, 1fr) 110px 170px 150px; } }
 .launchVisionWarn { margin-top: 6px; font-size: 12px; color: var(--dsw-alias-state-error-primary); }
 .launchOvChips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .launchOvChips:empty { display: none; }
@@ -1207,7 +1214,7 @@ button.primary { font-weight: 500; }
 .exitNote { padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); }
 
 /* ---- 卡片与表格 ---- */
-.meta-block, details.fold, .gsvg-wrap, .instCard, .nodeInfoCard, .dvView {
+.meta-block, details.fold, .gsvg-wrap, .instCard, .nodeInfoCard, .nodeParamCard, .dvView {
   border: 1px solid var(--line); border-radius: var(--radius-lg);
   background: var(--surface); box-shadow: none;
 }
@@ -1410,6 +1417,61 @@ pre {
 .statusRow .smain { font-size: 12px; color: var(--ink-3); }
 .statusRow button { height: 26px; padding: 0 10px; font-size: 12px; }
 
+.statusRow .revisionHistory[open] { flex-basis: 100%; }
+
+/* ---- 节点参数「人话单位」控件（paramControls）：token 档位 + 自定义（tokens，右侧即时缩写）、时限数字 + 单位；
+   只管结构，尺寸 / 边框跟随所在面（run 页设置行 / 发起面板单元格）；窄格放不下时自定义行自动换行 ---- */
+.pField { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.pField > select { flex: 1 1 88px; min-width: 0; }
+.pToken > input { flex: 0 0 96px; width: 96px; }
+.pToken > input[hidden] { display: none; }
+.pTime > input { flex: 1 1 56px; min-width: 0; width: auto; }
+.pTime > select { flex: 0 0 80px; width: auto; }
+
+/* ---- 节点抽屉「参数」卡（ADR-038）：点节点即改本节点参数——紧凑设置行（左标签右控件，与契约卡 kv 同节奏，28px 行高）；
+   控件常态无边框、悬停 / 聚焦才显形；有覆盖的控件转信息色（与图上 .gparam、「已调整」徽标同一语言）；默认值写进占位符 ---- */
+.nodeParamCard { padding: 12px 16px; margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.nodeDrawer > .nodeParamCard { margin-top: 12px; }
+.nodeParamCard .npHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }
+.nodeParamCard .npHead .mono { font-weight: 600; font-size: 13px; color: var(--ink); }
+.nodeParamCard .npHead .badge { font-size: 11px; line-height: 16px; padding: 0 7px; }
+.nodeParamCard .npHead .npHint { font-size: 12px; color: var(--ink-3); }
+.nodeParamCard .npRows { display: flex; flex-direction: column; gap: 2px; }
+.nodeParamCard .npRow { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 28px; }
+.nodeParamCard .npLabel { font-size: 12px; font-weight: 500; color: var(--ink-3); transition: color var(--ds-transition-duration-fast) ease; }
+.nodeParamCard .npRow:hover .npLabel { color: var(--ink-2); }
+.nodeParamCard .npRow:focus-within .npLabel { color: var(--ink); }
+.nodeParamCard .npRow select,
+.nodeParamCard .npRow input {
+  height: 28px; padding: 0 8px; font-size: 13px;
+  background-color: transparent; border: 1px solid transparent; border-radius: var(--radius-xs);
+  transition: background-color var(--ds-transition-duration-fast) ease, border-color var(--ds-transition-duration-fast) ease;
+}
+.nodeParamCard .npRow :is(select, input):hover { background-color: var(--surface-2); border-color: var(--line-2); }
+.nodeParamCard .npRow :is(select, input):focus { background-color: var(--surface); }
+.nodeParamCard .npRow .npOver { background-color: var(--info-bg); border-radius: var(--radius-xs); }
+.nodeParamCard .npRow .npOver,
+.nodeParamCard .npRow .npOver :is(select, input) { color: var(--info); font-weight: 500; }
+.nodeParamCard .npRow :is(select.npDefault, .pDefault > select) { color: var(--ink-2); }
+.nodeParamCard .npRow :is(select.npDefault, .pDefault > select):is(:hover, :focus) { color: var(--ink); }
+.nodeParamCard .npRow input::placeholder { color: var(--ink-2); opacity: 1; }
+.nodeParamCard .npRow input[type='number'] { appearance: textfield; -moz-appearance: textfield; }
+.nodeParamCard .npRow input[type='number']::-webkit-inner-spin-button,
+.nodeParamCard .npRow input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.nodeParamCard .npRow select {
+  appearance: none; -webkit-appearance: none; padding-right: 22px; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%238a8a86' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 6px center;
+}
+.nodeParamCard .npFoot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.nodeParamCard .npFoot button { flex: none; height: 28px; padding: 0 14px; font-size: 12.5px; border-radius: var(--radius-xs); }
+/* 无改动时「应用」退成灰字（不是半透明框）：有事才亮 */
+.nodeParamCard .npFoot button:disabled { border-color: transparent; background: transparent; color: var(--ink-3); opacity: 1; }
+.nodeParamCard .npNote { flex: 1 1 180px; min-width: 0; font-size: 11.5px; line-height: 18px; color: var(--ink-3); }
+.nodeParamCard .npNote.p-ok { color: var(--ok); }
+.nodeParamCard .npNote.p-bad { color: var(--danger); }
+.nodeParamCard .npNote.p-wait { color: var(--warn); }
+.nodeParamCard.npBlocked { gap: 4px; }
 /* ---- 触屏：无 hover，行内动作常态可见 ---- */
 @media (hover: none) {
   .wbRunAct, .wbProjActs { opacity: 1; }

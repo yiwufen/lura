@@ -10,7 +10,8 @@
  */
 import type { GraphDoc, GraphNodeDecl } from '../../graph/schema.ts';
 import type { RuntimeId } from '../../nodespec/runtime.ts';
-import { SAFETY_MAX_TOKENS, SAFETY_WALL_CLOCK_S } from '../../budget-policy.ts';
+import { timeLimitField, tokenBudgetField } from './paramControls.ts';
+import type { NodeParamSet } from '../../events/fold.ts';
 import type { ModelEnv, PostRunBody, PresetSpecView } from './api.ts';
 import { api, type GraphResp } from './api.ts';
 import { graphSVG, type NodeModelTags } from './graph.ts';
@@ -91,6 +92,24 @@ export function runNodeModelTags(
   const overrides: NodeOverrides = {};
   for (const [n, m] of Object.entries(nodeModels ?? {})) overrides[n] = { model: m };
   return launchModelTags(doc, specs, models, overrides);
+}
+
+/** run 读面节点卡的参数覆盖标注（ADR-038）：只有非默认的深度/预算/时限覆盖的节点才有行
+ *  （`深度 x · ≤N · ⏱T`，与发起面板覆盖 chips 同一写法，在图里单独占 .gparam 行）——点节点前就看得出哪些节点调过；
+ *  型号覆盖不在此重复，走 runNodeModelTags 的 .gmodel 行 */
+export function runNodeParamTags(doc: GraphDoc, params: NodeParamSet | undefined): NodeModelTags {
+  const out: Record<string, string> = {};
+  for (const name of Object.keys(doc.nodes)) {
+    const bits: string[] = [];
+    const e = params?.nodeEfforts?.[name];
+    if (e !== undefined) bits.push(`深度 ${e}`);
+    const b = params?.nodeBudgets?.[name];
+    if (b !== undefined) bits.push(`≤${fmtTokenCap(b)}`);
+    const t = params?.nodeTimes?.[name];
+    if (t !== undefined) bits.push(`⏱${fmtDuration(t)}`);
+    if (bits.length > 0) out[name] = bits.join(' · ');
+  }
+  return out;
 }
 
 /** needs-vision 节点的覆盖警示（纯函数，ADR-016 修订四）：节点声明 vision 需求且已选覆盖型号——
@@ -315,37 +334,27 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
       renderChips();
     });
 
-    // token 上限输入：空 = 默认策略（增强模式仅异常兜底，ADR-035）；preset 的 max_tokens 已退役，不作契约呈现
-    const budget = el('input', { type: 'number', min: '1' }) as HTMLInputElement;
-    budget.placeholder = `不设 = 默认（增强模式兜底 ${fmtTokenCap(SAFETY_MAX_TOKENS)}）`;
-    budget.value = ov?.budget !== undefined ? String(ov.budget) : '';
-    budget.addEventListener('input', () => {
-      const cur = overrides[name] ?? {};
-      const v = budget.value.trim();
-      const n = v.length > 0 ? Number(v) : NaN;
-      if (Number.isInteger(n) && n > 0) cur.budget = n;
-      else delete cur.budget;
-      if (Object.keys(cur).length === 0) delete overrides[name];
-      else overrides[name] = cur;
-      budget.setCustomValidity(Number.isInteger(n) || v.length === 0 ? '' : '须为正整数');
-      renderGraph();
-    });
-
-    // 时限输入（秒，ADR-016 修订三）：空 = 默认策略（仅异常兜底，不定时收尾）
-    const time = el('input', { type: 'number', min: '1', title: '墙钟时限（秒）' }) as HTMLInputElement;
-    time.placeholder = `不设 = 默认（兜底 ${fmtDuration(SAFETY_WALL_CLOCK_S)}）`;
-    time.value = ov?.time !== undefined ? String(ov.time) : '';
-    time.addEventListener('input', () => {
-      const cur = overrides[name] ?? {};
-      const v = time.value.trim();
-      const n = v.length > 0 ? Number(v) : NaN;
-      if (Number.isInteger(n) && n > 0) cur.time = n;
-      else delete cur.time;
-      if (Object.keys(cur).length === 0) delete overrides[name];
-      else overrides[name] = cur;
-      time.setCustomValidity(Number.isInteger(n) || v.length === 0 ? '' : '须为正整数（秒）');
-      renderGraph();
-    });
+    // token 上限：档位 + 自定义（paramControls，与 run 页参数卡同一控件）；空 = 默认策略（增强模式仅异常兜底，ADR-035），
+    // preset 的 max_tokens 已退役，不作契约呈现。非法输入（自定义空 / 非正数）按「未设」处理，不写覆盖
+    const budget = tokenBudgetField(`${name} token 上限`, ov?.budget);
+    // 时限：数字 + 单位（ADR-016 修订三）；空 = 默认策略（仅异常兜底，不定时收尾）
+    const time = timeLimitField(`${name} 时限`, ov?.time);
+    for (const [field, key] of [
+      [budget, 'budget'],
+      [time, 'time'],
+    ] as const) {
+      const apply = (): void => {
+        const cur = overrides[name] ?? {};
+        const v = field.value();
+        if (v !== undefined && field.error() === null) cur[key] = v;
+        else delete cur[key];
+        if (Object.keys(cur).length === 0) delete overrides[name];
+        else overrides[name] = cur;
+        renderGraph();
+      };
+      field.root.addEventListener('input', apply);
+      field.root.addEventListener('change', apply); // 单位切换 / 档位进自定义在 change 里换算
+    }
 
     cfgBox.replaceChildren(
       el('div', { class: 'launchNodeCfgHead' }, [
@@ -355,8 +364,8 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
       el('div', { class: 'launchNodeCfgRow' }, [
         el('div', { class: 'cell' }, [el('label', {}, ['模型']), modelSel]),
         el('div', { class: 'cell' }, [el('label', {}, ['思考深度']), effortSel]),
-        el('div', { class: 'cell' }, [el('label', {}, ['token 上限']), budget]),
-        el('div', { class: 'cell' }, [el('label', {}, ['时限（秒）']), time]),
+        el('div', { class: 'cell' }, [el('label', { title: '本次尝试的累计 token 用量上限：到 80% 提醒收尾，到上限取消该实例' }, ['token 上限']), budget.root]),
+        el('div', { class: 'cell' }, [el('label', { title: '本次尝试的墙钟时限：到点先注入收尾指令，宽限后终止' }, ['时限']), time.root]),
       ]),
       visionWarn,
     );

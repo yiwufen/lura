@@ -1,4 +1,4 @@
-import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp, type PresetSpecView, type ModelEnv } from './api.ts';
+import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp, type PresetSpecView, type ModelEnv, type ReviseBody } from './api.ts';
 import { el, errorBar, keepDetailsOpen, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel, instsStatLabel, runtimeLabel } from './util.ts';
 import { planningNote, renderPlanning } from './planning.ts';
 import { iconElement } from './icon.ts';
@@ -11,8 +11,10 @@ import {
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG, type NodeModelTags } from './graph.ts';
 import { fmtTokenCap, loadModels, loadSpecs, renderNodeInfo, specOf } from './nodeinfo.ts';
-import { runNodeModelTags } from './graphConfig.ts';
+import { runNodeModelTags, runNodeParamTags } from './graphConfig.ts';
 import type { RuntimeId } from '../../nodespec/runtime.ts';
+import { instParamsOf, type InstParams, type NodeParamDelta, type ParamRevisionState } from '../../events/fold.ts';
+import { timeLimitField, tokenBudgetField, type ParamField } from './paramControls.ts';
 import { hrefGraphsId, hrefSession } from './router.ts';
 import { renderMarkdown } from './markdown.ts';
 import { integrationChips, deliveryAction, exitLabels, type ExitKind } from './integration.ts';
@@ -42,6 +44,34 @@ function artifactBody(path: string, text: string): HTMLElement {
 }
 
 /** SSE / 轮询重建 SVG 时，按固定纪元续接运行中状态点的呼吸相位。 */
+/** 节点参数覆盖的人读行（节点卡「本次参数」/ 抽屉「当前覆盖」共用）：只列有值的项 */
+function paramsLine(p: InstParams): string {
+  const bits: string[] = [];
+  if (p.model !== undefined) bits.push(`模型 ${p.model}`);
+  if (p.effort !== undefined) bits.push(`深度 ${p.effort}`);
+  if (p.budget !== undefined) bits.push(`token ≤${fmtTokenCap(p.budget)}`);
+  if (p.time !== undefined) bits.push(`时限 ${fmtDuration(p.time)}`);
+  return bits.join(' · ');
+}
+
+/** 参数增量 → 人话（ADR-038）：null 写成「→ 默认」（清除覆盖）；token / 时长用缩写——修订历史行与提交成功提示同一行文 */
+function paramDeltaLine(d: NodeParamDelta): string {
+  const bits: string[] = [];
+  for (const [n, m] of Object.entries(d.nodeModels ?? {})) bits.push(`${n} 模型 ${m ?? '→ 默认'}`);
+  for (const [n, e] of Object.entries(d.nodeEfforts ?? {})) bits.push(`${n} 深度 ${e ?? '→ 默认'}`);
+  for (const [n, b] of Object.entries(d.nodeBudgets ?? {})) bits.push(`${n} token ${b === null ? '→ 默认' : `≤${fmtTokenCap(b)}`}`);
+  for (const [n, t] of Object.entries(d.nodeTimes ?? {})) bits.push(`${n} 时限 ${t === null ? '→ 默认' : fmtDuration(t)}`);
+  return bits.join('；');
+}
+
+/** 参数修订历史行：#序号 · 来源 · 增量 */
+function paramRevisionLine(r: ParamRevisionState): string {
+  const source = { web: '网页', revise: '命令行', resume: '续跑' }[r.source ?? 'revise'] ?? r.source ?? '命令行';
+  return `#${r.seq} · ${source} · ${paramDeltaLine(r)}`;
+}
+
+
+
 const breatheEpoch = performance.now();
 function alignBreathe(root: HTMLElement): void {
   for (const dot of root.querySelectorAll('g.gnode.gn-run .gstatus')) {
@@ -132,6 +162,19 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   // null = 拉取中；{reason} = 会话档不可用（降级原因）；{errors:[]} = 档可用但无错误原文
   const nodeErrs = new Map<string, SessionEvidence>();
   let saveGraphNote: string | null = null; // 沉淀动作反馈（refresh 重绘保持）
+  // ADR-038 抽屉「参数」卡：点节点即改本节点参数。卡节点跨 refresh 复用——5s 轮询重建抽屉时不重建卡（输入不被冲掉），
+  // 换节点 / 图版本变化 / 应用成功 / 进入不可修订态才重建（paramCardFor 判定）；提交结果写进卡内提示（状态留存到下一次编辑）
+  let paramCard: HTMLElement | null = null;
+  let paramCardNode: string | null = null;
+  let paramCardGraph = '';
+  let paramCardBlocked = false;
+  let paramNote: HTMLElement | null = null;
+  let paramNoteState: { kind: 'wait' | 'ok' | 'bad' | 'info'; text: string } | null = null;
+  let paramBusy = false;
+  let paramPendingId: string | null = null; // mailbox 请求等待中：事件到达（修订历史含该 requestId）即判已生效
+  let paramRebuildWanted = false; // 应用成功后：按新 detail 重建卡预填（否则仍是旧值）
+  let paramSyncApply: (() => void) | null = null; // 当前卡「应用」钮的可用态刷新（有改动才可点；提交中禁用）
+  let revHistOpen = false; // 修订历史折叠态跨 refresh 保持（5s 轮询重建节点，不把用户展开的记录折回去）
   // 交付出口三件（ADR-015）：物化 / 本地合并 / 托管 PR——同一目标推导与 spawn 轮询。
   // 本地路径源 = 源仓库即用户工作副本，纯按钮直达；远程源点击后才展开一次输入（localStorage 按项目记住，服务器零状态）
   let syncBusy = false; // 三出口互斥
@@ -424,12 +467,18 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   };
   window.addEventListener('keydown', onKey);
 
-  /** ADR-037：修订历史折叠区——r1 与每次 graph_revised 的来源。 */
-  function revisionHistory(summary: RunSummary): HTMLElement {
+  /** 修订历史折叠区：r1 与每次 graph_revised 的来源（ADR-037），以及每次节点参数修订的增量（ADR-038）。 */
+  function revisionHistory(d: RunDetail): HTMLElement {
+    const summary = d.summary;
     const revisions = summary.revisions ?? [];
+    const params = d.paramRevisions ?? [];
     const details = el('details', { class: 'revisionHistory' }, [
-      el('summary', {}, [`修订历史 · r${summary.graphRev ?? 1}`]),
+      el('summary', {}, [`修订历史 · 图 r${summary.graphRev ?? 1}${params.length > 0 ? ` · 参数 ${params.length} 次` : ''}`]),
     ]);
+    details.open = revHistOpen;
+    details.addEventListener('toggle', () => {
+      revHistOpen = details.open;
+    });
     details.append(
       el('div', { class: 'muted' }, [`初始图 r1 · ${summary.graph}`]),
       ...revisions.map((r) =>
@@ -437,10 +486,283 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           `r${r.parent} → r${r.rev} · ${r.graph} · ${r.source}${r.reopen === true ? ' · 同时重开失败 run' : ''}`,
         ]),
       ),
+      ...params.map((r) => el('div', { class: 'muted' }, [`参数 · ${paramRevisionLine(r)}`])),
     );
     return details;
   }
 
+  /** 参数卡底部提示位：有提交结果（等待 / 已生效 / 被拒）显示结果，否则回落到说明文案（fallback）；下一次编辑即清结果 */
+  function renderParamNote(fallback = ''): void {
+    if (paramNote === null) return;
+    const s = paramNoteState;
+    paramNote.className = `npNote${s !== null ? ` p-${s.kind}` : ''}`;
+    paramNote.textContent = s?.text ?? fallback;
+  }
+  function setParamNote(kind: 'wait' | 'ok' | 'bad' | 'info', text: string): void {
+    paramNoteState = { kind, text };
+    renderParamNote();
+  }
+
+  /** 参数修订不可用的原因（与 ADR-038 拒绝面同口径）：已结束、规划段、图不可回读 */
+  function paramBlocked(d: RunDetail): string | null {
+    if (d.terminal?.status === 'delivered' || d.terminal?.status === 'aborted') {
+      return 'run 已结束，不再接受参数修订。';
+    }
+    if (lastG?.available !== true || lastG.graph === undefined) return '当前图不可回读，无法按节点调整——请在命令行用 revise。';
+    if (d.adopted === null && Object.values(lastG.graph.nodes).some((n) => n.produces.includes('graph'))) {
+      return '自动规划中：执行图定下来后才能调整参数。';
+    }
+    return null;
+  }
+
+  interface ParamInputs {
+    model: HTMLSelectElement;
+    effort: HTMLSelectElement;
+    budget: ParamField;
+    time: ParamField;
+  }
+
+  /** 抽屉「参数」卡（ADR-038）：点节点即改本节点。卡节点跨 refresh 复用——5 s 轮询重建抽屉时输入不被冲掉；
+   *  换节点 / 图版本变化 / 应用成功 / 进入不可修订态才重建。预填 = 当前有效覆盖，「默认」在有覆盖时提交即清除 */
+  function paramCardFor(d: RunDetail, node: string): HTMLElement {
+    const graphKey = `${d.summary.graph}@${d.summary.graphRev ?? 1}`;
+    const blocked = paramBlocked(d);
+    if (
+      paramCard !== null &&
+      paramCardNode === node &&
+      paramCardGraph === graphKey &&
+      !paramRebuildWanted &&
+      paramCardBlocked === (blocked !== null)
+    ) {
+      return paramCard;
+    }
+    if (paramCardNode !== node) paramNoteState = null; // 换节点：上一节点的提交提示不带过来；同节点应用后重建则保留
+    paramCardNode = node;
+    paramCardGraph = graphKey;
+    paramCardBlocked = blocked !== null;
+    paramRebuildWanted = false;
+    paramBusy = false;
+    paramNote = null;
+    const cur = instParamsOf(d.nodeParams ?? {}, node) ?? {};
+    const card = el('div', { class: 'nodeParamCard' });
+    card.append(
+      el('div', { class: 'npHead' }, [
+        el('span', { class: 'mono' }, ['参数']),
+        paramsLine(cur).length > 0
+          ? el('span', { class: 'badge b-blue', title: `当前覆盖：${paramsLine(cur)}` }, [`已调整 ${Object.keys(cur).length} 项`])
+          : el('span', { class: 'muted npHint' }, ['全部默认']),
+      ]),
+    );
+    if (blocked !== null) {
+      card.classList.add('npBlocked');
+      card.append(el('div', { class: 'npNote' }, [blocked]));
+      if (paramsLine(cur).length > 0) card.append(el('div', { class: 'npNote' }, [`当前覆盖：${paramsLine(cur)}`]));
+      paramCard = card;
+      return card;
+    }
+    const decl = lastG !== null && lastG.available === true ? lastG.graph?.nodes[node] : undefined;
+    const spec = decl !== undefined && specs !== null ? specOf(decl, specs).spec : null;
+    // 模型：默认项标出跟随对象（节点声明型号 / 全局缺省）；目录按 provider 分组；
+    // 当前型号不在目录内（目录具建议性）补一个选项保住它，否则下拉落回「默认」会在提交时误判为清除
+    const modelSel = el('select', { 'aria-label': `${node} 模型` }) as HTMLSelectElement;
+    const followModel = spec?.model ?? models?.default;
+    const modelFollow = el('option', {}, [followModel !== undefined ? `默认 · ${followModel}` : '默认']);
+    modelFollow.value = '';
+    modelSel.append(modelFollow);
+    const modelIds = new Set<string>();
+    for (const g of models?.groups ?? []) {
+      const og = el('optgroup', { label: g.provider });
+      for (const m of g.models) {
+        const o = el('option', {}, [m.inputModalities?.includes('image') ? `${m.id} · vision` : m.id]);
+        o.value = `${g.provider}/${m.id}`;
+        modelIds.add(o.value);
+        og.append(o);
+      }
+      modelSel.append(og);
+    }
+    if (cur.model !== undefined && !modelIds.has(cur.model)) {
+      const keep = el('option', {}, [`${cur.model} · 当前`]);
+      keep.value = cur.model;
+      modelSel.append(keep);
+    }
+    modelSel.value = cur.model ?? '';
+
+    const effortSel = el('select', { 'aria-label': `${node} 思考深度` }) as HTMLSelectElement;
+    const effortFollow = el('option', {}, [`默认 · ${models?.reasoningEffort ?? 'high'}`]);
+    effortFollow.value = '';
+    effortSel.append(effortFollow);
+    const effortIds = models?.efforts ?? ['off', 'high', 'max'];
+    for (const e of effortIds) {
+      const o = el('option', {}, [e]);
+      o.value = e;
+      effortSel.append(o);
+    }
+    if (cur.effort !== undefined && !effortIds.includes(cur.effort)) {
+      const keep = el('option', {}, [`${cur.effort} · 当前`]);
+      keep.value = cur.effort;
+      effortSel.append(keep);
+    }
+    effortSel.value = cur.effort ?? '';
+
+    // token 上限走档位（用户不必先懂 token 计量口径）、时限走数字 + 单位：与发起面板节点配置卡同一控件（paramControls）
+    const budget = tokenBudgetField(`${node} token 上限`, cur.budget);
+    const time = timeLimitField(`${node} 时限`, cur.time);
+
+    // 设置行：左标签右控件，与契约卡 kv 行同一节奏；有覆盖的控件转信息色——和图上 .gparam 标注、「已调整」徽标同一语言
+    const selects = [modelSel, effortSel];
+    const fields = [budget, time];
+    const row = (label: string, control: HTMLElement, title?: string): HTMLElement =>
+      el('label', { class: 'npRow', title: title ?? '' }, [el('span', { class: 'npLabel' }, [label]), control]); // label 包整行：点标签即聚焦控件
+    const hint = d.terminal?.status === 'failed'
+      ? '改完不会自动续跑——点「继续执行」按新参数派发。'
+      : '不影响在途尝试，下一次派发生效。';
+    // 「应用」只在有改动时可点且转为主按钮：一眼看出有没有未应用的修改（非法输入也可点——点下去给校验提示）
+    const apply = el('button', {}, ['应用']);
+    const inputs: ParamInputs = { model: modelSel, effort: effortSel, budget, time };
+    apply.addEventListener('click', () => void submitNodeParams(node, inputs, cur));
+    paramNote = el('span', { class: 'npNote', role: 'status' });
+    const syncApply = (): void => {
+      const { delta, error } = paramDeltaOf(node, inputs, cur);
+      const changed = error !== null || Object.keys(delta).length > 0;
+      apply.classList.toggle('primary', changed);
+      apply.disabled = paramBusy || !changed;
+      for (const c of selects) {
+        c.classList.toggle('npOver', c.value.length > 0);
+        c.classList.toggle('npDefault', c.value.length === 0); // 「默认」项与数字框占位符同灰
+      }
+      for (const x of fields) x.root.classList.toggle('npOver', x.active());
+    };
+    paramSyncApply = syncApply;
+    const edited = (): void => {
+      paramNoteState = null; // 下一次编辑即清掉上次的提交结果，提示位回到说明文案
+      renderParamNote(hint);
+      syncApply();
+    };
+    for (const c of selects) c.addEventListener('input', edited);
+    for (const x of fields) {
+      x.root.addEventListener('input', edited);
+      x.root.addEventListener('change', edited); // 单位切换 / 档位进自定义在 change 里换算，之后再对账
+    }
+    card.append(
+      el('div', { class: 'npRows' }, [
+        row('模型', modelSel),
+        row('思考深度', effortSel),
+        row('token 上限', budget.root, '本次尝试的累计 token 用量上限（输入 + 输出 + 缓存读写）：到 80% 提醒收尾，到上限取消该实例'),
+        row('时限', time.root, '本次尝试的墙钟时限：到点先注入收尾指令，宽限后终止'),
+      ]),
+      el('div', { class: 'npFoot' }, [paramNote, apply]),
+    );
+    syncApply();
+    renderParamNote(hint);
+    paramCard = card;
+    return card;
+  }
+
+  /** 表单 → 本节点增量（只带与当前有效值不同的项；「默认」在有覆盖时 = null 清除）。输入非法 → delta 空 + error 文案 */
+  function paramDeltaOf(node: string, i: ParamInputs, cur: InstParams): { delta: ReviseBody; error: string | null } {
+    const delta: ReviseBody = {};
+    if (i.model.value !== (cur.model ?? '')) (delta.nodeModels ??= {})[node] = i.model.value === '' ? null : i.model.value;
+    if (i.effort.value !== (cur.effort ?? '')) (delta.nodeEfforts ??= {})[node] = i.effort.value === '' ? null : i.effort.value;
+    for (const [f, key, current] of [
+      [i.budget, 'nodeBudgets', cur.budget],
+      [i.time, 'nodeTimes', cur.time],
+    ] as const) {
+      const err = f.error();
+      if (err !== null) return { delta: {}, error: err };
+      const v = f.value();
+      // 清空：有覆盖 → null（清除）；无覆盖 → 不提交。有值：与当前相同 → 不提交
+      if (v === undefined) {
+        if (current !== undefined) (delta[key] ??= {})[node] = null;
+      } else if (v !== current) {
+        (delta[key] ??= {})[node] = v;
+      }
+    }
+    return { delta, error: null };
+  }
+
+  /** 提交本节点增量 → 按 mode 轮询到结果 */
+  async function submitNodeParams(node: string, i: ParamInputs, cur: InstParams): Promise<void> {
+    if (paramBusy) return;
+    const { delta, error } = paramDeltaOf(node, i, cur);
+    if (error !== null) {
+      setParamNote('bad', error);
+      return;
+    }
+    if (Object.keys(delta).length === 0) {
+      setParamNote('info', '没有改动：各项与当前一致。');
+      return;
+    }
+    paramBusy = true;
+    paramSyncApply?.();
+    setParamNote('wait', '提交中…');
+    const wait = (ms: number): Promise<void> => new Promise<void>((r) => setTimeout(r, ms));
+    try {
+      const resp = await api.revise(slug, runId, delta);
+      if (!alive) return;
+      if (resp.mode === 'mailbox') {
+        // supervisor 持锁：下一轮派发循环顶部消费（在途等待带 1s 短轮询），15s 内基本必达；超时则等事件到达再判
+        setParamNote('wait', '已提交，等待 supervisor 在下一轮派发前应用…');
+        const deadline = Date.now() + 15_000;
+        for (;;) {
+          await wait(500);
+          if (!alive) return;
+          const rec = await api.reviseResult(slug, runId, resp.requestId).catch(() => null);
+          if (rec !== null && !('pending' in rec)) {
+            if (rec.ok) paramApplied(rec.seq ?? null, delta);
+            else setParamNote('bad', rec.error ?? '被拒绝');
+            break;
+          }
+          if (Date.now() >= deadline) {
+            paramPendingId = resp.requestId; // 事件到达后由 renderMeta 判已生效
+            setParamNote('wait', '已提交，仍在等待应用——生效后会记进修订历史。');
+            break;
+          }
+        }
+      } else {
+        // 无 supervisor：spawn CLI revise 自己取锁写入（命令行是唯一写路径），按 pid 轮询到退出
+        setParamNote('wait', '已提交，命令行写入中…');
+        const deadline = Date.now() + 30_000;
+        for (;;) {
+          await wait(500);
+          if (!alive) return;
+          const rec = await api.spawnStatus(resp.pid).catch(() => null);
+          if (rec === null) {
+            setParamNote('bad', '命令行进程记录不可查（server 已重启？）——稍后在修订历史确认');
+            break;
+          }
+          if (rec.exited) {
+            const first = rec.output.trim().split('\n')[0] ?? '';
+            // CLI 行形如「节点参数已修订（事件 #N）：…」——只取序号，文案由前端按自己的单位语言写
+            const seq = /事件 #(\d+)/.exec(first);
+            if (rec.code === 0) paramApplied(seq !== null ? Number(seq[1]) : null, delta);
+            else setParamNote('bad', first.length > 0 ? first : `写入失败（退出码 ${rec.code ?? '?'}）`);
+            break;
+          }
+          if (Date.now() >= deadline) {
+            setParamNote('wait', '命令行仍在执行——稍后在修订历史确认');
+            break;
+          }
+        }
+      }
+    } catch (e) {
+      if (alive) setParamNote('bad', (e as Error).message);
+    } finally {
+      paramBusy = false;
+      paramSyncApply?.();
+      if (alive) void refresh();
+    }
+  }
+
+  /** 已生效：提示留存 + 下次 detail 到达时按新值重建参数卡（抽屉重建时 paramCardFor 执行；提示按 paramNoteState 复写） */
+  /** 成功文案按前端自己的单位语言写（token 缩写 / 时长缩写，与修订历史同一行文）；CLI 行只作终端输出，不回显 */
+  function paramApplied(seq: number | null, delta: ReviseBody): void {
+    paramPendingId = null;
+    paramRebuildWanted = true;
+    setParamNote(
+      'ok',
+      `已生效${seq !== null ? `（事件 #${seq}）` : ''}：${paramDeltaLine(delta)}；在途尝试不变，新参数从下一次派发开始用。`,
+    );
+  }
   /** M21：当前修订图沉淀入注册处（spawn CLI graphs save，幂等；202 = 子进程已起） */
   function saveGraphBtn(): HTMLElement {
     const btn = el('button', {}, [saveGraphNote === 'busy' ? '沉淀中…' : '沉淀入图库']);
@@ -731,7 +1053,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           el('div', { class: 'sbody' }, [
             el('span', { class: 'muted', title: d.adopted.inst }, [`自动规划 · ${d.adopted.graph}`]),
             el('span', { class: 'muted' }, [`当前图 · ${d.summary.graph} · r${d.summary.graphRev ?? 1}`]),
-            revisionHistory(d.summary),
+            revisionHistory(d),
             saveGraphBtn(),
             ...(saveGraphNote !== null ? [el('span', { class: 'muted' }, [saveGraphNote])] : []),
           ]),
@@ -750,12 +1072,17 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           el('span', { class: 'slabel' }, ['流程']),
           el('div', { class: 'sbody' }, [
             el('span', { class: 'muted' }, [`当前图 · ${d.summary.graph} · r${d.summary.graphRev ?? 1}`]),
-            revisionHistory(d.summary),
+            revisionHistory(d),
             saveGraphBtn(),
             ...(saveGraphNote !== null ? [el('span', { class: 'muted' }, [saveGraphNote])] : []),
           ]),
         ]),
       );
+    }
+    // ADR-038：mailbox 请求在轮询窗口后才生效——修订历史含该 requestId 即判已生效；应用成功后抽屉重建时按新值重建参数卡
+    if (paramPendingId !== null) {
+      const hit = (d.paramRevisions ?? []).find((r) => r.requestId === paramPendingId);
+      if (hit !== undefined) paramApplied(hit.seq, hit);
     }
     const statusPanel = statusRows.length > 0 ? el('div', { class: 'statusPanel' }, statusRows) : null;
     const task = d.run?.task?.trim();
@@ -961,7 +1288,11 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       ['route', '失败回边'],
       ['gate', '人工门禁'],
     ];
-    const modelTags = runNodeModelTags(g.graph, specs, models, d.run?.nodeModels);
+    // 有效参数标注（ADR-038）：型号行走 run_started 初始覆盖 ∘ 运行中修订；非默认的深度/预算/时限另占一行——
+    // 点节点前就能看出哪些节点调过（旧服务端无 nodeParams 时退回 run_started.node_models）
+    const params = d.nodeParams ?? (d.run?.nodeModels !== undefined ? { nodeModels: d.run.nodeModels } : undefined);
+    const modelTags = runNodeModelTags(g.graph, specs, models, params?.nodeModels);
+    const paramTags = runNodeParamTags(g.graph, params);
     const legend = el('div', { class: 'kv glegend' }, legendItems.map(([k, label]) =>
       el('span', { class: 'lgspan' }, [el('i', { class: `lg lg-${k}` }), label]),
     ));
@@ -975,6 +1306,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       },
       selectedNode,
       modelTags,
+      paramTags,
     );
     graphBox.replaceChildren(h2, legend, holder);
     // 抽屉打开期间给图留出等宽的右侧滚动余量：被抽屉盖住的那段图能滚出来（见 revealNode）
@@ -1011,19 +1343,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       });
   }
 
-  /** 本节点在 run 发起时的显式覆盖行（模型/思考深度/token 上限/时限；无覆盖 = null 不渲染） */
-  function runOverrideLine(d: RunDetail, node: string): string | null {
-    const bits: string[] = [];
-    const m = d.run?.nodeModels?.[node];
-    if (m !== undefined) bits.push(`模型 ${m}`);
-    const e = d.run?.nodeEfforts?.[node];
-    if (e !== undefined) bits.push(`思考深度 ${e}`);
-    const b = d.run?.nodeBudgets?.[node];
-    if (b !== undefined) bits.push(`token ≤${fmtTokenCap(b)}`);
-    const t = d.run?.nodeTimes?.[node];
-    if (t !== undefined) bits.push(`时限 ${fmtDuration(t)}`);
-    return bits.length > 0 ? `run 覆盖：${bits.join(' · ')}` : null;
-  }
+
 
   /** 刀 2b：节点注意力卡（D-14 四区：结论/制品/过程/会话 + 契约区——preset 契约 join 回答「能做什么/产出什么」；
    *  fanout 多轨/重试多 attempt 逐实例成卡；无实例节点契约卡仍是完整内容（未调度也答「这节点是什么」） */
@@ -1032,6 +1352,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       drawer.classList.add('off');
       drawer.replaceChildren();
       dv = null;
+      paramCard = null; // 关抽屉即弃参数卡：下次打开按最新 detail 重建预填（提交提示随之作废）
+      paramCardNode = null;
+      paramNoteState = null;
       return;
     }
     drawer.classList.remove('off');
@@ -1136,6 +1459,10 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           ]),
           ...(i.branch !== undefined ? [el('div', { class: 'kv mono muted' }, [i.branch])] : []),
           ...(i.usage !== undefined ? [el('div', { class: 'kv' }, [`token ${i.usage}`])] : []),
+          // 本次尝试实际使用的参数（ADR-038，spawned 推导）：修订不打断在途实例，这里回答「这次用的什么」
+          ...(i.params !== undefined && paramsLine(i.params).length > 0
+            ? [el('div', { class: 'kv muted', title: '本次尝试派发时使用的参数覆盖' }, [`本次参数 · ${paramsLine(i.params)}`])]
+            : []),
           ...(i.worktree !== undefined ? [el('div', { class: 'kv muted mono' }, [i.worktree])] : []),
           ...(!d.run?.fake ? [el('div', { class: 'kv' }, [openSession])] : []),
         ]),
@@ -1159,10 +1486,11 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         { class: 'sub' },
         [decl !== undefined ? `${decl.preset.raw}${decl.fanout !== undefined ? ' · fanout' : ''}` : '（图数据不可读，节点声明缺失）'],
       ),
+      // 参数卡（ADR-038）：点节点即改本节点参数——放在契约卡之前，打开抽屉第一眼就是编辑面；
+      // run 已结束 / 规划段 / 图不可回读时只剩一行原因与当前覆盖。卡跨 refresh 复用（见 paramCardFor）
+      paramCardFor(d, selectedNode),
       // 契约区（design §18）：能做什么/产出什么——图可回读即呈现（与图库/图工坊预览同一渲染件）
       ...(decl !== undefined && g?.graph !== undefined ? [renderNodeInfo(g.graph, selectedNode, specs)] : []),
-      // run 覆盖事实（ADR-016 修订二）：发起时对本节点的显式覆盖（只列显式项，未覆盖不造假）
-      ...(runOverrideLine(d, selectedNode) !== null ? [el('div', { class: 'kv', style: 'margin-top:8px' }, [runOverrideLine(d, selectedNode)!])] : []),
       ...(insts.length === 0
         ? [el('div', { class: 'muted', style: 'margin-top:12px' }, ['该节点尚无实例——未调度（上游 when 未过/门禁未放行）或未物化'])]
         : cards),

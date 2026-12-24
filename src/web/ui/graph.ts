@@ -209,13 +209,14 @@ function overlayClass(phase: string | undefined): string {
 /**
  * 图节点实际模型标注（run 读面）：node name → 该节点实际工作模型的型号名（如 'deepseek-v4-flash'）。
  * 数据源 = preset 注册表 spec.model（节点默认型号 id）或全局缺省档（/api/models default）。
- * 非空时节点框增高一档并在 preset 行下多绘一行 .gmodel——
+ * 非空时节点框增高一档并在 preset 行下多绘一行 .gmodel；paramTags（ADR-038 运行中参数覆盖）
+ * 同理再高一行 .gparam，紧跟型号行——
  * 几何按图统一（同图节点等高），不传标注的调用方（图库/图工坊预览：图无固定模型）输出与缺省完全一致。
  */
 export type NodeModelTags = Readonly<Record<string, string>>;
 
 // SVG 在无 DOM 的环境也会生成。按字形预留宽度，省略号本身计入预算。
-type LineKind = 'gname' | 'gpreset' | 'gmodel' | 'goverlay';
+type LineKind = 'gname' | 'gpreset' | 'gmodel' | 'gparam' | 'goverlay';
 function textWidth(s: string, kind: LineKind): number {
   let w = 0;
   for (const ch of s) {
@@ -253,18 +254,21 @@ export function graphSVG(
   fired: GraphFired,
   selected?: string | null,
   modelTags?: NodeModelTags,
+  paramTags?: NodeModelTags,
 ): string {
   const pos = layoutGraph(doc);
   const names = Object.keys(doc.nodes);
   const last = Math.max(0, ...names.map((n) => pos[n].layer));
   const compact = last >= 4;
   const tags = modelTags ?? {};
+  const params = paramTags ?? {};
   const hasModelTag = names.some((n) => tags[n]?.length > 0);
-  const boxH = NODE_H + (hasModelTag ? 18 : 0);
+  const hasParamTag = names.some((n) => params[n]?.length > 0);
+  const boxH = NODE_H + (hasModelTag ? 18 : 0) + (hasParamTag ? 18 : 0);
   const inset = 12;
-  // 五列以上不让单个长型号撑宽整图。较短的图按内容扩展，给型号后缀留出空间。
+  // 五列以上不让单个长型号撑宽整图。较短的图按内容扩展，给型号/参数行留出空间。
   const nodeW = compact ? 136 : Math.min(212, Math.max(last === 3 ? 156 : 168,
-    ...names.map((n) => Math.ceil(Math.max(textWidth(n, 'gname') + 18, textWidth(tags[n] ?? '', 'gmodel')) + 2 * inset)),
+    ...names.map((n) => Math.ceil(Math.max(textWidth(n, 'gname') + 18, textWidth(tags[n] ?? '', 'gmodel'), textWidth(params[n] ?? '', 'gparam')) + 2 * inset)),
   ));
   const gaps = Array<number>(last).fill(compact ? 38 : last === 3 ? 68 : 88);
   // fan-in 条件属于整条边，在汇入目标前标一次。中断与条件共用目标前的留白。
@@ -436,6 +440,7 @@ export function graphSVG(
       line('gname', 24, name),
       line('gpreset', 43, decl.preset.raw + (decl.fanout ? ' · fanout' : '')),
       line('gmodel', 61, tags[name] ?? ''),
+      line('gparam', hasModelTag ? 79 : 61, params[name] ?? ''),
       line('goverlay', boxH - 13, summary, o?.tokenDetail ? `${o.tokenDetail}\n${summary}` : summary),
     );
     if (showPhase) {
