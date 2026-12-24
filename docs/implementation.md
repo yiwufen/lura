@@ -333,8 +333,42 @@ dsh 宿主的委托操作面出口：以 cordis 函数插件把四宿主单源�
 
 ## 11. 发布流程
 
-主包发布编译后的 CLI 和 Web、图与 preset 资产，并携带同版本节点插件。发布内容由 [package.json](../package.json) 的 files 清单限定。build 脚本的 `--banner:js` 参数用双引号包裹（内层 `from'node:module'` 用单引号），Windows 原生 shell（cmd.exe）与 POSIX shell 都能直接 `npm run build`——2026-12-20 前为单引号，cmd.exe 会把 banner 里的 `(c)` 拆散报「2018 was unexpected」，本机编译只能在 WSL 下做。插件经协议与主包解耦，同一 tag 构建分发，避免版本错配。
+主包发布编译后的 CLI 和 Web、图与 preset 资产，并携带同一 tag 构建的节点插件。发布内容由 [package.json](../package.json) 的 files 清单限定。build 脚本的 `--banner:js` 参数用双引号包裹（内层 `from'node:module'` 用单引号），Windows 原生 shell（cmd.exe）与 POSIX shell 都能直接 `npm run build`——2026-12-20 前为单引号，cmd.exe 会把 banner 里的 `(c)` 拆散报「2018 was unexpected」，本机编译只能在 WSL 下做。插件经协议与主包解耦，同一 tag 构建分发，避免版本错配。
 
 流程载体 [npm-release.yml](../.github/workflows/npm-release.yml)：push `v*` tag → 校验 tag 与 package.json 版本一致（tag 是发布意图唯一锚点）并校验祖先关系（push 的新 tag 须含默认分支全部历史，补发的 tag 须已在默认分支历史之上——2026-12-20 起：v0.7.1 曾打在侧分支 tip，其祖先不含已合入 main 的 Codex 运行时，发出去的 npm 包整体缺 `--runtime codex`；由 [release.test.ts](../test/release.test.ts) 钉住）→ `npm ci` → `pnpm install --frozen-lockfile`（插件构建依赖，2026-09-11 起）→ `npm run build` → `npm pack` 留存 tgz 为 artifact（发布失败时仍可取回 CI 构建的同一份发布物做核对或补发）→ `npm test`（FAKE 桩离线套件 + dist 形态回归，CI 零模型调用）→ `pnpm -C packages/node-plugin test` → `pnpm -C packages/delegate test` → `npm publish`（npm Trusted Publisher/OIDC：包设置绑定本仓库 + `npm-release.yml`，workflow 持 `id-token: write`，不配长期令牌；`package.json` 的 `repository.url` 须与仓库一致，否则 npm 拒绝——绑定由 [release.test.ts](../test/release.test.ts) 钉住；**2026-11-16 起版本号含 prerelease 段（`x.y.z-<channel>.n`）发 `--tag <channel>` dist-tag，latest 只归正式版**——内测/候选版不占 latest，用户 `npm install` 零影响，仅显式 `@<channel>`/精确版本号可装；GitHub Release 对 prerelease 版本标 `--prerelease`）→ `npm pack` tgz + sha256 清单建 GitHub Release（对齐 deployer preset 的发布物清单纪律）。触发语义：Actions 取 tag 所指提交上的 workflow 文件——流程变更须先合入基线分支再打 tag。补发已打 tag 的版本走 `workflow_dispatch`：输入 tag，源码与版本校验取该 tag，流程与权限取触发分支；npm 已有该版本则跳过发布，GitHub Release 已存在则覆盖同名资产（重跑幂等）。
 
 PR 门禁 [ci.yml](../.github/workflows/ci.yml)（2026-12-20 起）：`pull_request` 触发，与发布链路的测试段同口径（`npm ci` → pnpm frozen → `npm run build` → `npm test` → 两插件套件，零模型调用），合并前先绿；发布链路增删测试步骤时两处同步改。此前 PR 无任何自动门禁，#156 的委托产物漂移与 v0.7.1 的侧分支 tag 都是合并后才暴露。
+
+<a id="versioning"></a>
+### 11.1 版本号约定（2026-12-24 起）
+
+主包 `@lihangcz/lura` 的版本号是 `主.次.修订` 三段，可带预发布段，格式随 [SemVer](https://semver.org/lang/zh-CN/)。定级只看用户影响，改动行数与提交前缀都不作为依据。此前本节只覆盖发布流程，定级没有约定，实际发出过与内容不匹配的版本。v0.8.1 以修订号带出了 Codex 第二运行时（[ADR-032](./decisions.md#adr-032)），v0.9.1 以修订号带出了节点会话落盘（ADR-032 修订四）。SemVer 把 0.y.z 定义为初始开发阶段，公共接口随时可能变，定级约束留给项目自行约定，约定如下。历史版本号不回改。
+
+| 这一版相对上个正式版的变化 | 升哪一位 | 示例 |
+|---|---|---|
+| 缺陷修复、兼容性修复、无行为变化的性能优化 | 修订 | `0.11.0 → 0.11.1` |
+| 新功能、新命令、新能力、重要的默认行为变化 | 次版本 | `0.10.1 → 0.11.0` |
+| 删除接口、改变既有契约、需要用户迁移。1.0 之前升次版本，发版说明单列破坏性变更与迁移步骤。1.0 起升主版本 | 次版本（1.0 前）或主版本（1.0 起） | `0.11.1 → 0.12.0`、`1.4.2 → 2.0.0` |
+| 功能仍在验证，或功能冻结后的发布前验证 | 预发布段 `beta.n` / `rc.n` | `0.11.0-beta.1`、`0.11.0-rc.1` |
+
+- 一次发布含多类变化时取影响最高的那一级。纯内部变更（文档、测试、CI、评估）不单独发版，随下一次产品发布带出。里程碑编号（M38 等）与产品版本解耦，里程碑收口不等于发版。
+- 预发布通道对应 [npm-release.yml](../.github/workflows/npm-release.yml) 的 dist-tag 逻辑，`x.y.z-beta.n` 与 `x.y.z-rc.n` 发同名 dist-tag，latest 只归正式版。
+- 发版前以上个正式版 tag 为起点盘点全部变更（`git log <上个 tag>..HEAD`），逐项归入上表后定版本号。盘点结果与定级依据写进发版 PR 描述，用户看得见的变化写进发版说明。不引入按提交前缀自动升版的工具。
+- 1.0.0 的准入条件，全部满足才发，不按时间表。
+  - CLI 命令、参数与退出码有兼容承诺。
+  - Graph、preset、节点协议各自的兼容边界成文。
+  - 历史 run 的读取、恢复与升级策略明确。
+  - 安装升级的迁移路径验证过。
+  - 核心交付能力达到路线图的验收标准。
+
+仓库里并存几套版本号，各管各的，不从产品版本推导。
+
+| 对象 | 版本在哪 | 约定 |
+|---|---|---|
+| 产品版本 | 主包 [package.json](../package.json)，CLI、Web、图与 preset 资产随它发布 | 本节规则 |
+| 随包节点插件 `@lura/node-runner` | [packages/node-plugin/package.json](../packages/node-plugin/package.json) | 与主包同一 tag 构建、随包分发，由 `presets install` 装配。自身 `version` 不参与产品定级 |
+| 委托插件 `@lura/delegate` | [packages/delegate/package.json](../packages/delegate/package.json) | git `#path:` 安装，不进 npm 发布物。自身 `version` 不参与产品定级 |
+| 官方 preset | 各 preset 的 `node-spec.yml` 的 `version` | 独立的 SemVer 三段，图中按 `preset@range` 引用（[设计 §13.1](./design.md#131-node-specpreset-清单)） |
+| 图 | 注册图 `<home>/graphs/<名>@<版本>.yml` | 内置图按名引用。注册图带 SemVer，按 `名@<版本>` 或 range 解析（[使用手册](./usage.md#graphs)） |
+| 市场插件 `lura` | [plugins/.claude-plugin/marketplace.json](../plugins/.claude-plugin/marketplace.json) 与 `.agents/plugins/marketplace.json` | 独立版本。描述里声明最低兼容主包版本 `Lura CLI ≥ x.y.z`，门槛不得高于主包 `version`，由 [plugins.test.ts](../test/plugins.test.ts) 钉住 |
+| 部署镜像 | [website-image.yml](../.github/workflows/website-image.yml) | 版本语义是 commit，`latest` 跟随指针、`sha-<短哈希>` 是不可变锚点。npm 版本号不进镜像标签 |
