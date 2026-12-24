@@ -23,20 +23,30 @@ import {
   writeParamRequest,
 } from '../src/scheduler/params.ts';
 import { reconcile } from '../src/report/reconcile.ts';
-import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
+import { makeSrcRepo, stubDshHome, stubDshOnPath, tmpRoot } from './helpers.ts';
 
 /**
  * ADR-038 运行中节点参数修订：参数是派发事实不是图结构——mailbox 请求只在派发边界消费，
  * 在途实例按原参数跑完，已成功节点不重跑；终态/规划段/非法值拒绝零事件；request_id 崩溃幂等。
  */
 stubDshOnPath();
+// DSH_HOME 隔离：修订校验按运行时目录验型号（缺省读本机 ~/.dsh——真机目录因人而异、CI 只有 deepseek 缺省）；
+// 夹具固定声明 text 型号与带 image 声明的型号，进程内 drain 与 CLI 子进程同源
+stubDshHome('params', `- id: llm-deepseek
+  config:
+    models:
+      - id: deepseek-v4-pro
+      - id: deepseek-v4-flash
+      - id: deepseek-v4-flash-vision-exp
+        inputModalities: [text, image]
+`);
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'agent-presets');
 const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');
 const registry = loadRegistry(FIXTURES);
-/** 文本型号（无 image 声明）；vision 型号用于能力拦截的反例 */
+/** 文本型号（无 image 声明）；vision 型号（夹具 patch 带 image 声明）用于能力拦截的反例与放行 */
 const MODEL_PRO = 'deepseek-official/deepseek-v4-pro';
-const MODEL_VISION = 'zai-coding-cn/glm-5.3-flash';
+const MODEL_VISION = 'deepseek-official/deepseek-v4-flash-vision-exp';
 
 const BASE = `graph: params-fixture@1.0.0
 nodes:
