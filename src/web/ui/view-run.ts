@@ -13,7 +13,8 @@ import { aggregateInsts, graphSVG, type NodeModelTags } from './graph.ts';
 import { fmtTokenCap, loadModels, loadSpecs, renderNodeInfo, specOf } from './nodeinfo.ts';
 import { runNodeModelTags, runNodeParamTags } from './graphConfig.ts';
 import type { RuntimeId } from '../../nodespec/runtime.ts';
-import { instParamsOf, type InstParams, type ParamRevisionState } from '../../events/fold.ts';
+import { instParamsOf, type InstParams, type NodeParamDelta, type ParamRevisionState } from '../../events/fold.ts';
+import { timeLimitField, tokenBudgetField, type ParamField } from './paramControls.ts';
 import { hrefGraphsId, hrefSession } from './router.ts';
 import { renderMarkdown } from './markdown.ts';
 import { integrationChips, deliveryAction, exitLabels, type ExitKind } from './integration.ts';
@@ -53,24 +54,23 @@ function paramsLine(p: InstParams): string {
   return bits.join(' · ');
 }
 
-/** 参数修订历史行（ADR-038）：增量原样——null 写成「→ 默认」（清除覆盖） */
-function paramRevisionLine(r: ParamRevisionState): string {
+/** 参数增量 → 人话（ADR-038）：null 写成「→ 默认」（清除覆盖）；token / 时长用缩写——修订历史行与提交成功提示同一行文 */
+function paramDeltaLine(d: NodeParamDelta): string {
   const bits: string[] = [];
-  for (const [n, m] of Object.entries(r.nodeModels ?? {})) bits.push(`${n} 模型 ${m ?? '→ 默认'}`);
-  for (const [n, e] of Object.entries(r.nodeEfforts ?? {})) bits.push(`${n} 深度 ${e ?? '→ 默认'}`);
-  for (const [n, b] of Object.entries(r.nodeBudgets ?? {})) bits.push(`${n} token ${b === null ? '→ 默认' : `≤${fmtTokenCap(b)}`}`);
-  for (const [n, t] of Object.entries(r.nodeTimes ?? {})) bits.push(`${n} 时限 ${t === null ? '→ 默认' : fmtDuration(t)}`);
-  const source = { web: '网页', revise: '命令行', resume: '续跑' }[r.source ?? 'revise'] ?? r.source ?? '命令行';
-  return `#${r.seq} · ${source} · ${bits.join('；')}`;
+  for (const [n, m] of Object.entries(d.nodeModels ?? {})) bits.push(`${n} 模型 ${m ?? '→ 默认'}`);
+  for (const [n, e] of Object.entries(d.nodeEfforts ?? {})) bits.push(`${n} 深度 ${e ?? '→ 默认'}`);
+  for (const [n, b] of Object.entries(d.nodeBudgets ?? {})) bits.push(`${n} token ${b === null ? '→ 默认' : `≤${fmtTokenCap(b)}`}`);
+  for (const [n, t] of Object.entries(d.nodeTimes ?? {})) bits.push(`${n} 时限 ${t === null ? '→ 默认' : fmtDuration(t)}`);
+  return bits.join('；');
 }
 
-/** 数字输入 → 正整数 | null（清空 = 回到默认）| 'bad'（非法） */
-function readNum(input: HTMLInputElement): number | null | 'bad' {
-  const raw = input.value.trim();
-  if (raw.length === 0) return null;
-  const n = Number(raw);
-  return Number.isInteger(n) && n > 0 ? n : 'bad';
+/** 参数修订历史行：#序号 · 来源 · 增量 */
+function paramRevisionLine(r: ParamRevisionState): string {
+  const source = { web: '网页', revise: '命令行', resume: '续跑' }[r.source ?? 'revise'] ?? r.source ?? '命令行';
+  return `#${r.seq} · ${source} · ${paramDeltaLine(r)}`;
 }
+
+
 
 const breatheEpoch = performance.now();
 function alignBreathe(root: HTMLElement): void {
@@ -491,13 +491,16 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     return details;
   }
 
-  /** 参数卡内提示：状态留存（重建卡内容后按 paramNoteState 复写），下一次编辑即清除 */
-  function renderParamNote(kind?: 'wait' | 'ok' | 'bad' | 'info', text?: string): void {
-    if (kind !== undefined && text !== undefined) paramNoteState = { kind, text };
+  /** 参数卡底部提示位：有提交结果（等待 / 已生效 / 被拒）显示结果，否则回落到说明文案（fallback）；下一次编辑即清结果 */
+  function renderParamNote(fallback = ''): void {
     if (paramNote === null) return;
     const s = paramNoteState;
     paramNote.className = `npNote${s !== null ? ` p-${s.kind}` : ''}`;
-    paramNote.textContent = s?.text ?? '';
+    paramNote.textContent = s?.text ?? fallback;
+  }
+  function setParamNote(kind: 'wait' | 'ok' | 'bad' | 'info', text: string): void {
+    paramNoteState = { kind, text };
+    renderParamNote();
   }
 
   /** 参数修订不可用的原因（与 ADR-038 拒绝面同口径）：已结束、规划段、图不可回读 */
@@ -515,8 +518,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   interface ParamInputs {
     model: HTMLSelectElement;
     effort: HTMLSelectElement;
-    budget: HTMLInputElement;
-    time: HTMLInputElement;
+    budget: ParamField;
+    time: ParamField;
   }
 
   /** 抽屉「参数」卡（ADR-038）：点节点即改本节点。卡节点跨 refresh 复用——5 s 轮询重建抽屉时输入不被冲掉；
@@ -546,7 +549,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       el('div', { class: 'npHead' }, [
         el('span', { class: 'mono' }, ['参数']),
         paramsLine(cur).length > 0
-          ? el('span', { class: 'badge b-blue', title: `当前覆盖：${paramsLine(cur)}` }, ['已调整'])
+          ? el('span', { class: 'badge b-blue', title: `当前覆盖：${paramsLine(cur)}` }, [`已调整 ${Object.keys(cur).length} 项`])
           : el('span', { class: 'muted npHint' }, ['全部默认']),
       ]),
     );
@@ -601,74 +604,78 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     }
     effortSel.value = cur.effort ?? '';
 
-    const budget = el('input', { type: 'number', min: '1', placeholder: '默认', 'aria-label': `${node} token 上限` }) as HTMLInputElement;
-    budget.value = cur.budget !== undefined ? String(cur.budget) : '';
-    const time = el('input', { type: 'number', min: '1', placeholder: '默认', 'aria-label': `${node} 时限（秒）` }) as HTMLInputElement;
-    time.value = cur.time !== undefined ? String(cur.time) : '';
+    // token 上限走档位（用户不必先懂 token 计量口径）、时限走数字 + 单位：与发起面板节点配置卡同一控件（paramControls）
+    const budget = tokenBudgetField(`${node} token 上限`, cur.budget);
+    const time = timeLimitField(`${node} 时限`, cur.time);
 
-    const field = (label: string, control: HTMLElement, grow = false): HTMLElement =>
-      el('label', { class: `npField${grow ? ' grow' : ''}` }, [el('span', {}, [label]), control]);
+    // 设置行：左标签右控件，与契约卡 kv 行同一节奏；有覆盖的控件转信息色——和图上 .gparam 标注、「已调整」徽标同一语言
+    const selects = [modelSel, effortSel];
+    const fields = [budget, time];
+    const row = (label: string, control: HTMLElement, title?: string): HTMLElement =>
+      el('label', { class: 'npRow', title: title ?? '' }, [el('span', { class: 'npLabel' }, [label]), control]); // label 包整行：点标签即聚焦控件
+    const hint = d.terminal?.status === 'failed'
+      ? '改完不会自动续跑——点「继续执行」按新参数派发。'
+      : '不影响在途尝试，下一次派发生效。';
     // 「应用」只在有改动时可点且转为主按钮：一眼看出有没有未应用的修改（非法输入也可点——点下去给校验提示）
     const apply = el('button', {}, ['应用']);
     const inputs: ParamInputs = { model: modelSel, effort: effortSel, budget, time };
     apply.addEventListener('click', () => void submitNodeParams(node, inputs, cur));
     paramNote = el('span', { class: 'npNote', role: 'status' });
-    const clearNote = (): void => {
-      paramNoteState = null;
-      renderParamNote();
-    };
     const syncApply = (): void => {
       const { delta, error } = paramDeltaOf(node, inputs, cur);
       const changed = error !== null || Object.keys(delta).length > 0;
       apply.classList.toggle('primary', changed);
       apply.disabled = paramBusy || !changed;
+      for (const c of selects) {
+        c.classList.toggle('npOver', c.value.length > 0);
+        c.classList.toggle('npDefault', c.value.length === 0); // 「默认」项与数字框占位符同灰
+      }
+      for (const x of fields) x.root.classList.toggle('npOver', x.active());
     };
     paramSyncApply = syncApply;
     const edited = (): void => {
-      clearNote();
+      paramNoteState = null; // 下一次编辑即清掉上次的提交结果，提示位回到说明文案
+      renderParamNote(hint);
       syncApply();
     };
-    for (const c of [modelSel, effortSel, budget, time]) c.addEventListener('input', edited);
-    for (const c of [modelSel, effortSel]) c.addEventListener('change', edited);
-    syncApply();
+    for (const c of selects) c.addEventListener('input', edited);
+    for (const x of fields) {
+      x.root.addEventListener('input', edited);
+      x.root.addEventListener('change', edited); // 单位切换 / 档位进自定义在 change 里换算，之后再对账
+    }
     card.append(
-      el('div', { class: 'npGrid' }, [
-        field('模型', modelSel, true),
-        field('思考深度', effortSel),
-        field('token 上限', budget),
-        field('时限（秒）', time),
+      el('div', { class: 'npRows' }, [
+        row('模型', modelSel),
+        row('思考深度', effortSel),
+        row('token 上限', budget.root, '本次尝试的累计 token 用量上限（输入 + 输出 + 缓存读写）：到 80% 提醒收尾，到上限取消该实例'),
+        row('时限', time.root, '本次尝试的墙钟时限：到点先注入收尾指令，宽限后终止'),
       ]),
-      el('div', { class: 'npActions' }, [apply, paramNote]),
-      el('div', { class: 'npHint' }, [
-        d.terminal?.status === 'failed'
-          ? '失败的 run 改参数后不会自动续跑——点「继续执行」按新参数派发。'
-          : '正在跑的尝试按原参数跑完，新参数从下一次派发开始用。',
-      ]),
+      el('div', { class: 'npFoot' }, [paramNote, apply]),
     );
-    renderParamNote();
+    syncApply();
+    renderParamNote(hint);
     paramCard = card;
     return card;
   }
 
-  /** 表单 → 本节点增量（只带与当前有效值不同的项；「默认」在有覆盖时 = null 清除）。数字非法 → delta 空 + error 文案 */
+  /** 表单 → 本节点增量（只带与当前有效值不同的项；「默认」在有覆盖时 = null 清除）。输入非法 → delta 空 + error 文案 */
   function paramDeltaOf(node: string, i: ParamInputs, cur: InstParams): { delta: ReviseBody; error: string | null } {
     const delta: ReviseBody = {};
     if (i.model.value !== (cur.model ?? '')) (delta.nodeModels ??= {})[node] = i.model.value === '' ? null : i.model.value;
     if (i.effort.value !== (cur.effort ?? '')) (delta.nodeEfforts ??= {})[node] = i.effort.value === '' ? null : i.effort.value;
-    const budget = readNum(i.budget);
-    if (budget === 'bad') return { delta: {}, error: 'token 上限须为正整数' };
-    const time = readNum(i.time);
-    if (time === 'bad') return { delta: {}, error: '时限须为正整数秒' };
-    // 清空：有覆盖 → null（清除）；无覆盖 → 不提交。有值：与当前相同 → 不提交
-    if (budget === null) {
-      if (cur.budget !== undefined) (delta.nodeBudgets ??= {})[node] = null;
-    } else if (budget !== cur.budget) {
-      (delta.nodeBudgets ??= {})[node] = budget;
-    }
-    if (time === null) {
-      if (cur.time !== undefined) (delta.nodeTimes ??= {})[node] = null;
-    } else if (time !== cur.time) {
-      (delta.nodeTimes ??= {})[node] = time;
+    for (const [f, key, current] of [
+      [i.budget, 'nodeBudgets', cur.budget],
+      [i.time, 'nodeTimes', cur.time],
+    ] as const) {
+      const err = f.error();
+      if (err !== null) return { delta: {}, error: err };
+      const v = f.value();
+      // 清空：有覆盖 → null（清除）；无覆盖 → 不提交。有值：与当前相同 → 不提交
+      if (v === undefined) {
+        if (current !== undefined) (delta[key] ??= {})[node] = null;
+      } else if (v !== current) {
+        (delta[key] ??= {})[node] = v;
+      }
     }
     return { delta, error: null };
   }
@@ -678,65 +685,67 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     if (paramBusy) return;
     const { delta, error } = paramDeltaOf(node, i, cur);
     if (error !== null) {
-      renderParamNote('bad', error);
+      setParamNote('bad', error);
       return;
     }
     if (Object.keys(delta).length === 0) {
-      renderParamNote('info', '没有改动：各项与当前一致。');
+      setParamNote('info', '没有改动：各项与当前一致。');
       return;
     }
     paramBusy = true;
     paramSyncApply?.();
-    renderParamNote('wait', '提交中…');
+    setParamNote('wait', '提交中…');
     const wait = (ms: number): Promise<void> => new Promise<void>((r) => setTimeout(r, ms));
     try {
       const resp = await api.revise(slug, runId, delta);
       if (!alive) return;
       if (resp.mode === 'mailbox') {
         // supervisor 持锁：下一轮派发循环顶部消费（在途等待带 1s 短轮询），15s 内基本必达；超时则等事件到达再判
-        renderParamNote('wait', '已提交，等待 supervisor 在下一轮派发前应用…');
+        setParamNote('wait', '已提交，等待 supervisor 在下一轮派发前应用…');
         const deadline = Date.now() + 15_000;
         for (;;) {
           await wait(500);
           if (!alive) return;
           const rec = await api.reviseResult(slug, runId, resp.requestId).catch(() => null);
           if (rec !== null && !('pending' in rec)) {
-            if (rec.ok) paramApplied(rec.seq ?? null);
-            else renderParamNote('bad', rec.error ?? '被拒绝');
+            if (rec.ok) paramApplied(rec.seq ?? null, delta);
+            else setParamNote('bad', rec.error ?? '被拒绝');
             break;
           }
           if (Date.now() >= deadline) {
             paramPendingId = resp.requestId; // 事件到达后由 renderMeta 判已生效
-            renderParamNote('wait', '已提交，仍在等待应用——生效后会记进修订历史。');
+            setParamNote('wait', '已提交，仍在等待应用——生效后会记进修订历史。');
             break;
           }
         }
       } else {
         // 无 supervisor：spawn CLI revise 自己取锁写入（命令行是唯一写路径），按 pid 轮询到退出
-        renderParamNote('wait', '已提交，命令行写入中…');
+        setParamNote('wait', '已提交，命令行写入中…');
         const deadline = Date.now() + 30_000;
         for (;;) {
           await wait(500);
           if (!alive) return;
           const rec = await api.spawnStatus(resp.pid).catch(() => null);
           if (rec === null) {
-            renderParamNote('bad', '命令行进程记录不可查（server 已重启？）——稍后在修订历史确认');
+            setParamNote('bad', '命令行进程记录不可查（server 已重启？）——稍后在修订历史确认');
             break;
           }
           if (rec.exited) {
             const first = rec.output.trim().split('\n')[0] ?? '';
-            if (rec.code === 0) paramApplied(null, first);
-            else renderParamNote('bad', first.length > 0 ? first : `写入失败（退出码 ${rec.code ?? '?'}）`);
+            // CLI 行形如「节点参数已修订（事件 #N）：…」——只取序号，文案由前端按自己的单位语言写
+            const seq = /事件 #(\d+)/.exec(first);
+            if (rec.code === 0) paramApplied(seq !== null ? Number(seq[1]) : null, delta);
+            else setParamNote('bad', first.length > 0 ? first : `写入失败（退出码 ${rec.code ?? '?'}）`);
             break;
           }
           if (Date.now() >= deadline) {
-            renderParamNote('wait', '命令行仍在执行——稍后在修订历史确认');
+            setParamNote('wait', '命令行仍在执行——稍后在修订历史确认');
             break;
           }
         }
       }
     } catch (e) {
-      if (alive) renderParamNote('bad', (e as Error).message);
+      if (alive) setParamNote('bad', (e as Error).message);
     } finally {
       paramBusy = false;
       paramSyncApply?.();
@@ -745,14 +754,13 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   }
 
   /** 已生效：提示留存 + 下次 detail 到达时按新值重建参数卡（抽屉重建时 paramCardFor 执行；提示按 paramNoteState 复写） */
-  function paramApplied(seq: number | null, cliLine?: string): void {
+  /** 成功文案按前端自己的单位语言写（token 缩写 / 时长缩写，与修订历史同一行文）；CLI 行只作终端输出，不回显 */
+  function paramApplied(seq: number | null, delta: ReviseBody): void {
     paramPendingId = null;
     paramRebuildWanted = true;
-    renderParamNote(
+    setParamNote(
       'ok',
-      cliLine !== undefined && cliLine.length > 0
-        ? cliLine
-        : `已生效${seq !== null ? `（事件 #${seq}）` : ''}：在途尝试不变，新参数从下一次派发开始用。`,
+      `已生效${seq !== null ? `（事件 #${seq}）` : ''}：${paramDeltaLine(delta)}；在途尝试不变，新参数从下一次派发开始用。`,
     );
   }
   /** M21：当前修订图沉淀入注册处（spawn CLI graphs save，幂等；202 = 子进程已起） */
@@ -1074,7 +1082,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     // ADR-038：mailbox 请求在轮询窗口后才生效——修订历史含该 requestId 即判已生效；应用成功后抽屉重建时按新值重建参数卡
     if (paramPendingId !== null) {
       const hit = (d.paramRevisions ?? []).find((r) => r.requestId === paramPendingId);
-      if (hit !== undefined) paramApplied(hit.seq);
+      if (hit !== undefined) paramApplied(hit.seq, hit);
     }
     const statusPanel = statusRows.length > 0 ? el('div', { class: 'statusPanel' }, statusRows) : null;
     const task = d.run?.task?.trim();
