@@ -329,7 +329,7 @@ test('cli: -v/--version 与 -h/--help 入口（A1–A4/A9）', async () => {
   strictEqual(longHelp.code, 0, longHelp.stderr);
   strictEqual(longHelp.stdout, help.stdout, '--help 与 -h 等价');
   for (const c of [
-    'init', 'projects', 'run', 'resume', 'confirm', 'stop', 'fetch', 'merge',
+    'init', 'projects', 'run', 'resume', 'revise', 'confirm', 'stop', 'fetch', 'merge',
     'pr', 'status', 'report', 'gc', 'presets', 'graphs', 'models', 'doctor', 'web',
   ]) {
     ok(help.stdout.includes(c), `帮助含子命令 ${c}`);
@@ -340,7 +340,7 @@ test('cli: -v/--version 与 -h/--help 入口（A1–A4/A9）', async () => {
 
 test('cli: <cmd> -h 单命令帮助（A7/A9）', async () => {
   for (const c of [
-    'init', 'projects', 'run', 'resume', 'confirm', 'stop', 'fetch', 'merge',
+    'init', 'projects', 'run', 'resume', 'revise', 'confirm', 'stop', 'fetch', 'merge',
     'pr', 'status', 'report', 'gc', 'presets', 'graphs', 'models', 'doctor', 'web',
   ]) {
     const res = await sh(process.execPath, [CLI, c, '-h']);

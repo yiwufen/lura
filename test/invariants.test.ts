@@ -24,6 +24,7 @@ const EVENT_KINDS_FROZEN = [
   'merge_checked',
   'node_hello',
   'node_injected',
+  'node_params_revised',
   'node_ready',
   'node_usage',
   'registered',

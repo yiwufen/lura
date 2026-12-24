@@ -81,6 +81,15 @@
 | 实现与离线回归 | `graph_revised` 事件与 fold 推导（修订号、实例修订、路由/门禁修订侧表）；`refs/run/<id>/graphs` 追加式存档与孤儿版本回收；执行语义哈希与兼容复用；旧 ready/running 隔离、预算跨修订累计、实例名避让历史；崩溃窗口确定性补齐 `run_reopened`。`test/revision.test.ts` 钉住复用、传播、隔离、预算、命名与终态拒绝；并行 fanout 红回授全轨重臂回归保持通过。2026-12-24 评审修复（ADR-037 修订一）：修订后调度态推导与直接 resume 等价（旧 ready 轨重排、未消费路由延续、门禁确认延续、终态逐节点）、规划段拒绝修订、收敛致 failed 须 `--retry`、abort 不解析图，差分回归见 `test/revision-parity.test.ts` | 未做真模型冒烟：桩已覆盖修订、复用、隔离与崩溃恢复路径，本次无新增真跑授权 |
 | 读面与出口 | report 头行 `修订：r<n>` 与修订历史；Web run 页修订记录、`GET /graph?rev=N`、resume 转发与 confirm 拒绝；reconcile / eval reader 识别 `graph_revised`；gc 长期保留 graphs ref | 旧日志无存档时读面诚实降级；规划图与采纳图同名的采纳窗口按「r1 已有成功实例不在存档图中」判定 |
 
+### 3.30 运行中节点参数修订（ADR-038）｜当前状态：已收口
+
+用户 2026-12-24 明确范围：Web run 页在运行中随时调整节点参数（模型 / 思考深度 / token 上限 / 墙钟），不改图结构（“节点参数才是合理的”）。决策见 [ADR-038](./decisions.md#adr-038)，规则见[设计 §6.5](./design.md)，落点见[实现 §6.9.2](./implementation.md)。
+
+| 关卡 | 已有证据 | 剩余工作与限制 |
+|---|---|---|
+| 文档先行 | ADR-038 七项决策；设计 §6.5 新增「派发边界的节点参数修订」档并澄清结构突变不含参数；§10.6 mailbox 单写者；实现 §5 / §6.9.2；usage / README / 插件 references 同步 | — |
+| 实现与离线回归 | `node_params_revised` 事件与 fold 叠加（`state.nodeParams`、`paramRevisions`、`inst.params`；增量 `null` = 清除覆盖）；`src/scheduler/params.ts` 校验与 mailbox 消费（`request_id` 幂等）；派发循环顶部应用、在途等待短轮询；`resume --node-*`、CLI `revise`（`node=` 留空 = 清除）、Web `POST /runs/:id/revise`（mailbox / CLI 两形态）与结果回读；run 页点节点抽屉「参数」卡（跨刷新复用，「应用」有改动才可点，图节点卡标注非默认覆盖；提交后按 requestId / pid 轮询到结果）。`test/node-params-revision.test.ts` 钉住重试生效、在途不变、已成功不重跑、拒绝零事件、崩溃幂等、failed 续命、清除回到默认；`test/web.test.ts` 钉住 400 矩阵、CLI 路径、mailbox pending → 消费 → 结果、delivered 拒绝 | 未做真模型冒烟：桩已覆盖派发边界与 mailbox 路径，本次无新增真跑授权 |
+
 <a id="authorization"></a>
 
 ## 5. 测试与授权

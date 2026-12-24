@@ -17,7 +17,8 @@ export interface RunStartedEvent {
    * 缺省（旧版本日志）= 身份未记录，CLI 按真跑处理并提示 */
   fake?: boolean;
   /** run 发起的节点级模型覆盖（v6 ADR-016 修订二）：节点名 → <provider>/<型号> 复合 id；
-   * 仅显式 --graph 的 run 可有值；resume/confirm 从此回放（CLI 不重传） */
+   * 仅显式 --graph 的 run 可有值。只记发起时的覆盖——运行中的修订由 node_params_revised 叠加（ADR-038），
+   * fold 推导有效参数，resume/confirm 从事件回放（CLI 不重传） */
   node_models?: Record<string, string>;
   /** run 发起的节点级思考深度覆盖（v6 ADR-016 修订）：节点名 → off|high|max（dsh reasoningEffort） */
   node_efforts?: Record<string, string>;
@@ -136,6 +137,21 @@ export interface GraphRevisedEvent {
   prev_node_hashes: Record<string, string>;
   reopen?: true;
 }
+/** 节点参数修订（ADR-038）：模型/深度/token 上限/墙钟是派发事实，不是图结构——在途 attempt 不变，
+ * 下一次派发用新参数；已成功节点不重跑。只记本次增量，有效值由 fold 按 run_started 初始覆盖叠加推导。
+ * 增量值 null = 清除该节点该项覆盖（回到节点默认 / 全局基线）——预算与时限不是设过就回不去的单向门。
+ * request_id 对应 run 级 mailbox 的请求（崩溃幂等键；无 mailbox 的 CLI 直写路径可缺省）；
+ * source 记入口（web / revise / resume），by 是触发者词。 */
+export interface NodeParamsRevisedEvent {
+  type: 'node_params_revised';
+  node_models?: Record<string, string | null>;
+  node_efforts?: Record<string, string | null>;
+  node_budgets?: Record<string, number | null>;
+  node_times?: Record<string, number | null>;
+  request_id?: string;
+  by: 'user';
+  source?: 'web' | 'revise' | 'resume';
+}
 /** 图采纳（v5，ADR-010 决策 6）：compose 阶段的 graph 制品过静态验证后冻结为执行图——
  * 两段式各是冻结图，切换发生在段间；adopted 既存 = 后续节点/终态都以采纳图为执行对象 */
 export interface GraphAdoptedEvent {
@@ -208,6 +224,7 @@ export type Event =
   | StopRequestedEvent
   | GraphAdoptedEvent
   | GraphRevisedEvent
+  | NodeParamsRevisedEvent
   | RunTerminalEvent
   | RunReopenedEvent
   | NodeHelloEvent
@@ -230,6 +247,7 @@ export const EVENT_KIND: Record<Event['type'], EventKind> = {
   stop_requested: 'control',
   graph_adopted: 'control',
   graph_revised: 'control',
+  node_params_revised: 'control',
   registered: 'control',
   attempt_failed: 'control',
   run_terminal: 'control',

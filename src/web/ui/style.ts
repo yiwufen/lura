@@ -594,6 +594,8 @@ pre {
 .gsvg .gnode.gsel rect { stroke: var(--info); stroke-width: 1.75; }
 .gsvg .gname { font: 600 13.5px var(--font-sans); fill: var(--ink); }
 .gsvg .gpreset, .gsvg .gmodel { font: 11.5px var(--font-sans); fill: var(--ink-2); }
+/* 运行中调过参数的节点：覆盖行用信息色与「已调整」徽标同色，扫一眼就认得出哪些节点不是默认 */
+.gsvg .gparam { font: 500 11.5px var(--font-sans); fill: var(--info); }
 .gsvg .goverlay { font: 11px var(--font-mono); fill: var(--ink-2); }
 .gsvg .gstatus { fill: var(--ink-3); }
 .gsvg .gn-ok .gstatus { fill: var(--ok); }
@@ -1207,7 +1209,7 @@ button.primary { font-weight: 500; }
 .exitNote { padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); }
 
 /* ---- 卡片与表格 ---- */
-.meta-block, details.fold, .gsvg-wrap, .instCard, .nodeInfoCard, .dvView {
+.meta-block, details.fold, .gsvg-wrap, .instCard, .nodeInfoCard, .nodeParamCard, .dvView {
   border: 1px solid var(--line); border-radius: var(--radius-lg);
   background: var(--surface); box-shadow: none;
 }
@@ -1410,6 +1412,29 @@ pre {
 .statusRow .smain { font-size: 12px; color: var(--ink-3); }
 .statusRow button { height: 26px; padding: 0 10px; font-size: 12px; }
 
+.statusRow .revisionHistory[open] { flex-basis: 100%; }
+
+/* ---- 节点抽屉「参数」卡（ADR-038）：点节点即改本节点参数——标题行右侧「已调整」/「全部默认」，
+   模型整行（型号 id 长）、深度 / token 上限 / 时限三列；不可修订时只剩一行原因 ---- */
+.nodeParamCard { padding: 14px 18px; margin-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+.nodeDrawer > .nodeParamCard { margin-top: 12px; }
+.nodeParamCard .npHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.nodeParamCard .npHead .mono { font-weight: 600; font-size: 13px; color: var(--ink); }
+.nodeParamCard .npHead .badge { font-size: 11.5px; line-height: 16px; padding: 1px 8px; }
+.nodeParamCard .npGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 10px; }
+.nodeParamCard .npField { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.nodeParamCard .npField.grow { grid-column: 1 / -1; }
+.nodeParamCard .npField > span { font-size: 12px; color: var(--ink-3); }
+.nodeParamCard .npField select,
+.nodeParamCard .npField input { height: 30px; padding: 0 10px; font-size: 12.5px; }
+.nodeParamCard .npActions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.nodeParamCard .npActions button { height: 28px; padding: 0 14px; font-size: 12.5px; }
+.nodeParamCard .npNote { font-size: 12.5px; line-height: 18px; color: var(--ink-3); min-width: 0; }
+.nodeParamCard .npNote.p-ok { color: var(--ok); }
+.nodeParamCard .npNote.p-bad { color: var(--danger); }
+.nodeParamCard .npNote.p-wait { color: var(--warn); }
+.nodeParamCard .npHint { font-size: 12px; line-height: 18px; color: var(--ink-3); }
+.nodeParamCard.npBlocked { gap: 4px; }
 /* ---- 触屏：无 hover，行内动作常态可见 ---- */
 @media (hover: none) {
   .wbRunAct, .wbProjActs { opacity: 1; }

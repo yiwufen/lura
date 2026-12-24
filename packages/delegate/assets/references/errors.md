@@ -43,6 +43,9 @@
 | `节点 '<node>' 第 N 次尝试失败（<kind>）… 按诚实地板判 run 终态失败` | 重试次数用完，图里也没声明接下来的路由。看 `report` 的失败归因，修任务或者图以后重跑 |
 | `--budget 须为正整数 token 数…` | 参数写错了，见 usage 行 |
 | `--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph…` | 逐节点覆盖只在显式选图时可用。不选图时由 composer 现场构图，发起时节点还没定 |
+| `节点参数修订引用了当前图 '…' 中不存在的节点 '…` | `revise` / `resume --node-*` 的节点名写错了。用图里的节点名（不是 preset id），页面图上或 `report` 能看到 |
+| `revise：run '<id>' 已 delivered，节点参数修订被拒绝…` / `…已 aborted…` | 已交付或已放弃的 run 不再改参数。要重做就重新发起 |
+| `revise：run '<id>' 仍在规划段…` | 自动规划还没产出执行图，等规划采纳后再改 |
 | `未知模型 '<模型>'` / `未知思考深度 '<深度>'` | 模型写成 `<provider>/<型号>`，可选的见 `models`（值域随 `--runtime`：Codex 要写 `codex/<型号>`）；深度 dsh 是 off、high、max，Codex 以报错里列出的值为准。检查拼写 |
 | 网页：「找不到 Codex 命令行工具」/「未确认 Codex 登录状态」 | 发起表单的「运行时」选了 Codex。前者按[装 Codex](#装-codex可选第二运行时)装好后点「重新检查」；后者在终端 `codex login` 登录后再检查（点「重新检查」即可，不用重启网页服务）。本机装有 dsh 的话也可以把运行时切回 dsh |
 | `节点 '<node>' 声明的默认型号 '…' 不在模型清单…` | 这个 preset 写的型号本机模型目录里没有。用 `--node-model` 换一个 `models` 里列出的型号；若是 `<home>/presets/` 里的定制副本，改它的 `model:` |

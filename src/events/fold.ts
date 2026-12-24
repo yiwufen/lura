@@ -34,6 +34,82 @@ export interface InstState {
   reopened?: boolean;
   /** 本实例的验证结论（contract_checked 推导，ADR-037）：旧修订的全局 verdict 不污染当前修订 */
   verdict?: 'green' | 'red';
+  /** 本实例派发时实际使用的节点参数覆盖（spawned 推导，ADR-038）：修订不打断在途实例，
+   *  读面据此回答「这次尝试用的什么」；无覆盖 = undefined */
+  params?: InstParams;
+}
+
+/** 节点级参数覆盖集（ADR-016 四项；ADR-038 起运行中可修订）：键 = 节点名，fanout 节点对全部轨生效 */
+export interface NodeParamSet {
+  nodeModels?: Record<string, string>;
+  nodeEfforts?: Record<string, string>;
+  nodeBudgets?: Record<string, number>;
+  nodeTimes?: Record<string, number>;
+}
+
+/** 修订增量（事件 / 请求形态，ADR-038）：值可为 null = 清除该节点该项覆盖（回到节点默认 / 全局基线） */
+export interface NodeParamDelta {
+  nodeModels?: Record<string, string | null>;
+  nodeEfforts?: Record<string, string | null>;
+  nodeBudgets?: Record<string, number | null>;
+  nodeTimes?: Record<string, number | null>;
+}
+
+/** 实例当次派发的覆盖快照：只记有值的项 */
+export interface InstParams {
+  model?: string;
+  effort?: string;
+  budget?: number;
+  time?: number;
+}
+
+/** 参数修订历史（node_params_revised 推导，ADR-038）：只记本次增量（含 null = 清除） */
+export interface ParamRevisionState extends NodeParamDelta {
+  seq: number;
+  requestId?: string;
+  source?: string;
+}
+
+export function emptyNodeParams(): NodeParamSet {
+  return {};
+}
+
+/** 有效参数 = 初始覆盖 ∘ 按序叠加的修订增量；返回新对象，不改入参。增量里的 null 删键（清除覆盖）；
+ *  清空的表整表省略（规范形态：无覆盖 = 键缺席，与 run_started 不带覆盖同形） */
+export function mergeNodeParams(base: NodeParamSet, delta: NodeParamDelta): NodeParamSet {
+  const merge = <T>(b: Record<string, T> | undefined, d: Record<string, T | null> | undefined): Record<string, T> | undefined => {
+    if (b === undefined && d === undefined) return undefined;
+    const out: Record<string, T> = { ...b };
+    for (const [k, v] of Object.entries(d ?? {})) {
+      if (v === null) delete out[k];
+      else out[k] = v;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+  const nodeModels = merge(base.nodeModels, delta.nodeModels);
+  const nodeEfforts = merge(base.nodeEfforts, delta.nodeEfforts);
+  const nodeBudgets = merge(base.nodeBudgets, delta.nodeBudgets);
+  const nodeTimes = merge(base.nodeTimes, delta.nodeTimes);
+  return {
+    ...(nodeModels !== undefined ? { nodeModels } : {}),
+    ...(nodeEfforts !== undefined ? { nodeEfforts } : {}),
+    ...(nodeBudgets !== undefined ? { nodeBudgets } : {}),
+    ...(nodeTimes !== undefined ? { nodeTimes } : {}),
+  };
+}
+
+/** 某节点在给定有效参数下的覆盖快照；无覆盖返回 undefined */
+export function instParamsOf(params: NodeParamSet, node: string): InstParams | undefined {
+  const out: InstParams = {};
+  const m = params.nodeModels?.[node];
+  if (m !== undefined) out.model = m;
+  const e = params.nodeEfforts?.[node];
+  if (e !== undefined) out.effort = e;
+  const b = params.nodeBudgets?.[node];
+  if (b !== undefined) out.budget = b;
+  const t = params.nodeTimes?.[node];
+  if (t !== undefined) out.time = t;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export interface Registration {
@@ -113,6 +189,10 @@ export interface FoldState {
   routeRevs?: number[];
   /** 与 gates 同下标的修订号侧表；旧日志全部按 r1 */
   gateRevs?: number[];
+  /** 当前有效节点参数（ADR-038）：run_started 初始覆盖 ∘ node_params_revised 增量，fold 推导不持久化 */
+  nodeParams: NodeParamSet;
+  /** 参数修订历史（node_params_revised 推导） */
+  paramRevisions: ParamRevisionState[];
 }
 
 function regKey(run: string, node: string, slot: number | undefined, attempt: number): string {
@@ -135,6 +215,8 @@ export function fold(events: Envelope[]): FoldState {
     graphRevisions: [],
     routeRevs: [],
     gateRevs: [],
+    nodeParams: emptyNodeParams(),
+    paramRevisions: [],
   };
   const facts = (node: string): NodeFact => {
     let f = state.nodeFacts.get(node);
@@ -163,6 +245,12 @@ export function fold(events: Envelope[]): FoldState {
           ...(ev.node_times !== undefined ? { nodeTimes: ev.node_times } : {}),
           ...(ev.runtime !== undefined ? { runtime: ev.runtime } : {}),
         };
+        state.nodeParams = mergeNodeParams(state.nodeParams, {
+          ...(ev.node_models !== undefined ? { nodeModels: ev.node_models } : {}),
+          ...(ev.node_efforts !== undefined ? { nodeEfforts: ev.node_efforts } : {}),
+          ...(ev.node_budgets !== undefined ? { nodeBudgets: ev.node_budgets } : {}),
+          ...(ev.node_times !== undefined ? { nodeTimes: ev.node_times } : {}),
+        });
         break;
       case 'node_ready':
         state.insts.set(ev.inst, {
@@ -183,6 +271,8 @@ export function fold(events: Envelope[]): FoldState {
         if (inst) {
           inst.phase = 'running';
           inst.spawnPid = ev.pid;
+          // 派发事实（ADR-038）：此刻的有效覆盖即该 attempt 实际使用的参数；修订不回写在途实例
+          inst.params = instParamsOf(state.nodeParams, inst.node);
         }
         break;
       case 'exited':
@@ -263,6 +353,23 @@ export function fold(events: Envelope[]): FoldState {
           if (state.run) state.run.status = 'running';
           state.terminal = null;
         }
+        break;
+      }
+      case 'node_params_revised': {
+        // ADR-038：参数是派发事实——只叠加有效覆盖与修订历史，不碰图修订、终态与任何实例
+        const delta: NodeParamDelta = {
+          ...(ev.node_models !== undefined ? { nodeModels: ev.node_models } : {}),
+          ...(ev.node_efforts !== undefined ? { nodeEfforts: ev.node_efforts } : {}),
+          ...(ev.node_budgets !== undefined ? { nodeBudgets: ev.node_budgets } : {}),
+          ...(ev.node_times !== undefined ? { nodeTimes: ev.node_times } : {}),
+        };
+        state.nodeParams = mergeNodeParams(state.nodeParams, delta);
+        state.paramRevisions.push({
+          ...delta,
+          seq: ev.seq,
+          ...(ev.request_id !== undefined ? { requestId: ev.request_id } : {}),
+          ...(ev.source !== undefined ? { source: ev.source } : {}),
+        });
         break;
       }
       case 'run_reopened':

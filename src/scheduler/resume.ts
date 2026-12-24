@@ -12,9 +12,10 @@ import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import type { FrozenGraph } from '../graph/loader.ts';
 import type { Registry } from '../nodespec/registry.ts';
-import { fold, type FoldState, type InstState } from '../events/fold.ts';
+import { fold, type FoldState, type InstState, type NodeParamDelta } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import type { Envelope, GraphRevisedEvent } from '../events/types.ts';
+import { eventFieldsOf, hasAnyParam, paramDeltaOf, validateNodeParamDelta } from './params.ts';
 import { removeWorktree } from '../repo/worktree.ts';
 import { archiveGraphVersion, discardUnacceptedGraphVersion, listGraphVersions, readGraphVersionText } from '../repo/graphs.ts';
 import { graphNodeHashes, graphPlanHash } from '../graph/revision.ts';
@@ -68,6 +69,9 @@ export interface ResumeOptions {
   stopSignalName?: () => 'SIGINT' | 'SIGTERM' | null;
   /** ADR-034 失败 run 续命：对 failed 终态追加一次尝试（每次调用只加一次，不自动循环） */
   retry?: boolean;
+  /** ADR-038 `resume --node-*`：收敛后、图修订与 runGraph 之前追加 node_params_revised（增量，null = 清除）；
+   *  failed 不带 --retry 时照旧返回终态，但参数照常落事件 */
+  nodeParams?: NodeParamDelta;
 }
 
 type PendingReopen = GraphRevisedEvent & Envelope;
@@ -136,6 +140,26 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     state = fold(log.readAll());
   }
 
+  // ADR-038：resume --node-* 的参数修订——有效图 = 修订图 ?? 当前图；delivered/aborted 与规划段拒绝，failed 允许
+  const wantsParams = opts.nodeParams !== undefined && hasAnyParam(opts.nodeParams);
+  const applyParams = (effective: FrozenGraph): void => {
+    if (state.terminal?.status === 'delivered' || state.terminal?.status === 'aborted') {
+      throw new Error(
+        `resume --node-*：run '${opts.runId}' 已 ${state.terminal.status}，节点参数修订被拒绝（ADR-038）`,
+      );
+    }
+    if (state.adopted === null && effective.nodes.some((n) => n.spec.produces.includes('graph'))) {
+      throw new Error(
+        `resume --node-*：run '${opts.runId}' 仍在规划段（执行图尚未采纳），不能修订节点参数——待规划采纳后再提交（ADR-038）`,
+      );
+    }
+    const delta = paramDeltaOf(opts.nodeParams!);
+    const { warnings } = validateNodeParamDelta(effective, state.run!.runtime ?? 'dsh', delta);
+    for (const w of warnings) process.stdout.write(`提示: ${w}\n`);
+    log.append({ type: 'node_params_revised', by: 'user', source: 'resume', ...eventFieldsOf(delta) });
+    state = fold(log.readAll());
+  };
+
   const entryFailed = state.terminal?.status === 'failed';
   const reopenEligible = opts.retry === true && entryFailed;
   // 同语义候选不切换修订，按普通 resume 处理（ADR-037 决策 3：零修订事件）
@@ -170,6 +194,8 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
   } else if (state.terminal?.status && !reopenEligible) {
     // 已终态：幂等返回既有结果（runGraph 的终态防御同款语义）。
     // ADR-034：只有 failed 可续；delivered/aborted 带 --retry 也幂等、零事件。
+    // ADR-038：--node-* 在 failed 上照常落修订事件（终态不变，随后 resume --retry 用新参数）；delivered/aborted 拒绝
+    if (wantsParams) applyParams(opts.graph);
     return {
       runId: opts.runId,
       status: state.terminal.status,
@@ -278,6 +304,9 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
       `resume --graph：修订前按旧图收敛使 run '${opts.runId}' 转为 failed，本次修订未被接受；请带 --retry 重新提交（ADR-037）`,
     );
   }
+
+  // ADR-038：非终态续跑的 --node-* 在收敛后、图修订与 runGraph 之前落事件；与 --graph 同时提交时按修订图校验节点名
+  if (wantsParams) applyParams(revising ? opts.revision!.graph : opts.graph);
 
   // ADR-037 图修订：候选图已过同一静态验证；此处归档并落 graph_revised。同语义候选已按普通 resume 走下方路径。
   if (revising) {

@@ -11,6 +11,7 @@
 import type { GraphDoc, GraphNodeDecl } from '../../graph/schema.ts';
 import type { RuntimeId } from '../../nodespec/runtime.ts';
 import { SAFETY_MAX_TOKENS, SAFETY_WALL_CLOCK_S } from '../../budget-policy.ts';
+import type { NodeParamSet } from '../../events/fold.ts';
 import type { ModelEnv, PostRunBody, PresetSpecView } from './api.ts';
 import { api, type GraphResp } from './api.ts';
 import { graphSVG, type NodeModelTags } from './graph.ts';
@@ -91,6 +92,24 @@ export function runNodeModelTags(
   const overrides: NodeOverrides = {};
   for (const [n, m] of Object.entries(nodeModels ?? {})) overrides[n] = { model: m };
   return launchModelTags(doc, specs, models, overrides);
+}
+
+/** run 读面节点卡的参数覆盖标注（ADR-038）：只有非默认的深度/预算/时限覆盖的节点才有行
+ *  （`深度 x · ≤N · ⏱T`，与发起面板覆盖 chips 同一写法，在图里单独占 .gparam 行）——点节点前就看得出哪些节点调过；
+ *  型号覆盖不在此重复，走 runNodeModelTags 的 .gmodel 行 */
+export function runNodeParamTags(doc: GraphDoc, params: NodeParamSet | undefined): NodeModelTags {
+  const out: Record<string, string> = {};
+  for (const name of Object.keys(doc.nodes)) {
+    const bits: string[] = [];
+    const e = params?.nodeEfforts?.[name];
+    if (e !== undefined) bits.push(`深度 ${e}`);
+    const b = params?.nodeBudgets?.[name];
+    if (b !== undefined) bits.push(`≤${fmtTokenCap(b)}`);
+    const t = params?.nodeTimes?.[name];
+    if (t !== undefined) bits.push(`⏱${fmtDuration(t)}`);
+    if (bits.length > 0) out[name] = bits.join(' · ');
+  }
+  return out;
 }
 
 /** needs-vision 节点的覆盖警示（纯函数，ADR-016 修订四）：节点声明 vision 需求且已选覆盖型号——

@@ -5,7 +5,7 @@
  * 内部判定）禁消费本模块——呈现词与探活事实不得渗入调度决策（CQRS 读模型不回流写侧）。
  */
 import { basename } from 'node:path';
-import { fold, type FoldState, type InstState } from '../events/fold.ts';
+import { fold, type FoldState, type InstState, type InstParams, type NodeParamSet, type ParamRevisionState } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import { readRunLock } from '../scheduler/runlock.ts';
 import { reopenTargets } from '../scheduler/reopen.ts';
@@ -40,6 +40,8 @@ export interface InstView {
   usage?: { turn: number; tokens: Record<string, number> };
   failedKind?: InstState['failedKind'];
   exitReason?: string;
+  /** 本实例派发时实际使用的节点参数覆盖（ADR-038，spawned 推导）；无覆盖 = 缺席 */
+  params?: InstParams;
 }
 
 /** 呈现态唯一形态：CLI status 两分支与 web 列表/详情全部消费此输出（词表闭集词） */
@@ -50,6 +52,10 @@ export interface RunView {
   graphRev: number;
   /** 显式修订历史，不含 run_started / graph_adopted 隐含的 r1 */
   revisions: { rev: number; parent: number; graph: string; path: string; by: 'user'; source: string; seq: number; reopen?: true }[];
+  /** 当前有效节点参数（ADR-038）：run_started 初始覆盖 ∘ node_params_revised 增量（fold 推导，不持久化） */
+  nodeParams: NodeParamSet;
+  /** 参数修订历史（node_params_revised 推导，ADR-038） */
+  paramRevisions: ParamRevisionState[];
   status: RunStatusWord;
   awaitingGate: boolean;
   /** 失败 run 可续命（ADR-034）：failed 终态且有可追加尝试的目标——与 resume --retry 同一目标选择（reopen.ts） */
@@ -139,6 +145,7 @@ export function reconcile(state: FoldState, facts: LivenessSnapshot): RunView {
       ...(s.usage !== undefined ? { usage: s.usage } : {}),
       ...(s.failedKind !== undefined ? { failedKind: s.failedKind } : {}),
       ...(s.exitReason !== undefined ? { exitReason: s.exitReason } : {}),
+      ...(s.params !== undefined ? { params: s.params } : {}),
     };
   });
 
@@ -147,6 +154,8 @@ export function reconcile(state: FoldState, facts: LivenessSnapshot): RunView {
     graph: state.run?.graph ?? '?',
     graphRev: rev,
     revisions: state.graphRevisions ?? [],
+    nodeParams: state.nodeParams,
+    paramRevisions: state.paramRevisions,
     status,
     awaitingGate,
     reopenable: state.terminal?.status === 'failed' && reopenTargets(state).length > 0,
