@@ -109,7 +109,7 @@ git diff main...run/RUN_ID/mainline
 
 ## 深入了解
 
-- **日常使用**　[控制用量](docs/usage.md#花费与预算) · [中断与恢复](docs/usage.md#中断恢复与人工门禁) · [故障排查](docs/usage.md#故障排查) · [升级](docs/usage.md#升级)
+- **日常使用**　[控制用量](docs/usage.md#花费与预算) · [中断与恢复](docs/usage.md#中断恢复与人工门禁) · [调整流程后继续](docs/usage.md#调整流程后继续) · [故障排查](docs/usage.md#故障排查) · [升级](docs/usage.md#升级)
 - **定制流程**　[命令参考](docs/usage.md#命令参考) · [内置图](docs/usage.md#内置图) · [自建图](docs/usage.md#自建图指南) · [自建 preset](docs/usage.md#自建-preset-指南)
 - **参与开发**　[设计](docs/design.md) · [架构决策](docs/decisions.md) · [实现](docs/implementation.md) · [节点协议](docs/node-protocol.md) · [评估](eval/README.md) · [路线图](docs/roadmap.md) · [协作约定](AGENTS.md)
 

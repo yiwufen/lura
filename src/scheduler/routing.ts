@@ -1,6 +1,7 @@
 import type { FoldState } from '../events/fold.ts';
 import type { FrozenGraph, FrozenGraphNode } from '../graph/loader.ts';
 import type { FailureRouteDecl, RetryKind } from '../graph/schema.ts';
+import { instanceCompatible, nodeCompatibleAt } from './revision.ts';
 
 /**
  * 条件边求值器（v2，ADR-007）：纯函数查表——输入契约 verdict、失败 kind、fold 事实，
@@ -55,25 +56,45 @@ export function escalationRoute(
   return scoped.find((r) => r.on.kind === 'exhausted') ?? null;
 }
 
-/** 路由历史触发次数（fold routes 推导；身份 = from/to/谓词原文） */
+/** 路由历史触发次数（fold routes 推导；身份 = from/to/谓词原文）。ADR-037：跨修订累计。 */
 export function routeFiredCount(state: FoldState, route: FailureRouteDecl, trigger: string): number {
   return state.routes.filter((r) => r.from === trigger && r.to === route.goto && r.on === route.on.raw).length;
 }
 
-/** 节点是否被升级路由放弃（v2 终态定界，ADR-007）：∃ routed{from: N} 且谓词为升级类 */
-export function isAbandoned(state: FoldState, node: string): boolean {
+/**
+ * 节点是否被升级路由放弃（v2 终态定界，ADR-007）：∃ routed{from: N} 且谓词为升级类。
+ * ADR-037：触发端 N 定义未变的旧修订放弃仍是同一执行语义的事实；缺当前哈希时只认当前修订。
+ */
+export function isAbandoned(state: FoldState, node: string, currentHashes?: Readonly<Record<string, string>>): boolean {
+  const hashes = currentHashes ?? {};
   return state.routes.some(
-    (r) => r.from === node && (r.on === 'exhausted' || r.on.startsWith('kind:')),
+    (r, i) =>
+      r.from === node &&
+      (r.on === 'exhausted' || r.on.startsWith('kind:')) &&
+      nodeCompatibleAt(state, r.from, state.routeRevs?.[i] ?? 1, hashes),
   );
 }
 
-/** 出口谓词求值（when = verdict:green|red；v4 细化 ADR-009 决策 9）：
- * 有 verdict 事实的成员（验证者）全体满足才成立，无 verdict 的成员不参与
- * （fan-in 出环边：非验证生产者对验证结论没有发言权）；至少一个成员有 verdict
- * ——验证未发生则边不满足。单成员边行为与 v2 等价。 */
-export function exitHolds(state: FoldState, from: readonly string[], when: string): boolean {
+/** 出口谓词求值（when = verdict:green|red；v4 细化 ADR-009 决策 9）。
+ * 只认当前定义兼容的成功实例 verdict；旧修订的全局 verdict 不参与。 */
+export function exitHolds(
+  state: FoldState,
+  from: readonly string[],
+  when: string,
+  currentHashes?: Readonly<Record<string, string>>,
+): boolean {
   const want = when === 'verdict:green' ? 'green' : 'red';
-  const verdicts = from.map((p) => state.nodeFacts.get(p)?.verdict);
+  const verdicts = from.map((p) => {
+    const candidates = [...state.insts.values()]
+      .filter(
+        (s) =>
+          s.node === p &&
+          s.phase === 'succeeded' &&
+          (currentHashes === undefined || instanceCompatible(state, s, currentHashes)),
+      )
+      .sort((a, b) => b.attempt - a.attempt || (b.regSeq ?? 0) - (a.regSeq ?? 0));
+    return candidates[0]?.verdict;
+  });
   if (!verdicts.some((v) => v !== undefined)) return false;
   return verdicts.every((v) => v === undefined || v === want);
 }
@@ -87,21 +108,40 @@ export function conflictRouteFor(g: FrozenGraph, consumer: string): FailureRoute
   );
 }
 
-/** conflict 路由是否已触发（fold routes 推导；身份 = 触发生产者 + goto + 谓词原文） */
-export function conflictFired(state: FoldState, route: FailureRouteDecl): boolean {
+/**
+ * conflict 路由是否已触发（fold routes 推导；身份 = 触发生产者 + goto + 谓词原文）。
+ * ADR-037：触发生产者定义未变的旧修订触发仍是同一执行语义的事实；缺当前哈希时只认当前修订。
+ */
+export function conflictFired(
+  state: FoldState,
+  route: FailureRouteDecl,
+  currentHashes?: Readonly<Record<string, string>>,
+): boolean {
   if (route.scope.kind !== 'edge') return false;
-  return state.routes.some((x) => x.from === route.scope.from && x.to === route.goto && x.on === 'conflict');
+  const hashes = currentHashes ?? {};
+  return state.routes.some(
+    (x, i) =>
+      x.from === route.scope.from &&
+      x.to === route.goto &&
+      x.on === 'conflict' &&
+      nodeCompatibleAt(state, x.from, state.routeRevs?.[i] ?? 1, hashes),
+  );
 }
 
 /**
  * 消费者派发是否被未决的 conflict 路由阻塞（ADR-008 决策 6 的等待面）：
- * 路由已触发而解决节点尚无成功交付 ⇒ 推迟派发——否则重复合并 → 重复路由 → 预算虚耗。
+ * 路由已触发而解决节点尚无兼容成功交付 ⇒ 推迟派发——否则重复合并 → 重复路由 → 预算虚耗。
  */
-export function conflictBlocked(state: FoldState, g: FrozenGraph, consumer: string): boolean {
+export function conflictBlocked(
+  state: FoldState,
+  g: FrozenGraph,
+  consumer: string,
+  currentHashes?: Readonly<Record<string, string>>,
+): boolean {
   const route = conflictRouteFor(g, consumer);
   if (!route) return false;
-  if (!conflictFired(state, route)) return false;
-  return latestSucceededInstOf(state, route.goto) === null;
+  if (!conflictFired(state, route, currentHashes)) return false;
+  return latestSucceededInstOf(state, route.goto, currentHashes) === null;
 }
 
 /** conflict 回注（ADR-008 决策 6）：路由已触发且解决节点已交付 ⇒ 消费者对冲突类型的 git 输入改指解决节点 */
@@ -109,18 +149,26 @@ export function conflictOverride(
   state: FoldState,
   g: FrozenGraph,
   consumer: string,
+  currentHashes?: Readonly<Record<string, string>>,
 ): string | null {
   const route = conflictRouteFor(g, consumer);
-  if (!route || !conflictFired(state, route)) return null;
-  return latestSucceededInstOf(state, route.goto) !== null ? route.goto : null;
+  if (!route || !conflictFired(state, route, currentHashes)) return null;
+  return latestSucceededInstOf(state, route.goto, currentHashes) !== null ? route.goto : null;
 }
 
-/** 节点最新成功实例的 inst 名（与 loop.latestSucceededInst 同取"最新 attempt 胜出"） */
-function latestSucceededInstOf(state: FoldState, node: string): string | null {
-  let best: { attempt: number; inst: string } | null = null;
+/** 节点最新兼容成功实例的 inst 名（与 loop.latestSucceededInst 同取"最新 attempt 胜出"） */
+function latestSucceededInstOf(
+  state: FoldState,
+  node: string,
+  currentHashes?: Readonly<Record<string, string>>,
+): string | null {
+  let best: { attempt: number; inst: string; regSeq: number } | null = null;
   for (const [name, s] of state.insts) {
     if (s.node !== node || s.phase !== 'succeeded') continue;
-    if (!best || s.attempt > best.attempt) best = { attempt: s.attempt, inst: name };
+    if (currentHashes !== undefined && !instanceCompatible(state, s, currentHashes)) continue;
+    if (!best || s.attempt > best.attempt || (s.attempt === best.attempt && (s.regSeq ?? 0) > best.regSeq)) {
+      best = { attempt: s.attempt, inst: name, regSeq: s.regSeq ?? 0 };
+    }
   }
   return best?.inst ?? null;
 }

@@ -7,9 +7,13 @@
  */
 import { fold } from '../events/fold.ts';
 import { loadGraph } from '../graph/loader.ts';
+import { parseGraph } from '../graph/schema.ts';
 import { resolveGraphFile, registeredGraphDir, builtinGraphDir } from '../graph/resolve.ts';
 import { verdictCarrierOf, verdictOutputOf } from '../scheduler/routing.ts';
+import { graphNodeHashes } from '../graph/revision.ts';
+import { currentRevision, graphAdoptionPending, instanceCompatible } from '../scheduler/revision.ts';
 import { artifactsRef } from '../repo/refs.ts';
+import { readGraphVersionText } from '../repo/graphs.ts';
 import { gitBuffer } from '../repo/git.ts';
 import { loadRegistry } from '../nodespec/registry.ts';
 import { basename } from 'node:path';
@@ -27,15 +31,35 @@ export interface InstVerdict extends VerdictEvidence {
   summary: string | null;
 }
 
-/** run 图文本三形态解析（与 web /graph 端点同序：采纳图制品 → 注册图 → 内置图）；全不可得 = null */
+/** run 图文本回读：最新图存档 → 采纳图制品 → 注册图/内置图；指定历史修订时只读存档。 */
 export async function runGraphText(opts: {
   repoDir: string;
   runId: string;
   events: Envelope[];
   home: string;
-}): Promise<{ text: string; source: 'adopted' | 'registered' | 'builtin' } | null> {
-  const { repoDir, runId, events, home } = opts;
+  rev?: number;
+}): Promise<{ text: string; source: 'archive' | 'adopted' | 'registered' | 'builtin'; rev?: number } | null> {
+  const { repoDir, runId, events, home, rev } = opts;
   const state = fold(events);
+  const archived = await readGraphVersionText(repoDir, runId, rev ?? currentRevision(state));
+  if (archived !== null) {
+    // 当前修订的读面与续跑同一判定：采纳事件未落的窗口内回到规划图；指定历史修订只读存档。
+    let adoptionPending = false;
+    if (rev === undefined) {
+      try {
+        const doc = parseGraph(archived.text);
+        adoptionPending = graphAdoptionPending(state, {
+          rev: archived.rev,
+          graphId: `${doc.name}@${doc.version}`,
+          nodeNames: Object.keys(doc.nodes),
+        });
+      } catch {
+        adoptionPending = false;
+      }
+    }
+    if (!adoptionPending) return { text: archived.text, source: 'archive', rev: archived.rev };
+  }
+  if (rev !== undefined) return null;
   if (state.adopted) {
     const text = await gitBuffer(['show', `${artifactsRef(runId)}:${state.adopted.path}`], { gitDir: repoDir })
       .then((buf) => new TextDecoder().decode(buf))
@@ -70,6 +94,7 @@ export async function collectVerdicts(opts: {
     return null; // preset 卸载/版本漂移/图文本坏 → 冻结不可复现，诚实缺席
   }
   const state = fold(events);
+  const hashes = graphNodeHashes(g);
   const ref = artifactsRef(runId);
 
   /** 登记树 verdict 制品 → summary + 验证证据（ADR-027）；不可读 / 坏 JSON = 诚实缺席 */
@@ -94,7 +119,8 @@ export async function collectVerdicts(opts: {
   for (const ev of events) {
     if (ev.type !== 'contract_checked' || ev.verdict === undefined) continue;
     const s = state.insts.get(ev.inst);
-    const node = s !== undefined ? g.nodes.find((n) => n.name === s.node) : undefined;
+    if (s === undefined || !instanceCompatible(state, s, hashes)) continue;
+    const node = g.nodes.find((n) => n.name === s.node);
     const carrier = node !== undefined ? verdictOutputOf(g, node) : null;
     if (s === undefined || node === undefined || carrier === null) continue;
     const o = node.spec.outputs[carrier];
@@ -109,7 +135,7 @@ export async function collectVerdicts(opts: {
   //    结论是制品事实——从登记树读 test-report 的 verdict / summary / 证据（不执法，只呈现）。
   //    载体按类型流回查：produces 含 test-report 的节点即验证节点；生产者的 test-report 只是伴随输出
   for (const [inst, s] of state.insts) {
-    if (seen.has(inst) || s.phase !== 'succeeded') continue;
+    if (seen.has(inst) || s.phase !== 'succeeded' || !instanceCompatible(state, s, hashes)) continue;
     const node = g.nodes.find((n) => n.name === s.node);
     if (node === undefined || verdictOutputOf(g, node) !== null) continue; // 路由型载体已在上面入列
     const carrier = verdictCarrierOf(g, node);

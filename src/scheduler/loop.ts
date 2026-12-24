@@ -4,6 +4,7 @@ import { cpus, totalmem } from 'node:os';
 import { parse as parseYaml } from 'yaml';
 import type { FrozenGraph, FrozenGraphNode } from '../graph/loader.ts';
 import { loadGraph, resolveInputs } from '../graph/loader.ts';
+import { graphNodeHashes } from '../graph/revision.ts';
 import { decisionForm, decisionProblems, parseDecision } from '../graph/decision.ts';
 import { graphCatalog } from '../graph/resolve.ts';
 import type { Registry } from '../nodespec/registry.ts';
@@ -16,6 +17,7 @@ import { packageRoot } from '../pkgroot.ts';
 import { addWorktree, removeWorktree } from '../repo/worktree.ts';
 import { git, gitOk } from '../repo/git.ts';
 import { artifactsRef, instBranch, mainlineBranch, revParse } from '../repo/refs.ts';
+import { archiveGraphVersion } from '../repo/graphs.ts';
 import { mergeBranches } from '../repo/merge.ts';
 import { materialize } from '../repo/artifacts/materialize.ts';
 import { registerArtifacts } from '../repo/artifacts/registry.ts';
@@ -38,6 +40,16 @@ import {
   verdictRouteOf,
 } from './routing.ts';
 import { getRuntime, resolveRuntimeModel, type RuntimeId } from '../nodespec/runtime.ts';
+import {
+  currentRevision,
+  instanceCompatible,
+  instanceRevision,
+  nextAttempt,
+  relevantGates,
+  relevantRoutes,
+  reusableSuccess,
+  revisionRelevant,
+} from './revision.ts';
 import { splitComposite } from '../nodespec/dshmodels.ts';
 import { validateContract } from '../contract/validate.ts';
 import { composeJob, rosterEntries, type JobInput } from '../job/compose.ts';
@@ -64,6 +76,9 @@ export interface RunGraphOptions {
   repoDir: string;
   base: string | null;
   graph: FrozenGraph;
+  /** 显式起始图原文（ADR-037）：新 run 在 run_started 前归档为 r1 */
+  graphText?: string;
+  graphSource?: string;
   task: string;
   jobs?: number;
   runId?: string;
@@ -136,18 +151,18 @@ interface Inflight {
   guard: BudgetGuard | null;
 }
 
-function latestSucceededBranch(state: FoldState, node: string): string | null {
-  return latestSucceededInst(state, node)?.branch ?? null;
+function latestSucceededBranch(state: FoldState, node: string, hashes: Readonly<Record<string, string>>): string | null {
+  return latestSucceededInst(state, node, hashes)?.branch ?? null;
 }
 
-/** 生产节点最新成功实例（最新 attempt 胜出，与 mainline 快进同规则）；file 信道消费指针由此解析 */
-function latestSucceededInst(state: FoldState, node: string): { inst: string; branch: string } | null {
-  let best: { attempt: number; inst: string; branch: string } | null = null;
-  for (const [name, s] of state.insts) {
-    if (s.node !== node || s.phase !== 'succeeded' || !s.worktree) continue;
-    if (!best || s.attempt > best.attempt) best = { attempt: s.attempt, inst: name, branch: s.worktree.branch };
-  }
-  return best;
+/** 生产节点最新兼容成功实例（最新 attempt 胜出，与 mainline 快进同规则）；file 信道消费指针由此解析 */
+function latestSucceededInst(
+  state: FoldState,
+  node: string,
+  hashes: Readonly<Record<string, string>>,
+): { inst: string; branch: string } | null {
+  const hit = reusableSuccess(state, node, hashes);
+  return hit === null ? null : { inst: hit.inst, branch: hit.branch };
 }
 
 /** file 输入的树路径解析（design §8.3 2026-09-18 多文件输出）：单文件 = <inst>/<basename>；
@@ -165,20 +180,27 @@ function treePathsOf(state: FoldState, inst: string, out: OutputConvention): str
   return [...paths].sort();
 }
 
-/** fanout 节点的轨集合（v3，ADR-008）：slot 升序 */
-function fanoutSlots(state: FoldState, node: string): number[] {
+/** fanout 节点的轨集合（v3，ADR-008）：slot 升序。只收当前修订与仍兼容的旧成功/失败轨。 */
+function fanoutSlots(state: FoldState, node: string, hashes: Readonly<Record<string, string>>): number[] {
   const slots = new Set<number>();
   for (const s of state.insts.values()) {
-    if (s.node === node && s.slot !== undefined) slots.add(s.slot);
+    if (s.node !== node || s.slot === undefined) continue;
+    if (!revisionRelevant(state, s, hashes)) continue;
+    slots.add(s.slot);
   }
   return [...slots].sort((a, b) => a - b);
 }
 
-/** fanout 节点按轨分组的实例（inst 名成对返回——登记/分支/指针都要用） */
-function tracksOf(state: FoldState, node: string): Map<number, [string, InstState][]> {
+/** fanout 节点按轨分组的实例（inst 名成对返回——登记/分支/指针都要用）；只含当前相关轨。 */
+function tracksOf(
+  state: FoldState,
+  node: string,
+  hashes: Readonly<Record<string, string>>,
+): Map<number, [string, InstState][]> {
   const m = new Map<number, [string, InstState][]>();
   for (const [inst, s] of state.insts) {
     if (s.node !== node || s.slot === undefined) continue;
+    if (!revisionRelevant(state, s, hashes)) continue;
     let arr = m.get(s.slot);
     if (!arr) {
       arr = [];
@@ -189,24 +211,38 @@ function tracksOf(state: FoldState, node: string): Map<number, [string, InstStat
   return m;
 }
 
-/** 轨的最新实例（最高 attempt） */
-function latestTrackInst(state: FoldState, node: string, slot: number): [string, InstState] | null {
+/** 轨的最新相关实例（最高 attempt）；旧修订不兼容实例不污染当前轨状态。 */
+function latestTrackInst(
+  state: FoldState,
+  node: string,
+  slot: number,
+  hashes: Readonly<Record<string, string>>,
+): [string, InstState] | null {
   let best: [string, InstState] | null = null;
   for (const e of state.insts) {
     const s = e[1];
     if (s.node !== node || s.slot !== slot) continue;
+    if (!revisionRelevant(state, s, hashes)) continue;
     if (!best || s.attempt > best[1].attempt) best = e;
   }
   return best;
 }
 
-/** 重试反馈的求值源（ADR-010 决策 12）：同节点（fanout 同轨）上一次尝试——仅失败且带详情才作反馈 */
+/** 重试反馈的求值源（ADR-010 决策 12）：同节点（fanout 同轨）上一次尝试——仅失败且带详情才作反馈；
+ *  当前定义不兼容的旧失败不作为反馈。 */
 export function priorFailureOf(
   state: FoldState,
   s: InstState,
+  compatible?: (x: InstState) => boolean,
 ): { attempt: number; kind: 'crash' | 'timeout' | 'contract' | 'budget-exhausted'; detail: string } | undefined {
   const prior = [...state.insts.values()]
-    .filter((x) => x.node === s.node && (x.slot ?? undefined) === (s.slot ?? undefined) && x.attempt < s.attempt)
+    .filter(
+      (x) =>
+        x.node === s.node &&
+        (x.slot ?? undefined) === (s.slot ?? undefined) &&
+        x.attempt < s.attempt &&
+        (compatible === undefined || compatible(x)),
+    )
     .sort((a, b) => b.attempt - a.attempt)[0];
   if (prior === undefined || prior.phase !== 'failed' || prior.failedKind === undefined || prior.failedDetail === undefined) {
     return undefined;
@@ -215,20 +251,24 @@ export function priorFailureOf(
 }
 
 /**
- * 生产者对下游的就绪完备性（v3 泛化）：非 fanout = 有成功登记；
- * fanout = 全部轨的最新实例都已成功登记（ADR-008 决策 2）——缺一轨即合并集不完整。
+ * 生产者对下游的就绪完备性（v3 泛化）：非 fanout = 有兼容成功登记；
+ * fanout = 全部相关轨的最新实例都已成功登记（ADR-008 决策 2）——缺一轨即合并集不完整。
  */
-function producerComplete(state: FoldState, g: FrozenGraph, node: string): boolean {
+function producerComplete(state: FoldState, g: FrozenGraph, node: string, hashes: Readonly<Record<string, string>>): boolean {
   const isFanout = g.nodes.find((n) => n.name === node)?.fanout !== undefined;
-  if (!isFanout) return (state.nodeFacts.get(node)?.lastRegSeq ?? 0) > 0;
-  const slots = fanoutSlots(state, node);
+  if (!isFanout) return reusableSuccess(state, node, hashes) !== null;
+  const slots = fanoutSlots(state, node, hashes);
   if (slots.length === 0) return false;
   return slots.every((slot) => {
-    const latest = latestTrackInst(state, node, slot);
+    const latest = latestTrackInst(state, node, slot, hashes);
     return latest !== null && latest[1].phase === 'succeeded';
   });
 }
 
+/** 节点最近一次兼容成功登记序号；旧修订成功在当前定义未变时仍可作为下游的新鲜输入。 */
+function latestSuccessRegSeq(state: FoldState, node: string, hashes: Readonly<Record<string, string>>): number {
+  return reusableSuccess(state, node, hashes)?.regSeq ?? 0;
+}
 /**
  * fanout N 解析（ADR-008 决策 1）：source 制品最新登记实例的 count 字段——
  * 正整数或非空数组取长度；不可解析返回 null（诚实终态失败）。一次解析、run 内固定。
@@ -239,6 +279,7 @@ async function resolveFanoutN(
   state: FoldState,
   g: FrozenGraph,
   node: FrozenGraphNode,
+  hashes: Readonly<Record<string, string>>,
 ): Promise<number | null> {
   const f = node.fanout!;
   const producer = node.inEdges
@@ -246,7 +287,7 @@ async function resolveFanoutN(
     .find((p) => g.nodes.find((n) => n.name === p)?.spec.produces.includes(f.source));
   const producerNode = producer !== undefined ? g.nodes.find((n) => n.name === producer) : undefined;
   const out = producerNode?.spec.outputs[f.source];
-  const p = producer !== undefined ? latestSucceededInst(state, producer) : null;
+  const p = producer !== undefined ? latestSucceededInst(state, producer, hashes) : null;
   if (!producerNode || !out || out.channel !== 'file' || !out.path || out.multiple || !p) return null;
   try {
     const content = await git(['show', `${artifactsRef(run)}:${p.inst}/${basename(out.path)}`], { gitDir: repoDir });
@@ -289,7 +330,7 @@ export interface AttemptRef {
   slot?: number;
 }
 
-async function cleanupWorktreesOf(ctx: RunCtx): Promise<void> {
+async function cleanupWorktreesOf(ctx: Pick<RunCtx, 'log' | 'repoDir'>): Promise<void> {
   const state = fold(ctx.log.readAll());
   for (const s of state.insts.values()) {
     if (s.worktree) {
@@ -313,7 +354,7 @@ export async function failRunNow(ctx: RunCtx, why: string): Promise<RunResult> {
  * 人工门禁显式放弃（v4，ADR-009 决策 4）：run 终态 aborted——主动放弃 ≠ 失败，无失败归因，
  * mainline 停在已集成位置；暂停时本就无在跑进程，"下游 cancelled"体现为不再物化。
  */
-export async function abortRun(ctx: RunCtx, why: string): Promise<RunResult> {
+export async function abortRun(ctx: Pick<RunCtx, 'run' | 'log' | 'inflight' | 'repoDir'>, why: string): Promise<RunResult> {
   await Promise.all([...ctx.inflight.values()].map((f) => f.launched.done.catch(() => undefined)));
   ctx.inflight.clear();
   ctx.log.append({ type: 'run_terminal', status: 'aborted', why });
@@ -330,8 +371,12 @@ function manualGateLegs(g: FrozenGraph, consumer: string): { from: string; to: s
 
 const gateKey = (l: { from: string; to: string }): string => `${l.from}->${l.to}`;
 
-const gateFired = (state: FoldState, l: { from: string; to: string }): boolean =>
-  state.gates.some((f) => f.from === l.from && f.to === l.to);
+/** 门禁已确认（一次性，ADR-009）：两端节点定义在触发修订与当前修订一致的事实才延续（ADR-037）。 */
+const gateFired = (
+  state: FoldState,
+  l: { from: string; to: string },
+  hashes: Readonly<Record<string, string>>,
+): boolean => relevantGates(state, hashes).some((f) => f.from === l.from && f.to === l.to);
 
 /** 重试退避上限（v4，ADR-009 决策 7） */
 export const BACKOFF_CAP_MS = 300_000;
@@ -350,10 +395,21 @@ export function truncateDetail(detail: string): string {
  * 立即重试无害）；中间夹成功（如 verdict 红重臂）即断链。锚点 = 最近 attempt_failed 事件时刻
  * （推导源全在既有事件，零新增持久字段）。返回 0 = 可立即派发。
  */
-export function retryBackoffMs(state: FoldState, s: { node: string; slot?: number; attempt: number }, baseMs: number): number {
+export function retryBackoffMs(
+  state: FoldState,
+  s: { node: string; slot?: number; attempt: number },
+  baseMs: number,
+  compatible?: (x: InstState) => boolean,
+): number {
   if (s.attempt <= 1) return 0;
   const bucket = [...state.insts.values()]
-    .filter((x) => x.node === s.node && (x.slot ?? undefined) === (s.slot ?? undefined) && x.attempt < s.attempt)
+    .filter(
+      (x) =>
+        x.node === s.node &&
+        (x.slot ?? undefined) === (s.slot ?? undefined) &&
+        x.attempt < s.attempt &&
+        (compatible === undefined || compatible(x)),
+    )
     .sort((a, b) => b.attempt - a.attempt);
   let kind: InstState['failedKind'] | undefined;
   let n = 0;
@@ -398,13 +454,13 @@ export async function failAttemptNow(
   kind: 'crash' | 'timeout' | 'contract' | 'budget-exhausted',
   detail: string,
 ): Promise<RunResult | null> {
-  const node = ctx.graph.nodes.find((n) => n.name === f.node)!;
+  const node = ctx.graph.nodes.find((n) => n.name === f.node);
   // fanout 轨的重试额度按轨独立计数（ADR-008 决策 2）；非 fanout 节点 slot 全 undefined 等价按节点计数
   const failedCount =
     [...fold(ctx.log.readAll()).insts.values()].filter(
       (s) => s.node === f.node && s.phase === 'failed' && (f.slot === undefined || s.slot === f.slot),
     ).length + 1;
-  const decl = node.retry;
+  const decl = node?.retry;
   const willRetry = decl !== undefined && failedCount <= decl.max && decl.on.includes(kind);
   ctx.log.append({
     type: 'attempt_failed',
@@ -414,8 +470,9 @@ export async function failAttemptNow(
     ...(detail.length > 0 ? { detail: truncateDetail(detail) } : {}),
   });
   if (willRetry) {
-    const attempt = f.slot !== undefined ? f.attempt + 1 : (fold(ctx.log.readAll()).nodeFacts.get(f.node)?.attempts ?? 0) + 1;
-    const inst = f.slot !== undefined ? `${f.node}-i${f.slot}a${attempt}` : `${f.node}-${attempt}`;
+    const next = nextAttempt(fold(ctx.log.readAll()), f.node, f.slot);
+    const attempt = next.attempt;
+    const inst = next.inst;
     ctx.log.append({
       type: 'node_ready',
       node: f.node,
@@ -515,6 +572,10 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     }
   }
   if (!prior) {
+    // 含 composer 的起始图只是规划段；执行图 r1 在 graph_adopted 时归档，避免两份图争用同一路径。
+    if (opts.graphText !== undefined && !g.nodes.some((n) => n.spec.produces.includes('graph'))) {
+      await archiveGraphVersion(opts.repoDir, run, 1, opts.graphText);
+    }
     log.append({
       type: 'run_started',
       run,
@@ -677,6 +738,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   const dispatch = async (state: FoldState, instName: string): Promise<RunResult | null> => {
     const s = state.insts.get(instName)!;
     const node = g.nodes.find((n) => n.name === s.node)!;
+    const hashes = graphNodeHashes(g);
     const wtPath = join(opts.root, 'worktrees', `${run}-${instName}`);
     const branch = instBranch(run, instName);
 
@@ -702,7 +764,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
           );
         }
         const out = producers[0]!.spec.outputs[t];
-        const p = latestSucceededInst(state, producers[0]!.name);
+        const p = latestSucceededInst(state, producers[0]!.name, hashes);
         if (!out || out.channel !== 'file' || !out.path || !p) {
           return failRun(`冲突解决节点 '${node.name}' 的 file 输入 '${t}' 不可解析（生产者实例缺失或产物声明不符）——run 判定失败`);
         }
@@ -712,7 +774,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       // 普通节点：边 consumes 解析 + conflict 回注（解决节点已交付时，冲突类型改指其合并分支）
       const inputs = resolveInputs(g, node.name);
       const ownRoute = conflictRouteFor(g, node.name);
-      const override = conflictOverride(state, g, node.name);
+      const override = conflictOverride(state, g, node.name, hashes);
       const cMergeSet =
         ownRoute !== null
           ? (g.edges.find((e) => e.to === ownRoute.scope.to && e.from.includes(ownRoute.scope.from))?.from ?? [])
@@ -722,7 +784,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
           const redirected = override !== null && cMergeSet.includes(input.producer);
           gitSources.push({ type, producer: redirected ? override : input.producer });
         } else {
-          const p = latestSucceededInst(state, input.producer);
+          const p = latestSucceededInst(state, input.producer, hashes);
           if (!p) {
             throw new Error(`dispatch: producer '${input.producer}' of '${node.name}' has no succeeded instance`);
           }
@@ -746,14 +808,14 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       const producerIsFanout = g.nodes.find((n) => n.name === src.producer)?.fanout !== undefined;
       const entries: { branch: string; inst: string }[] = [];
       if (producerIsFanout) {
-        for (const slot of fanoutSlots(state, src.producer)) {
-          const latest = latestTrackInst(state, src.producer, slot);
+        for (const slot of fanoutSlots(state, src.producer, hashes)) {
+          const latest = latestTrackInst(state, src.producer, slot, hashes);
           if (latest && latest[1].phase === 'succeeded' && latest[1].worktree) {
             entries.push({ branch: latest[1].worktree.branch, inst: latest[0] });
           }
         }
       } else {
-        const p = latestSucceededInst(state, src.producer);
+        const p = latestSucceededInst(state, src.producer, hashes);
         if (p) entries.push({ branch: p.branch, inst: p.inst });
       }
       if (entries.length > 0) {
@@ -772,7 +834,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       if (r.goto !== node.name) continue;
       const trigger = r.scope.kind === 'edge' ? r.scope.to : r.scope.node;
       const trigNode = g.nodes.find((n) => n.name === trigger);
-      const p = trigNode ? latestSucceededInst(state, trigger) : null;
+      const p = trigNode ? latestSucceededInst(state, trigger, hashes) : null;
       if (!trigNode || !p) continue;
       for (const t of r.with) {
         if (jobInputs[t] !== undefined) continue;
@@ -855,7 +917,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         );
       }
       if (src?.channel === 'file' && src.treePaths?.length === 1) {
-        fanoutFact = { index: s.slot, total: fanoutSlots(state, node.name).length, sourceTreePath: src.treePaths[0]! };
+        fanoutFact = { index: s.slot, total: fanoutSlots(state, node.name, hashes).length, sourceTreePath: src.treePaths[0]! };
       }
     }
     // composer 输入面（ADR-010 决策 3 + 2026-09-19 增补）：Node Spec 清单（注册表搬运）
@@ -865,7 +927,14 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     const memGb = Math.round(totalmem() / 1024 ** 3);
     // 重试反馈（ADR-010 决策 12）：fold 从 attempt_failed.detail 推导同节点上一次尝试——
     // 仅当它是失败且带详情；带过去的是事件日志里的事实，worktree 仍全新物化
-    const priorFailure = s.attempt > 1 ? priorFailureOf(state, s) : undefined;
+    const priorFailure =
+      s.attempt > 1
+        ? priorFailureOf(
+            state,
+            s,
+            (x) => instanceRevision(x) === currentRevision(state) || instanceCompatible(state, x, hashes),
+          )
+        : undefined;
     const job = composeJob({
       graph: g,
       node: node.name,
@@ -918,7 +987,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         verdictOutput: verdictCarrierOf(g, node) ?? undefined,
         plugin: opts.fake.plugins?.[node.name],
         ...(s.slot !== undefined
-          ? { slot: s.slot, fanoutTotal: fanoutSlots(state, node.name).length }
+          ? { slot: s.slot, fanoutTotal: fanoutSlots(state, node.name, hashes).length }
           : {}),
         ...(mergeQueue.length > 0 ? { mergeQueue } : {}),
         ...(behavior.mode === 'compose-echo-job' ? { jobText: job.text } : {}),
@@ -964,7 +1033,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     }
     // fanout 命名空间注入（ADR-008 决策 9）：并行实例的端口等固定资源按 index 错开
     if (s.slot !== undefined) {
-      const total = fanoutSlots(state, node.name).length;
+      const total = fanoutSlots(state, node.name, hashes).length;
       env = {
         ...env,
         ORCH_FANOUT_INDEX: String(s.slot),
@@ -1175,6 +1244,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
             if (failed) return failed;
             continue;
           }
+          // ADR-037：采纳图是执行图 r1；先归档再落事件，崩溃重裁同内容幂等。
+          await archiveGraphVersion(opts.repoDir, run, 1, content!);
           log.append({ type: 'graph_adopted', graph: adopted.id, inst: instName, path: treePath });
           g = adopted;
           ctx.graph = adopted;
@@ -1184,58 +1255,85 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     }
 
     // ① 就绪扫描：为满足 seq 规则且无在途尝试的节点发 node_ready（implementation §6.9；fanout 轨级泛化 ADR-008）
+    // ADR-037：相关实例 = 定义兼容的全部相位实例——旧修订 succeeded/failed 是事实、ready 是尚未执行的工作包
+    // （以新实例名在当前修订重新就绪，旧 ready 自身不派发）；路由只认触发端仍兼容的事实，按事件时序被后续就绪消费。
+    const hashes = graphNodeHashes(g);
+    const rev = currentRevision(state);
+    const routes = relevantRoutes(state, hashes);
+    const latestOf = (insts: InstState[]): InstState | undefined =>
+      insts.reduce<InstState | undefined>((best, s) => (best === undefined || s.attempt > best.attempt ? s : best), undefined);
     for (const node of g.nodes) {
-      const fact = state.nodeFacts.get(node.name);
-      const tracks = tracksOf(state, node.name);
+      const relevant = [...state.insts.values()].filter((s) => s.node === node.name && revisionRelevant(state, s, hashes));
+      const nodeCurrent = relevant.filter((s) => instanceRevision(s) === rev);
+      const routesToNode = routes.filter((r) => r.to === node.name);
+      // 路由重臂（ADR-007）：与当前语义兼容的 routed{to: N} 晚于 N 最近一次就绪（含兼容旧修订）⇒ 义务未消费，when 门控豁免。
+      const lastReadyAll = relevant.reduce((m, s) => Math.max(m, s.readySeq), 0);
+      const routeArmed = routesToNode.some((r) => r.seq > lastReadyAll);
+      const lastReady = routeArmed ? 0 : lastReadyAll;
 
-      // fanout 已物化：轨级重臂——路由触发晚于该轨上次就绪 ⇒ 新 attempt（红重臂 = 全轨，ADR-008 决策 8）
-      if (node.fanout !== undefined && tracks.size > 0) {
-        const routesToNode = state.routes.filter((r) => r.to === node.name);
-        for (const [slot, trackInsts] of tracks) {
-          if (trackInsts.some(([, s]) => s.phase === 'ready' || s.phase === 'running')) continue;
-          const lastReady = Math.max(...trackInsts.map(([, s]) => s.readySeq));
-          if (routesToNode.some((r) => r.seq > lastReady)) {
-            const attempt = Math.max(...trackInsts.map(([, s]) => s.attempt)) + 1;
-            log.append({
-              type: 'node_ready',
-              node: node.name,
-              inst: `${node.name}-i${slot}a${attempt}`,
-              attempt,
-              slot,
-            });
+      // fanout 已物化：轨级重臂——兼容路由触发晚于该轨上次就绪 ⇒ 新 attempt（红重臂 = 全轨，ADR-008 决策 8）
+      if (node.fanout !== undefined) {
+        const tracks = tracksOf(state, node.name, hashes);
+        if (tracks.size > 0) {
+          for (const [slot, trackInsts] of tracks) {
+            if (trackInsts.some(([, s]) => instanceRevision(s) === rev && (s.phase === 'ready' || s.phase === 'running'))) continue;
+            const latest = latestOf(trackInsts.map(([, s]) => s))!;
+            if (instanceRevision(latest) !== rev && latest.phase === 'ready') {
+              // 旧修订已就绪未派发的轨：工作包仍在，按当前修订重新就绪
+              const next = nextAttempt(state, node.name, slot);
+              log.append({ type: 'node_ready', node: node.name, inst: next.inst, attempt: next.attempt, slot });
+              continue;
+            }
+            const trackReady = trackInsts.reduce((m, [, s]) => Math.max(m, s.readySeq), 0);
+            if (routesToNode.some((r) => r.seq > trackReady)) {
+              const next = nextAttempt(state, node.name, slot);
+              log.append({ type: 'node_ready', node: node.name, inst: next.inst, attempt: next.attempt, slot });
+            }
           }
+          continue;
         }
-        continue;
+        // 无兼容旧轨 = 首次物化或 fanout 定义已变，落入下方统一就绪判定。
       }
 
-      const hasActive = [...state.insts.values()].some(
-        (s) => s.node === node.name && (s.phase === 'ready' || s.phase === 'running'),
-      );
-      if (hasActive) continue;
-      const lastReady = fact?.lastReadySeq ?? 0;
-      // 路由重臂（ADR-007）：routed{to: N} 后未再派发 ⇒ when 门控豁免——
-      // 路由是声明过的红路径（证据经 with 载荷直达），门控只拦未声明的红前进
-      const routeArmed = lastReady === 0 && state.routes.some((r) => r.to === node.name);
+      const latest = latestOf(relevant);
+      if (
+        latest !== undefined &&
+        instanceRevision(latest) !== rev &&
+        latest.phase === 'ready' &&
+        !nodeCurrent.some((s) => s.phase === 'ready' || s.phase === 'running')
+      ) {
+        // 旧修订已就绪未派发：同一待办在当前修订重新就绪
+        const next = nextAttempt(state, node.name);
+        log.append({ type: 'node_ready', node: node.name, inst: next.inst, attempt: next.attempt });
+        continue;
+      }
+      // 可派发的只在当前修订；旧修订 running 在修订前已收敛，若仍在则按在途对待（不重复就绪）
+      if (
+        nodeCurrent.some((s) => s.phase === 'ready' || s.phase === 'running') ||
+        relevant.some((s) => s.phase === 'running')
+      ) {
+        continue;
+      }
       // conflict goto（goto-only，ADR-008 决策 5）：只在 conflict 路由触发后物化，其余根节点维持首轮派发
       const isConflictTarget = g.failureRoutes.some((r) => r.on.kind === 'conflict' && r.goto === node.name);
-      // 每条入边：全体生产者都已有产出（完备性——fanout 生产者 = 全轨最新实例登记）且
-      // 至少一个晚于本节点上次尝试（新鲜度——verdict 回路由后只需重跑的生产者重新登记）；
+      // 每条入边：全体生产者都已有兼容产出（完备性——fanout 生产者 = 全轨最新实例登记）且
+      // 至少一个晚于本节点当前修订上次尝试（新鲜度——verdict 回路由后只需重跑的生产者重新登记）；
       // when 出口谓词（v2）：全体 from 成员最新 verdict 满足才算边满足——红时不前进（ADR-007）
       const eligible =
         node.inEdges.length === 0
           ? isConflictTarget
-            ? lastReady === 0 && state.routes.some((r) => r.to === node.name)
+            ? routeArmed && routesToNode.length > 0
             : lastReady === 0
           : node.inEdges.every((e) => {
-              const complete = e.from.every((p) => producerComplete(state, g, p));
-              const fresh = Math.max(...e.from.map((p) => state.nodeFacts.get(p)?.lastRegSeq ?? 0)) > lastReady;
+              const complete = e.from.every((p) => producerComplete(state, g, p, hashes));
+              const fresh = Math.max(...e.from.map((p) => latestSuccessRegSeq(state, p, hashes))) > lastReady;
               if (!(complete && fresh)) return false;
-              return e.when === undefined || routeArmed || exitHolds(state, e.from, e.when);
+              return e.when === undefined || routeArmed || exitHolds(state, e.from, e.when, hashes);
             });
       if (!eligible) continue;
       if (node.fanout !== undefined) {
         // 首次物化：解析 N（一次、run 内固定；不可解析 = 诚实终态失败，ADR-008 决策 1）
-        const n = await resolveFanoutN(opts.repoDir, run, state, g, node);
+        const n = await resolveFanoutN(opts.repoDir, run, state, g, node, hashes);
         if (n === null) {
           return failRun(
             `fanout 数量解析失败：节点 '${node.name}' 的 ${node.fanout.source} 制品 count 字段 '${node.fanout.count}' ` +
@@ -1243,19 +1341,21 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
           );
         }
         for (let slot = 1; slot <= n; slot++) {
-          log.append({ type: 'node_ready', node: node.name, inst: `${node.name}-i${slot}a1`, attempt: 1, slot });
+          const next = nextAttempt(state, node.name, slot);
+          log.append({ type: 'node_ready', node: node.name, inst: next.inst, attempt: next.attempt, slot });
         }
         continue;
       }
-      const attempt = (fact?.attempts ?? 0) + 1;
-      log.append({ type: 'node_ready', node: node.name, inst: `${node.name}-${attempt}`, attempt });
+      const next = nextAttempt(state, node.name);
+      log.append({ type: 'node_ready', node: node.name, inst: next.inst, attempt: next.attempt });
     }
     state = fold(log.readAll());
 
-    // ② 派发：每（节点, 轨）取最高 attempt 的 ready inst，占满并发槽为止
+    // ② 派发：每（节点, 轨）取最高 attempt 的当前修订 ready inst，占满并发槽为止
     const readyByKey = new Map<string, string>();
     for (const [instName, s] of state.insts) {
       if (s.phase !== 'ready' || inflight.has(instName)) continue;
+      if (instanceRevision(s) !== currentRevision(state)) continue;
       const key = s.slot !== undefined ? `${s.node}#${s.slot}` : s.node;
       const cur = readyByKey.get(key);
       if (!cur || s.attempt > (state.insts.get(cur)?.attempt ?? 0)) readyByKey.set(key, instName);
@@ -1273,7 +1373,10 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       }
       // 重试退避（v4，ADR-009 决策 7）：同 kind 连续失败的重试延迟派发（contract 不退避）
       // 人工续命的首个尝试不继承自动重试退避（ADR-034）：人已经等过，点击即派发
-      const until = s0.reopened === true ? 0 : retryBackoffMs(state, s0, backoffBaseMs);
+      const until =
+        s0.reopened === true
+          ? 0
+          : retryBackoffMs(state, s0, backoffBaseMs, (x) => instanceRevision(x) === rev || instanceCompatible(state, x, hashes));
       if (Date.now() < until) {
         backoffPendingUntil = backoffPendingUntil === 0 ? until : Math.min(backoffPendingUntil, until);
         continue;
@@ -1282,9 +1385,9 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       // fan-in 试合并与物化之前——门禁挡在消耗资源之前；未触发的腿落 interrupt_fired 并持续拦截，
       // 事件既存且非本轮触发 = 已确认（一次性门禁，重臂后再次通过不拦）
       const gateLegs = manualGateLegs(g, s0.node);
-      if (gateLegs.some((l) => gatesFiredHere.has(gateKey(l)) || !gateFired(state, l))) {
+      if (gateLegs.some((l) => gatesFiredHere.has(gateKey(l)) || !gateFired(state, l, hashes))) {
         for (const l of gateLegs) {
-          if (!gateFired(state, l)) {
+          if (!gateFired(state, l, hashes)) {
             log.append({ type: 'interrupt_fired', edge: { from: l.from, to: l.to }, on: 'manual-confirm' });
             gatesFiredHere.add(gateKey(l));
           }
@@ -1292,7 +1395,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         continue;
       }
       // conflict 路由已触发而解决节点未交付：推迟消费者派发（否则重复合并 → 重复路由 → 预算虚耗）
-      if (conflictBlocked(state, g, s0.node)) continue;
+      if (conflictBlocked(state, g, s0.node, hashes)) continue;
       const out = await dispatch(state, instName);
       if (out) return out;
     }
@@ -1326,7 +1429,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       // confirm/resume 再入后事件既存即放行（新调用的 gatesFiredHere 为空）
       let pendingGate: { from: string; to: string } | null = null;
       for (const s of state.insts.values()) {
-        if (s.phase !== 'ready') continue;
+        if (s.phase !== 'ready' || instanceRevision(s) !== rev) continue;
         pendingGate = manualGateLegs(g, s.node).find((l) => gatesFiredHere.has(gateKey(l))) ?? null;
         if (pendingGate !== null) break;
       }
@@ -1342,21 +1445,20 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       }
       // v2 终态定界（ADR-007）：每个节点有终局 = 成功交付 或 被升级路由放弃（routed 事件推导，零新增持久字段）；
       // v3 增补（ADR-008）：fanout 节点的"成功交付" = 全轨最新实例登记；conflict goto（goto-only）未触发即无需在场
-      const settled = g.nodes.filter((n) =>
-        n.fanout !== undefined
-          ? producerComplete(state, g, n.name)
-          : (state.nodeFacts.get(n.name)?.lastRegSeq ?? 0) > 0,
-      );
+      const settled = g.nodes.filter((n) => producerComplete(state, g, n.name, hashes));
+      // 三类归宿互斥（逐节点判定，避免重叠计数凑出假的"全部有终局"）
       const abandoned = g.nodes.filter(
-        (n) => !settled.includes(n) && isAbandoned(state, n.name),
+        (n) => !settled.includes(n) && isAbandoned(state, n.name, hashes),
       );
       const neverRouted = g.nodes.filter(
         (n) =>
+          !settled.includes(n) &&
+          !abandoned.includes(n) &&
           g.failureRoutes.some((r) => r.on.kind === 'conflict' && r.goto === n.name) &&
-          !state.routes.some((r) => r.to === n.name),
+          !routes.some((r) => r.to === n.name),
       );
       if (settled.length + abandoned.length + neverRouted.length === g.nodes.length) {
-        const mainline = await advanceMainline(opts.repoDir, run, base, g, state);
+        const mainline = await advanceMainline(opts.repoDir, run, base, g, state, hashes);
         const why =
           abandoned.length === 0
             ? `图 ${g.id} 全部 ${g.nodes.length} 个节点成功交付`
@@ -1426,6 +1528,7 @@ async function advanceMainline(
   base: string,
   g: FrozenGraph,
   state: FoldState,
+  hashes: Readonly<Record<string, string>>,
 ): Promise<string | undefined> {
   const required: string[] = [];
   for (const n of g.nodes) {
@@ -1434,14 +1537,14 @@ async function advanceMainline(
     );
     if (!hasGit) continue;
     if (n.fanout !== undefined) {
-      for (const slot of fanoutSlots(state, n.name)) {
-        const latest = latestTrackInst(state, n.name, slot);
+      for (const slot of fanoutSlots(state, n.name, hashes)) {
+        const latest = latestTrackInst(state, n.name, slot, hashes);
         if (latest && latest[1].phase === 'succeeded' && latest[1].worktree) {
           required.push(latest[1].worktree.branch);
         }
       }
     } else {
-      const b = latestSucceededBranch(state, n.name);
+      const b = latestSucceededBranch(state, n.name, hashes);
       if (b !== null) required.push(b);
     }
   }
@@ -1450,7 +1553,13 @@ async function advanceMainline(
     return undefined;
   }
   const candidates = [...state.insts.entries()]
-    .filter(([, s]) => s.phase === 'succeeded' && s.worktree !== undefined)
+    .filter(
+      ([, s]) =>
+        s.phase === 'succeeded' &&
+        s.worktree !== undefined &&
+        g.nodes.some((n) => n.name === s.node) &&
+        instanceCompatible(state, s, hashes),
+    )
     .sort((a, b) => (b[1].regSeq ?? 0) - (a[1].regSeq ?? 0));
   for (const [, c] of candidates) {
     const tip = c.worktree!.branch;

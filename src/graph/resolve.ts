@@ -27,6 +27,12 @@ export interface ResolvedGraphFile {
   source: string;
 }
 
+export interface GraphSource {
+  graph: FrozenGraph;
+  text: string;
+  source: string;
+}
+
 /** 目录内某图名的可用版本扫描（与 builtin.ts 同一实现；非版本形文件名静默跳过） */
 export function scanGraphDir(dir: string, id: string): { dirFound: boolean; versions: string[] } {
   const versions: string[] = [];
@@ -171,9 +177,24 @@ export function loadNamedGraph(
   home: string,
   opts: LoadOptions = {},
 ): FrozenGraph {
+  return loadNamedGraphSource(ref, registry, home, opts).graph;
+}
+
+/** 与 loadNamedGraph 同一解析和静态验证，同时保留归档所需的原文与来源。 */
+export function loadNamedGraphSource(
+  ref: string,
+  registry: Registry,
+  home: string,
+  opts: LoadOptions = {},
+): GraphSource {
   const resolved = resolveGraphFile(ref, [
     { dir: registeredGraphDir(home), source: 'registered' },
     { dir: builtinGraphDir(), source: 'builtin' },
   ]);
-  return loadGraph(readFileSync(resolved.file, 'utf8'), registry, { ...opts, ctx: resolved.file });
+  const text = readFileSync(resolved.file, 'utf8');
+  return {
+    graph: loadGraph(text, registry, { ...opts, ctx: resolved.file }),
+    text,
+    source: resolved.file,
+  };
 }

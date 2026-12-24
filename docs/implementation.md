@@ -49,11 +49,11 @@ Node ≥24 直接运行可擦除 TypeScript，相对导入带 `.ts`。系统 Git
 
 | 改动 | 入口 | 约束 |
 |---|---|---|
-| 图加载、解析、静态验证 | [src/graph](../src/graph/) | 设计 §6，图先验证再冻结。实例、反馈与收敛见 §6.9 和 ADR-007、008 |
+| 图加载、解析、静态验证 | [src/graph](../src/graph/) | 设计 §6，图先验证再冻结。实例、反馈与收敛见 §6.9 和 ADR-007、008；图修订语义哈希见 §6.5.1 与 [ADR-037](./decisions.md#adr-037) |
 | preset 注册表（分层解析）、安装、型号与配置检查 | [src/nodespec](../src/nodespec/) | §2、§6.1、[ADR-036](./decisions.md#adr-036) 和设计 §13，覆盖不得改变图语言 |
 | 节点输入、契约与登记 | [job](../src/job/)、[contract](../src/contract/)、[artifacts](../src/repo/artifacts/) | §6.2–4，登记即信任边界 |
-| 仓库、工作树、集成、回收 | [src/repo](../src/repo/)、[gc.ts](../src/gc.ts) | 设计 §7–9，交付出口见 §7 |
-| 调度、控制和恢复 | [src/scheduler](../src/scheduler/)、[src/events](../src/events/) | §6.5–12、§6.14–15，只有事件可持久化运行事实 |
+| 仓库、工作树、集成、回收 | [src/repo](../src/repo/)、[gc.ts](../src/gc.ts) | 设计 §7–9，交付出口见 §7；run 图版本存档（`graphs.ts`）见 §6.5.1 |
+| 调度、控制和恢复 | [src/scheduler](../src/scheduler/)、[src/events](../src/events/) | §6.5–12、§6.14–15，只有事件可持久化运行事实；失败续跑与图修订入口见 §6.9.1 |
 | 节点预算策略（兜底常量、显式覆盖解析） | [src/budget-policy.ts](../src/budget-policy.ts) | 设计 §13.1、[ADR-035](./decisions.md#adr-035)。supervisor 与 web 读面共用的唯一事实源，零依赖 |
 | 节点增强 | [packages/node-plugin](../packages/node-plugin/)、[packages/codex-node-runner](../packages/codex-node-runner/) | §6.10、§10.1、[节点协议](./node-protocol.md)、设计 §10.9。双方零 import |
 | 运行时适配器 | [src/nodespec/runtime.ts](../src/nodespec/runtime.ts) | §2.4、[ADR-032](./decisions.md#adr-032)。探测/模型目录/argv 映射三件事，不进调度与契约 |
@@ -123,6 +123,14 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 
 事件词表见 [events/types.ts](../src/events/types.ts)，追加和回放分别见 [log.ts](../src/events/log.ts)、[fold.ts](../src/events/fold.ts)。调度状态只从事件推导，展示状态见 §6.13。启动事件记录本次任务、基线、图、桩身份与覆盖项。恢复时跟随已记录的身份，旧日志缺身份时按真跑处理并提示。人工门禁确认沿用 `interrupt_fired`，显式放弃记 `run_terminal` 的 aborted 状态。失败详情随 `attempt_failed.detail` 落日志（重试反馈的求值源），超长按码点截断到 4000。
 
+图修订使用 control 事件 `graph_revised`（[ADR-037](./decisions.md#adr-037)），事件闭集共 20 类。该事件记录单调修订号、父修订、当前图身份、`graphs` ref 内相对路径、来源、节点执行语义哈希与前一版哈希，failed run 同时续命时带 `reopen: true`。`graph_adopted` 只代表初始执行图 r1，`state.adopted` 保持 composer 决策锚点不被修订覆盖。fold 在消费事件时给 `node_ready` 与 `run_reopened` 实例赋当前修订号，并保留与事件序号对齐的路由、门禁修订侧表；不改变既有 `routes`、`gates`、`nodeFacts` 对象的形状，不持久化修订状态。修订相关性的纯查询收口在 `src/scheduler/revision.ts`：实例相关 = 定义兼容（任意相位，`revisionRelevant`）；路由相关 = 触发端在路由发生修订与当前修订的哈希一致（`relevantRoutes`，goto 定义变化不抹掉已触发义务）；门禁相关 = 两端哈希一致（`relevantGates`）。就绪扫描把兼容节点的旧修订 ready 以新实例名重新就绪，节点最近就绪取全部相关实例，复用成功不跳过新鲜度与路由消费判定；终态判定逐节点取唯一归宿。旧日志没有 `graph_revised` 时全部按 r1 单版本语义重放。instance verdict 也随 `contract_checked` 落到实例，调度不再直接采用可能来自旧定义的全局 verdict。`graph_revised {reopen:true}` 清终态并把 run 置回 running，后续 `run_reopened` 清除待补齐语义，崩溃窗口见 §6.9.1。
+
+### 6.5.1 图修订哈希与存档
+
+- `src/graph/revision.ts` 用 Node 内置摘要计算稳定哈希。递归键排序后对冻结图计算节点执行语义哈希与整图计划哈希；入边集合与 `from` 成员集合按规范顺序比较，纯顺序调整不构成执行语义变化。节点哈希包含节点名、解析后 preset id/version、NodeSpec、数据入边与 when、fanout、retry、涉及该节点的 failure routes 与 interrupts，并纳入全部直接数据上游的节点哈希以传播输入语义变化。图名、版本号和 `description` 不进入哈希。计划哈希覆盖全部节点哈希与图执行结构，用于同语义提交零事件判定。
+- `src/repo/graphs.ts` 管理 run 级 `refs/run/<id>/graphs`。文件路径固定为 `r<rev>/graph.yml`，每次写入经 `hash-object`、临时 index、`write-tree`、`commit-tree`、`update-ref` 形成以上一版为 parent 的追加提交。同路径同内容幂等，已接受版本的不同内容拒绝覆盖。新修订存档先于 `graph_revised` 落盘；若崩溃留下未被事件接受的版本，下次修订在确认 fold 仍停在父修订后回收该孤儿存档，再接受当前候选，已接受版本不回退。读取接口支持指定修订、最新修订与不存在时的诚实降级，读出的 YAML 仍经同一 `loadGraph` 静态验证。
+- CLI `loadGraphArg` 同时保留原始 YAML 文本与来源。不含 composer 的显式起始图在 `run_started` 时归档 r1；含 composer 的起始图属于规划段，在 `graph_adopted` 时用登记树中的采纳图原文归档执行图 r1，避免规划图与执行图争用同一路径。首次修订先确保旧 r1 已尽力归档，再归档新修订。旧日志的显式路径图若无存档，读面不伪造。
+
 ### 6.6 失败与重试
 
 退出异常、超时和预算耗尽按 §6.10 归因。进程正常退出后仍须核验输出、证据及代码提交，缺失按契约失败处理。重试按图声明使用全新 worktree。额度耗尽后走已声明的失败路由，无法继续则终态失败。有效验证报告中的 red 与节点执行失败分开处理，见 §6.8 和设计 §10.4–5。
@@ -158,6 +166,9 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - 下游自动重跑：反馈环中**只需重跑的生产者**重新登记即满足新鲜度，静态生产者（如 requirement）不重新登记不算欠账——单生产者 seq 全量比较会把回环卡死，此规则是实测修正；
 - 文件信道消费指针解析：`(类型, 生产节点) → 最新成功登记实例`，树路径 = `<该实例>/<basename>`——与 git 信道出芽（latestSucceededBranch）同取"最新 attempt 胜出"，verdict 回路由后消费者自然取到重跑生产者的新实例制品；
 - 根节点（无入边）：`lastReadySeq === 0` 才派发（首轮或 routed 重置后恰好一次）；
+- 修订感知：节点兼容当前定义当且仅当其实例所属修订中该节点哈希等于当前节点哈希。兼容旧修订的有效成功实例直接算当前节点已交付并可提供文件或 git 输入；旧修订的 ready/running 实例永不算当前在途，也不得被派发。定义变化或任一直接上游哈希变化的节点不兼容旧成功，按当前修订重新就绪。
+- 新鲜度在当前修订内比较节点最近 ready/registered 序号，同时允许兼容旧修订成功生产者的登记序号触发新修订或变化节点首次就绪。旧修订的 route、gate 与 conflict 事实不参与当前重臂判断，路由与自动重试预算计数仍跨全部修订累计。fanout 不可复用时重新解析 N，实例名避开该 run 全部历史实例名。
+- 当前图已移除的节点不进入就绪扫描、终态收束或 mainline 必需生产分支。当前图续命目标也按当前图节点集合与兼容实例过滤。
 - 每轮循环从磁盘全量重放 fold（日志小、确定性；崩溃恢复零额外机制）。
 
 ### 6.9.1 失败 run 续跑（[ADR-034](./decisions.md#adr-034)）
@@ -166,6 +177,8 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - 写侧 `resumeRun` 在 `resume --retry` 且进入时已 failed 时：先按普通 resume 收敛孤儿与未收集 attempt（续命路径收敛失败不止步，避免重开后遗留 running 相位落死锁判定），再对每个目标追加一条 `run_reopened` control 事件——原子清终态并生成 ready 实例，随后交 `runGraph` 按既有就绪/派发/路由语义续跑。`delivered`/`aborted` 保持幂等零事件；非终态 run 带 `--retry` 等价普通 resume。
 - fold 给 `run_reopened` 创建的实例标 `reopened`（推导字段，非持久）：该首个尝试不继承自动重试退避（`retryBackoffMs` 前置短路），人已经等过、点击即派发；之后的自动重试仍按图退避。
 - 读面共用同一目标选择：`reconcile` 的 `RunView.reopenable`（failed ∧ 有可续目标）供 Web 按钮与 `status` 列表标记；`report`/`status` 在失败终态后给出 `lura resume … --retry` 命令。
+- 配合图修订时，`resume --graph <name|path>` 是唯一入口（[ADR-037](./decisions.md#adr-037)）。候选图静态验证通过后，先用旧图收敛孤儿与未收集 attempt 并确认无在途实例，再归档并落 `graph_revised`。进入时已 failed 且带 `--retry` 时，修订事件带 `reopen: true`，随后按新图调用 `reopenTargets` 并为每个目标落 `run_reopened`。failed 带新图但无 `--retry` 明确拒绝，delivered 与 aborted 拒绝修订，非终态 interrupted 可修订后继续；收敛过程使 run 转为 failed 时同样拒绝本次修订（零修订事件，带 `--retry` 重新提交）。run 仍在规划段（`adopted === null` 且当前图含构图节点）或候选图含构图节点时拒绝修订。`confirm --abort` 不解析执行图：`abortRun` 只需 run、日志、repo 与在途表，旧图不可回读也可放弃。
+- `graph_revised {reopen:true}` 已落盘而 `run_reopened` 未落的崩溃窗口必须可确定性补齐：再次 resume 时以最后一条 `graph_revised`（须带 `reopen` 且其后无 `run_terminal`）自己的节点哈希为准，逐轨补仍停在旧修订的失败轨，没有失败轨时补路由回退目标；已在重开修订上就绪的目标不重复追加。新图移除原失败节点时无目标，修订事件清除旧终态后直接按新图继续；若原失败节点保留未变，即使同时新增其他节点，续命目标也不能丢失。
 
 ### 6.10 节点代理协议落地（v1.5 / M5）
 
@@ -261,7 +274,8 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 
 参数、退出码和故障排查统一见[使用手册](./usage.md)。维护 [CLI](../src/cli.ts) 时核对以下边界。
 
-- 不指定图时先运行 compose，采纳图通过同一套静态检查后冻结。续跑优先显式图，其次已采纳制品，再按图身份解析。见 [ADR-010](./decisions.md#adr-010)。
+- 不指定图时先运行 compose，采纳图通过同一套静态检查后作为 r1 执行。当前执行图读取优先当前修订存档，其次已采纳制品，再按图身份回查注册处或内置图；候选修订图只从本次显式 `--graph` 读取。唯一修订入口是 `resume --graph`，failed 同时要求 `--retry`，confirm 拒绝 `--graph`。见 [ADR-010](./decisions.md#adr-010)、[ADR-037](./decisions.md#adr-037)。
+- `graphs save` 默认保存当前修订。能读当前修订存档时优先用存档原文，否则回退采纳制品或当前图身份回查；无法取得原始文本时诚实拒绝。
 - run 预算作为 composer 的输入，节点预算由 supervisor 执行。计量口径 = 四桶原样相加（[ADR-017](./decisions.md#adr-017) 修订一）。
 - `fetch` 物化同名分支。`merge` 按副本有无 origin 决定方向，`pr` 按本地路径源或 URL 源选择推送路径。参见设计 §7.5 及 [ADR-015](./decisions.md#adr-015)、[ADR-018](./decisions.md#adr-018)、[ADR-022](./decisions.md#adr-022)。
 

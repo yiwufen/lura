@@ -195,7 +195,7 @@ test('report M24: 验证结论上浮——collectVerdicts 图反查载体 + 登�
   ok(verdicts !== null, '图可回读 → 收集成立');
   // red-first：testing#1 red（路由事实，历史轮）→ coding 重试 → testing#2 green（终轮）
   const final = verdicts!.find((v) => v.node === 'testing' && v.inst === 'testing-2');
-  ok(final !== undefined, '终轮 testing 在列');
+  ok(final !== undefined, '终轮 testing 在列：' + JSON.stringify(verdicts));
   strictEqual(final!.verdict, 'green');
   strictEqual(final!.summary, 'fake testing#2', 'summary 全文从登记树制品上浮');
   ok(final!.path.startsWith('testing-2/'), `证据路径在实例命名空间：${final!.path}`);

@@ -19,7 +19,7 @@ import { fold, type FoldState } from '../events/fold.ts';
 import { groupPidsOf, localLiveness, reconcile, runView, type RunView } from '../report/reconcile.ts';
 import { buildRunReport } from '../report/run.ts';
 import { readIntegration } from '../repo/integration.ts';
-import { collectRunVerdicts } from '../report/verdicts.ts';
+import { collectRunVerdicts, runGraphText } from '../report/verdicts.ts';
 import { parseGraph } from '../graph/schema.ts';
 import { builtinGraphDir, registeredGraphDir, resolveGraphFile, loadNamedGraph } from '../graph/resolve.ts';
 import { loadRegistry } from '../nodespec/registry.ts';
@@ -160,6 +160,8 @@ function parseNodeOverrides(
 interface RunSummary {
   run: string;
   graph: string;
+  graphRev: number;
+  revisions: RunView['revisions'];
   status: string;
   done: number;
   total: number;
@@ -177,6 +179,8 @@ function summarize(runId: string, view: RunView): RunSummary {
   return {
     run: runId,
     graph: view.graph,
+    graphRev: view.graphRev,
+    revisions: view.revisions,
     status: view.status,
     done: view.done,
     total: view.total,
@@ -974,6 +978,7 @@ export function startWebServer(opts: {
               inst: i.inst,
               node: i.node,
               attempt: i.attempt,
+              rev: i.rev,
               ...(i.slot !== undefined ? { slot: i.slot } : {}),
               phase: i.phase,
               ...(i.worktree ? { worktree: i.worktree.path, branch: i.worktree.branch } : {}),
@@ -987,46 +992,38 @@ export function startWebServer(opts: {
           });
         }
 
-        // GET /runs/:id/graph —— 图数据三形态
+        // GET /runs/:id/graph[?rev=N] —— 默认当前修订；指定修订只读不可变存档。
         if (req.method === 'GET' && parts[5] === 'graph' && parts.length === 6) {
           const graphId = state.run?.graph ?? '?';
-          if (state.adopted) {
-            const text = await gitBuffer(
-              ['show', `${artifactsRef(runId)}:${state.adopted.path}`],
-              { gitDir: repoDir },
-            )
-              .then((buf) => new TextDecoder().decode(buf))
-              .catch(() => null);
-            if (text !== null) {
-              try {
-                return jsonResponse(res, 200, {
-                  available: true,
-                  source: 'adopted',
-                  graphId,
-                  graph: parseGraph(text),
-                });
-              } catch {
-                // 理论不可达（run 时已过同一验证）；降级继续
-              }
-            }
+          const rawRev = url.searchParams.get('rev');
+          const rev = rawRev === null ? undefined : Number(rawRev);
+          if (rev !== undefined && (!Number.isInteger(rev) || rev < 1)) {
+            return jsonResponse(res, 400, { error: 'rev 须为正整数' });
           }
           try {
-            // M21：注册处按 id 可取（adopted 之外的持久图身份），降级面收窄至未注册的临时路径图
-            const hit = resolveGraphFile(graphId, [
-              { dir: registeredGraphDir(home), source: 'registered' },
-              { dir: builtinGraphDir(), source: 'builtin' },
-            ]);
+            const hit = await runGraphText({ repoDir, runId, events: loaded.events, home, rev });
+            if (hit === null) {
+              return jsonResponse(res, rev === undefined ? 200 : 404, {
+                available: false,
+                graphId,
+                reason: rev === undefined
+                  ? '当前图原文不可回读（旧日志可能未存档，且图已不在注册处或内置目录）'
+                  : `图修订 r${rev} 无存档`,
+              });
+            }
+            const doc = parseGraph(hit.text);
             return jsonResponse(res, 200, {
               available: true,
               source: hit.source,
-              graphId,
-              graph: parseGraph(readFileSync(hit.file, 'utf8')),
+              graphId: `${doc.name}@${doc.version}`,
+              rev: hit.rev ?? view.graphRev,
+              graph: doc,
             });
-          } catch {
+          } catch (e: unknown) {
             return jsonResponse(res, 200, {
               available: false,
               graphId,
-              reason: '显式路径图不随 run 存档（run 只记录了图 id 与来源）',
+              reason: `图存档不可解析：${(e as Error).message}`,
             });
           }
         }
@@ -1241,6 +1238,12 @@ export function startWebServer(opts: {
           const args = [parts[5]!, '--project', slug, '--run', runId, '--home', home];
           if (parts[5] === 'confirm' && b.abort === true) args.push('--abort');
           if (parts[5] === 'resume' && b.retry === true) args.push('--retry');
+          if (parts[5] === 'resume' && typeof b.graph === 'string' && b.graph.trim() !== '') {
+            args.push('--graph', b.graph);
+          }
+          if (parts[5] === 'confirm' && b.graph !== undefined) {
+            return jsonResponse(res, 400, { error: 'confirm 不接受 graph；调整 run 图只能用 resume' });
+          }
           if (presetsDir !== undefined) args.push('--presets', presetsDir);
           const pid = spawnCli(args);
           return jsonResponse(res, 202, { ok: true, pid });
@@ -1259,11 +1262,8 @@ export function startWebServer(opts: {
           return jsonResponse(res, 202, { ok: true, pid });
         }
 
-        // POST /runs/:id/save-graph —— 采纳图沉淀入注册处（M21，spawn CLI graphs save，幂等）
+        // POST /runs/:id/save-graph —— 当前修订图沉淀入注册处（CLI 负责同序回读与幂等）
         if (req.method === 'POST' && parts.length === 6 && parts[5] === 'save-graph') {
-          if (state.adopted === null) {
-            return jsonResponse(res, 400, { error: '该 run 无采纳图（非 composer 两段式路径或尚未采纳），无可沉淀' });
-          }
           const args = ['graphs', 'save', '--project', slug, '--run', runId, '--home', home];
           if (presetsDir !== undefined) args.push('--presets', presetsDir);
           const pid = spawnCli(args);

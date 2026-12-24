@@ -71,6 +71,16 @@
 | 文档先行 | ADR-035 修订一（兜底 24 小时 / 1 亿 token、preset 字段退役、存量 run 续跑口径）；设计 §13.1、实现 §5 / §6.1 / §6.10、usage / README 同步；ADR-009 决策 7、10 与 ADR-017 决策 3 标注替代 | — |
 | 实现与离线回归 | `src/budget-policy.ts` 单一事实源；`loop.ts` 派发处按显式覆盖 / 兜底解析；内置 preset 删除 `wall_clock_s` / `max_tokens`（composer 1.4.0）；FAKE 用例钉住 preset 声明不执法、兜底 80M 软线一次与 100M 触顶、只设一项另一项走兜底、黑盒无读数不动作 | 未做真模型冒烟：桩已覆盖执法路径，本次无新增真跑授权 |
 
+### 3.29 run 图修订（ADR-037）｜当前状态：已收口
+
+用户 2026-12-23 质疑整 run 冻结图的颗粒度并拍板：冻结粒度改为单次派发及其在途集合，`resume --graph` 是唯一修订入口。决策见 [ADR-037](./decisions.md#adr-037)，规则见[设计 §6.5](./design.md)，落点见[实现 §6.5.1 / §6.9.1](./implementation.md)。
+
+| 关卡 | 已有证据 | 剩余工作与限制 |
+|---|---|---|
+| 文档先行 | ADR-037 九项决策；设计 §6.5 派发期冻结与修订感知就绪；实现 §5 / §6.5.1 / §6.9 / §6.9.1；usage / README / 插件 references 同步（`skill:refs:check` 零漂移） | — |
+| 实现与离线回归 | `graph_revised` 事件与 fold 推导（修订号、实例修订、路由/门禁修订侧表）；`refs/run/<id>/graphs` 追加式存档与孤儿版本回收；执行语义哈希与兼容复用；旧 ready/running 隔离、预算跨修订累计、实例名避让历史；崩溃窗口确定性补齐 `run_reopened`。`test/revision.test.ts` 钉住复用、传播、隔离、预算、命名与终态拒绝；并行 fanout 红回授全轨重臂回归保持通过。2026-12-24 评审修复（ADR-037 修订一）：修订后调度态推导与直接 resume 等价（旧 ready 轨重排、未消费路由延续、门禁确认延续、终态逐节点）、规划段拒绝修订、收敛致 failed 须 `--retry`、abort 不解析图，差分回归见 `test/revision-parity.test.ts` | 未做真模型冒烟：桩已覆盖修订、复用、隔离与崩溃恢复路径，本次无新增真跑授权 |
+| 读面与出口 | report 头行 `修订：r<n>` 与修订历史；Web run 页修订记录、`GET /graph?rev=N`、resume 转发与 confirm 拒绝；reconcile / eval reader 识别 `graph_revised`；gc 长期保留 graphs ref | 旧日志无存档时读面诚实降级；规划图与采纳图同名的采纳窗口按「r1 已有成功实例不在存档图中」判定 |
+
 <a id="authorization"></a>
 
 ## 5. 测试与授权
@@ -98,6 +108,6 @@
 | 已知缺陷 | `status --porcelain`（`src/repo/project.ts`）与 `worktree list --porcelain`（`src/repo/worktree.ts`）未带 `core.quotepath=false`，非 ASCII 路径会带引号八进制转义返回，`materialize.ts` 的 ls-tree 已修同类。修法须收口到 git 调用咽喉，不在两处各补参数 |
 | [ADR-032](./decisions.md#adr-032) | Codex 运行时首期已收口（§3.27）。**待拍板**：① 到点（H）的墙钟 inject 发出且 steer `{ok:true}`，但 `node_injected` 不落事件（ADR-020 既有「注入后不落事件」设计；软目标 S 的注入已落事件，ADR-009 决策 10）；② 桥接握手失败回退黑盒后，黑盒进程的协议行不进事件流，读面只见墙钟与退出码。**待排期**：Codex 会话档回放（会话已由 Codex 落盘，见修订四；Lura 读面解析仍未做）、图工坊跨运行时、ux-eval 写死的 dsh 视觉型号在 Codex 下的缺省处置、POSIX 登录态真机。**既有事实**：`--home` 不隔离 dsh profile patch（`presets install` 装配 `orchestra-node` profile 时写的是用户真实 `~/.dsh`）；Windows 全权限下 dev 节点曾把 `inputs/` 追加进裸仓 `repo.git/info/exclude`（ADR-031 范围内的越出工作树写入，读面可见） |
 | [ADR-033](./decisions.md#adr-033) | 产品更名 Lura 已落地，旧标识迁移**待拍板**：`~/.dsh-orchestra` 主目录与 `~/.dsh-orchestra-eval`、`orchestra-node` profile 与 `orchestra-only` provider 键、`ORCH_NODE` / `DSH_ORCHESTRA_GH`、镜像 label `org.dsh-orchestra.run`、Web localStorage 键前缀、评估夹具名。任一迁移都要搬迁或双读机制，先立 ADR 再做。用户操作项（2026-12-21 进度）：主仓已改名 `yiwufen/lura`、市场仓已改名 `yiwufen/lura-plugins`、npm 旧包已弃用、`repository.url` 与安装命令已同步；剩余 npm Trusted Publisher 仓库名改 `lura`、部署侧切换到 `ghcr.io/yiwufen/lura-web`、已装旧插件的机器重装 |
-| [ADR-034](./decisions.md#adr-034) | 失败 run 断点续跑已落地（2026-12-22）：`resume --retry` / Web「继续执行」，保留已完成节点，每次追加一次尝试。第二期「调整后继续」（续命时覆盖节点参数并审计变更）待排期 |
+| [ADR-034](./decisions.md#adr-034) | 失败 run 断点续跑已落地（2026-12-22）：`resume --retry` / Web「继续执行」，保留已完成节点，每次追加一次尝试。第二期「调整后继续」已由 [ADR-037](./decisions.md#adr-037) 实现：`resume --graph` 显式修订当前图，复用兼容成功结果并保留历史版本 |
 
 已收口的 M0–M37、阶段决策 D-1 至 D-22 与实测底账由 Git 历史保存，不再在仓库内维护副本。

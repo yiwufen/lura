@@ -8,6 +8,7 @@ import type { Envelope, Event } from '../src/events/types.ts';
 import {
   judgeSupervisor,
   localLiveness,
+  groupPidsOf,
   reconcile,
   runView,
   type Liveness,
@@ -332,4 +333,28 @@ test('边界钉①：机制侧禁消费 reconcile（CQRS 读模型不回流写�
       `机制侧不得 import reconcile：${f}`,
     );
   }
+});
+test('reconcile（ADR-037）：旧修订 running、门禁与探活不污染当前修订', () => {
+  const events: Envelope[] = [
+    { type: 'run_started', run: 'r-rev', graph: 'g@1', base: 'b', task: '修订' },
+    { type: 'node_ready', node: 'old', inst: 'old-1', attempt: 1 },
+    { type: 'spawned', inst: 'old-1', pid: 111, job_sha: 'x' },
+    { type: 'interrupt_fired', edge: { from: 'old', to: 'new' }, on: 'manual-confirm' },
+    { type: 'graph_revised', rev: 2, parent: 1, graph: 'g@2', path: 'r2/graph.yml', by: 'user', source: 'g@2.yml', node_hashes: { new: 'n' }, prev_node_hashes: { old: 'o' } },
+    { type: 'node_ready', node: 'new', inst: 'new-1', attempt: 1 },
+    { type: 'spawned', inst: 'new-1', pid: 222, job_sha: 'y' },
+  ].map(env);
+  const state = fold(events);
+  deepStrictEqual(groupPidsOf(state), [222]);
+  const view = reconcile(state, { supervisor: 'alive', groups: { 111: 'dead', 222: 'alive' } });
+  strictEqual(view.graphRev, 2);
+  strictEqual(view.revisions.length, 1);
+  strictEqual(view.awaitingGate, false, '旧修订门禁不再驻留');
+  deepStrictEqual(view.orphans, [], '旧修订死组不冒充当前孤儿');
+  const old = view.insts.find((i) => i.inst === 'old-1')!;
+  const current = view.insts.find((i) => i.inst === 'new-1')!;
+  strictEqual(old.rev, 1);
+  strictEqual(current.rev, 2);
+  strictEqual(old.phase, 'running');
+  strictEqual(current.phase, 'running');
 });

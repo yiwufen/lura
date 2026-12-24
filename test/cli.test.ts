@@ -372,6 +372,67 @@ test('cli: 子命令位的 -h 只打用法、不执行（`presets install -h` �
   ok(!valued.stdout.startsWith('usage: status'), valued.stdout);
 });
 
+test('cli resume --graph：非法候选零事件、failed 必须重试、confirm 拒绝改图（ADR-037）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# graph revision cli\n' });
+  const home = join(root, 'home');
+  const project = 'revision-cli';
+  const graphFile = join(root, 'revision.yml');
+  const baseText = 'graph: revision-cli@1.0.0\nnodes:\n  first: { preset: req-analyst@1.x, produces: [spec] }\nedges: []\n';
+  writeFileSync(graphFile, baseText);
+  const first = await sh(process.execPath, [
+    CLI, 'run', '--project', project, '--task', '修订 CLI', '--source', src,
+    '--graph', graphFile, '--home', home, '--presets', FIXTURES, '--fake',
+    '--inject', 'first=timeout', '--node-time', 'first=5',
+  ]);
+  strictEqual(first.code, 1, first.stdout + first.stderr);
+  ok(first.stdout.includes('failed'), first.stdout + first.stderr);
+  const eventsDir = join(home, 'projects', project, 'events');
+  const runId = readdirSync(eventsDir).find((f) => f.endsWith('.jsonl'))!.slice(0, -'.jsonl'.length);
+  const eventsFile = join(eventsDir, `${runId}.jsonl`);
+  const before = readFileSync(eventsFile, 'utf8');
+
+  const invalid = join(root, 'invalid.yml');
+  writeFileSync(invalid, 'graph: invalid@1.0.0\nnodes:\n  first: { preset: missing-preset@1.x, produces: [spec] }\nedges: []\n');
+  const rejected = await sh(process.execPath, [
+    CLI, 'resume', '--project', project, '--run', runId, '--graph', invalid,
+    '--retry', '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  ok(rejected.code !== 0, rejected.stdout + rejected.stderr);
+  strictEqual(readFileSync(eventsFile, 'utf8'), before, '非法候选在进入运行前拒绝，零事件');
+
+  const candidate = join(root, 'candidate.yml');
+  writeFileSync(candidate, 'graph: revision-cli@2.0.0\nnodes:\n  first: { preset: req-analyst@1.x, produces: [spec] }\n  extra: { preset: req-analyst@1.x, produces: [spec] }\nedges: []\n');
+  const noRetry = await sh(process.execPath, [
+    CLI, 'resume', '--project', project, '--run', runId, '--graph', candidate,
+    '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  ok(noRetry.code !== 0, noRetry.stdout + noRetry.stderr);
+  ok((noRetry.stdout + noRetry.stderr).includes('--retry'), noRetry.stdout + noRetry.stderr);
+  strictEqual(readFileSync(eventsFile, 'utf8'), before, 'failed 缺 --retry 时零事件');
+
+  const confirmed = await sh(process.execPath, [
+    CLI, 'confirm', '--project', project, '--run', runId, '--graph', candidate,
+    '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  ok(confirmed.code !== 0, confirmed.stdout + confirmed.stderr);
+  ok((confirmed.stdout + confirmed.stderr).includes('confirm 不支持 --graph'), confirmed.stdout + confirmed.stderr);
+  strictEqual(readFileSync(eventsFile, 'utf8'), before, 'confirm 不能成为图修订入口');
+
+  const revised = await sh(process.execPath, [
+    CLI, 'resume', '--project', project, '--run', runId, '--graph', candidate,
+    '--retry', '--home', home, '--presets', FIXTURES, '--fake',
+  ]);
+  strictEqual(revised.code, 0, revised.stdout + revised.stderr);
+  ok(revised.stdout.includes('delivered'), revised.stdout + revised.stderr);
+  const events = readFileSync(eventsFile, 'utf8').trim().split(/\r?\n/).map((line) => JSON.parse(line) as { type: string; rev?: number; inst?: string });
+  const revisions = events.filter((e) => e.type === 'graph_revised');
+  strictEqual(revisions.length, 1);
+  strictEqual(revisions[0]!.rev, 2);
+  ok(events.some((e) => e.type === 'spawned' && e.inst === 'extra-1'), '新增节点实际执行');
+  ok(events.some((e) => e.type === 'spawned' && e.inst === 'first-2'), '兼容失败轨显式重试');
+});
 test('cli: SIGINT 中断 → resume 命令续跑 delivered（T4.2 端到端）', async (t: TestContext) => {
   if (process.platform === 'win32') return; // SIGINT 跨进程不可达（TerminateProcess）——语义如实缺席（ADR-020），resume 收敛由孤儿用例覆盖
   const root = tmpRoot(t);
@@ -984,7 +1045,7 @@ test('cli graphs register：注册 → 裸名引用 → 幂等/拒覆盖；保�
   ok(statusRes.stdout.includes('requirement-2: succeeded'), `孤儿应按 crash 收敛重试: ${statusRes.stdout}`);
 });
 
-test('cli graphs save：两段式采纳图沉淀入注册处 → 裸名复用；非 composer run 拒绝', async (t: TestContext) => {
+test('cli graphs save：采纳图与普通显式图的当前修订均可沉淀，裸名复用', async (t: TestContext) => {
   const root = tmpRoot(t);
   const src = join(root, 'src');
   await makeSrcRepo(src, { 'README.md': '# save smoke\n' });
@@ -1027,18 +1088,21 @@ test('cli graphs save：两段式采纳图沉淀入注册处 → 裸名复用；
   ]);
   ok(reuseStatus.stdout.includes('single@1.0.0'), reuseStatus.stdout);
 
-  // 非 composer 路径（内置 dev-flow）无采纳图：拒绝
+  // 普通 composer 之外的显式图也按当前修订沉淀，不再要求 adopted 锚点
+  const plainGraph = join(root, 'plain-save.yml');
+  writeFileSync(plainGraph, 'graph: plain-save@1.0.0\nnodes:\n  requirement: { preset: req-analyst@1.x, produces: [spec] }\nedges: []\n');
   const plain = await sh(process.execPath, [
     CLI, 'run', '--project', 'plain-smoke', '--task', '非两段式', '--source', src,
-    '--graph', 'dev-flow', '--home', home, '--fake',
+    '--graph', plainGraph, '--home', home, '--fake',
   ]);
   strictEqual(plain.code, 0, plain.stderr + plain.stdout);
   const plainId = /run: (r\S+)/.exec(plain.stdout)?.[1]!;
-  const badSave = await sh(process.execPath, [
+  const plainSave = await sh(process.execPath, [
     CLI, 'graphs', 'save', '--project', 'plain-smoke', '--run', plainId, '--home', home,
   ]);
-  strictEqual(badSave.code, 1);
-  ok(badSave.stdout.includes('no adopted graph'), badSave.stdout + badSave.stderr);
+  strictEqual(plainSave.code, 0, plainSave.stdout + plainSave.stderr);
+  ok(plainSave.stdout.includes('registered: plain-save@1.0.0'), plainSave.stdout);
+  ok(existsSync(join(home, 'graphs', 'plain-save@1.0.0.yml')), '普通 run 的当前图落位');
 });
 
 /** 有 origin 形态的共用夹具（ADR-018）：src 仓 + bare origin + remote/push main——src 即用户副本 */

@@ -1,6 +1,6 @@
 /**
  * 独立读面：只读事件日志，不 import 产品代码（ADR-028）。依赖的是被守护的磁盘 schema——
- * 19 类事件闭集被 test/invariants.test.ts 钉死，漂移必在 diff 现形。
+ * 20 类事件闭集被 test/invariants.test.ts 钉死，漂移必在 diff 现形。
  *
  * 准确性靠钉子而不是靠继承：golden 日志（M31 run 的文档数）与 FAKE 已知答案。
  * 纪律：每新读一个字段，同步在 test/eval-reader.test.ts 加一条 golden 断言。
@@ -15,6 +15,7 @@ export const EVENT_TYPES: readonly string[] = [
   'enforcement_gap',
   'exited',
   'graph_adopted',
+  'graph_revised',
   'interrupt_fired',
   'merge_checked',
   'node_hello',
@@ -54,6 +55,8 @@ export function bill(tokens: UsageRaw): number {
 export interface NodeFacts {
   inst: string;
   node: string | null;
+  /** 实例所属图修订；旧日志缺省 r1 */
+  rev: number;
   attempts: number;
   registered: boolean;
   exitCode: number | null;
@@ -84,6 +87,9 @@ export type RunStatus = (typeof TERMINAL)[number];
 export interface RunFacts {
   runId: string | null;
   graph: string | null;
+  /** 当前图修订与显式修订次数；旧日志分别为 r1 / 0 */
+  graphRev: number;
+  graphRevisions: number;
   base: string | null;
   task: string | null;
   /** run_started 记的 fake 身份；未记录为 false（旧日志按真跑处理） */
@@ -110,6 +116,7 @@ export interface RunFacts {
 interface MutableNode {
   inst: string;
   node: string | null;
+  rev: number;
   attempts: number;
   registered: boolean;
   exitCode: number | null;
@@ -162,6 +169,8 @@ export function foldEvents(lines: readonly string[]): RunFacts {
   const facts: RunFacts = {
     runId: null,
     graph: null,
+    graphRev: 1,
+    graphRevisions: 0,
     base: null,
     task: null,
     fake: false,
@@ -194,6 +203,7 @@ export function foldEvents(lines: readonly string[]): RunFacts {
       n = {
         inst: id,
         node: null,
+        rev: facts.graphRev,
         attempts: 0,
         registered: false,
         exitCode: null,
@@ -240,6 +250,7 @@ export function foldEvents(lines: readonly string[]): RunFacts {
         const n = node(e.inst);
         if (!n) break;
         n.node = str(e.node) ?? n.node;
+        n.rev = facts.graphRev;
         n.attempts = Math.max(n.attempts, num(e.attempt));
         break;
       }
@@ -281,11 +292,29 @@ export function foldEvents(lines: readonly string[]): RunFacts {
         facts.routes.push({ from: str(e.from) ?? '', to: str(e.to) ?? '', on: str(e.on) ?? '' });
         break;
       }
+      case 'graph_revised': {
+        const rev = num(e.rev);
+        if (!Number.isInteger(e.rev) || rev < 1 || num(e.parent) !== facts.graphRev) {
+          facts.invalid.push(`graph_revised 修订序非法: r${num(e.parent)} → r${rev}`);
+          break;
+        }
+        facts.graph = str(e.graph);
+        facts.graphRev = rev;
+        facts.graphRevisions += 1;
+        if (e.reopen === true) {
+          facts.status = null;
+          facts.why = null;
+          facts.mainlineRef = null;
+          facts.mainlineSha = null;
+        }
+        break;
+      }
       case 'run_reopened': {
         // ADR-034 续命：终态不是永久吸收——清掉旧终态，run 回到未终态，直到新的 run_terminal
         const n = node(e.inst);
         if (!n) break;
         n.node = str(e.node) ?? n.node;
+        n.rev = facts.graphRev;
         n.attempts = Math.max(n.attempts, num(e.attempt));
         facts.reopened += 1;
         facts.status = null;
@@ -338,6 +367,7 @@ export function foldEvents(lines: readonly string[]): RunFacts {
     return {
       inst: n.inst,
       node: n.node,
+      rev: n.rev,
       attempts: n.attempts,
       registered: n.registered,
       exitCode: n.exitCode,
