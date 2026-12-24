@@ -563,7 +563,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     // 当前型号不在目录内（目录具建议性）补一个选项保住它，否则下拉落回「默认」会在提交时误判为清除
     const modelSel = el('select', { 'aria-label': `${node} 模型` }) as HTMLSelectElement;
     const followModel = spec?.model ?? models?.default;
-    const modelFollow = el('option', {}, [followModel !== undefined ? `默认（${followModel}）` : '默认']);
+    const modelFollow = el('option', {}, [followModel !== undefined ? `默认 · ${followModel}` : '默认']);
     modelFollow.value = '';
     modelSel.append(modelFollow);
     const modelIds = new Set<string>();
@@ -585,7 +585,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     modelSel.value = cur.model ?? '';
 
     const effortSel = el('select', { 'aria-label': `${node} 思考深度` }) as HTMLSelectElement;
-    const effortFollow = el('option', {}, [`默认（${models?.reasoningEffort ?? 'high'}）`]);
+    const effortFollow = el('option', {}, [`默认 · ${models?.reasoningEffort ?? 'high'}`]);
     effortFollow.value = '';
     effortSel.append(effortFollow);
     const effortIds = models?.efforts ?? ['off', 'high', 'max'];
