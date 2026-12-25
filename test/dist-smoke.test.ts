@@ -187,3 +187,45 @@ test(
     }
   },
 );
+
+test(
+  'dist 安装形态: agy 运行时桥接随包（model-list bundle 冒烟 + pack 清单含两件）',
+  { skip: !existsSync(DIST_CLI) && 'dist 未构建（npm run build 后可测安装形态）' },
+  async () => {
+    const runner = join(import.meta.dirname, '..', 'dist', 'agy-node-runner', 'index.js');
+    const modelList = join(import.meta.dirname, '..', 'dist', 'agy-node-runner', 'model-list.js');
+    ok(existsSync(runner), 'agy 桥接 dist 随构建产出');
+    ok(existsSync(modelList), 'agy model-list helper dist 随构建产出');
+    const fake = join(import.meta.dirname, 'fixtures', 'fake-agy.mjs');
+    const res = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+      execFile(
+        process.execPath,
+        [modelList],
+        { timeout: 60_000, env: { ...process.env, ORCH_AGY_CMD_JSON: JSON.stringify([process.execPath, fake]) } },
+        (err, stdout, stderr) => resolve({ code: err && typeof err.code === 'number' ? err.code : 0, stdout: String(stdout), stderr: String(stderr) }),
+      );
+    });
+    strictEqual(res.code, 0, res.stderr + res.stdout);
+    const parsed = JSON.parse(res.stdout) as { models: { id: string; inputModalities: string[] }[]; efforts: string[] };
+    ok(parsed.models.some((m) => m.id === 'gemini-3.1-pro-high'), 'ACP session/new 目录经 bundle 正确透出');
+    ok(parsed.efforts.includes('high'), 'ACP thought_level 词表经 bundle 正确透出');
+
+    const packPlan = spawnPlan('npm', ['pack', '--dry-run', '--json']);
+    const packJson = await new Promise<string>((resolve, reject) =>
+      execFile(
+        packPlan.file,
+        packPlan.args,
+        { cwd: join(import.meta.dirname, '..'), timeout: 60_000, ...(packPlan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}) },
+        (err, stdout) => (err ? reject(err) : resolve(String(stdout))),
+      ),
+    );
+    const packParsed = JSON.parse(packJson) as unknown;
+    const manifest = (Array.isArray(packParsed) ? packParsed[0] : Object.values(packParsed)[0]) as {
+      files: { path: string }[];
+    };
+    const files = manifest.files.map((f) => f.path);
+    for (const f of ['dist/agy-node-runner/index.js', 'dist/agy-node-runner/model-list.js']) {
+      ok(files.includes(f), `pack 清单缺 ${f}`);
+    }
+  },
+);

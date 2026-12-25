@@ -77,7 +77,7 @@ process.exit(r.status === null ? 1 : r.status);
 
 /** 只有假 codex 的 PATH：win32 不带 node 目录（全局 npm bin 与 node 同目录），POSIX 的 shim 已写绝对 node 路径 */
 function codexOnlyPath(t: TestContext, extra: readonly string[] = []): string {
-  return [...extra, fakeCodexBin(t), pathWithout(['dsh', 'codex'])].join(PATH_SEP);
+  return [...extra, fakeCodexBin(t), pathWithout(['dsh', 'codex', 'agy'])].join(PATH_SEP);
 }
 
 /** 隔离 home 上跑产品安装器（进程内，零 pnpm）；profilePatch / dshHomeDir 一并隔离。
@@ -115,7 +115,7 @@ test('run（缺省 dsh 运行时）: dsh 缺席、codex 在场 = 发车前拦住
   assert.deepEqual(existsSync(events) ? readdirSync(events).filter((f) => f.endsWith('.jsonl')) : [], [], '拦在 run_started 之前');
 });
 
-test('run --runtime dsh 显式: 两者都无 = 至少装一个，不误指 --runtime codex', async (t) => {
+test('run --runtime dsh 显式: 均未安装 = 至少装一个，不误指 --runtime codex', async (t) => {
   const { root, home, dshHome, env } = isolated(t);
   const src = join(root, 'src');
   await makeSrcRepo(src, { 'README.md': '# neither\n' });
@@ -124,10 +124,10 @@ test('run --runtime dsh 显式: 两者都无 = 至少装一个，不误指 --run
   mkdirSync(emptyBin);
   const r = await shAt(CLI, ['run', '--project', 'nn', '--task', 'x', '--source', src, '--graph', 'dev-flow', '--runtime', 'dsh', '--home', home], {
     ...env,
-    PATH: [emptyBin, pathWithout(['dsh', 'codex'])].join(PATH_SEP),
+    PATH: [emptyBin, pathWithout(['dsh', 'codex', 'agy'])].join(PATH_SEP),
   });
   assert.equal(r.code, 1, r.stdout + r.stderr);
-  assert.match(r.stdout, /^error: dsh 环境检查未过：未定位到 dsh 命令，codex 也不在 PATH——节点运行时至少装一个（dsh ≥0\.2 或 Codex CLI）$/m);
+  assert.match(r.stdout, /^error: dsh 环境检查未过：未定位到 dsh 命令，codex 与 agy 也不在 PATH——节点运行时至少装一个（dsh ≥0\.2、Codex CLI 或 Antigravity CLI）$/m);
   assert.ok(!r.stdout.includes('加 --runtime codex'), r.stdout);
 });
 
@@ -138,8 +138,9 @@ test('presets install: dsh 不在场 = 随包注册表照常可用（不复制�
   const r = await shAt(CLI, ['presets', 'install', '--home', home], { ...env, PATH: codexOnlyPath(t) });
   assert.equal(r.code, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^bundled: .+\bcomposer\b/m);
-  assert.match(r.stdout, /^node profile: 已跳过（dsh 不在场；codex 运行时不依赖 dsh profile）$/m);
+  assert.match(r.stdout, /^node profile: 已跳过（dsh 不在场；codex \/ agy 运行时不依赖 dsh profile）$/m);
   assert.match(r.stdout, /^codex runtime: 0\.0\.0-fake · 桥接随包$/m);
+  assert.match(r.stdout, /^agy runtime: 未安装（可选运行时）$/m);
   assert.ok(existsSync(join(home, 'presets')), '用户层目录建立');
   assert.ok(!existsSync(join(home, 'presets', 'composer')), '不复制随包模板进用户目录');
   assert.ok(!existsSync(join(dshHome, 'profiles', 'orchestra-node', 'package.json')), '不装配 dsh profile');
@@ -155,7 +156,7 @@ test('doctor: dsh 不在场、codex 在场 = 黄项指路 + dsh 侧体检整段�
   assert.match(r.stdout, /^✓ codex 已登录$/m);
   assert.match(
     r.stdout,
-    /^- dsh 侧检查已跳过（profile patch \/ 全局档 \/ 模型目录 \/ 凭据 \/ pi-ai 数据源）：dsh 不在场；codex 运行时不依赖这些$/m,
+    /^- dsh 侧检查已跳过（profile patch \/ 全局档 \/ 模型目录 \/ 凭据 \/ pi-ai 数据源）：dsh 不在场；codex \/ agy 运行时不依赖这些$/m,
   );
   for (const noise of [/^- 凭据文件缺席/m, /^模型目录:/m, /pi-ai 数据目录/m, /无可读 entry/, /^! .*credentials-unconfirmed/]) {
     assert.ok(!noise.test(r.stdout), `dsh 侧噪声 ${noise}: ${r.stdout}`);
@@ -163,7 +164,7 @@ test('doctor: dsh 不在场、codex 在场 = 黄项指路 + dsh 侧体检整段�
   // --fix / --verify 同属 dsh 侧：跳过行点名，且不真的同步 / 核验
   const flags = await shAt(CLI, ['doctor', '--home', home, '--fix', '--verify'], { ...env, PATH: pathEnv });
   assert.equal(flags.code, 0, flags.stdout + flags.stderr);
-  assert.match(flags.stdout, /^- dsh 侧检查已跳过（.*pi-ai 数据源 \/ --fix 同步 \/ --verify 核验）：dsh 不在场；codex 运行时不依赖这些$/m);
+  assert.match(flags.stdout, /^- dsh 侧检查已跳过（.*pi-ai 数据源 \/ --fix 同步 \/ --verify 核验）：dsh 不在场；codex \/ agy 运行时不依赖这些$/m);
   assert.ok(!/已同步|源无变化|spawn patch/.test(flags.stdout), flags.stdout);
 });
 

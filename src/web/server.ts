@@ -26,8 +26,9 @@ import { loadRegistry } from '../nodespec/registry.ts';
 import { readPresetMeta } from '../nodespec/meta.ts';
 import { readModelEnv } from './modelenv.ts';
 import { catalogIds, checkVisionRequirement, readModelCatalog, splitComposite, profilePatchPath, profilePatchPathIn } from '../nodespec/dshmodels.ts';
-import { getRuntime, parseRuntimeId, type RuntimeId } from '../nodespec/runtime.ts';
+import { getRuntime, parseRuntimeId, runtimeSupportsBlackboxImages, type RuntimeId } from '../nodespec/runtime.ts';
 import { readCodexModelCatalog, resetCodexAuthCache, resetCodexModelCatalogCache, resetCodexVersionCache } from '../nodespec/codexmodels.ts';
+import { readAgyModelCatalog, resetAgyAuthCache, resetAgyModelCatalogCache, resetAgyVersionCache } from '../nodespec/agymodels.ts';
 import { filePathOf } from '../pathenv.ts';
 import { loadGraph } from '../graph/loader.ts';
 import { packageRoot } from '../pkgroot.ts';
@@ -141,7 +142,11 @@ function parseNodeOverrides(b: Record<string, unknown>, runtime: RuntimeId, prof
   const efforts = new Map<string, string | null>();
   const budgets = new Map<string, number | null>();
   const times = new Map<string, number | null>();
-  const catalog = runtime === 'codex' ? readCodexModelCatalog() : readModelCatalog({ profilePatch });
+  const catalog = runtime === 'codex'
+    ? readCodexModelCatalog()
+    : runtime === 'agy'
+      ? readAgyModelCatalog()
+      : readModelCatalog({ profilePatch });
   const known = catalogIds(catalog);
   const knownEfforts = getRuntime(runtime).efforts();
   if (b.nodeModels !== undefined) {
@@ -583,9 +588,11 @@ export function startWebServer(opts: {
               Object.fromEntries(overrides.models),
               runtime === 'codex'
                 ? readCodexModelCatalog()
-                : readModelCatalog({
-                    profilePatch: opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
-                  }),
+                : runtime === 'agy'
+                  ? readAgyModelCatalog()
+                  : readModelCatalog({
+                      profilePatch: opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
+                    }),
               getRuntime(runtime).baseModel(),
             );
             if (vision.errors.length > 0) {
@@ -614,9 +621,13 @@ export function startWebServer(opts: {
           throw new RunHttpError('run id 冲突，请重试', 409);
         }
         snapshot = await snapshotFromPlan(repoDir, home, slug, runId, launch.task, attachments, files);
-        if (!launch.fake && launch.runtime === 'dsh' &&
+        if (!launch.fake && !runtimeSupportsBlackboxImages(launch.runtime) &&
             snapshot.manifest.files.some((file) => isNativeImage(file.mediaType)) && !getRuntime(launch.runtime).probe().enhanced) {
-          throw new RunHttpError('dsh 黑盒模式无法确认图片已送达模型；请安装 orchestra-node 增强件，或移除图片附件');
+          throw new RunHttpError(
+            launch.runtime === 'agy'
+              ? 'agy 黑盒模式无法确认图片已送达模型；请确认 agy 桥接可用，或移除图片附件'
+              : 'dsh 黑盒模式无法确认图片已送达模型；请安装 orchestra-node 增强件，或移除图片附件',
+          );
         }
         const args = [
           'run', '--project', slug, '--run', runId, '--input', snapshot.commit,
@@ -663,11 +674,14 @@ export function startWebServer(opts: {
       } catch (e) {
         return jsonResponse(res, 400, { error: (e as Error).message });
       }
-      // web 常驻：codex 的版本 / 登录态 / 模型目录探测有进程级缓存——预检是用户主动的「重新检查」，
-      // 重置后再探，装好 / 登录后不必重启网页服务（目录非空时后续 /api/models 仍走缓存，不反复起 app-server）
+      // web 常驻：codex / agy 的版本 / 登录态 / 模型目录探测有进程级缓存——预检是用户主动的「重新检查」，
+      // 重置后再探，装好 / 登录后不必重启网页服务（目录非空时后续 /api/models 仍走缓存，不反复起探测进程）
       resetCodexVersionCache();
       resetCodexAuthCache();
       resetCodexModelCatalogCache();
+      resetAgyVersionCache();
+      resetAgyAuthCache();
+      resetAgyModelCatalogCache();
       const studio = url.searchParams.get('studio') === '1';
       const check = checkLaunch({ ...checkOptions, graph, runtime, studio });
       if (!studio && url.searchParams.get('images') === '1') {
@@ -954,9 +968,9 @@ export function startWebServer(opts: {
         return jsonResponse(res, 400, { error: (e as Error).message });
       }
       const profilePatch = opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath();
-      if (runtime === 'codex') {
-        const catalog = readCodexModelCatalog();
-        const def = catalog.groups.find((g) => g.provider === 'codex')?.models.find((m) => m.isDefault);
+      if (runtime === 'codex' || runtime === 'agy') {
+        const catalog = runtime === 'codex' ? readCodexModelCatalog() : readAgyModelCatalog();
+        const def = catalog.groups.find((g) => g.provider === runtime)?.models.find((m) => m.isDefault);
         return jsonResponse(res, 200, {
           runtime,
           ...(def !== undefined ? { default: def.id } : {}),
@@ -1305,6 +1319,10 @@ export function startWebServer(opts: {
           // ADR-032 决策 7 / 修订四：Codex 节点会话由 Codex 落盘，Lura 读面不解析 Codex 会话档——诚实降级并指路 Codex 侧
           if (state.run?.runtime === 'codex') {
             return degrade('unsupported-runtime：Lura 读面不解析 Codex 会话档；节点会话由 Codex 自行落盘（早期运行的一次性会话未保存），用 codex resume 或 Codex 桌面端按实例 worktree 目录查看；节点工具与用量见运行时事件');
+          }
+          // ADR-040：Antigravity 节点会话由 Antigravity CLI 自行落盘，Lura 读面不解析
+          if (state.run?.runtime === 'agy') {
+            return degrade('unsupported-runtime：Lura 读面不解析 Antigravity 会话档；节点会话由 Antigravity CLI 自行落盘，用 agy conversations list 或 agy --conversation <id> 查看；节点工具与用量见运行时事件');
           }
           const found = findSessionArchive(sessionsDir, wt);
           if (!found) {

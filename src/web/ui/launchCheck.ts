@@ -10,6 +10,8 @@ type Guide = { title: string; steps: Step[] };
 const install = { command: 'npm install -g @deepseek-ai/dsh@latest' };
 const installCodex = { command: 'npm install -g @openai/codex' };
 const loginCodex = { command: 'codex login' };
+const installAgy = { command: 'curl -fsSL https://antigravity.google/install.sh | bash' };
+const loginAgy = { command: 'agy login' };
 const sync = { command: 'lura doctor --fix' };
 const doctor = { command: 'lura doctor' };
 const openModels: Step[] = [
@@ -38,6 +40,7 @@ export function launchGuide(check: LaunchCheck | null): Guide | null {
     const legacy = w.includes('legacy-settings');
     const elsewhere = w.includes('config-elsewhere');
     const codexAuth = w.includes('codex-auth-unconfirmed');
+    const agyAuth = w.includes('agy-auth-unconfirmed');
     if (keys) steps.push('未找到本地凭据文件。如果已通过环境变量提供密钥，可以直接发起。');
     if (legacy) steps.push('新版 dsh 不再使用旧配置，请确认要用的模型。');
     if (elsewhere) steps.push('第三方模型配置可能尚未同步。不使用第三方模型可跳过同步。');
@@ -46,9 +49,11 @@ export function launchGuide(check: LaunchCheck | null): Guide | null {
     if (legacy || elsewhere) steps.push(...syncSteps);
     if (w.includes('version-unknown')) {
       if (check.runtime === 'codex') steps.push('找到了 Codex 命令行工具，但无法确认版本。Codex 没有钉死的版本窗口，可以继续发起；若发起失败，请升级 Codex CLI 后重启网页服务。');
+      else if (check.runtime === 'agy') steps.push('找到了 Antigravity 命令行工具，但无法确认版本。Antigravity 没有钉死的版本窗口，可以继续发起；若发起失败，请升级 Antigravity CLI 后重启网页服务。');
       else steps.push('找到了 dsh，但无法确认版本。', '需要 dsh 0.2 或更高版本。若不确定，可在终端更新：', install);
     }
     if (codexAuth) steps.push('未确认 Codex 登录状态。已用 ChatGPT 或 API 密钥登录的话可以直接发起；尚未登录请在本机终端运行：', loginCodex);
+    if (agyAuth) steps.push('未确认 Antigravity 登录状态。已完成 Google 账号登录的话可以直接发起；尚未登录请在本机终端运行：', loginAgy);
     const title = steps.shift();
     return typeof title === 'string' ? { title, steps } : null;
   }
@@ -57,13 +62,20 @@ export function launchGuide(check: LaunchCheck | null): Guide | null {
       return { title: '找不到 dsh，当前运行时暂时无法启动。', steps: [
         '在本机终端安装 dsh。如果已经安装，请确认启动网页服务的终端可以运行 dsh。', install,
         '如果安装后仍找不到，请用能运行 dsh 的终端重启网页服务。',
-        '如果本机已安装 Codex CLI，也可以把运行时切到 Codex 继续发起（图工坊只支持 dsh）。',
+        '如果本机已安装 Codex CLI，也可以把运行时切到 Codex 继续发起（或切到 Antigravity；图工坊只支持 dsh）。',
       ] };
     case 'version-unsupported':
       return { title: `dsh ${b.version} 版本过低，需要 0.2 或更高版本。`, steps: [
         '在本机终端升级 dsh：', install, '如果版本没有变化，在终端查看实际使用的安装位置：', doctor,
       ] };
     case 'runtime-missing':
+      if (b.runtime === 'agy') {
+        return { title: '找不到 Antigravity 命令行工具，暂时无法用该运行时发起。', steps: [
+          '在本机终端安装 Antigravity CLI（macOS / Linux 可直接运行下方命令；Windows 请见 antigravity.google 官方安装指引）。已经安装的话，请确认启动网页服务的终端能运行 agy，然后重启网页服务。',
+          installAgy,
+          '如果本机装有 dsh，也可以把运行时切回 dsh 继续发起。',
+        ] };
+      }
       return { title: `找不到 ${b.runtime === 'codex' ? 'Codex 命令行工具' : '节点运行时'}，暂时无法用该运行时发起。`, steps: [
         '在本机终端安装 Codex CLI。已经安装的话，请确认启动网页服务的终端能运行 codex，然后重启网页服务。',
         installCodex,
@@ -122,8 +134,8 @@ export function setupDetails(label: string, steps: Step[], check?: LaunchCheck):
     if (check.customPresets) details.append(el('p', {}, ['模板目录：', el('code', {}, [check.customPresets])]));
     else if (check.customHome) details.append(el('p', {}, ['编排目录：', el('code', {}, [check.customHome])]));
   }
-  // DSH_HOME 提示只对 dsh 运行时有意义（codex 运行时的工作目录与会话不经 dsh profile）
-  if (check?.customDshHome && check.runtime !== 'codex' && (!check.block || 'preset' in check.block)) {
+  // DSH_HOME 提示只对 dsh 运行时有意义（codex / agy 运行时的工作目录与会话不经 dsh profile）
+  if (check?.customDshHome && check.runtime === 'dsh' && (!check.block || 'preset' in check.block)) {
     details.append(el('p', {}, ['终端须使用相同的 DSH_HOME：', el('code', {}, [check.customDshHome])]));
   }
   return details;

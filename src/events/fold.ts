@@ -167,8 +167,8 @@ export interface FoldState {
     nodeBudgets?: Record<string, number>;
     /** run 发起的节点级墙钟覆盖（ADR-016 修订三）：节点名 → wall_clock_s（秒） */
     nodeTimes?: Record<string, number>;
-    /** 节点运行时（ADR-032）：dsh | codex；缺省（旧版本日志）= dsh */
-    runtime?: 'dsh' | 'codex';
+    /** 节点运行时（ADR-032 / ADR-040）：dsh | codex | agy；缺省（旧版本日志）= dsh */
+    runtime?: 'dsh' | 'codex' | 'agy';
   } | null;
   insts: Map<string, InstState>;
   /** spawned 但无 exited：重放时按未完成 attempt 处理（design §10.6） */

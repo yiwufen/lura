@@ -102,7 +102,7 @@
 | 文档先行 | ADR-038 七项决策；设计 §6.5 新增「派发边界的节点参数修订」档并澄清结构突变不含参数；§10.6 mailbox 单写者；实现 §5 / §6.9.2；usage / README / 插件 references 同步 | — |
 | 实现与离线回归 | `node_params_revised` 事件与 fold 叠加（`state.nodeParams`、`paramRevisions`、`inst.params`；增量 `null` = 清除覆盖）；`src/scheduler/params.ts` 校验与 mailbox 消费（`request_id` 幂等）；派发循环顶部应用、在途等待短轮询；`resume --node-*`、CLI `revise`（`node=` 留空 = 清除）、Web `POST /runs/:id/revise`（mailbox / CLI 两形态）与结果回读；run 页点节点抽屉「参数」卡（跨刷新复用，「应用」有改动才可点，图节点卡标注非默认覆盖；提交后按 requestId / pid 轮询到结果）。`test/node-params-revision.test.ts` 钉住重试生效、在途不变、已成功不重跑、拒绝零事件、崩溃幂等、failed 续命、清除回到默认；`test/web.test.ts` 钉住 400 矩阵、CLI 路径、mailbox pending → 消费 → 结果、delivered 拒绝 | 未做真模型冒烟：桩已覆盖派发边界与 mailbox 路径，本次无新增真跑授权 |
 
-### 3.32 节点运行时适配器：Antigravity 作为第三运行时（ADR-040）｜当前状态：进行中
+### 3.32 节点运行时适配器：Antigravity 作为第三运行时（ADR-040）｜当前状态：已收口（离线首期；真机冒烟待执行）
 
 用户 2026-12-25 要求完整交付 Antigravity（`agy`）节点运行时支持。沿用 [ADR-032](./decisions.md#adr-032) 的薄适配器与随包桥接模式，决策见 [ADR-040](./decisions.md#adr-040)，模块落点见[实现指南 §2.5](./implementation.md)。
 
@@ -110,7 +110,7 @@
 |---|---|---|
 | 文档先行 | ADR-040 六项决策；设计 §1.1/§3.1/§10.9/§13.1、实现 §1/§2.5/§5/§6.2.1、节点协议 §2/§6、usage / README / 插件 references 同步 | — |
 | 适配器与桥接 | `src/nodespec/agymodels.ts` + `src/nodespec/runtime.ts`（`agy` 探测 / ACP + CLI 双源目录 / 思考深度 / argv 映射）；`packages/agy-node-runner`（`agy acp` 桥接：steer / cancel、自动权限放行、usage / tool / stopReason、ADR-039 图片块 20/30 MiB 执法、握手失败回退 `agy -p` 黑盒且含图不静默回退）；随包构建 `dist/agy-node-runner/` | — |
-| 离线回归与读面 | `test/agy-runtime.test.ts`、`test/agy-node-runner.test.ts`、`test/agy-e2e.test.ts`、`test/agy-only.test.ts`、dist 打包冒烟、Web 预检 / 表单 / 会话降级回归、全量 `npm test` 与插件测试零回归 | 真机 `agy acp` 实握手对账（`usage_update` 推送形态、mid-turn steering 响应时序、未信任目录 Workspace Trust、POSIX 沙箱提交）待在装有 `agy` 的本机执行一次定点冒烟 |
+| 离线回归与读面 | `test/agy-runtime.test.ts`、`test/agy-node-runner.test.ts`、`test/agy-e2e.test.ts`、`test/agy-only.test.ts`、`test/dist-smoke.test.ts`（bundle + pack 清单）、`test/invariants.test.ts`（含 `packages/agy-node-runner/src` 无 shell 守护）、Web 预检 / 表单 / 会话降级与 report 回归；插件测试、`skill:refs:check`、`delegate` 零漂移与官网文档渲染全通过 | 真机 `agy acp` 实握手对账（`usage_update` 推送形态、mid-turn steering 响应时序、未信任目录 Workspace Trust、POSIX 沙箱提交）待在装有 `agy` 的本机执行一次定点冒烟 |
 
 <a id="authorization"></a>
 

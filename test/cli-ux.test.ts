@@ -424,11 +424,12 @@ test('doctor（dist 形态）: 无 dsh 有 codex 而桥接缺席 = 黄项 + 黑�
   assert.match(withCodex.stdout, /^! codex 桥接未构建——codex 运行时将回退 codex exec 黑盒$/m);
   assert.ok(!/✗ 未定位到 dsh 命令，codex 运行时也不可用/.test(withCodex.stdout), withCodex.stdout);
 
-  // 两者都无：红项退出 1；codex 行不再说「dsh 运行时不受影响」（dsh 也不在场）
+  // 三者都无：红项退出 1；codex / agy 行不再说「dsh 运行时不受影响」（dsh 也不在场）
   const neither = await shAt(distCli, ['doctor', '--home', home], { ...env, PATH: [join(tmpRoot(t), 'empty-bin')].concat(NO_DSH_PATH.length > 0 ? [NO_DSH_PATH] : []).join(PATH_SEP) });
   assert.equal(neither.code, 1, neither.stdout);
-  assert.match(neither.stdout, /^✗ 未定位到 dsh 命令，codex 运行时也不可用——真节点无法启动（dsh 与 Codex 至少装一个）。$/m);
+  assert.match(neither.stdout, /^✗ 未定位到 dsh 命令，codex 与 agy 运行时也不可用——真节点无法启动（dsh、Codex 与 Antigravity 至少装一个）。$/m);
   assert.match(neither.stdout, /^codex: 未定位到 codex 命令（可选运行时）$/m);
+  assert.match(neither.stdout, /^agy: 未定位到 agy 命令（可选运行时）$/m);
 });
 
 // ---------- web：端口占用 ----------

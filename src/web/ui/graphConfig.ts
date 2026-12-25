@@ -313,9 +313,9 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
     });
     updateVisionWarn();
 
-    // 思考深度下拉：default（全局基线；codex 无全局基线 = 运行时缺省）/ 运行时词表（服务端给出；旧服务端缺席 = dsh 基线）
+    // 思考深度下拉：default（全局基线；codex / agy 无全局基线 = 运行时缺省）/ 运行时词表（服务端给出；旧服务端缺席 = dsh 基线）
     const effortSel = el('select') as HTMLSelectElement;
-    const followEffort = models?.reasoningEffort ?? (runtime === 'codex' ? '运行时缺省' : 'high');
+    const followEffort = models?.reasoningEffort ?? (runtime !== 'dsh' ? '运行时缺省' : 'high');
     const effortFollow = el('option', {}, [`default (${followEffort})`]);
     effortFollow.value = '';
     effortSel.append(effortFollow);

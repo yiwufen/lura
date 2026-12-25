@@ -29,17 +29,26 @@ import {
   codexVersionInfo,
   readCodexModelCatalog,
 } from './codexmodels.ts';
+import {
+  AGY_PROVIDER,
+  agyEfforts,
+  agyInstalled,
+  agyRunnerEntry,
+  agyVersionInfo,
+  readAgyModelCatalog,
+} from './agymodels.ts';
 import { resolveExecutable } from '../pathenv.ts';
 import { codexImageArgs } from '../../packages/codex-node-runner/src/input.ts';
+import { agyHeadlessArgs } from '../../packages/agy-node-runner/src/bridge.ts';
 import { INPUT_DIR } from '../task-input/contract.ts';
 
-export const RUNTIME_IDS = ['dsh', 'codex'] as const;
+export const RUNTIME_IDS = ['dsh', 'codex', 'agy'] as const;
 export type RuntimeId = (typeof RUNTIME_IDS)[number];
 
 /** run 级运行时解析（缺省 dsh；未知值 fail-loud——不静默回落） */
 export function parseRuntimeId(value: string | undefined): RuntimeId {
   if (value === undefined) return 'dsh';
-  if (value === 'dsh' || value === 'codex') return value;
+  if (value === 'dsh' || value === 'codex' || value === 'agy') return value;
   throw new Error(`unknown runtime '${value}'（已知：${RUNTIME_IDS.join(', ')}）`);
 }
 
@@ -47,9 +56,9 @@ export interface RuntimeProbe {
   id: RuntimeId;
   installed: boolean;
   version: string | null;
-  /** dsh：版本窗口；codex：无钉死窗口（可执行且版本可读 = true）；不可判定 = null */
+  /** dsh：版本窗口；codex / agy：无钉死窗口（可执行且版本可读 = true）；不可判定 = null */
   supported: boolean | null;
-  /** 增强件在场（dsh = orchestra-node profile；codex = 随包桥接） */
+  /** 增强件在场（dsh = orchestra-node profile；codex / agy = 随包桥接） */
   enhanced: boolean;
 }
 
@@ -203,10 +212,74 @@ const codexRuntime: RuntimeAdapter = {
   },
 };
 
-const RUNTIMES: Record<RuntimeId, RuntimeAdapter> = { dsh: dshRuntime, codex: codexRuntime };
+/** agy 全局缺省档的型号段：ACP 目录的 isDefault——发起期校验、`models` 与 spawn 同源；不可读 = undefined */
+function agyDefaultModelId(): string | undefined {
+  return readAgyModelCatalog().groups.find((g) => g.provider === AGY_PROVIDER)?.models.find((m) => m.isDefault)?.id;
+}
+
+const agyRuntime: RuntimeAdapter = {
+  id: 'agy',
+  probe: ({ pathEnv } = {}) => {
+    const installed = agyInstalled(pathEnv);
+    const ver = installed ? agyVersionInfo(pathEnv) : null;
+    return {
+      id: 'agy',
+      installed,
+      version: ver?.version ?? null,
+      supported: installed ? ver !== null : false,
+      enhanced: existsSync(agyRunnerEntry('runner')),
+    };
+  },
+  efforts: () => agyEfforts(),
+  modelCatalog: () => readAgyModelCatalog(),
+  baseModel: () => ({ provider: AGY_PROVIDER, model: agyDefaultModelId() ?? '' }),
+  executable: (o) => {
+    const split = o.model === undefined ? null : splitComposite(o.model);
+    if (o.model !== undefined && split === null) {
+      throw new Error(`agy 运行时：型号 '${o.model}' 须为 <provider>/<型号> 复合形态`);
+    }
+    if (split !== null && split[0] !== AGY_PROVIDER) {
+      throw new Error(
+        `agy 运行时不提供 provider '${split[0]}'（型号 '${o.model}'）——请改选 agy/<型号> 或用 --node-model 覆盖`,
+      );
+    }
+    const model = split?.[1] ?? agyDefaultModelId();
+    const persona = readPresetPersona(o.presetDir);
+    const sandbox = graphNodePermissionMode() ?? 'workspace-write';
+    if (o.enhanced) {
+      return {
+        exe: { file: process.execPath, args: [agyRunnerEntry('runner'), o.jobText] },
+        env: {
+          ORCH_NODE: '1',
+          ORCH_AGY_MODEL: model ?? '',
+          ORCH_AGY_EFFORT: o.effort ?? '',
+          ORCH_AGY_SANDBOX: sandbox,
+          ORCH_AGY_REPO_DIR: sandbox === 'workspace-write' ? (o.workspace?.repoDir ?? '') : '',
+          ORCH_AGY_PERSONA: persona ?? '',
+        },
+      };
+    }
+    const args = agyHeadlessArgs({
+      jobText: o.jobText,
+      sandbox,
+      repoDir: sandbox === 'workspace-write' ? o.workspace?.repoDir : undefined,
+      model,
+      effort: o.effort,
+      persona,
+    });
+    return { exe: { file: 'agy', args }, env: { ORCH_NODE: '1' } };
+  },
+};
+
+const RUNTIMES: Record<RuntimeId, RuntimeAdapter> = { dsh: dshRuntime, codex: codexRuntime, agy: agyRuntime };
 
 export function getRuntime(id: RuntimeId): RuntimeAdapter {
   return RUNTIMES[id];
+}
+
+/** 黑盒路径能否原样把图片送给模型（ADR-039 / ADR-040）：codex exec 有 --image；dsh 与 agy -p 不支持 */
+export function runtimeSupportsBlackboxImages(id: RuntimeId): boolean {
+  return id === 'codex';
 }
 
 /** 发起期能力拦截（ADR-016 修订四的运行时对偶）：needs-vision 节点的有效型号须有 image 声明 */
