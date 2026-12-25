@@ -52,7 +52,7 @@ export async function materialize(
   repoDir: string,
   ref: string,
   destDir: string,
-  opts: { paths?: string[] } = {},
+  opts: { paths?: string[]; maxBufferBytes?: number } = {},
 ): Promise<{ p: string; sha: string }[]> {
   const all = await lsArtifacts(repoDir, ref);
   const blobs = all.filter((i) => i.type === 'blob');
@@ -65,6 +65,7 @@ export async function materialize(
     assertTreePath(item.path);
     const content = await gitBuffer(['cat-file', 'blob', `${item.sha}`], {
       gitDir: repoDir,
+      ...(opts.maxBufferBytes !== undefined ? { maxBufferBytes: opts.maxBufferBytes } : {}),
     });
     const target = join(destDir, item.path);
     mkdirSync(dirname(target), { recursive: true });

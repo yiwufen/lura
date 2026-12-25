@@ -3,6 +3,7 @@ import { el, errorBar, keepDetailsOpen, phaseClass, splitUsage, fmtDuration, tru
 import { planningNote, renderPlanning } from './planning.ts';
 import { iconElement } from './icon.ts';
 import { buildLaunchForm, DEFAULT_BASE } from './launchForm.ts';
+import { renderRunAttachments } from './runAttachments.ts';
 import { credentialSteps, setupDetails, syncSteps } from './launchCheck.ts';
 import {
   attemptExplanation, canCheckAuth, canCheckGit, exitReasonLabel, failureHint, failureResult, failureSummary, planningRejection,
@@ -893,6 +894,10 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       headTask.textContent = truncate(task.replace(/\s+/g, ' '), 60);
       headTask.title = task;
       headTask.hidden = false;
+    } else if (d.input && 'files' in d.input && d.input.files.length > 0) {
+      headTask.textContent = `附件任务 · ${d.input.files.length} 个附件`;
+      headTask.title = '仅附件发起';
+      headTask.hidden = false;
     } else {
       headTask.textContent = '';
       headTask.title = '';
@@ -946,9 +951,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           again.addEventListener('click', () => fire([again], () => api.resume(slug, runId, { retry: true })));
           buttons.push(again);
         }
-        if (task?.trim()) {
+        if (task?.trim() || (d.input && 'files' in d.input && d.input.files.length > 0)) {
           const retry = el('button', { title: '核对项目和任务后再发起' }, ['重新发起…']);
-          retry.onclick = () => openRetry(task);
+          retry.onclick = () => openRetry(task ?? '', d.input);
           buttons.push(retry);
         }
         headActions.replaceChildren(...buttons);
@@ -1098,8 +1103,10 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
         taskLead = el('div', { class: 'taskBlock' }, [el('div', { class: 'taskBlockLabel' }, ['任务']), text]);
       }
     }
+    const attachments = renderRunAttachments(d.input, slug, runId);
     metaBox.replaceChildren(
       ...(taskLead ? [taskLead] : []),
+      ...(attachments ? [attachments] : []),
       ...(noteBox !== null ? [noteBox] : []),
       ...(statusPanel !== null ? [statusPanel] : []),
     );
@@ -1169,13 +1176,20 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   }
 
   let retryDialog: HTMLDialogElement | null = null;
-  function openRetry(task: string): void {
+  function openRetry(task: string, input: RunDetail['input']): void {
     if (retryDialog) return;
     const dialog = el('dialog', { class: 'retryDialog', 'aria-label': '重新发起' }) as HTMLDialogElement;
     retryDialog = dialog;
     const close = (): void => dialog.close();
     const form = buildLaunchForm({
       retryTask: task, retryWasFake: lastD?.run?.fake, retryRuntime: lastD?.run?.runtime, prefillSlug: slug, heading: '重新发起', onCancel: close, onNavigate: close,
+      retryProject: slug,
+      retryInputError: input && 'error' in input ? input.error : undefined,
+      retryAttachments: input && 'files' in input ? input.files.map((file, index) => ({
+        kind: 'reuse' as const, id: `reuse-${runId}-${index}`, run: runId, index,
+        name: file.name, mediaType: file.mediaType, size: file.size,
+        ...(file.note !== undefined ? { note: file.note } : {}),
+      })) : [],
     });
     dialog.addEventListener('close', () => {
       form.dispose();
@@ -1183,6 +1197,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       retryDialog = null;
     }, { once: true });
     dialog.addEventListener('keydown', (event) => event.stopPropagation());
+    dialog.addEventListener('cancel', (event) => { if (form.busy()) event.preventDefault(); });
     dialog.append(form.node);
     document.body.append(dialog);
     dialog.showModal();

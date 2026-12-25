@@ -4,6 +4,7 @@ import { git, gitOk } from './git.ts';
  * ref 布局（design §7.2）：
  * - 代码信道分支：refs/heads/run/<id>/mainline、refs/heads/run/<id>/<inst>
  * - 文件信道制品树（独立命名空间）：refs/run/<id>/artifacts
+ * - 用户输入快照（ADR-039）：refs/run/<id>/input
  *
  * 不变量：喂给 update-ref 的名字必须带 refs/ 全名前缀——update-ref 按字面落盘，
  * 无前缀名字会写成 $GIT_DIR/<名字> 的游离伪引用，fetch/for-each-ref 不可见
@@ -58,4 +59,10 @@ export async function revParse(repoDir: string, ref: string): Promise<string | n
 export function graphsRef(run: string): string {
   assertRefComponent(run);
   return `refs/run/${run}/graphs`;
+}
+
+/** 用户输入快照 commit（ADR-039）；与任务原文共同定位一次 run 的完整输入。 */
+export function inputRef(run: string): string {
+  assertRefComponent(run);
+  return `refs/run/${run}/input`;
 }

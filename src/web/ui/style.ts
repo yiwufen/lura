@@ -243,6 +243,36 @@ a:hover { color: var(--dsw-alias-label-primary); }
   border-right: 1px solid var(--dsw-alias-border-l1);
 }
 .centerCol { min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+/* 路由视图挂载点（与窄屏顶栏同为中心列的子项，桌面端顶栏不显示） */
+.viewMount { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+/* ---- 窄屏壳（≤760px）：侧栏变覆盖式抽屉，内容列独占整行；开合是瞬时状态 ---- */
+.mobileBar, .mobileScrim { display: none; }
+.frame[data-mobile] { grid-template-columns: minmax(0, 1fr); transition: none; }
+.frame[data-mobile] .sidebarCol {
+  position: fixed; top: 0; bottom: 0; left: 0; z-index: 60;
+  width: min(320px, calc(100vw - 56px));
+  transform: translateX(-100%);
+  transition: transform var(--ds-transition-duration-slow) var(--ds-ease-in-out);
+  border-right: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-specific-sidebar-fill);
+}
+.frame[data-mobile][data-mobile-open] .sidebarCol { transform: translateX(0); box-shadow: 0 8px 32px rgb(0 0 0 / 0.28); }
+.frame[data-mobile] .colResizer { display: none; }
+.frame[data-mobile] .centerCol { grid-column: 1; grid-row: 1; }
+.frame[data-mobile] .mobileBar {
+  display: flex; flex: none; align-items: center; gap: 8px;
+  height: 48px; padding: 0 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-base);
+}
+.frame[data-mobile] .mobileBar .sbIconButton { width: 36px; height: 36px; }
+.mobileBarTitle { font-size: 14px; font-weight: 600; letter-spacing: 0.2px; }
+.frame[data-mobile][data-mobile-open] .mobileScrim {
+  display: block; position: fixed; inset: 0; z-index: 55; background: rgb(0 0 0 / 0.35);
+}
+.frame[data-mobile] .sbRoot { padding-top: max(6px, env(safe-area-inset-top)); }
+@media (prefers-reduced-motion: reduce) { .frame[data-mobile] .sidebarCol { transition: none; } }
 
 /* ---- 侧栏列宽拖拽把手（colresize.ts）：贴被调列的内缘，悬停/拖拽高亮 ---- */
 .colResizer {
@@ -1614,6 +1644,119 @@ button.apCrumb { border-radius: var(--radius-sm); }
 /* ---- 空态 ---- */
 .empty, .wbEmpty { color: var(--ink-3); }
 .empty { padding: 48px 16px; text-align: center; font-size: 13px; line-height: 1.7; }
+
+/* ---- 多模态输入与附件（ADR-039） ---- */
+.composer {
+  border: 1px solid var(--line-2); border-radius: 20px; padding: 8px 10px 7px;
+  background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.composer:focus-within { border-color: var(--brand-node); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-node) 12%, transparent); }
+.composer.isDragging { border-style: dashed; border-color: var(--brand-node); background: var(--surface-2); }
+.composerText { position: relative; }
+.composerInput, .launchCard .row textarea.composerInput {
+  display: block; width: 100%; min-height: 76px; max-height: 380px; padding: 9px 6px 7px;
+  border: 0; outline: 0; box-shadow: none; background: transparent; resize: none;
+  color: var(--ink); font-size: 15px; line-height: 1.65; overflow-y: auto;
+}
+.composer.isCompact .composerInput { min-height: 64px; max-height: 240px; }
+.composer .composerInput.isExpanded, .composer.isCompact .composerInput.isExpanded,
+.launchCard .row textarea.composerInput.isExpanded { max-height: none; }
+.composerInput::placeholder { color: var(--ink-3); }
+.composerInput:disabled { opacity: 0.72; }
+.composerExpand { position: absolute; right: 4px; bottom: 2px; height: 22px; padding: 0 8px; font-size: 11px; border-radius: 999px; background: var(--surface); }
+.composerFoot { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 2px 2px 0; }
+.composerFoot .grow { flex: 1; }
+.attachmentAdd { width: 32px; height: 32px; padding: 0; display: inline-grid; place-items: center; border-radius: 50%; }
+.attachmentAdd .icon { width: 18px; height: 18px; }
+.attachmentAdd:hover:not(:disabled) { background: var(--surface-2); }
+.composerSend { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 72px; height: 34px; padding: 0 15px; border-radius: 999px; }
+.composerSend:disabled { opacity: 0.48; }
+.attachmentSummary { color: var(--ink-3); font-size: 11.5px; overflow-wrap: anywhere; }
+.attachments { min-width: 0; }
+.attachmentList[hidden], .attachmentUploadProgress[hidden], .attachmentNotice[hidden] { display: none; }
+.attachmentList { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 8px; padding: 4px 2px 9px; max-height: 300px; overflow-y: auto; }
+.attachmentCard {
+  position: relative; display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 9px;
+  min-width: 0; padding: 9px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--surface-2); overflow: hidden;
+}
+.attachmentCard.isReused { border-left: 3px solid var(--brand-node); }
+.attachmentCard.isMissing { border-color: var(--danger); }
+.attachmentList > .attachmentCard > img, .attachmentList > .attachmentCard > .attachmentType {
+  width: 52px; height: 52px; border-radius: 10px; object-fit: cover; background: var(--surface);
+}
+.attachmentType { display: inline-grid; place-items: center; color: var(--ink-2); font-size: 10px; font-weight: 700; letter-spacing: 0.03em; }
+.attachmentContent { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.attachmentName, .launchCard .attachmentName {
+  width: 100%; min-width: 0; height: 23px; padding: 1px 3px; border: 0; border-radius: 5px;
+  box-shadow: none; background: transparent; color: var(--ink); font-size: 12.5px; font-weight: 600;
+  text-overflow: ellipsis;
+}
+.attachmentName:hover:not(:disabled), .attachmentNote:hover:not(:disabled) { background: var(--surface); }
+.attachmentMeta { display: flex; flex-wrap: wrap; gap: 2px 8px; color: var(--ink-3); font-size: 10px; overflow-wrap: anywhere; }
+.attachmentNote, .launchCard .attachmentNote {
+  width: 100%; min-width: 0; height: 23px; padding: 1px 3px; border: 0; border-radius: 5px;
+  box-shadow: none; background: transparent; color: var(--ink-2); font-size: 11px; text-overflow: ellipsis;
+}
+.attachmentControls { grid-column: 1 / -1; display: flex; align-items: center; gap: 1px; min-width: 0; padding-top: 4px; border-top: 1px solid var(--line); }
+.attachmentState { margin-right: auto; color: var(--ink-3); font-size: 10px; overflow-wrap: anywhere; }
+.isMissing .attachmentState { color: var(--danger); }
+.attachmentAction {
+  flex: none; width: 26px; height: 26px; padding: 0; display: inline-grid; place-items: center;
+  border: 0; border-radius: 7px; box-shadow: none; background: transparent; color: var(--ink-2); text-decoration: none;
+}
+.attachmentAction:hover { background: var(--surface); color: var(--ink); }
+.attachmentUploadProgress { display: grid; grid-template-columns: minmax(80px, 1fr) auto; align-items: center; gap: 10px; padding: 5px 3px 9px; }
+.attachmentProgress { width: 100%; height: 4px; accent-color: var(--brand-node); }
+.attachmentProgressLabel { color: var(--ink-3); font-size: 10.5px; white-space: nowrap; }
+.attachmentNotice { display: grid; gap: 3px; padding: 3px 3px 8px; font-size: 11.5px; }
+.attachmentStorageWarning { color: var(--warn); }
+.inputVisionNote { flex-basis: 100%; color: var(--ink-2); }
+.launchNotice.isBlock .inputVisionNote { color: var(--warn); font-weight: 500; }
+.attachmentPreview { width: min(900px, calc(100vw - 28px)); max-height: 90vh; padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lg); overflow: hidden; }
+.attachmentPreview::backdrop { background: rgb(0 0 0 / 48%); }
+.attachmentPreviewHead { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.attachmentPreviewHead > div { min-width: 0; flex: 1; }
+.attachmentPreviewHead strong { display: block; font-size: 14px; }
+.attachmentPreviewClose { flex: none; width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border: 0; box-shadow: none; background: transparent; color: var(--ink-2); }
+.attachmentPreviewBody { padding: 18px; overflow-y: auto; max-height: calc(90vh - 135px); background: var(--surface-2); }
+.attachmentPreviewBody > img { display: block; max-width: 100%; max-height: 65vh; margin: 0 auto; object-fit: contain; }
+.attachmentTextPreview { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.65 var(--font-mono, monospace); }
+.attachmentNoPreview { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 150px; color: var(--ink-2); }
+.attachmentFilePreview { width: 32px; height: 32px; }
+.attachmentPreviewNote { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink-2); white-space: pre-wrap; }
+.attachmentPreviewActions { display: flex; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--line); }
+.attachmentPreviewActions:empty { display: none; }
+.runAttachments { margin: 16px 0; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.runAttachmentsHead { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.runAttachmentsHead h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.runAttachmentsHead .muted { margin-left: auto; font-size: 11px; }
+.runAttachments .attachmentList { max-height: none; overflow: visible; padding: 0; }
+.attachmentCard.isStored { grid-template-columns: auto 52px minmax(0, 1fr); }
+.attachmentOrder { align-self: center; color: var(--ink-3); font-size: 10px; font-variant-numeric: tabular-nums; }
+.attachmentStoredName { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.attachmentStoredNote { color: var(--ink-2); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.retryDialog { width: min(760px, calc(100vw - 24px)); max-width: none; max-height: 90vh; }
+.retryDialog .launchCard { width: 100%; max-width: none; max-height: 88vh; border: 0; box-shadow: none; padding: 20px; }
+@media (max-width: 620px) {
+  .launchCard { max-width: calc(100vw - 20px); padding: 16px; border-radius: 18px; }
+  .composer { padding: 6px 7px 6px; border-radius: 17px; }
+  .attachmentSummary { max-width: 150px; }
+  .attachmentList { grid-template-columns: 1fr; max-height: 250px; }
+  .attachmentCard.isStored { grid-template-columns: auto 46px minmax(0, 1fr); }
+  .attachmentList > .attachmentCard > img, .attachmentList > .attachmentCard > .attachmentType { width: 46px; height: 46px; }
+  .composerSend { min-width: 64px; padding: 0 12px; }
+  .attachmentPreviewBody { padding: 10px; }
+  .attachmentPreviewHead { padding: 12px; }
+  .runAttachments { padding: 10px; }
+}
+@media (pointer: coarse) {
+  .attachmentAction { width: 34px; height: 34px; }
+  .attachmentAdd { width: 38px; height: 38px; }
+  .attachmentName, .attachmentNote { font-size: 16px; }
+}
+.attachmentAction:focus-visible, .attachmentAdd:focus-visible, .composerExpand:focus-visible, .attachmentPreviewClose:focus-visible { outline: 2px solid var(--brand-node); outline-offset: 2px; }
 
 /* ---- 动效 ---- */
 @media (prefers-reduced-motion: reduce) {

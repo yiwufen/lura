@@ -6,6 +6,9 @@ import { ok, strictEqual, deepStrictEqual } from 'node:assert';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { makeFakeBin, makeSrcRepo, stubDshOnPath, tmpRoot, IDENTITY } from './helpers.ts';
 import type { TestContext } from 'node:test';
+import { EventLog } from '../src/events/log.ts';
+import { fold } from '../src/events/fold.ts';
+import { readTaskInput } from '../src/repo/task-input.ts';
 
 stubDshOnPath();
 
@@ -1349,4 +1352,47 @@ test('cli: models 值域读口——provider 分组 + vision 标注 + 全局缺�
   strictEqual(res2.code, 0, res2.stderr);
   ok(res2.stdout.includes('deepseek-official/deepseek-v4-pro  · vision  （全局缺省档）'), res2.stdout);
   ok(!res2.stdout.includes('deepseek-v4-flash  （全局缺省档）'), res2.stdout);
+});
+
+test('cli: --task-file 与可重复 --attach 登记为同一输入快照，图片按签名识别', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const src = join(root, 'src');
+  await makeSrcRepo(src, { 'README.md': '# attachment smoke\n' });
+  const home = join(root, 'home');
+  const taskFile = join(root, 'task.md');
+  const notes = join(root, 'notes.txt');
+  const image = join(root, 'shot.png');
+  writeFileSync(taskFile, '从任务文件读取任务\n');
+  writeFileSync(notes, '接口说明');
+  writeFileSync(image, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
+
+  const runRes = await sh(process.execPath, [
+    CLI, 'run',
+    '--project', 'attachments',
+    '--task-file', taskFile,
+    '--attach', notes,
+    '--attach', image,
+    '--source', src,
+    '--graph', V2_GRAPH,
+    '--home', home,
+    '--presets', FIXTURES,
+    '--fake',
+  ]);
+  strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
+  ok(runRes.stdout.includes('delivered'), runRes.stdout);
+  const runId = /run: (r\S+)/.exec(runRes.stdout)?.[1];
+  ok(runId, runRes.stdout);
+
+  const state = fold(new EventLog(join(home, 'projects', 'attachments', 'events', `${runId}.jsonl`)).readAll());
+  ok(state.run?.input, 'run_started 记录输入快照指针');
+  const snapshot = await readTaskInput(join(home, 'projects', 'attachments', 'repo.git'), state.run.input);
+  strictEqual(snapshot.task, '从任务文件读取任务\n');
+  deepStrictEqual(snapshot.manifest.files.map((file) => [file.name, file.mediaType, file.path]), [
+    ['notes.txt', 'application/octet-stream', 'files/01-notes.txt'],
+    ['shot.png', 'image/png', 'files/02-shot.png'],
+  ]);
+
+  const conflict = await sh(process.execPath, [CLI, 'run', '--project', 'attachments', '--task', 'x', '--task-file', taskFile, '--home', home]);
+  strictEqual(conflict.code, 1);
+  ok((conflict.stderr + conflict.stdout).includes('--task 与 --task-file 只能提供一个'), conflict.stderr + conflict.stdout);
 });

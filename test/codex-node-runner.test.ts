@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import { delimiter, join } from 'node:path';
 import { createConnection, type Socket } from 'node:net';
@@ -584,3 +584,52 @@ async function injectOnceTurnReady(sock: Socket, record: string, text: string): 
     await sleep(10);
   }
 }
+
+
+test('Codex 用户图片：桥接首轮 localImage，黑盒回退 --image（ADR-039，零模型）', async (t: TestContext) => {
+  const cwd = tmpRoot(t);
+  const inputDir = join(cwd, '.lura-input');
+  mkdirSync(join(inputDir, 'files'), { recursive: true });
+  const image = 'image-protocol-bytes';
+  writeFileSync(join(inputDir, 'files', '01-camera.png'), image);
+  writeFileSync(join(inputDir, 'manifest.json'), JSON.stringify({
+    version: 1,
+    files: [{ name: 'camera.png', mediaType: 'image/png', size: image.length, blob: 'a'.repeat(40), path: 'files/01-camera.png' }],
+  }));
+  const record = join(cwd, 'record.jsonl');
+  const lines: ProtocolLine[] = [];
+  const logs: string[] = [];
+  const code = await runBridge({
+    jobText: '看图交付',
+    cwd,
+    inputDir,
+    codexCommand: FAKE_CMD,
+    spawnCodex: fakeSpawn('', record),
+    emit: (line) => lines.push(line),
+    log: (line) => logs.push(line),
+  });
+  assert.equal(code, 0, `${logs.join('\n')} ${JSON.stringify(lines)}`);
+  const turn = readRecord(record).find((r) => r.kind === 'turn/start')!.params as { input: unknown[] };
+  assert.deepEqual(turn.input, [
+    { type: 'text', text: '看图交付', text_elements: [] },
+    { type: 'localImage', path: join(inputDir, 'files', '01-camera.png') },
+  ]);
+
+  const calls: string[][] = [];
+  await runBridge({
+    jobText: '看图交付',
+    cwd,
+    inputDir,
+    codexCommand: FAKE_CMD,
+    spawnCodex: fakeSpawn('handshake-fail'),
+    emit: () => {},
+    log: () => {},
+    execFallback: async (_cmd, args) => {
+      calls.push(args);
+      return 0;
+    },
+  });
+  assert.ok(calls[0]!.includes('--image'));
+  assert.ok(calls[0]!.includes(join(inputDir, 'files', '01-camera.png')));
+  assert.equal(calls[0]!.at(-1), '看图交付', 'job 文本仍在 argv 最后');
+});

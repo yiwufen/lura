@@ -12,6 +12,7 @@ import { resolveExecutable } from '../pathenv.ts';
 import { defaultHome } from '../repo/project.ts';
 import { codexInstalled, codexLoggedIn, codexVersionInfo } from '../nodespec/codexmodels.ts';
 import type { RuntimeId } from '../nodespec/runtime.ts';
+import type { InputVisionCheck } from './input-vision.ts';
 
 export type LaunchBlock =
   | { kind: 'dsh-missing' }
@@ -35,6 +36,8 @@ export interface LaunchCheck {
   customHome?: string;
   customPresets?: string;
   customDshHome?: string;
+  /** 含图片时的节点视觉能力预检；缺席 = 本次未请求或旧服务端不提供。 */
+  inputVision?: InputVisionCheck;
 }
 
 interface CheckOptions {

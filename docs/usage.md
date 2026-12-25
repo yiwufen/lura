@@ -142,6 +142,8 @@ lura web
 
 发起表单里的「运行时」缺省是 dsh；装了 Codex 并登录以后，也可以切成 Codex 跑同一张图（见[装 Codex](#装-codex可选第二运行时)）。提交。页面会跳到这次 run，图上是三个节点：需求、实现、验证。验证不过时，它带着测试报告回去重修，最多 3 轮，中间不需要你操作。跑完，状态变成 delivered。图上能看到每个节点的状态、验证结论和 token 用量，点一个节点能看它做了什么。花多少见[花费与预算](#花费与预算)。
 
+有截图、设计稿、接口文档或数据文件要一起交给它，点任务框下方的「+」加附件，或者直接把文件拖进卡片、在任务框里粘贴剪贴板里的图片。图片（PNG / JPEG / WebP / GIF）会作为图片输入送给模型，其他文件按原样放进节点工作区由它读取。细节见[附件与多模态输入](#附件与多模态输入)。
+
 ### 取回结果
 
 交付后，纯本地项目可以直接「合并进 main」，有远程的项目可以「推送并开 PR」。如果想先看看改动，点「更多」里的「只取分支到本地」。本地目录项目无需再填路径，成功后回到你的仓库：
@@ -283,6 +285,16 @@ lura web
 
 等待确认里是停在人工门禁的 run，每一行直接有「放行」「放弃」按钮。进行中是还没结束的 run。最近是最多 12 条已结束的 run，按时间倒序，新失败的排在最上面。任务列表里跑在 Codex 上的任务带「Codex」标记，没标的是缺省的 dsh；鼠标悬停能看到运行时。什么都没有的时候显示介绍页。
 
+### 附件与多模态输入
+
+任务框下方的「+」添加附件；把文件拖到发起卡片上也行，工作台整页都可以落；截图后在任务框里直接粘贴，图片就变成一张附件卡。一次最多 20 个，单个不超过 50 MiB，合计不超过 100 MiB。超出的那几个会被拒掉并在卡片下方说明原因，同一批里其余文件照常加入。
+
+每张卡片有缩略图（图片）或类型缩写、文件名、类型和大小。文件名可以改；说明框里写「以这张图为准」「这是旧版接口」这类提示，节点会连同名一起看到。上下箭头调顺序，顺序就是清单顺序，也是节点看到的顺序。眼睛图标预览：图片直接看，文本类文件显示前 64 KiB；下载图标取回原文件。HTML、SVG 这类可执行内容只给下载，不内联显示。只带附件、不写任务也能发起，列表里显示为「附件任务」。
+
+PNG、JPEG、WebP、GIF 四种图片作为图片输入送给模型；PDF、Office、SVG、压缩包、代码、数据等一律按普通文件交付，节点拿到的是工作区里的路径和你的说明，模型不会「看到」它们的版面。dsh 黑盒模式（没装节点代理插件）下图片无法确认送达模型，带图片发起会被拦下并说明原因，装好增强件或移除图片再发。选了具体的图以后，带图片的任务会在预检里列出哪些节点的模型没声明视觉能力，这些节点只读路径和说明，不会假装看过图。
+
+任务和附件一起存草稿：刷新、关掉页面再回来都还在，文件字节存在浏览器的 IndexedDB 里。发起时附件和任务在同一个请求里上传，进度条走完、run 确认建立后才清草稿；上传被拒或启动失败，材料原样留着，改完再发。run 页面的任务区列出这次发起的全部附件，预览和下载与发起时一样。失败或想换参数重跑时点「重新发起…」，原附件自动带入并标「复用原附件」：不复制文件，直接引用原快照，所以不能切换项目；可以改名、改说明、删掉几个，也可以再加新文件。命令行对应 `run --attach` 与 `--task-file`，见 [run](#run)。
+
 ### 图库
 
 在 `#/graphs` 按用途选流程。比如改一处文案可以选 `code-single`，开发功能还要独立验证可以选 `code-loop`。点一行看完整说明和流程图，再点图上的步骤，看它需要什么、产出什么、用哪个 preset、预算多少。没有说明的图只显示标识和来源。
@@ -381,13 +393,16 @@ usage: presets install [--home <dir>] [--presets <src-dir>] [--reset-official]
 ### run
 
 ```
-usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
+usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
 ```
 
 | 选项 | 说明 |
 |---|---|
-| `--project` / `--task` | 必填。task 是任务原文，原样发给每个节点。 |
+| `--project` / `--task` | `--project` 必填；任务原文由 `--task`、`--task-file` 之一提供（二选一），网页服务则用 `--run` 加 `--input` 带入已建好的快照。task 原样发给每个节点；只带附件、不写文字也能发起。 |
 | `--source` | 项目还没注册时，用这个本地路径顺手注册。 |
+| `--attach <path>` | 可重复。把本地文件按给出顺序登记为附件，每次 run 最多 20 个、单个 50 MiB、合计 100 MiB。附件连同任务原文一起存成这次 run 的输入快照（`refs/run/<id>/input`），每个节点工作区里的 `.lura-input/` 都有同一份：PNG / JPEG / WebP / GIF 作为图片输入送给模型，其他文件由节点按路径读取。dsh 黑盒模式下带图片会被拒绝。 |
+| `--task-file <path>` | 任务原文来自一个 UTF-8 文本文件，与 `--task` 二选一；用它或 `--attach` 都会建输入快照。 |
+| `--run <id>` / `--input <sha>` | 网页服务内部使用：`lura web` 先建好快照，再用这两个参数让 CLI 以指定的 run id 发起；`--input` 必须等于该 run 的 `refs/run/<id>/input`，不能与 `--task`、`--task-file`、`--attach` 同用。手工发起不需要它们。 |
 | `--graph` | 用哪张图，见下。不填就是现场构图（内置的 `compose`）：先确认任务成立，再看结构够不够，最后比成本；需求不成立时不产图，run 直接失败并说明原因，不重试（见[失败之后怎么办](#失败之后怎么办)）。 |
 | `--base` | 起点分支或 commit，默认 main，也可以写 `run/<id>/mainline`。解析结果会打在启动行里（`base: <ref>@<sha10>`）；镜像里没有 main 又没指定时报错。每次 run 启动前会先从源同步镜像，所以本地路径源直接写你当前的分支名，就能拿到最新的提交。基线 commit 记在 `run_started` 事件里，之后分支再动，不影响 resume 和 confirm。 |
 | `--runtime` | 节点运行时：`dsh`（缺省）或 `codex`。整个 run 的所有节点都在它上面跑，记进 `run_started`，resume 和 confirm 自动沿用，不切换。图工坊（聊天构图，`#/studio`）恒为 dsh。Codex 要先装好并登录，见[装 Codex](#装-codex可选第二运行时)；不认识的值直接报错，不会静默回落到 dsh。 |
@@ -928,7 +943,8 @@ npm 包里带四样东西：`dist/`（编译产物）、`graphs/`（内置图）
 ├── projects/<slug>/
 │   ├── repo.git/                  # bare 基座仓（fetch 的来源）
 │   ├── events/<run>.jsonl         # 事件日志，状态都从这里算出来
-│   └── worktrees/                 # 节点执行 worktree（run 结束后由 gc 回收）
+│   ├── input-tmp/                 # 上传暂存（请求结束即清，残留目录由 gc 回收 24 小时前的）
+│   └── worktrees/                 # 节点执行 worktree（run 结束后由 gc 回收）；每次 attempt 在其中物化 .lura-input/（任务原文 + 附件）
 ├── graphs/                        # 图注册处（graphs register / save 写入；--graph 按名引用）
 ├── presets/                       # 用户层 preset：定制副本与自定义 preset（官方 preset 随包直接读取；.retired/ 放带唯一位次的备份）
 └── caches/                        # 节点缓存（gc 按大小清理，默认限额 10 GiB）
@@ -940,9 +956,10 @@ npm 包里带四样东西：`dist/`（编译产物）、`graphs/`（内置图）
 refs/heads/run/<id>/mainline     # 集成线，fetch 拉的就是它
 refs/heads/run/<id>/<inst>       # 各节点实例分支（如 coding-i1a1 = fanout 轨 1）
 refs/run/<id>/artifacts          # 制品树（文件制品 + 溯源，report 的数据源）
+refs/run/<id>/input             # 用户输入快照：task.md + manifest.json + files/（ADR-039）
 ```
 
-`status` 和 `report` 随时可以跑，它们只读事件日志。磁盘紧了用 `gc`：它回收已经结束的 run 的 worktree 和超限的缓存；成功的 run 的 mainline 和制品树不删。
+`status` 和 `report` 随时可以跑，它们只读事件日志。磁盘紧了用 `gc`：它回收已经结束的 run 的 worktree 和超限的缓存；成功的 run 的 mainline、制品树和输入快照不删，24 小时前的上传暂存目录也会被清掉。
 
 ## 故障排查
 

@@ -62,16 +62,16 @@
 | 读面 | run 读面带 runtime；`status` 列表行与头行、Web run 列表带 runtime（旧日志按 dsh 呈现）；Codex 节点会话页诚实降级；网页发起表单「运行时」chip 与预检在真实浏览器核验（切到 Codex 后预检重跑，本机无 Codex 告警，缺模板阻断照常显示） | 见 §8 |
 | 自动模式预算修复（2026-12-20） | Codex 首个自动模式 run：composer 1220 s / 61.5 万当量 token 采纳 `arch-latency-loop@1`；requirement 903 s 撞 900 s 墙钟被杀（token 仅 28.5%），`retry.on` 不含 timeout → run failed。[ADR-009](./decisions.md#adr-009) 决策 10：墙钟两段（软目标收尾 → 到点终止，`node_injected.scope=wall-clock`），req-analyst / arch 墙钟 900 → 3600 s（1.3.0），超时不再默认重试 | 后续策略已由 [ADR-035](./decisions.md#adr-035) 落地，见 §3.28 |
 
-### 3.31 M39 · 多模态任务输入与附件（ADR-039）｜当前状态：进行中
+### 3.31 M39 · 多模态任务输入与附件（ADR-039）｜当前状态：已收口
 
-用户于 2026-12-24 授权完整交付首期附件机制，优先用户体验与产品可维护性。M38 的评估关卡不因本任务改变。
+用户于 2026-12-24 授权完整交付首期附件机制，优先用户体验与产品可维护性。决策见 [ADR-039](./decisions.md#adr-039)，规则见设计 §8.4.1，落点见实现 §6.2.1。M38 的评估关卡不因本任务改变。
 
-| 任务 | 验收条件 |
-|---|---|
-| 设计先行 | Git 输入快照、manifest、草稿、上传事务、运行时原生图片路径、能力边界、读面与保留规则落入 ADR-039 / 设计 / 实现指南 |
-| 后端与运行时 | multipart 流式上传与校验；CLI/Web 同一快照入口；每次 attempt 物化；dsh/Codex 图片与文件真实协议路径；retry/resume/图修订保持输入；GC 与交付防误提交 |
-| Web 体验 | 组合输入框、多选/拖拽/粘贴、长文本折叠、卡片排序/重命名/说明、缩略图与安全预览、上传进度、失败重试、草稿恢复、重新发起复用、run 详情附件读面 |
-| 验证 | 零模型回归覆盖异常、边界、并发与兼容；实际浏览器走桌面/窄屏、图片/文档、草稿恢复、失败保留与重新发起关键路径；文档、README 与生成 references 同步 |
+| 关卡 | 已有证据 | 剩余工作与限制 |
+|---|---|---|
+| 设计先行 | ADR-039（修订一：dsh 注入挂点改为 `agent/pre-step` 瀑布，普通文件走路径）；设计 §8.4.1；实现 §5 / §6.2.1；节点协议 v1.2（`NODE_AGENT_INPUT_DIR`） | — |
+| 后端与运行时 | `src/web/multipart.ts` 有界流式解析（request 在先、文件顺序落盘，头部 / 前导 / 单文件 / 合计上限）；`src/repo/task-input.ts` 唯一快照写入口（hash-object → 临时索引 → commit-tree → update-ref，失败不更新 ref）；CLI 与 Web 共用 `--run/--input`；每次 attempt 物化到 `.lura-input/`，契约校验拒绝交付分支含该目录；GC 保留成功 run 的 input ref 并清理 24 小时前的上传暂存；dsh 插件 pre-step 注入原生图片；Codex 桥接 `localImage` / `--image` | 真模型图片理解未验证（无真跑授权）；Codex 桥接仅代码级核验（本机未装 Codex）；dsh 宿主注入仅源码级核验，部署自身的图片上限可能低于 50 MiB；附件下载整块读入内存，受 50 MiB 上限约束 |
+| Web 体验 | 组合输入框（Enter 发起 / Shift+Enter 换行 / IME 不误触）；按钮、拖拽（整页落点，dragenter/dragover 双取消；网页拖入图片还原为 image.png）、粘贴（文字 + 图片混合也保留文字）；同批部分拒绝不丢其余文件；卡片排序 / 重命名 / 说明；缩略图与安全预览（HTML / SVG 只下载）；上传进度；失败保留材料；localStorage + IndexedDB 草稿恢复；重新发起只传 run/index 与元数据；run 页附件读面；窄屏抽屉 | 图库页窄屏布局为既有问题，不在本次范围 |
+| 验证 | 零模型回归：`test/multipart`、`test/task-input`、`test/task-input-run`、`test/web-input`、`test/web-ui`、`test/codex-node-runner`、`packages/node-plugin/test/input`；真实浏览器（1280×720 与 390px）走通粘贴图片 / 文本、混合粘贴、文件选择器同批空文件拒绝提示、卡片内与整页两处拖放落点（Chromium 合成文件拖放）、排序 / 重命名 / 说明、刷新恢复、预览 / 下载、仅附件发起、multipart 进度 → 202 → 草稿清理、服务端拒绝保留材料、run 页读面、重新发起仅发元数据，服务端 input commit 树（无父根提交 / manifest v1 / files/NN）逐项核对；usage / README / 节点协议同步 | — |
 
 ### 3.28 节点预算策略落地（ADR-035）｜当前状态：已收口
 

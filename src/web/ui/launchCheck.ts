@@ -2,6 +2,7 @@ import type { LaunchCheck } from '../launch-check.ts';
 import type { RuntimeId } from '../../nodespec/runtime.ts';
 import { api, LaunchBlocked } from './api.ts';
 import { el } from './util.ts';
+import { inputVisionSummary } from '../input-vision-summary.ts';
 
 type Step = string | { command: string };
 type Guide = { title: string; steps: Step[] };
@@ -133,26 +134,30 @@ export function setupDetails(label: string, steps: Step[], check?: LaunchCheck):
   return details;
 }
 
-export function launchNotice(opts: { update: () => void; refresh?: () => void; studio?: boolean; runtime?: () => RuntimeId }) {
+export function launchNotice(opts: { update: () => void; refresh?: () => void; studio?: boolean; runtime?: () => RuntimeId; images?: () => boolean }) {
   const node = el('div', { class: 'launchNotice', 'aria-live': 'polite' });
   let generation = 0;
   let graph = '';
   let blocked = false;
   let pending = false;
+  let images = false;
 
   function show(check: LaunchCheck | null, manual: boolean): void {
     pending = false;
-    blocked = !!check?.block;
+    blocked = !!check?.block || (images && check?.inputVision?.imageDelivery === 'blocked');
     opts.update();
     node.replaceChildren();
     node.classList.toggle('isBlock', blocked);
+    if (images && check?.inputVision) {
+      node.append(el('div', { class: 'setupLine inputVisionNote' }, [inputVisionSummary(check.inputVision)]));
+    }
     const guide = launchGuide(check, opts.studio);
     if (!guide) {
       if (manual) node.append('未发现启动障碍。尚未验证模型连接和密钥。');
       return;
     }
     const retry = el('button', { type: 'button', class: 'setupRetry' }, ['重新检查']);
-    retry.addEventListener('click', () => void inspect(graph, true));
+    retry.addEventListener('click', () => { images = opts.images?.() === true; void inspect(graph, true); });
     node.append(el('div', { class: 'setupLine' }, [
       el('span', {}, [guide.title]), retry,
     ]));
@@ -167,6 +172,7 @@ export function launchNotice(opts: { update: () => void; refresh?: () => void; s
 
   async function inspect(id: string, manual = false): Promise<void> {
     graph = id;
+    images = opts.images?.() === true;
     const request = ++generation;
     pending = true;
     opts.update();
@@ -176,7 +182,7 @@ export function launchNotice(opts: { update: () => void; refresh?: () => void; s
     }, 500);
     let check: LaunchCheck | null;
     try {
-      check = await api.launchCheck(id, opts.studio, opts.runtime?.());
+      check = await api.launchCheck(id, opts.studio, opts.runtime?.(), images);
     } catch {
       check = null;
     } finally {

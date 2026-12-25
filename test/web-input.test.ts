@@ -1,0 +1,202 @@
+import { test, type TestContext } from 'node:test';
+import { strictEqual, ok, deepStrictEqual, match } from 'node:assert';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { startWebServer } from '../src/web/server.ts';
+import { initProject } from '../src/repo/project.ts';
+import { loadRegistry } from '../src/nodespec/registry.ts';
+import { packageRoot } from '../src/pkgroot.ts';
+import { git } from '../src/repo/git.ts';
+import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
+import type { RunDetail } from '../src/web/ui/api.ts';
+import { buildLaunchFormData } from '../src/web/ui/launchUpload.ts';
+
+stubDshOnPath();
+const PRESETS = join(packageRoot(), 'presets');
+const PNG = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
+
+async function setup(t: TestContext) {
+  const home = tmpRoot(t);
+  const dshHome = join(home, 'dsh');
+  mkdirSync(dshHome, { recursive: true });
+  const src = await makeSrcRepo(join(home, 'src'), { 'README.md': 'hello\n' });
+  const proj = await initProject({ home, slug: 'input-web', source: { kind: 'local', path: src.path } });
+  const server = await startWebServer({ home, presetsDir: PRESETS, dshHome, port: 0 });
+  t.after(() => server.close());
+  return { home, repoDir: proj.repoDir, base: `http://127.0.0.1:${server.port}` };
+}
+
+function multipart(parts: { name: string; value: Buffer | string; filename?: string; type?: string }[]): { body: Buffer; type: string } {
+  const chunks: Buffer[] = [];
+  for (const part of parts) {
+    chunks.push(Buffer.from(`--lura-boundary\r\nContent-Disposition: form-data; name="${part.name}"${part.filename === undefined ? '' : `; filename="${part.filename}"`}\r\n${part.type === undefined ? '' : `Content-Type: ${part.type}\r\n`}\r\n`));
+    chunks.push(Buffer.from(part.value));
+    chunks.push(Buffer.from('\r\n'));
+  }
+  chunks.push(Buffer.from('--lura-boundary--\r\n'));
+  return { body: Buffer.concat(chunks), type: 'multipart/form-data; boundary=lura-boundary' };
+}
+
+function upload(body: Record<string, unknown>, files: { name: string; type: string; bytes: Buffer }[] = []): { body: Buffer; type: string } {
+  return multipart([
+    { name: 'request', value: JSON.stringify(body), type: 'application/json' },
+    ...files.map((file) => ({ name: 'files', value: file.bytes, filename: file.name, type: file.type })),
+  ]);
+}
+
+async function post(base: string, request: { body: Buffer; type: string }): Promise<Response> {
+  return fetch(`${base}/api/projects/input-web/runs`, { method: 'POST', headers: { 'Content-Type': request.type }, body: request.body });
+}
+
+async function detail(base: string, run: string): Promise<RunDetail> {
+  const res = await fetch(`${base}/api/projects/input-web/runs/${run}`);
+  ok(res.ok, `detail ${res.status}: ${await res.clone().text()}`);
+  return await res.json() as RunDetail;
+}
+
+async function delivered(base: string, run: string, pid: number): Promise<RunDetail> {
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    const response = await fetch(`${base}/api/projects/input-web/runs/${run}`);
+    if (response.status === 404) {
+      const spawn = await fetch(`${base}/api/spawns/${pid}`);
+      if (spawn.ok) {
+        const record = await spawn.json() as { exited: boolean; code: number | null; output: string };
+        if (record.exited && record.code !== 0) throw new Error(`spawn exited ${record.code}: ${record.output}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      continue;
+    }
+    ok(response.ok, `detail ${response.status}: ${await response.clone().text()}`);
+    const value = await response.json() as RunDetail;
+    if (value.terminal !== null) return value;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`run ${run} did not finish`);
+}
+
+function inputRefs(repoDir: string): Promise<string> {
+  return git(['for-each-ref', '--format=%(refname)', 'refs/run/'], { gitDir: repoDir }).then(out =>
+    out.split('\n').filter(line => line.endsWith('/input')).join('\n'));
+}
+
+test('Web multipart 发起、输入读面、图片与下载安全边界形成闭环', async (t) => {
+  const ctx = await setup(t);
+  const files = [
+    { name: 'camera.png', type: 'image/png', bytes: Buffer.from(PNG) },
+    { name: 'notes.txt', type: 'text/plain', bytes: Buffer.from('第一行\0第二行\n', 'utf8') },
+    { name: 'unsafe.svg', type: 'image/svg+xml', bytes: Buffer.from('<svg onload="alert(1)"><script>alert(1)</script></svg>') },
+    { name: "O'Reilly (报价) v2.txt", type: 'text/plain', bytes: Buffer.from('quoted name\n', 'utf8') },
+  ];
+  const request = upload({
+    task: '', runtime: 'dsh', graph: 'code-single@1.0.0', fake: true,
+    attachments: [
+      { name: 'camera.png', mediaType: 'image/png', note: '界面参考' },
+      { name: 'notes.txt', mediaType: 'text/plain' },
+      { name: 'unsafe.svg', mediaType: 'image/svg+xml' },
+      { name: "O'Reilly (报价) v2.txt", mediaType: 'text/plain' },
+    ],
+  }, files);
+  const response = await post(ctx.base, request);
+  strictEqual(response.status, 202, await response.clone().text());
+  const launched = await response.json() as { runId: string };
+  const run = await delivered(ctx.base, launched.runId, (launched as { pid: number }).pid);
+  strictEqual(run.run?.input, run.input && 'commit' in run.input ? run.input.commit : undefined);
+  ok(run.input && 'files' in run.input);
+  if (!run.input || !('files' in run.input)) throw new Error('input missing');
+  deepStrictEqual(run.input.files.map(file => file.name), ['camera.png', 'notes.txt', 'unsafe.svg', "O'Reilly (报价) v2.txt"]);
+  strictEqual(run.run?.task, '');
+
+  const image = await fetch(`${ctx.base}/api/projects/input-web/runs/${launched.runId}/input/files/0`);
+  strictEqual(image.headers.get('content-type'), 'image/png');
+  ok(image.headers.get('content-disposition')?.startsWith('inline;'));
+  strictEqual(image.headers.get('x-content-type-options'), 'nosniff');
+  deepStrictEqual([...new Uint8Array(await image.arrayBuffer())], [...PNG]);
+
+  const svg = await fetch(`${ctx.base}/api/projects/input-web/runs/${launched.runId}/input/files/2`);
+  strictEqual(svg.headers.get('content-type'), 'application/octet-stream');
+  ok(svg.headers.get('content-disposition')?.startsWith('attachment;'));
+  strictEqual(svg.headers.get('x-content-type-options'), 'nosniff');
+
+  const quoted = await fetch(`${ctx.base}/api/projects/input-web/runs/${launched.runId}/input/files/3`);
+  match(
+    quoted.headers.get('content-disposition') ?? '',
+    /filename\*=UTF-8''O%27Reilly%20%28%E6%8A%A5%E4%BB%B7%29%20v2\.txt$/,
+  );
+
+  const text = await fetch(`${ctx.base}/api/projects/input-web/runs/${launched.runId}/input/files/1/text`);
+  strictEqual(text.status, 200);
+  deepStrictEqual(await text.json(), { text: '第一行第二行\n', truncated: false });
+  strictEqual((await fetch(`${ctx.base}/api/projects/input-web/runs/${launched.runId}/input/files/not-a-number`)).status, 404);
+  strictEqual((await fetch(`${ctx.base}/api/projects/input-web/runs/${launched.runId}/input/files/2/text`)).status, 415);
+  const staging = join(ctx.repoDir, 'input-tmp');
+  ok(!existsSync(staging) || readdirSync(staging).every(name => !name.startsWith('upload-')), '上传暂存已清理');
+
+  const before = await inputRefs(ctx.repoDir);
+  const bad = await post(ctx.base, upload({ task: '坏图', runtime: 'dsh', graph: 'code-single@1.0.0', fake: true, attachments: [{ name: 'bad.png', mediaType: 'image/png' }] }, [
+    { name: 'bad.png', type: 'image/png', bytes: Buffer.from('<html>not an image</html>') },
+  ]));
+  strictEqual(bad.status, 400);
+  ok(/签名/.test(await bad.text()));
+  strictEqual(await inputRefs(ctx.repoDir), before, '失败上传不留下 input ref');
+});
+
+test('浏览器真实 FormData 线格式可被服务端接受——两端共用同一表单构造函数', async (t) => {
+  const ctx = await setup(t);
+  // 走 undici 的 FormData 序列化（与浏览器一致：Blob 部分自动带 filename），不再手拼 multipart
+  const form = buildLaunchFormData({
+    task: '按浏览器线格式发起', runtime: 'dsh', graph: 'code-single@1.0.0', fake: true,
+    attachments: [{ name: 'camera.png', mediaType: 'image/png' }],
+  }, [new Blob([PNG], { type: 'image/png' })]);
+  const response = await fetch(`${ctx.base}/api/projects/input-web/runs`, { method: 'POST', body: form });
+  strictEqual(response.status, 202, await response.clone().text());
+  const launched = await response.json() as { runId: string; pid: number };
+  const run = await delivered(ctx.base, launched.runId, launched.pid);
+  ok(run.input && 'files' in run.input);
+  deepStrictEqual(run.input && 'files' in run.input ? run.input.files.map(file => file.name) : null, ['camera.png']);
+  strictEqual(run.run?.task, '按浏览器线格式发起');
+});
+test('Web 纯文本长任务也走快照；重新发起只复用清单 blob，不接受浏览器对象地址', async (t) => {
+  const ctx = await setup(t);
+  const plain = await fetch(`${ctx.base}/api/projects/input-web/runs`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: '只有任务文本', runtime: 'dsh', graph: 'code-single@1.0.0', fake: true }),
+  });
+  strictEqual(plain.status, 202, await plain.clone().text());
+  const first = await plain.json() as { runId: string; pid: number };
+  const firstRun = await delivered(ctx.base, first.runId, first.pid);
+  ok(firstRun.input && 'files' in firstRun.input);
+  deepStrictEqual(firstRun.input && 'files' in firstRun.input ? firstRun.input.files : null, []);
+
+  const imageResponse = await post(ctx.base, upload({ task: '', runtime: 'dsh', graph: 'code-single@1.0.0', fake: true, attachments: [{ name: 'camera.png', mediaType: 'image/png' }] }, [
+    { name: 'camera.png', type: 'image/png', bytes: Buffer.from(PNG) },
+  ]));
+  const imageRun = await imageResponse.json() as { runId: string; pid: number };
+  await delivered(ctx.base, imageRun.runId, imageRun.pid);
+  const source = await detail(ctx.base, imageRun.runId);
+  const original = source.input && 'files' in source.input ? source.input.files[0] : undefined;
+  ok(original);
+
+  // 纯复用没有字节可传，但仍走浏览器同一 multipart 入口（request 部分独占）
+  const reused = await fetch(`${ctx.base}/api/projects/input-web/runs`, {
+    method: 'POST',
+    body: buildLaunchFormData({ task: '换一个说明', runtime: 'dsh', graph: 'code-single@1.0.0', fake: true, attachments: [{ run: imageRun.runId, index: 0, name: 'renamed.png', note: '只改元数据' }] }, []),
+  });
+  strictEqual(reused.status, 202, await reused.clone().text());
+  const second = await reused.json() as { runId: string; pid: number };
+  const secondRun = await delivered(ctx.base, second.runId, second.pid);
+  const copied = secondRun.input && 'files' in secondRun.input ? secondRun.input.files[0] : undefined;
+  ok(copied);
+  strictEqual(copied.blob, original.blob);
+  strictEqual(copied.name, 'renamed.png');
+  strictEqual(copied.note, '只改元数据');
+
+  for (const attachments of [
+    [{ run: imageRun.runId, index: 99 }],
+    [{ run: 'missing-run', index: 0 }],
+    [{ run: imageRun.runId, index: 0, reusedBlob: original.blob }],
+  ]) {
+    const rejected = await post(ctx.base, upload({ task: '', runtime: 'dsh', graph: 'code-single@1.0.0', fake: true, attachments }));
+    strictEqual(rejected.status, 400, await rejected.clone().text());
+  }
+});

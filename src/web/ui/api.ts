@@ -7,8 +7,10 @@ import type { GraphDoc } from '../../graph/schema.ts';
 import type { Integration } from '../../repo/integration.ts';
 import type { ChatRow, SessionHeaderLine } from '../dshsessions.ts';
 import type { LaunchCheck } from '../launch-check.ts';
+import { buildLaunchFormData, launchUsesMultipart } from './launchUpload.ts';
 import type { RuntimeId } from '../../nodespec/runtime.ts';
 import type { InstParams, NodeParamDelta, NodeParamSet, ParamRevisionState } from '../../events/fold.ts';
+import type { AttachmentMetadata, StoredAttachment } from '../../task-input/contract.ts';
 
 export interface RunSummary {
   run: string;
@@ -96,6 +98,8 @@ export interface RunDetail {
     /** run 发起的节点运行时（run_started 推导；旧日志缺席 = dsh） */
     runtime?: RuntimeId;
   } | null;
+  /** ADR-039 输入快照读面；旧日志没有快照时为 null，快照损坏时只返回原因。 */
+  input?: { commit: string; files: StoredAttachment[] } | { error: string } | null;
   adopted: { graph: string; inst: string; path: string } | null;
   decision: unknown;
   /** 验证结论（D-14 裁决依据面）：逐 verdict 载体实例；null = 图不可回读诚实缺席。
@@ -175,8 +179,20 @@ export interface ArtifactsResp {
   metas: Record<string, { preset?: string; inputs?: Record<string, string> } | null>;
 }
 
+export interface InputSnapshotResp {
+  commit: string;
+  task: string;
+  files: StoredAttachment[];
+}
+
+export type PostAttachment =
+  | (AttachmentMetadata & { size: number })
+  | { run: string; index: number; name?: string; note?: string };
+
 export interface PostRunBody {
   task: string;
+  /** 有序附件计划。上传项只含元数据，字节由 multipart 的 files 部分按同序携带。 */
+  attachments?: PostAttachment[];
   /** 节点运行时（ADR-032）：dsh | codex；缺省 dsh */
   runtime?: RuntimeId;
   graph?: string;
@@ -235,6 +251,12 @@ export interface StudioSnapshot {
   graph?: GraphDoc;
   /** 上轮结果观测（server 内存态；失败呈现，成功安静） */
   lastTurn?: { turn: number; exitCode: number | null; timedOut: boolean; stderr: string; reply: string };
+}
+
+export interface PostRunResponse {
+  ok: boolean;
+  pid: number;
+  runId: string;
 }
 
 export interface SpawnStatus {
@@ -329,10 +351,42 @@ const runBase = (slug: string, runId: string): string =>
 export const artifactUrl = (slug: string, runId: string, path: string): string =>
   `${runBase(slug, runId)}/artifacts/${path.split('/').map(encodeURIComponent).join('/')}`;
 
+function postRunMultipart(
+  slug: string,
+  body: PostRunBody,
+  files: readonly Blob[],
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<PostRunResponse> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const form = buildLaunchFormData(body, files);
+    xhr.open('POST', `/api/projects/${encodeURIComponent(slug)}/runs`);
+    xhr.responseType = 'text';
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(event.loaded, event.total);
+    };
+    xhr.onerror = () => reject(new Error('网络连接中断，附件和任务已保留，请重试。'));
+    xhr.onabort = () => reject(new Error('上传已取消，附件和任务已保留。'));
+    xhr.onload = () => {
+      let value: unknown = null;
+      try { value = JSON.parse(xhr.responseText) as unknown; } catch { /* 下方按非 JSON 响应报错。 */ }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(value as PostRunResponse);
+        return;
+      }
+      const record = value !== null && typeof value === 'object' ? value as Record<string, unknown> : {};
+      const message = typeof record['error'] === 'string' ? record['error'] : `上传失败：${xhr.status} ${xhr.statusText}`;
+      if (record['check']) reject(new LaunchBlocked(message, record['check'] as LaunchCheck));
+      else reject(new Error(message));
+    };
+    xhr.send(form);
+  });
+}
+
 export const api = {
   /** 运行时预检（ADR-032）：studio 恒 dsh，不带 runtime 参数 */
-  launchCheck: (graph: string, studio = false, runtime?: RuntimeId) => {
-    const params = studio ? ['studio=1'] : [`graph=${encodeURIComponent(graph)}`, `runtime=${runtime ?? 'dsh'}`];
+  launchCheck: (graph: string, studio = false, runtime?: RuntimeId, images = false) => {
+    const params = studio ? ['studio=1'] : [`graph=${encodeURIComponent(graph)}`, `runtime=${runtime ?? 'dsh'}`, ...(images ? ['images=1'] : [])];
     return request<LaunchCheck>(`/api/launch-check?${params.join('&')}`, {
       cache: 'no-store', signal: AbortSignal.timeout(5000),
     });
@@ -343,12 +397,14 @@ export const api = {
   models: (runtime: RuntimeId = 'dsh') => request<ModelEnv>(`/api/models?runtime=${runtime}`),
   runs: (slug: string) =>
     request<{ slug: string; runs: RunSummary[] }>(`/api/projects/${encodeURIComponent(slug)}/runs`),
-  postRun: (slug: string, body: PostRunBody) =>
-    request<{ ok: boolean; pid: number }>(`/api/projects/${encodeURIComponent(slug)}/runs`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    }),
+  postRun: (slug: string, body: PostRunBody, files: readonly Blob[] = [], onUploadProgress?: (loaded: number, total: number) => void) =>
+    !launchUsesMultipart(body, files)
+      ? request<PostRunResponse>(`/api/projects/${encodeURIComponent(slug)}/runs`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+      : postRunMultipart(slug, body, files, onUploadProgress),
   spawnStatus: (pid: number) => request<SpawnStatus>(`/api/spawns/${pid}`),
   branches: (slug: string) =>
     request<{ branches: string[] }>(`/api/projects/${encodeURIComponent(slug)}/branches`),
@@ -396,6 +452,15 @@ export const api = {
       body: JSON.stringify({ ...(base !== undefined ? { base } : {}) }),
     }),
   detail: (slug: string, runId: string) => request<RunDetail>(runBase(slug, runId)),
+  input: (slug: string, runId: string) => request<InputSnapshotResp>(`${runBase(slug, runId)}/input`),
+  inputFileUrl: (slug: string, runId: string, index: number, download = false) =>
+    `${runBase(slug, runId)}/input/files/${index}${download ? '?download=1' : ''}`,
+  inputText: async (slug: string, runId: string, index: number): Promise<string> => {
+    const res = await fetch(`${runBase(slug, runId)}/input/files/${index}/text`);
+    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `文本预览失败：${res.status}`);
+    const body = await res.json() as { text?: string };
+    return body.text ?? '';
+  },
   /** 集成状态（合入/推送/PR 读面）：into/branch 为本地工作副本视角参数，缺省只出 origin 视角 */
   integration: (slug: string, runId: string, into?: string, branch?: string) => {
     const params: string[] = [];

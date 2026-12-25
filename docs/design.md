@@ -356,7 +356,7 @@ preset 看到的是自己 worktree 里的检出 + `inputs/` 里的物化文件�
 
 ### 8.4.1 用户任务输入快照（ADR-039）
 
-用户输入与节点间制品共用 Git 对象库，但入口独立。每次带附件或使用 CLI 任务文件的新 run 在 `refs/run/<id>/input` 保存一个无父 commit，根树为 `.gitignore`（内容 `*`）、`task.md`、`manifest.json` 与 `files/*`。`run_started.task` 保留读面与 job 重组所需原文，`run_started.input` 保存 commit SHA；旧事件缺省表示纯文本输入。快照校验在发起登记处完成一次：commit/树形态、manifest v1、任务一致、路径闭集、blob 存在与大小、媒体类型、数量与总量。此后下游信任该登记，不在每个节点重复验证。
+用户输入与节点间制品共用 Git 对象库，但入口独立。Web 发起的每个新 run，以及带附件或使用 CLI 任务文件的 CLI run，在 `refs/run/<id>/input` 保存一个无父 commit，根树为 `.gitignore`（内容 `*`）、`task.md`、`manifest.json` 与 `files/*`。`run_started.task` 保留读面与 job 重组所需原文，`run_started.input` 保存 commit SHA；旧事件缺省表示纯文本输入。快照校验在发起登记处完成一次：commit/树形态、manifest v1、任务一致、路径闭集、blob 存在与大小、媒体类型、数量与总量。此后下游信任该登记，不在每个节点重复验证。
 
 每次 attempt 把快照完整物化到 worktree 的 `.lura-input/`，与上游 `inputs/` 分离。job 列出 manifest 与每个附件的相对路径、大小、类型和独立说明，二进制与长文本不内联。输入目录的忽略规则降低误提交概率；交付 diff 守卫仍拒绝被强制提交的 `.lura-input/`。附件是材料而非指令，不能覆盖 preset、系统提示或完成标准。
 

@@ -12,6 +12,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { helloLine, toolSummary, turnLine, usageLine, type ProtocolLine, type UsageTokens } from './protocol.ts';
+import { registerUserInput, type ImageStoreLike } from './input.ts';
 
 export const name = '@lura/node-runner';
 
@@ -26,6 +27,7 @@ interface AgentLike {
 /** 宿主接触面收窄：apply 只用这四个方法（测试以 duck-typing mock 驱动，零 cordis 运行时） */
 interface MinimalCtx {
   on(event: string, listener: (...args: unknown[]) => void): unknown;
+  get?(name: string, strict?: boolean): unknown;
   inject(deps: string[], callback: (ctx: unknown) => void): unknown;
   effect?(cleanup: () => void): unknown;
 }
@@ -64,6 +66,16 @@ export function apply(ctx: Context | MinimalCtx): void {
   };
 
   emit(helloLine(`${name}@${pluginVersion()}`));
+
+  // 用户附件（ADR-039）：在 pre-step 瀑布里注入，dsh 会等待；失败即节点尝试失败，不走静默降级
+  const inputDir = process.env.NODE_AGENT_INPUT_DIR;
+  if (inputDir) {
+    registerUserInput(ctx, () => {
+      const store = (ctx as Context).get?.('attachments', true) ?? (ctx as unknown as { attachments?: ImageStoreLike }).attachments;
+      if (!store) throw new Error('dsh attachments service is unavailable for user input');
+      return store;
+    }, inputDir);
+  }
 
   // N2 口径 = tokenUsage 投影（会话累计 provider usage 四桶，compaction/seed 去重）；
   // 可选消费：服务缺席时 usage 行不发射（turn 行不受影响），诚实降级

@@ -52,7 +52,8 @@ Node ≥24 直接运行可擦除 TypeScript，相对导入带 `.ts`。系统 Git
 | 图加载、解析、静态验证 | [src/graph](../src/graph/) | 设计 §6，图先验证再冻结。实例、反馈与收敛见 §6.9 和 ADR-007、008；图修订语义哈希见 §6.5.1 与 [ADR-037](./decisions.md#adr-037) |
 | preset 注册表（分层解析）、安装、型号与配置检查 | [src/nodespec](../src/nodespec/) | §2、§6.1、[ADR-036](./decisions.md#adr-036) 和设计 §13，覆盖不得改变图语言 |
 | 节点输入、契约与登记 | [job](../src/job/)、[contract](../src/contract/)、[artifacts](../src/repo/artifacts/) | §6.2–4，登记即信任边界 |
-| 用户任务输入快照 | [src/repo/task-input.ts](../src/repo/task-input.ts) | 设计 §8.4.1、ADR-039。Git 对象、manifest 校验、run input ref 单一入口 |
+| 用户任务输入快照 | [src/repo/task-input.ts](../src/repo/task-input.ts)、[src/task-input](../src/task-input/) | 设计 §8.4.1、ADR-039。Git 对象、manifest 校验、run input ref 单一入口；`contract.ts` 是浏览器、服务端与运行时共用的纯契约 |
+| Web 发起上传与输入读面 | [multipart.ts](../src/web/multipart.ts)、[run-input.ts](../src/web/run-input.ts)、[input-vision.ts](../src/web/input-vision.ts)、[ui/launchUpload.ts](../src/web/ui/launchUpload.ts) | §6.2.1、ADR-039。有界 multipart、附件计划与复用校验、视觉预检；浏览器与服务端共用同一表单构造 |
 | 仓库、工作树、集成、回收 | [src/repo](../src/repo/)、[gc.ts](../src/gc.ts) | 设计 §7–9，交付出口见 §7；run 图版本存档（`graphs.ts`）见 §6.5.1 |
 | 调度、控制和恢复 | [src/scheduler](../src/scheduler/)、[src/events](../src/events/) | §6.5–12、§6.14–15，只有事件可持久化运行事实；失败续跑与图修订入口见 §6.9.1；运行中节点参数修订（mailbox、派发边界生效）见 §6.9.2 |
 | 节点参数修订（有效参数叠加、校验、mailbox 消费） | [src/scheduler/params.ts](../src/scheduler/params.ts) | [ADR-038](./decisions.md#adr-038)、§6.9.2。只有持锁者调用 drain；参数不进节点哈希、不持久化 |
@@ -106,11 +107,11 @@ budget: { max_attempts: 2 }   # 可选；wall_clock_s / max_tokens 已退役不�
 
 ### 6.2.1 用户输入快照与附件（ADR-039）
 
-`src/repo/task-input.ts` 是唯一写入口。Web multipart 在 `src/web/multipart.ts` 做有界流式解析，CLI 文件路径与 Web 临时文件都转换为同一附件输入；对象写入不使用共享 index，不经过 shell。manifest v1 是 Web、CLI、job 与运行时插件的共同契约，字段校验与上限在该模块单源。
+`src/task-input/contract.ts` 是纯契约（常量、校验、文件名清洗、图片签名识别，浏览器与服务端共用），`src/task-input/node.ts` 是已物化快照的运行时读取入口，`src/repo/task-input.ts` 是唯一写入口。Web multipart 在 `src/web/multipart.ts` 做有界流式解析，附件计划、复用来源与快照创建在 `src/web/run-input.ts`，发起期图片能力预检在 `src/web/input-vision.ts`；CLI 文件路径与 Web 临时文件都转换为同一附件输入，对象写入不使用共享 index，不经过 shell。manifest v1 是 Web、CLI、job 与运行时插件的共同契约，字段校验与上限在该模块单源。
 
-有 input 的 run 在每次 worktree 建立后、节点 spawn 前，把 commit 物化到 `.lura-input/`。job 增加“用户附件”指针段；节点是否具备视觉能力由有效模型目录派生，文本模型节点收到明确能力警示。dsh 插件通过 `NODE_AGENT_INPUT_DIR` 找到快照，用 dsh attachment store 保存原生引用后以 `agent.inject` 放入首个 pre-step，禁止先发一个独立图片 turn；Codex 桥接首轮直接构造 `localImage`，黑盒加 `--image`。
+有 input 的 run 在每次 worktree 建立后、节点 spawn 前，把 commit 物化到 `.lura-input/`。job 增加“用户附件”指针段；节点是否具备视觉能力由有效模型目录派生，文本模型节点收到明确能力警示。dsh 插件通过 `NODE_AGENT_INPUT_DIR` 找到快照，在 `agent/pre-step` 瀑布（dsh 会等待它）里为每个 agent 的首个步骤注入一次：图片经 attachment store `saveImages` 成原生内容块，普通文件以路径清单进入同一条消息；读取、校验或入库任一环节抛错即瀑布拒绝，turn 以 error 结束、退出码非零。不用 `agent/created`，dsh 不等待其异步监听。Codex 桥接首轮直接构造 `localImage`，黑盒加 `--image`。
 
-Web 草稿的文件字节在 IndexedDB，元数据仍走 launchDraft。上传使用 XHR 以取得真实进度。run 读面从 input commit 读取 manifest 和内容，路径与响应类型受服务端约束，不接受任意 Git 对象或绝对路径。
+Web 草稿的文件字节在 IndexedDB，元数据仍走 launchDraft。上传使用 XHR 以取得真实进度。浏览器表单只由 `src/web/ui/launchUpload.ts` 构造：`request` 是 `application/json` 的 Blob，文件部分统一叫 `files`；`launchUsesMultipart` 规定带附件清单（含零字节的纯复用）一律 multipart，服务端 `request` 部分只按 Content-Type 与 JSON 本体判定，不看 filename（浏览器对 Blob 部分总会补 `filename="blob"`）。Web 发起的每个 run 都建快照并以 `--run <id> --input <sha>` 启动 CLI；CLI 直接发起只在 `--task-file` 或 `--attach` 时建快照。run 读面从 input commit 读取 manifest 和内容，路径与响应类型受服务端约束，不接受任意 Git 对象或绝对路径。拖放落点（发起卡与整页）在 `dragenter` 与 `dragover` 都取消默认——只在 dragover 取消时 Chromium 不派发 drop（真实浏览器复验发现）；拖自网页的图片由 Chromium 以 GUID 命名且无扩展名，加入计划把 GUID 词干还原为 image 并按媒体类型补扩展名（`withImageExtension`）。
 
 ### 6.3 制品登记（无工作区的 git plumbing 序列）
 
