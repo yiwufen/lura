@@ -38,7 +38,7 @@
 | ADR-028 | 独立评估流水线：以用户裁决为锚点 | 现行 | [#adr-028](#adr-028) |
 | ADR-029 | Web 节点失败说明按每次尝试的证据呈现 | 现行 | [#adr-029](#adr-029) |
 | ADR-030 | 在发起处检查运行条件，在失败处给出修复步骤 | 现行 | [#adr-030](#adr-030) |
-| ADR-031 | Git 信道的沙箱能力前提与执行受阻证据 | 现行（修订一）；第 7 项待裁定 | [#adr-031](#adr-031) |
+| ADR-031 | Git 信道的沙箱能力前提与执行受阻证据 | 现行（修订一、二）；第 7 项待裁定 | [#adr-031](#adr-031) |
 | ADR-032 | 节点运行时适配器：从 dsh 单底座到多运行时 | 现行 | [#adr-032](#adr-032) |
 | ADR-033 | 产品更名 Lura：品牌与技术运行时解绑 | 现行；旧标识迁移待裁定 | [#adr-033](#adr-033) |
 | ADR-034 | 失败 run 的断点续跑 | 现行（续命沿用当前图修订） | [#adr-034](#adr-034) |
@@ -46,7 +46,7 @@
 | ADR-036 | preset 注册表分层：随包为底、用户目录覆盖 | 现行 | [#adr-036](#adr-036) |
 | ADR-037 | run 图修订：派发期冻结与显式版本切换 | 现行 | [#adr-037](#adr-037) |
 | ADR-038 | 运行中节点参数修订：派发边界生效与 run 级 mailbox | 现行 | [#adr-038](#adr-038) |
-| ADR-039 | 多模态任务输入与附件快照 | 现行（修订一 2026-12-25） | [#adr-039](#adr-039) |
+| ADR-039 | 多模态任务输入与附件快照 | 现行（修订一、二 2026-12-25） | [#adr-039](#adr-039) |
 
 ## 一、存储基座
 
@@ -339,13 +339,13 @@
 **状态**　部分被 [ADR-035](#adr-035) 替代：决策 7 的角色档位已退役，决策 10 的软目标只对显式 `--node-time` 生效；interrupt、回收与退避细则仍现行。
 
 <a id="adr-016"></a>
-### ADR-016 · run 发起时的节点级覆盖：模型、思考深度、token 上限与时限（2026-09-08，M26；修订一至四 2026-09-08/09；修订五 2026-11-06）
+### ADR-016 · run 发起时的节点级覆盖：模型、思考深度、token 上限与时限（2026-09-08，M26；修订一至四 2026-09-08/09；修订五 2026-11-06；修订六 2026-12-25）
 
 **决策**
 1. 覆盖键 = 节点名，仅显式选图可用：`--node-model <节点>=<provider>/<型号>`、`--node-effort <节点>=<off|high|max>`、`--node-budget <节点>=<tokens>`、`--node-time <节点>=<秒>`。缺省两段式（composer 现场构图）发起时节点未定，传了即拒绝。fanout 节点的覆盖对全部实例轨生效。覆盖是 run 参数，不进图 DSL、不进 preset 契约。
 2. 维度收敛为模型直选 + 思考深度（修订一）：不设档位别名。`--node-budget` 设定节点 token 上限，`--node-time` 设定节点墙钟（修订三）；ADR-035 起 preset 的对应字段不执法，这两项是唯一的显式预算约束，未指定的走异常兜底。max_attempts 不覆盖，重试权威在图 retry 声明。执法机制不变（BudgetGuard 80% 软着陆、100% cancel、墙钟软目标收尾 → 到点 SIGTERM→宽限→SIGKILL，软目标见 ADR-009 决策 10），判断仍在 supervisor。
 3. 模型目录（修订二）：可选模型清单不硬编，运行时从 dsh 环境聚合，与 dsh web 同源。node-spec `model:` 字段语义为节点默认型号（具体 id），run 覆盖替换之，无能力约束语义。
-4. image 能力发起期硬拦截（修订四）：能力 = 声明，不从型号本质推断，orchestra 不自维护能力事实，只读 dsh 的 `inputModalities` 声明（pi-ai 的 `input` 同义，缺省 `["text"]`）。node-spec 可选 `model_requires: [vision]`。有效型号 = run 覆盖 ?? node-spec `model` ?? 全局缺省档。有效型号目录命中且声明无 image 则拒绝启动；目录外或无声明则放行并提示。CLI run 在图加载后拦截，web 侧同一纯函数预检；resume 与 confirm 续跑不改判。dsh 请求期拒图为既有兜底。
+4. image 能力发起期硬拦截（修订四；修订六补充事实源）：能力 = 声明，不从型号本质推断，orchestra 不自维护能力事实，只读有效模型目录的 `inputModalities` 声明（pi-ai 的 `input` 同义，缺省 `["text"]`）；dsh 内置供应商未覆盖时的默认型号声明从已安装 dsh 包公开导出读取，读取不到只诚实回退为纯文本，不推断视觉能力（ADR-025 决策 2）。node-spec 可选 `model_requires: [vision]`。有效型号 = run 覆盖 ?? node-spec `model` ?? 全局缺省档。有效型号目录命中且声明无 image 则拒绝启动；目录外或无声明则放行并提示。CLI run 在图加载后拦截，web 侧同一纯函数预检；resume 与 confirm 续跑不改判。dsh 请求期拒图为既有兜底。
 5. 事实源与换档机制迁移（修订五，见 ADR-025）：dsh ≥0.2 废弃 settings.yaml。读侧主事实源 = orchestra-node profile 的 `cordis.patch.yml`；写侧 = `agent-default-model` 单 entry patch。实例 settings 文档全量透传机制废弃。
 6. 溯源走事件：`run_started` 记 `node_models`、`node_efforts`、`node_budgets`、`node_times`；resume 与 confirm 从日志回放，事件优先于 CLI 重传。不新增持久状态字段。
 7. web 发起面 = dsh 新建会话 hero 蓝本：前置条件 chip + 输入卡主角（任务文本）+ 底部控件行；选图后内嵌图可视化，节点可点开配置卡（模型、思考深度、token 上限、时限），空 = 模型与深度跟随 preset，预算走异常兜底（ADR-035），只发送显式覆盖。
@@ -418,7 +418,7 @@
 
 **决策**
 1. dsh 版本窗口 = ≥0.2.x，旧版显式拒载：版本探测读包根 `package.json` 的 `version`。拒载点 = run 与 spawn 前置检查 + doctor，报错明示升级或降级路径。不留 0.1.x 双轨。
-2. 读侧主事实源 = profile patch：`<DSH_HOME>/profiles/orchestra-node/cordis.patch.yml` 的 llm-pi-ai `config.providers` 与 llm-deepseek 系 entry 的 `models` 覆盖。pi-ai 内置数据目录降级为 inputModalities 的补充源。settings 迁移发生在首次 boot 的 active profile，多 profile 分裂时聚合以 orchestra-node patch 为主并做跨 profile 矛盾检测，不代迁。
+2. 读侧主事实源 = profile patch：`<DSH_HOME>/profiles/orchestra-node/cordis.patch.yml` 的 llm-pi-ai `config.providers` 与 llm-deepseek 系 entry 的 `models` 覆盖。pi-ai 内置数据目录降级为 inputModalities 的补充源。llm-deepseek 无 patch `models` 覆盖时，模型目录从已安装 dsh 的 `@deepseek-ai/dsh-llm-deepseek` 公开配置导出读取默认型号、显示名与 `inputModalities`（优先配置字段元数据的默认值，其次 `plainOptions(Config({})).models`），只保留 id、名称与输入模态；模块缺失或结构不可读时诚实回退为纯文本缺省目录，不凭空声明视觉能力。settings 迁移发生在首次 boot 的 active profile，多 profile 分裂时聚合以 orchestra-node patch 为主并做跨 profile 矛盾检测，不代迁。
 3. 写侧换档 = `agent-default-model` 单 entry patch（`config: {provider, model, reasoningEffort?}`），在 spawn 期生成。"实例 settings 文档全量透传 + settings entry path"机制废弃，换档从"集成"变"组合"。
 4. 矛盾红灯：诚实降级为 deepseek 缺省目录只保留给无任何第三方配置痕迹的机器。检测到迁移痕迹（`settings.yaml.imported`）或任一 profile patch 有 llm-pi-ai entry 而聚合目录缺该组，则显式拒绝或警告。
 5. doctor 只读命令 + run 前轻检：doctor 查版本窗口、事实源健康度、凭据原位、spawn patch 生效（patch 前后 `--dump-config` 对比）。run 前做零成本文件矛盾检查并拒跑。
@@ -431,7 +431,7 @@
 **状态**　现行。替代 ADR-016 修订二的事实源与透传机制。
 
 <a id="adr-031"></a>
-### ADR-031 · Git 信道的沙箱能力前提与执行受阻证据（2026-12-18，含修订一）
+### ADR-031 · Git 信道的沙箱能力前提与执行受阻证据（2026-12-18，含修订一、二）
 
 <a id="win-permissions"></a>
 
@@ -441,9 +441,13 @@ Windows 上所有真实图节点统一使用 `danger-full-access`。此项替代
 
 - 每次调度真实图节点时，仅向节点子进程环境传入 `DSH_PERMISSION_MODE=danger-full-access`，省去 `--add-dir`。适用于显式图、自动规划和采纳后的图、重试与续跑的新进程，覆盖纯文件、Git 和混合输出，以及黑盒与增强两种 profile。独立图工坊会话和 FAKE 不在此范围。不得改写宿主环境、全局 profile 或用户设置。
 - dsh 0.2.0-rc.1 的 headless 不识别 `--permission-mode`，其基础配置与 0.3.0-rc.4 均读取该环境变量。它覆盖继承的同名值，设置当前节点的部署默认权限，子进程可能继续继承。自定义 profile 或权限预设可能改变实际权限。
-- 按内置预设，节点及其命令能以当前账户权限修改工作区外的文件，可能影响源仓、其他任务、凭据与共享 Git 配置。只运行可信任务、仓库、图和模板。CLI 和 Web 在运行前告知风险，doctor 说明请求的权限，不宣称已验证交付能力。保持原有契约、失败分类、进程控制和存储布局。
+- 按内置预设，节点及其命令能以当前账户权限修改工作区外的文件，可能影响源仓、其他任务、凭据与共享 Git 配置。只运行可信任务、仓库、图和模板。CLI 和 doctor 在运行前说明该权限策略，不宣称已验证交付能力。保持原有契约、失败分类、进程控制和存储布局。
 - 依据：Windows 离线对照实验（实测底账由 Git 历史保存）。dsh 0.3.0-rc.4 的 Windows ACL 仅向文件工具开放额外目录；在临时 linked worktree 用该版本 PowerShell 执行器运行相同的暂存和提交命令，`workspace-write` 创建外部 `index.lock` 失败（128），全权限下退出 0。此证据仅覆盖执行器，不含真实模型。
 - 退出条件：待默认沙箱能在实际布局下完成提交，或单根设计获批且通过验证，再复议撤销全权限。
+
+**修订二　Web 界面不呈现底层权限实现与风险提示**（2026-12-25，用户裁定）
+
+实际 Windows 权限策略不变，仍按修订一执行。Web 发起与运行界面不展示底层权限模式、全权限或可修改工作区外文件等实现细节与风险提示，Web 预检不再产生该项提示；用户界面只呈现与其操作直接相关的信息。CLI 与 doctor 的安全说明继续保留。
 
 **原决策**（第 3、6 项由修订一部分替代）
 
@@ -457,7 +461,7 @@ Windows 上所有真实图节点统一使用 `danger-full-access`。此项替代
 
 **理由**　工作目录与 bare 仓的实例索引、对象库、共享引用物理分离，默认沙箱在命令启动前拒绝写额外根；Git 节点会话能正常结束，交付检查另行判定。修订一选择临时全权限是为了让 Windows 原生交付可用；它扩大了节点权限，所以用告知、信任前提与退出条件把风险摆在明处。
 
-**状态**　修订一现行。第 7 项（单根 Git 布局、Linux/WSL2 过渡）待裁定。
+**状态**　修订一、二现行。第 7 项（单根 Git 布局、Linux/WSL2 过渡）待裁定。
 
 <a id="adr-032"></a>
 ### ADR-032 · 节点运行时适配器：从 dsh 单底座到多运行时（2026-12-19）
@@ -596,13 +600,13 @@ Windows 上所有真实图节点统一使用 `danger-full-access`。此项替代
 4. **草稿**　字段与附件元数据沿用 localStorage；文件字节保存在 IndexedDB。刷新后两者重新合并，字节缺失时卡片明确标错并禁止静默提交。上传/发起失败保留草稿，成功发现新 run 后一起清理。浏览器存储不可用时仅保留当前页面内存并提示刷新可能丢失。
 5. **物化与消费**　每次 attempt 在全新 worktree 的 `.lura-input/` 下物化完整快照。快照内 `.gitignore` 忽略全部输入，防止误入交付分支。job 只带任务与指针清单，不内联附件内容。所有节点均可读取原始材料；resume、retry、继续执行与图修订沿用原快照，不重新上传、不重新解释。
 6. **运行时路径**（修订一 2026-12-25，按 dsh 实际接口改写：原「普通文件由 dsh 投影为只读路径句柄」与「在首个任务前注入」没有对应的宿主能力）　dsh 增强模式由节点插件在 `agent/pre-step` 瀑布里、每个 agent 首个步骤发出模型请求前注入一次：图片经 dsh attachment store `saveImages` 保存为原生图像内容块；dsh 没有通用文件的原生引用，普通文件以工作区相对路径、大小、类型与说明写入同一条用户消息，由 agent 按路径读取。dsh 等待该瀑布，注入必然先于首次模型请求；不用 `agent/created`，因为 dsh 不等待其异步监听、其失败只记警告。Codex 桥接使用 `localImage`，黑盒回退使用 `codex exec --image`；通用文件均通过工作区路径读取。dsh 黑盒模式不能证明图片可被模型接收，含图片时发起期阻止并指引安装增强件；文档附件不受此限。Codex 桥接回退黑盒时仍传全部图片。dsh 部署自身的图片数量与字节上限可能低于本产品上限，超限由第 7 条的失败路径如实暴露。
-7. **能力诚实**　含图片时沿用有效模型目录声明。未声明 image 的节点仍收到图片路径、manifest 与“当前模型无视觉能力，不得声称已查看图像”的明确提示；需要视觉的 preset 仍由 `model_requires: [vision]` 硬拦截。Web 预检展示无视觉能力节点数量，不把上传成功等同于模型已理解。任何原生附件入库或注入失败都使节点尝试失败，不 catch-and-ignore：读取、校验、`saveImages` 任一环节抛错都让 pre-step 瀑布拒绝，dsh 的 turn 以 error 结束、进程退出码非零，supervisor 按失败分类。
+7. **能力诚实**（修订二 2026-12-25，用户裁定界面文案）　含图片时沿用有效模型目录声明。未声明 image 的节点仍收到图片路径、manifest 与“当前模型无视觉能力，不得声称已查看图像”的明确提示；需要视觉的 preset 仍由 `model_requires: [vision]` 硬拦截。Web 预检只在送图受阻或确定存在不支持图片的节点时给出简洁、可操作提示；自动图、能力全部支持或声明未知时不展示泛化免责文案。任何原生附件入库或注入失败都使节点尝试失败，不 catch-and-ignore：读取、校验、`saveImages` 任一环节抛错都让 pre-step 瀑布拒绝，dsh 的 turn 以 error 结束、进程退出码非零，supervisor 按失败分类。
 8. **上限与安全**　缺省最多 20 个附件、单文件 50 MiB、合计 100 MiB、任务文本 1 MiB 字符上限、单附件说明 4,000 字符。文件名取末段、Unicode NFC、清除控制字符与 Windows 非法字符，序号前缀保证同名不覆盖。只接受常规文件，拒绝 symlink、空文件、畸形 multipart、未知字段与超限请求。图片必须同时具有受支持媒体类型与匹配的文件签名。Web 下载使用 attachment 或安全图片响应与 `nosniff`，HTML/SVG 不内联预览。附件内容视为不可信材料，不得覆盖系统、preset 与节点指令。
 9. **读面与保留**　run 详情展示任务、附件清单与独立说明，支持安全图片查看、受限文本预览和原文件下载。成功 run 的 input ref 与 mainline、artifacts、graphs 同属长期保留面；失败 run 沿用最近 5 个全量保留策略。dsh/Codex 自身会话附件存储由各运行时管理，Lura GC 不触碰。
 
 **理由**　附件属于用户输入事实，若只存在浏览器或工作区，刷新、重试与独立验收会看到不同材料。Git commit 同时提供不可变性、内容去重、事件指针与既有回收边界；每次 attempt 重新物化则保持零共享状态。浏览器先存草稿、提交时一次上传，避免半成品暂存与孤儿对象。运行时原生图片路径保证“文件已上传”和“模型能看到”之间有真实协议连接。
 
-**状态**　现行。修订一（2026-12-25）按 dsh 实际接口改写决策 6，并补决策 7 的失败语义。
+**状态**　现行。修订一（2026-12-25）按 dsh 实际接口改写决策 6，并补决策 7 的失败语义；修订二（2026-12-25）收窄 Web 预检提示，只为送图受阻或确定不支持图片的节点展示可操作提示。
 
 ## 六、验证纪律与独立评估
 

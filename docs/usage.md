@@ -105,7 +105,7 @@ lura --version          # 核对版本
 
 API key 由 dsh 管，Lura 不复制也不代管任何密钥。key 在 `~/.dsh/.credentials.yaml` 里，来源有两种：在 `dsh web` 里登录一次（它会写这个文件），或者在模型配置里用 `apiKeyEnv` 指向一个环境变量，这时启动 Lura 的终端里要有这个变量。不确定配好没有，跑 `lura doctor`，它会告诉你凭据文件在不在。
 
-没特别配置时，所有节点用 `deepseek-official/deepseek-v4-flash`。全局缺省模型写在 dsh 的 orchestra-node profile 里（`~/.dsh/profiles/orchestra-node/cordis.patch.yml` 的 `agent-default-model`，有 provider、model 和思考深度三个字段），想换就改这一项。`lura models` 列出你这里实际能用的全部型号。
+没特别配置时，所有节点用 `deepseek-official/deepseek-flash`（DeepSeek-V4.1-Flash）。全局缺省模型写在 dsh 的 orchestra-node profile 里（`~/.dsh/profiles/orchestra-node/cordis.patch.yml` 的 `agent-default-model`，有 provider、model 和思考深度三个字段），想换就改这一项。`lura models` 列出你这里实际能用的全部型号。
 
 想用自己的模型或第三方 API：先在 dsh 里把 provider 配好（在 `dsh web` 的设置里配最方便），再跑 `lura doctor --fix`，它把 dsh web 那边的模型配置抄给 orchestra-node profile（重跑 `presets install` 也会同步）。这一步不能省，在 dsh web 里配的模型属于 web profile，不抄过来 Lura 读不到；`doctor` 会检查这一点。
 
@@ -192,7 +192,7 @@ git log --oneline main..run/<id>/mainline
 
 启动时会打一行当前是哪种模式。dsh 运行时装了节点代理插件（需要 pnpm）是增强模式，每个节点的用量和结束原因统计得更细；没装就是黑盒模式，按退出码和时限判断节点成败。Codex 运行时用随包发布的桥接（`codex app-server`）走同一条节点代理协议，是增强模式；桥接文件缺失或带 `--no-plugin` 时回退 `codex exec` 黑盒。各种模式的交付结果一样。
 
-dsh 运行时模型没配的话用的是 `deepseek-official/deepseek-v4-flash`；Codex 运行时用 Codex CLI 自己配置的缺省型号（发起时读取并固定）。换模型见[模型与凭据](#模型与凭据)。
+dsh 运行时模型没配的话用的是 `deepseek-official/deepseek-flash`；Codex 运行时用 Codex CLI 自己配置的缺省型号（发起时读取并固定）。换模型见[模型与凭据](#模型与凭据)。
 
 ```bash
 # 需求 → 实现 → 独立验证；验证不过带着测试报告回去重修，最多 3 轮
@@ -257,7 +257,7 @@ lura web
 
 <a id="windows-permissions"></a>
 
-**Windows 权限提示**　为让节点能在独立工作树中提交 Git 变更，CLI 和 Web 对所有真实任务节点设置子进程环境变量 `DSH_PERMISSION_MODE=danger-full-access`（Codex 运行时不用这个变量，改为给 `codex` 传 `-s danger-full-access`，效果相同）。即使只生成文件、自动规划、测试、重试或续跑，也会使用该模式。节点环境中的同名值会被覆盖，子进程可能继续继承。自定义 dsh 配置可能影响实际权限。全局配置保持不变。按 dsh 内置预设，节点及其命令可用当前账户权限修改工作区以外的文件，包括源仓、其他任务和本地配置。仅运行可信的任务、仓库、图和模板。
+**Windows 权限提示**　为让节点能在独立工作树中提交 Git 变更，CLI 对所有真实任务节点设置子进程环境变量 `DSH_PERMISSION_MODE=danger-full-access`（Codex 运行时不用这个变量，改为给 `codex` 传 `-s danger-full-access`，效果相同）。即使只生成文件、自动规划、测试、重试或续跑，也会使用该模式。节点环境中的同名值会被覆盖，子进程可能继续继承。自定义 dsh 配置可能影响实际权限。全局配置保持不变。按 dsh 内置预设，节点及其命令可用当前账户权限修改工作区以外的文件，包括源仓、其他任务和本地配置。仅运行可信的任务、仓库、图和模板。Web 界面不展示该底层权限说明，实际执行策略不变。
 
 独立的图工坊会话和模拟运行（`--fake`）不注入此变量。Linux 和 macOS 的权限策略保持不变。历史任务仍按当次执行记录解释权限错误。
 
@@ -289,7 +289,7 @@ lura web
 
 任务框下方的「+」添加附件；把文件拖到发起卡片上也行，工作台整页都可以落；截图后在任务框里直接粘贴，图片就变成一张附件卡。一次最多 20 个，单个不超过 50 MiB，合计不超过 100 MiB。超出的那几个会被拒掉并在卡片下方说明原因，同一批里其余文件照常加入。
 
-每张卡片有缩略图（图片）或类型缩写、文件名、类型和大小。文件名可以改；说明框里写「以这张图为准」「这是旧版接口」这类提示，节点会连同名一起看到。上下箭头调顺序，顺序就是清单顺序，也是节点看到的顺序。眼睛图标预览：图片直接看，文本类文件显示前 64 KiB；下载图标取回原文件。HTML、SVG 这类可执行内容只给下载，不内联显示。只带附件、不写任务也能发起，列表里显示为「附件任务」。
+每张卡片有缩略图（图片）或类型缩写、文件名、类型和大小。文件名可以改；说明框可以补充这份材料的用途或上下文（可选），节点会连同文件名一起看到。上下箭头调顺序，顺序就是清单顺序，也是节点看到的顺序。眼睛图标预览：图片直接看，文本类文件显示前 64 KiB；下载图标取回原文件。HTML、SVG 这类可执行内容只给下载，不内联显示。只带附件、不写任务也能发起，列表里显示为「附件任务」。
 
 PNG、JPEG、WebP、GIF 四种图片作为图片输入送给模型；PDF、Office、SVG、压缩包、代码、数据等一律按普通文件交付，节点拿到的是工作区里的路径和你的说明，模型不会「看到」它们的版面。dsh 黑盒模式（没装节点代理插件）下图片无法确认送达模型，带图片发起会被拦下并说明原因，装好增强件或移除图片再发。选了具体的图以后，带图片的任务会在预检里列出哪些节点的模型没声明视觉能力，这些节点只读路径和说明，不会假装看过图。
 
@@ -609,7 +609,7 @@ usage: models [--runtime <dsh|codex>] [--home <dir>]
 
 ```
 deepseek-official
-  deepseek-official/deepseek-v4-flash   （全局缺省档）
+  deepseek-official/deepseek-flash      （全局缺省档）
   deepseek-official/deepseek-v4-pro
 zai-coding-cn
   zai-coding-cn/glm-4.7
@@ -617,7 +617,7 @@ zai-coding-cn
 ```
 
 - 目录来自两处：orchestra-node profile 的 patch（`~/.dsh/profiles/orchestra-node/cordis.patch.yml` 里的 `llm-pi-ai`、`llm-deepseek`）和 dsh 包里内置的数据。在 dsh web 里配的第三方模型属于 web profile，这里看不到，`doctor` 会提醒。
-- 全局缺省是同一个 patch 里的 `agent-default-model`；没写或者写坏了，就是 `deepseek-official/deepseek-v4-flash`。
+- 全局缺省是同一个 patch 里的 `agent-default-model`；没写或者写坏了，就是 `deepseek-official/deepseek-flash`。
 - `· vision` 只在明确声明了图片输入时才标，没声明的一律当纯文本。想让某个视觉型号被认出来，在 patch 里给它声明 `inputModalities` 或 `input`（和 dsh web 设置里是同一个字段）。
 - `--runtime codex`：目录来自 `codex app-server` 的 `model/list`，由随包桥接去问（零模型调用，和节点真正启动时走同一条路）。没装 Codex 或 app-server 起不来时如实列空并说明原因，不会拿 dsh 的目录顶上；没登录照列，末尾加一行 `提示: codex 未登录（codex login）`；空目录意味着这时不能做型号覆盖，缺省档也钉不住（发起时有一句警告），节点会用 Codex 自己的缺省型号。
 
