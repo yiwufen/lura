@@ -49,7 +49,7 @@ export function partitionRuns(projects: { slug: string; runs: RunSummary[] }[]):
   return { gate, running, recent };
 }
 
-const runTitle = (r: RunSummary): string => (r.task !== null && r.task.length > 0 ? truncate(r.task, 42) : r.run);
+const runTitle = (r: RunSummary): string => (r.task === '' ? '附件任务' : r.task !== null && r.task.length > 0 ? truncate(r.task, 42) : r.run);
 
 export function renderDashboard(main: HTMLElement): () => void {
   const listBox = el('div', {});
@@ -63,6 +63,18 @@ export function renderDashboard(main: HTMLElement): () => void {
   // 内容收窄成居中的 dashCol：宽屏右缘不再留大片空白，左右留白对称（row/section 共享同一阅读宽）
   const scroll = el('div', { class: 'contentScroll dashScroll' }, [el('div', { class: 'dashCol' }, [greeting, launchCard, listBox])]);
   main.append(scroll);
+  // 整页可落文件：拖到卡片之外也进发起表单（卡片自己的落点已 stopPropagation，不会重复添加）
+  const carriesFiles = (event: DragEvent): boolean => Array.from(event.dataTransfer?.types ?? []).includes('Files');
+  const acceptFileDrag = (event: DragEvent): void => { if (carriesFiles(event)) event.preventDefault(); };
+  scroll.addEventListener('dragenter', acceptFileDrag);
+  scroll.addEventListener('dragover', acceptFileDrag);
+  scroll.addEventListener('drop', event => {
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    form.addFiles(files);
+    form.focus();
+  });
 
   let alive = true;
   let timer: ReturnType<typeof setInterval> | undefined;

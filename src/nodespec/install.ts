@@ -33,7 +33,7 @@ export { repoPresetsDir } from './registry.ts';
 export const RETIRED_DIR = '.retired';
 
 /** 冒烟档模型（roadmap D-5）：profile patch 无 agent-default-model 时的读面回落（显示/拦截基线） */
-export const SMOKE_MODEL = { provider: 'deepseek-official', model: 'deepseek-v4-flash' } as const;
+export const SMOKE_MODEL = { provider: 'deepseek-official', model: 'deepseek-flash' } as const;
 
 /** 思考深度（dsh reasoningEffort 词汇；缺省 high 由 dsh 侧解析） */
 export const REASONING_EFFORTS: readonly string[] = ['off', 'high', 'max'];

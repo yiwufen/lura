@@ -5,6 +5,7 @@
  * 制品搬运全部复用，零分叉；不新增节点类型、图机制或事件类型。
  */
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { NodeExecutable } from '../scheduler/process.ts';
 import { graphNodePermissionMode } from '../scheduler/process.ts';
 import { realNodeExecutable } from '../scheduler/exec.ts';
@@ -29,6 +30,8 @@ import {
   readCodexModelCatalog,
 } from './codexmodels.ts';
 import { resolveExecutable } from '../pathenv.ts';
+import { codexImageArgs } from '../../packages/codex-node-runner/src/input.ts';
+import { INPUT_DIR } from '../task-input/contract.ts';
 
 export const RUNTIME_IDS = ['dsh', 'codex'] as const;
 export type RuntimeId = (typeof RUNTIME_IDS)[number];
@@ -193,6 +196,8 @@ const codexRuntime: RuntimeAdapter = {
     if (model !== undefined) args.push('-m', model);
     if (o.effort !== undefined) args.push('-c', `model_reasoning_effort=${o.effort}`);
     if (persona !== undefined) args.push('-c', `developer_instructions=${persona}`);
+    const inputDir = join(o.cwd, INPUT_DIR);
+    if (!o.enhanced && existsSync(join(inputDir, 'manifest.json'))) args.push(...codexImageArgs(inputDir));
     args.push('--skip-git-repo-check', o.jobText);
     return { exe: { file: 'codex', args }, env: { ORCH_NODE: '1' } };
   },

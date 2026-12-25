@@ -19,6 +19,7 @@ if (jobText === undefined) {
 const sandbox = env('ORCH_CODEX_SANDBOX');
 const code = await runBridge({
   jobText,
+  inputDir: env('NODE_AGENT_INPUT_DIR'),
   eventsFile: env('NODE_AGENT_EVENTS_FILE'),
   ctrlSocket: env('NODE_AGENT_CTRL_SOCKET'),
   model: env('ORCH_CODEX_MODEL'),

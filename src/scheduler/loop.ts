@@ -58,6 +58,9 @@ import type { FakePlan, FakePluginPlan } from '../fake/plan.ts';
 import { parseBehavior } from '../fake/plan.ts';
 import { defaultHome } from '../repo/project.ts';
 import { loadRegistry } from '../nodespec/registry.ts';
+import { readTaskInput } from '../repo/task-input.ts';
+import { INPUT_DIR, MAX_ATTACHMENT_BYTES } from '../task-input/contract.ts';
+import { catalogEntryOf } from '../nodespec/dshmodels.ts';
 
 /**
  * 派发循环（roadmap T2.2，design §10.3）——运行时的心脏。
@@ -81,6 +84,8 @@ export interface RunGraphOptions {
   graphText?: string;
   graphSource?: string;
   task: string;
+  /** 新 run 的用户输入快照 commit（ADR-039）；续跑只认 run_started，不接受替换。 */
+  input?: string;
   jobs?: number;
   runId?: string;
   fake?: { behaviors?: Record<string, string>; plugins?: Record<string, FakePluginPlan> } | null;
@@ -551,6 +556,13 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     throw new Error(`runGraph: project has no base commit (empty entry); graph ${g.id} requires one`);
   }
   // 节点级覆盖（ADR-016 修订）：resume 时日志事件优先——覆盖是 run 的既定事实，续跑不改判
+  const task = prior?.task ?? opts.task;
+  if (task === undefined) throw new Error('runGraph: run_started has no task on record');
+  const inputCommit = prior ? prior.input : opts.input;
+  if (prior && opts.input !== undefined && opts.input !== prior.input) {
+    throw new Error('runGraph: resume cannot replace the registered user input snapshot');
+  }
+  const inputSnapshot = inputCommit !== undefined ? await readTaskInput(opts.repoDir, inputCommit) : null;
   const nodeModels = prior?.nodeModels ?? opts.nodeModels;
   const nodeEfforts = prior?.nodeEfforts ?? opts.nodeEfforts;
   const nodeBudgets = prior?.nodeBudgets ?? opts.nodeBudgets;
@@ -597,7 +609,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       run,
       graph: g.id,
       base,
-      task: opts.task,
+      task,
+      ...(inputCommit !== undefined ? { input: inputCommit } : {}),
       fake: opts.fake != null,
       ...(nodeModels !== undefined && Object.keys(nodeModels).length > 0 ? { node_models: nodeModels } : {}),
       ...(nodeEfforts !== undefined && Object.keys(nodeEfforts).length > 0 ? { node_efforts: nodeEfforts } : {}),
@@ -921,6 +934,11 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     if (filePaths.length > 0) {
       await materialize(opts.repoDir, artifactsRef(run), join(wtPath, 'inputs'), { paths: filePaths });
     }
+    if (inputSnapshot !== null) {
+      await materialize(opts.repoDir, inputSnapshot.commit, join(wtPath, INPUT_DIR), {
+        maxBufferBytes: MAX_ATTACHMENT_BYTES + 1024 * 1024,
+      });
+    }
 
     // fanout 分工事实（ADR-008 决策 9）：指针纪律——指向 source 制品与序号
     let fanoutFact: { index: number; total: number; sourceTreePath: string } | undefined;
@@ -956,7 +974,22 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       node: node.name,
       branch,
       base: sproutBase,
-      task: opts.task,
+      task,
+      ...(inputSnapshot !== null && inputSnapshot.manifest.files.length > 0
+        ? {
+            userInput: {
+              manifest: inputSnapshot.manifest,
+              vision: (() => {
+                const adapter = getRuntime(runtime);
+                const raw = state.nodeParams.nodeModels?.[node.name] ?? node.spec.model;
+                const composite = raw === undefined
+                  ? `${adapter.baseModel().provider}/${adapter.baseModel().model}`
+                  : resolveRuntimeModel(runtime, raw);
+                return catalogEntryOf(adapter.modelCatalog(), composite)?.inputModalities.includes('image') ?? false;
+              })(),
+            },
+          }
+        : {}),
       inputs: jobInputs,
       ...(priorFailure !== undefined ? { priorFailure } : {}),
       ...(fanoutFact !== undefined ? { fanout: fanoutFact } : {}),
@@ -1072,7 +1105,13 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       };
     }
     // ORCH_RUN（v4，ADR-009 决策 8）：节点构建镜像时打 org.dsh-orchestra.run=<runId> label 的数据源（回收契约）
-    env = { ...env, NODE_AGENT_EVENTS_FILE: eventsFile, NODE_AGENT_CTRL_SOCKET: sockPath, ORCH_RUN: run };
+    env = {
+      ...env,
+      NODE_AGENT_EVENTS_FILE: eventsFile,
+      NODE_AGENT_CTRL_SOCKET: sockPath,
+      ORCH_RUN: run,
+      ...(inputSnapshot !== null ? { NODE_AGENT_INPUT_DIR: join(wtPath, INPUT_DIR) } : {}),
+    };
 
     // 节点预算（ADR-035）：preset 档位不执法，只有 run 覆盖是显式约束，其余走异常兜底；
     // 软目标只在显式 --node-time 时存在（ADR-009 决策 10），兜底时限不定时收尾

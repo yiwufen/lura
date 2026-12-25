@@ -6,11 +6,11 @@
  * 仅绑定 127.0.0.1（本机单用户，绑定边界即安全边界）。
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { defaultHome, syncMirror, classifySource } from '../repo/project.ts';
-import { artifactsRef } from '../repo/refs.ts';
+import { artifactsRef, inputRef } from '../repo/refs.ts';
 import { git, gitBuffer } from '../repo/git.ts';
 import { lsArtifacts, sortArtifactsByInst } from '../repo/artifacts/materialize.ts';
 import { EventLog } from '../events/log.ts';
@@ -43,8 +43,25 @@ import { ArchiveTail, dshSessionsDir, findSessionArchive, listSessionArchives, r
 import { StudioSession, newStudioSessionId, studioArchiveRoot, studioDir, STUDIO_ARTIFACT, readArtifact, type StudioTurnResult } from '../studio/session.ts';
 import type { ChatRow } from './dshsessions.ts';
 import { taskExcerpt } from './ui/util.ts';
+import { readTaskInput, readTaskInputAttachment } from '../repo/task-input.ts';
+import { isNativeImage, validateTaskText } from '../task-input/contract.ts';
+import { genRunId } from '../scheduler/loop.ts';
+import { MultipartError, multipartBoundary, receiveMultipart } from './multipart.ts';
+import { parseAttachmentPlan, RunHttpError, snapshotFromPlan } from './run-input.ts';
+import { checkInputVision } from './input-vision.ts';
 
 const HOST = '127.0.0.1';
+
+/** RFC 5987 ext-value：文件名按 UTF-8 百分号编码，除 attr-char 外全部转义。 */
+function encodeRfc5987(value: string): string {
+  let out = '';
+  for (const byte of new TextEncoder().encode(value)) {
+    const attr = (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5a) ||
+      (byte >= 0x61 && byte <= 0x7a) || [0x21, 0x23, 0x24, 0x26, 0x2b, 0x2d, 0x2e, 0x5e, 0x5f, 0x60, 0x7c, 0x7e].includes(byte);
+    out += attr ? String.fromCharCode(byte) : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
+  }
+  return out;
+}
 
 /** stop_requested 属于整次运行，只有启动与退出之间的请求才与这次尝试有关。 */
 function attemptEvidence(events: Event[]) {
@@ -81,7 +98,12 @@ function jsonResponse(res: ServerResponse, status: number, body: unknown): void 
 
 async function readBody(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c as Buffer);
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).byteLength;
+    if (size > 8 * 1024 * 1024) throw new RunHttpError('JSON 请求超过 8 MiB 上限', 413);
+    chunks.push(c as Buffer);
+  }
   if (chunks.length === 0) return {};
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
@@ -470,9 +492,156 @@ export function startWebServer(opts: {
       .finally(() => inFlightTurns.delete(s.id));
   }
 
+  async function postRun(req: IncomingMessage, res: ServerResponse, slug: string, repoDir: string): Promise<void> {
+    let staging: string | undefined;
+    let snapshot: Awaited<ReturnType<typeof snapshotFromPlan>> | null = null;
+    let spawned = false;
+    let runId = '';
+    try {
+      let raw: unknown;
+      let plan: ReturnType<typeof parseAttachmentPlan> | undefined;
+      let uploadFiles: readonly string[] = [];
+      const contentType = req.headers['content-type'];
+      if (contentType !== undefined && contentType.toLowerCase().startsWith('multipart/form-data')) {
+        const boundary = multipartBoundary(contentType);
+        let prepared: ReturnType<typeof prepareLaunch> | undefined;
+        const received = await receiveMultipart(req, boundary, join(repoDir, 'input-tmp'), (bytes) => {
+          try {
+            raw = JSON.parse(bytes.toString('utf8')) as unknown;
+          } catch {
+            throw new RunHttpError('request 部分不是有效 JSON');
+          }
+          plan = parseAttachmentPlan(raw);
+          prepared = prepareLaunch(raw, plan);
+          return plan.uploads.length;
+        });
+        staging = received.staging;
+        uploadFiles = received.files;
+        if (prepared === undefined || plan === undefined) throw new RunHttpError('缺少发起参数');
+        return await finishLaunch(prepared, plan, uploadFiles);
+      }
+      raw = await readBody(req);
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new RunHttpError('body must be JSON');
+      plan = parseAttachmentPlan(raw);
+      if (plan.order.length > 0) throw new RunHttpError('附件发起必须使用 multipart/form-data');
+      return await finishLaunch(prepareLaunch(raw, plan), plan, uploadFiles);
+
+      function prepareLaunch(value: unknown, attachments: ReturnType<typeof parseAttachmentPlan>): {
+        task: string;
+        runtime: RuntimeId;
+        fake: boolean;
+        tail: string[];
+      } {
+        if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new RunHttpError('body must be JSON');
+        const b = value as Record<string, unknown>;
+        const task = typeof b.task === 'string' ? b.task.trim() : '';
+        try {
+          validateTaskText(task, attachments.order.length);
+        } catch (error) {
+          throw new RunHttpError((error as Error).message);
+        }
+        if (task.length === 0 && attachments.order.length === 0) throw new RunHttpError('task required（仅附件发起可省略）');
+        let runtime: RuntimeId;
+        try {
+          runtime = parseRuntimeId(typeof b.runtime === 'string' ? b.runtime : undefined);
+        } catch (error) {
+          throw new RunHttpError((error as Error).message);
+        }
+        const tail: string[] = [];
+        if (typeof b.graph === 'string' && b.graph.length > 0) tail.push('--graph', b.graph);
+        if (typeof b.base === 'string' && b.base.length > 0) tail.push('--base', b.base);
+        const fake = b.fake === true;
+        if (fake) tail.push('--fake');
+        if (typeof b.budget === 'number' && Number.isInteger(b.budget) && b.budget > 0) tail.push('--budget', String(b.budget));
+        if (typeof b.inject === 'string' && b.inject.length > 0) tail.push('--inject', b.inject);
+        if (typeof b.jobs === 'number' && Number.isInteger(b.jobs) && b.jobs > 0) tail.push('--jobs', String(b.jobs));
+        const overrides = parseNodeOverrides(
+          b,
+          runtime,
+          opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
+        );
+        if (!overrides.ok) throw new RunHttpError(overrides.error);
+        if (
+          (overrides.models.size > 0 || overrides.efforts.size > 0 || overrides.budgets.size > 0 || overrides.times.size > 0) &&
+          (typeof b.graph !== 'string' || b.graph.length === 0)
+        ) {
+          throw new RunHttpError('nodeModels/nodeEfforts/nodeBudgets/nodeTimes 需要显式 graph（缺省路径由 composer 现场构图）');
+        }
+        if (b.fake !== true) {
+          const graph = typeof b.graph === 'string' ? b.graph : undefined;
+          const check = checkLaunch({ ...checkOptions, graph, runtime, allowFile: true });
+          if (check.block) throw new RunHttpError('任务尚未发起，请检查运行环境。', 400, check);
+        }
+        if (typeof b.graph === 'string' && b.graph.length > 0) {
+          try {
+            const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
+            const frozen = existsSync(b.graph)
+              ? loadGraph(readFileSync(b.graph, 'utf8'), registry, { ctx: b.graph })
+              : loadNamedGraph(b.graph, registry, home);
+            const vision = checkVisionRequirement(
+              frozen.nodes.map((n) => ({ name: n.name, spec: n.spec })),
+              Object.fromEntries(overrides.models),
+              runtime === 'codex'
+                ? readCodexModelCatalog()
+                : readModelCatalog({
+                    profilePatch: opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
+                  }),
+              getRuntime(runtime).baseModel(),
+            );
+            if (vision.errors.length > 0) {
+              throw new RunHttpError(`模型能力拦截（model_requires）：${vision.errors.join('；')}`);
+            }
+          } catch (error) {
+            if (error instanceof RunHttpError) throw error;
+            // 预检尽力而为：图/注册表解析异常交 CLI
+          }
+        }
+        if (overrides.models.size > 0) tail.push('--node-model', [...overrides.models].map(([n, t]) => `${n}=${t}`).join(','));
+        if (overrides.efforts.size > 0) tail.push('--node-effort', [...overrides.efforts].map(([n, t]) => `${n}=${t}`).join(','));
+        if (overrides.budgets.size > 0) tail.push('--node-budget', [...overrides.budgets].map(([n, t]) => `${n}=${t}`).join(','));
+        if (overrides.times.size > 0) tail.push('--node-time', [...overrides.times].map(([n, s]) => `${n}=${s}`).join(','));
+        if (presetsDir !== undefined) tail.push('--presets', presetsDir);
+        return { task, runtime, fake, tail };
+      }
+
+      async function finishLaunch(
+        launch: { task: string; runtime: RuntimeId; fake: boolean; tail: string[] },
+        attachments: ReturnType<typeof parseAttachmentPlan>,
+        files: readonly string[],
+      ): Promise<void> {
+        runId = genRunId();
+        if (existsSync(join(home, 'projects', slug, 'events', `${runId}.jsonl`))) {
+          throw new RunHttpError('run id 冲突，请重试', 409);
+        }
+        snapshot = await snapshotFromPlan(repoDir, home, slug, runId, launch.task, attachments, files);
+        if (!launch.fake && launch.runtime === 'dsh' &&
+            snapshot.manifest.files.some((file) => isNativeImage(file.mediaType)) && !getRuntime(launch.runtime).probe().enhanced) {
+          throw new RunHttpError('dsh 黑盒模式无法确认图片已送达模型；请安装 orchestra-node 增强件，或移除图片附件');
+        }
+        const args = [
+          'run', '--project', slug, '--run', runId, '--input', snapshot.commit,
+          '--home', home, '--runtime', launch.runtime, ...launch.tail,
+        ];
+        const pid = spawnCli(args);
+        spawned = true;
+        jsonResponse(res, 202, { ok: true, pid, runId });
+      }
+    } catch (error) {
+      if (snapshot !== null && !spawned && runId !== '') {
+        await git(['update-ref', '-d', inputRef(runId)], { gitDir: repoDir }).catch(() => undefined);
+      }
+      const status = error instanceof RunHttpError || error instanceof MultipartError ? error.status : 500;
+      const check = error instanceof RunHttpError ? error.check : undefined;
+      jsonResponse(res, status, { error: (error as Error).message, ...(check !== undefined ? { check } : {}) });
+    } finally {
+      if (staging !== undefined) rmSync(staging, { recursive: true, force: true });
+    }
+  }
+
   const server = createServer((req, res) => {
     void handle(req, res).catch((e: Error) => {
-      jsonResponse(res, 500, { error: e.message });
+      const status = e instanceof RunHttpError || e instanceof MultipartError ? e.status : 500;
+      jsonResponse(res, status, { error: e.message });
     });
   });
 
@@ -499,7 +668,12 @@ export function startWebServer(opts: {
       resetCodexVersionCache();
       resetCodexAuthCache();
       resetCodexModelCatalogCache();
-      return jsonResponse(res, 200, checkLaunch({ ...checkOptions, graph, runtime, studio: url.searchParams.get('studio') === '1' }));
+      const studio = url.searchParams.get('studio') === '1';
+      const check = checkLaunch({ ...checkOptions, graph, runtime, studio });
+      if (!studio && url.searchParams.get('images') === '1') {
+        check.inputVision = checkInputVision({ graph, runtime, home, presetsDir });
+      }
+      return jsonResponse(res, 200, check);
     }
 
     // /api/projects —— GET = 项目清单；POST = 添加项目（目录选择或 Git URL → spawn CLI init，动作面纪律）
@@ -856,93 +1030,9 @@ export function startWebServer(opts: {
         return jsonResponse(res, 200, { intoOrigin });
       }
 
-      // POST /api/projects/:slug/runs —— spawn CLI run（run id 由列表刷新发现）
+      // POST /api/projects/:slug/runs —— 快照登记后 spawn CLI；multipart 与 JSON 共用预检
       if (req.method === 'POST' && parts[3] === 'runs' && parts.length === 4) {
-        const body = await readBody(req);
-        if (body === null || typeof body !== 'object') {
-          return jsonResponse(res, 400, { error: 'body must be JSON' });
-        }
-        const b = body as Record<string, unknown>;
-        const task = typeof b.task === 'string' ? b.task.trim() : '';
-        if (task.length === 0) return jsonResponse(res, 400, { error: 'task required' });
-        let runtime: RuntimeId;
-        try {
-          runtime = parseRuntimeId(typeof b.runtime === 'string' ? b.runtime : undefined);
-        } catch (e) {
-          return jsonResponse(res, 400, { error: (e as Error).message });
-        }
-        const args = ['run', '--project', slug, '--task', task, '--home', home, '--runtime', runtime];
-        if (typeof b.graph === 'string' && b.graph.length > 0) args.push('--graph', b.graph);
-        if (typeof b.base === 'string' && b.base.length > 0) args.push('--base', b.base);
-        if (b.fake === true) args.push('--fake');
-        if (typeof b.budget === 'number' && Number.isInteger(b.budget) && b.budget > 0) {
-          args.push('--budget', String(b.budget));
-        }
-        if (typeof b.inject === 'string' && b.inject.length > 0) args.push('--inject', b.inject);
-        if (typeof b.jobs === 'number' && Number.isInteger(b.jobs) && b.jobs > 0) {
-          args.push('--jobs', String(b.jobs));
-        }
-        // 节点级覆盖（ADR-016 修订）：服务端封闭集合校验（诚实 400，优于 CLI 子进程秒死）；
-        // 仅显式 graph 的 run 可带（与 CLI 同判）
-        const overrides = parseNodeOverrides(
-          b,
-          runtime,
-          opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
-        );
-        if (!overrides.ok) return jsonResponse(res, 400, { error: overrides.error });
-        if (
-          (overrides.models.size > 0 || overrides.efforts.size > 0 || overrides.budgets.size > 0 || overrides.times.size > 0) &&
-          (typeof b.graph !== 'string' || b.graph.length === 0)
-        ) {
-          return jsonResponse(res, 400, {
-            error: 'nodeModels/nodeEfforts/nodeBudgets/nodeTimes 需要显式 graph（缺省路径由 composer 现场构图）',
-          });
-        }
-        if (b.fake !== true) {
-          const graph = typeof b.graph === 'string' ? b.graph : undefined;
-          const check = checkLaunch({ ...checkOptions, graph, runtime, allowFile: true });
-          if (check.block) return jsonResponse(res, 400, { error: '任务尚未发起，请检查运行环境。', check });
-        }
-        // 能力拦截预检（ADR-016 修订四）：与 CLI 同一纯函数（权威拦截在 CLI，此处即时 400）；
-        // 图解析失败静默跳过——图校验语义归 CLI 诚实报错，预检不重复
-        if (typeof b.graph === 'string' && b.graph.length > 0) {
-          try {
-            const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
-            const frozen = existsSync(b.graph)
-              ? loadGraph(readFileSync(b.graph, 'utf8'), registry, { ctx: b.graph })
-              : loadNamedGraph(b.graph, registry, home);
-            const vision = checkVisionRequirement(
-              frozen.nodes.map((n) => ({ name: n.name, spec: n.spec })),
-              Object.fromEntries(overrides.models),
-              runtime === 'codex'
-                ? readCodexModelCatalog()
-                : readModelCatalog({
-                    profilePatch: opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
-                  }),
-              getRuntime(runtime).baseModel(),
-            );
-            if (vision.errors.length > 0) {
-              return jsonResponse(res, 400, { error: `模型能力拦截（model_requires）：${vision.errors.join('；')}` });
-            }
-          } catch {
-            // 预检尽力而为：图/注册表解析异常交 CLI
-          }
-        }
-        if (overrides.models.size > 0) {
-          args.push('--node-model', [...overrides.models].map(([n, t]) => `${n}=${t}`).join(','));
-        }
-        if (overrides.efforts.size > 0) {
-          args.push('--node-effort', [...overrides.efforts].map(([n, t]) => `${n}=${t}`).join(','));
-        }
-        if (overrides.budgets.size > 0) {
-          args.push('--node-budget', [...overrides.budgets].map(([n, t]) => `${n}=${t}`).join(','));
-        }
-        if (overrides.times.size > 0) {
-          args.push('--node-time', [...overrides.times].map(([n, s]) => `${n}=${s}`).join(','));
-        }
-        if (presetsDir !== undefined) args.push('--presets', presetsDir);
-        const pid = spawnCli(args);
-        return jsonResponse(res, 202, { ok: true, pid });
+        return postRun(req, res, slug, repoDir);
       }
 
       // /api/projects/:slug/runs/:id/...
@@ -976,6 +1066,11 @@ export function startWebServer(opts: {
           const decision = decisionInst
             ? await readArtifactJson(repoDir, ref, `${decisionInst}/routing-decision.json`)
             : null;
+          const input = state.run?.input !== undefined
+            ? await readTaskInput(repoDir, state.run.input)
+                .then((snapshot) => ({ commit: snapshot.commit, files: snapshot.manifest.files }))
+                .catch((error: Error) => ({ error: `输入快照不可用：${error.message}` }))
+            : null;
           const verdicts = await collectRunVerdicts({
             repoDir,
             runId,
@@ -997,6 +1092,7 @@ export function startWebServer(opts: {
             summary: summarize(runId, view),
             resumePermissionMode: state.run && !state.run.fake && !state.terminal ? graphNodePermissionMode() : undefined,
             run: state.run,
+            input,
             adopted: state.adopted,
             decision,
             verdicts,
@@ -1030,6 +1126,70 @@ export function startWebServer(opts: {
               ...(i.params ? { params: i.params } : {}),
             })),
           });
+        }
+
+        // 输入读面只接受清单序号；浏览器不能把任意路径或 Git 对象 id 传给服务端。
+        const inputSnapshot = async () => {
+          const commit = state.run?.input;
+          if (commit === undefined) throw new Error('该 run 没有输入快照');
+          return readTaskInput(repoDir, commit);
+        };
+        if (req.method === 'GET' && parts[5] === 'input' && parts.length === 6) {
+          try {
+            const snapshot = await inputSnapshot();
+            return jsonResponse(res, 200, { commit: snapshot.commit, task: snapshot.task, files: snapshot.manifest.files });
+          } catch (error) {
+            return jsonResponse(res, 404, { error: (error as Error).message });
+          }
+        }
+        if (req.method === 'GET' && parts[5] === 'input' && parts[6] === 'files' && parts.length === 8) {
+          const rawIndex = parts[7]!;
+          if (!/^(?:0|[1-9][0-9]*)$/.test(rawIndex)) return jsonResponse(res, 404, { error: '附件序号无效' });
+          try {
+            const snapshot = await inputSnapshot();
+            const index = Number(rawIndex);
+            const { file, bytes } = await readTaskInputAttachment(repoDir, snapshot, index);
+            const download = url.searchParams.get('download') === '1';
+            const inlineImage = !download && isNativeImage(file.mediaType);
+            res.writeHead(200, {
+              'Content-Type': inlineImage ? file.mediaType : 'application/octet-stream',
+              'Content-Length': String(bytes.byteLength),
+              'Content-Disposition': `${inlineImage ? 'inline' : 'attachment'}; filename="attachment"; filename*=UTF-8''${encodeRfc5987(file.name)}`,
+              'X-Content-Type-Options': 'nosniff',
+              'Cross-Origin-Resource-Policy': 'same-origin',
+              'Content-Security-Policy': "sandbox; default-src 'none'",
+              'Cache-Control': 'private, max-age=31536000, immutable',
+            });
+            // execFile 的 buffer 输出本身是 Buffer：直接写出，避免 50 MiB 附件再复制一份
+            res.end(Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+            return;
+          } catch (error) {
+            return jsonResponse(res, 404, { error: (error as Error).message });
+          }
+        }
+        if (req.method === 'GET' && parts[5] === 'input' && parts[6] === 'files' && parts[8] === 'text' && parts.length === 9) {
+          const rawIndex = parts[7]!;
+          if (!/^(?:0|[1-9][0-9]*)$/.test(rawIndex)) return jsonResponse(res, 404, { error: '附件序号无效' });
+          try {
+            const snapshot = await inputSnapshot();
+            const { file, bytes } = await readTaskInputAttachment(repoDir, snapshot, Number(rawIndex));
+            const mediaType = file.mediaType.split(';')[0]!.trim().toLowerCase();
+            const textual = mediaType === 'application/json' || (
+              mediaType.startsWith('text/') && !['text/html', 'text/xml', 'text/svg', 'image/svg+xml'].includes(mediaType)
+            );
+            if (!textual) return jsonResponse(res, 415, { error: '该类型不支持文本预览，请下载原文件' });
+            if (file.size > 64 * 1024) return jsonResponse(res, 413, { error: '文件超过 64 KiB，文本预览已停用，请下载查看' });
+            let text: string;
+            try {
+              text = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replaceAll('\0', '');
+            } catch {
+              return jsonResponse(res, 415, { error: '文件不是有效 UTF-8 文本，请下载原文件' });
+            }
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            return jsonResponse(res, 200, { text, truncated: false });
+          } catch (error) {
+            return jsonResponse(res, 404, { error: (error as Error).message });
+          }
         }
 
         // GET /runs/:id/graph[?rev=N] —— 默认当前修订；指定修订只读不可变存档。

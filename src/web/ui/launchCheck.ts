@@ -2,6 +2,7 @@ import type { LaunchCheck } from '../launch-check.ts';
 import type { RuntimeId } from '../../nodespec/runtime.ts';
 import { api, LaunchBlocked } from './api.ts';
 import { el } from './util.ts';
+import { inputVisionSummary } from '../input-vision-summary.ts';
 
 type Step = string | { command: string };
 type Guide = { title: string; steps: Step[] };
@@ -25,19 +26,14 @@ export const syncSteps: Step[] = [
   sync,
 ];
 
-export function launchGuide(check: LaunchCheck | null, studio = false): Guide | null {
+export function launchGuide(check: LaunchCheck | null): Guide | null {
   if (!check) {
-    const risk = studio ? '' : '如果服务运行在 Windows 上，所有任务节点都会请求全权限，可修改工作区外的文件。仅提交可信任务。';
-    return { title: `暂时无法检查运行环境。${risk}可以重试，也可以直接提交。`, steps: [] };
+    return { title: '暂时无法检查运行环境。可以重试，也可以直接提交。', steps: [] };
   }
   const b = check.block;
   if (!b) {
     const w = check.warnings;
     const steps: Step[] = [];
-    if (w.includes('windows-full-access')) {
-      steps.push('Windows 上所有任务节点都会请求全权限，可修改工作区外的文件。');
-      steps.push('规划和验证节点也会使用 danger-full-access，能以当前账户权限修改源仓和本地配置。仅运行可信的任务、仓库、图和模板。');
-    }
     const keys = w.includes('credentials-unconfirmed');
     const legacy = w.includes('legacy-settings');
     const elsewhere = w.includes('config-elsewhere');
@@ -133,33 +129,35 @@ export function setupDetails(label: string, steps: Step[], check?: LaunchCheck):
   return details;
 }
 
-export function launchNotice(opts: { update: () => void; refresh?: () => void; studio?: boolean; runtime?: () => RuntimeId }) {
+export function launchNotice(opts: { update: () => void; refresh?: () => void; studio?: boolean; runtime?: () => RuntimeId; images?: () => boolean }) {
   const node = el('div', { class: 'launchNotice', 'aria-live': 'polite' });
   let generation = 0;
   let graph = '';
   let blocked = false;
   let pending = false;
+  let images = false;
 
   function show(check: LaunchCheck | null, manual: boolean): void {
     pending = false;
-    blocked = !!check?.block;
+    blocked = !!check?.block || (images && check?.inputVision?.imageDelivery === 'blocked');
     opts.update();
     node.replaceChildren();
     node.classList.toggle('isBlock', blocked);
-    const guide = launchGuide(check, opts.studio);
+    if (images && check?.inputVision) {
+      const summary = inputVisionSummary(check.inputVision);
+      if (summary !== '') node.append(el('div', { class: 'setupLine inputVisionNote' }, [summary]));
+    }
+    const guide = launchGuide(check);
     if (!guide) {
-      if (manual) node.append('未发现启动障碍。尚未验证模型连接和密钥。');
       return;
     }
     const retry = el('button', { type: 'button', class: 'setupRetry' }, ['重新检查']);
-    retry.addEventListener('click', () => void inspect(graph, true));
+    retry.addEventListener('click', () => { images = opts.images?.() === true; void inspect(graph, true); });
     node.append(el('div', { class: 'setupLine' }, [
       el('span', {}, [guide.title]), retry,
     ]));
     if (check) {
-      const fullAccess = check.warnings.includes('windows-full-access');
-      const details = setupDetails(blocked ? '如何解决' : fullAccess ? '查看权限与运行条件' : '查看配置方法', guide.steps,
-        fullAccess && check.warnings.length === 1 ? undefined : check);
+      const details = setupDetails(blocked ? '如何解决' : '查看配置方法', guide.steps, check);
       details.open = manual && blocked;
       node.append(details);
     }
@@ -167,6 +165,7 @@ export function launchNotice(opts: { update: () => void; refresh?: () => void; s
 
   async function inspect(id: string, manual = false): Promise<void> {
     graph = id;
+    images = opts.images?.() === true;
     const request = ++generation;
     pending = true;
     opts.update();
@@ -176,7 +175,7 @@ export function launchNotice(opts: { update: () => void; refresh?: () => void; s
     }, 500);
     let check: LaunchCheck | null;
     try {
-      check = await api.launchCheck(id, opts.studio, opts.runtime?.());
+      check = await api.launchCheck(id, opts.studio, opts.runtime?.(), images);
     } catch {
       check = null;
     } finally {

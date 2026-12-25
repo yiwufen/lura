@@ -7,12 +7,12 @@
  * confirm = 人工门禁放行/显式放弃（v4，ADR-009）。
  */
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync, rmSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join, dirname } from 'node:path';
+import { basename, join, dirname, resolve } from 'node:path';
 import { defaultHome, initProject, syncMirror, classifySource } from './repo/project.ts';
 import { git, gitOk, identityArgs, GitError } from './repo/git.ts';
-import { revParse } from './repo/refs.ts';
+import { assertRefComponent, revParse } from './repo/refs.ts';
 import { loadRegistry, type Registry } from './nodespec/registry.ts';
 import { installPresets, missingNodePatch, agentBaseModel, renderAgentDefaultModelPatch, repoPresetsDir } from './nodespec/install.ts';
 import {
@@ -36,7 +36,7 @@ import { builtinGraphNames, loadNamedGraph, loadNamedGraphSource, registeredGrap
 import { parseGraph } from './graph/schema.ts';
 import { builtinGraphDir } from './graph/locations.ts';
 import { checkDaemonsAlive } from './graph/validate.ts';
-import { artifactsRef } from './repo/refs.ts';
+import { artifactsRef, inputRef } from './repo/refs.ts';
 import { readGraphVersion, readGraphVersionText } from './repo/graphs.ts';
 import { runGraph, abortRun, genRunId, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
@@ -62,14 +62,19 @@ import { EventLog } from './events/log.ts';
 import { fold, type FoldState } from './events/fold.ts';
 import { buildRunReport } from './report/run.ts';
 import { collectRunVerdicts } from './report/verdicts.ts';
+import { createTaskInput, readTaskInput } from './repo/task-input.ts';
+import { isNativeImage, MAX_TASK_CHARS, validateTaskText } from './task-input/contract.ts';
 
 interface Args {
   flags: Map<string, string>;
+  /** 可重复 flag（首期仅 --attach）保留全部值；flags 仍保持旧版末值语义。 */
+  repeated: Map<string, string[]>;
   positional: string[];
 }
 
 function parseArgs(argv: readonly string[]): Args {
   const flags = new Map<string, string>();
+  const repeated = new Map<string, string[]>();
   const positional: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -77,6 +82,7 @@ function parseArgs(argv: readonly string[]): Args {
       const key = a.slice(2);
       const next = argv[i + 1];
       if (next !== undefined && !next.startsWith('--')) {
+        if (key === 'attach') repeated.set(key, [...(repeated.get(key) ?? []), next]);
         flags.set(key, next);
         i++;
       } else {
@@ -86,7 +92,7 @@ function parseArgs(argv: readonly string[]): Args {
       positional.push(a);
     }
   }
-  return { flags, positional };
+  return { flags, repeated, positional };
 }
 
 /** --graph 取文件路径（存在即加载）或图名（注册处 → 内置 双目录解析，走同一 loader——图是数据） */
@@ -373,11 +379,26 @@ function printResult(result: RunResult, rig: SignalRig): number {
 
 async function cmdRun(args: Args): Promise<number> {
   const slug = args.flags.get('project');
-  const task = args.flags.get('task');
-  if (!slug || !task) {
-    process.stdout?.write?.('usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
+  const requestedRun = args.flags.get('run');
+  const inputCommit = args.flags.get('input');
+  const taskArg = args.flags.get('task');
+  const taskFile = args.flags.get('task-file');
+  if (taskArg !== undefined && taskFile !== undefined) throw new Error('--task 与 --task-file 只能提供一个');
+  let task = taskArg ?? '';
+  if (taskFile !== undefined) {
+    if (statSync(taskFile).size > MAX_TASK_CHARS * 4) throw new Error('--task-file 超过任务文本上限');
+    task = readFileSync(taskFile, 'utf8');
+  }
+  const attachPaths = inputCommit !== undefined ? [] : (args.repeated.get('attach') ?? []);
+  if (inputCommit !== undefined && (requestedRun === undefined || taskArg !== undefined || taskFile !== undefined || args.repeated.has('attach'))) {
+    throw new Error('--input 必须与 --run 同用，且不能同时提供 --task、--task-file 或 --attach');
+  }
+  if (requestedRun !== undefined) assertRefComponent(requestedRun);
+  if (!slug || (inputCommit === undefined && task.trim().length === 0 && attachPaths.length === 0)) {
+    process.stdout?.write?.('usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
+  if (inputCommit === undefined) validateTaskText(task, attachPaths.length);
   const home = args.flags.get('home') ?? defaultHome();
   const root = join(home, 'projects', slug);
   const repoDir = join(root, 'repo.git');
@@ -387,6 +408,18 @@ async function cmdRun(args: Args): Promise<number> {
       throw new Error(`project '${slug}' not initialized at ${root}; pass --source <git-url|path> or run init first`);
     }
     await initProject({ home, slug, source: { kind: 'local', path: source } });
+  }
+
+  const eventsFile = join(root, 'events', `${requestedRun}.jsonl`);
+  if (requestedRun !== undefined && existsSync(eventsFile)) {
+    throw new Error(`run '${requestedRun}' already exists; --run only starts a new run`);
+  }
+  let registeredInput = null;
+  if (inputCommit !== undefined && requestedRun !== undefined) {
+    const registered = await revParse(repoDir, inputRef(requestedRun));
+    if (registered !== inputCommit) throw new Error('--input 与该 run 的 input ref 不一致');
+    registeredInput = await readTaskInput(repoDir, inputCommit);
+    task = registeredInput.task;
   }
 
   // 基线（ADR-015）：先源同步再解析——--base 的分支名来自源仓库当前状态，
@@ -480,7 +513,22 @@ async function cmdRun(args: Args): Promise<number> {
   }
 
   // run 锁（§6.11）：runId 提前生成，锁在事件日志首写（run_started）之前持有
-  const runId = genRunId();
+  const runId = requestedRun ?? genRunId();
+  let snapshot = registeredInput;
+  if (snapshot === null && (taskFile !== undefined || attachPaths.length > 0)) {
+    snapshot = await createTaskInput(repoDir, runId, task, attachPaths.map((filePath) => ({
+      filePath: resolve(filePath),
+      name: basename(filePath),
+      mediaType: 'application/octet-stream',
+    })));
+  }
+  if (!fake && runtime === 'dsh' && snapshot !== null && snapshot.manifest.files.some((file) => isNativeImage(file.mediaType))) {
+    const enhanced = !noPlugin && getRuntime(runtime).probe().enhanced;
+    if (!enhanced) {
+      await git(['update-ref', '-d', inputRef(runId)], { gitDir: repoDir });
+      throw new Error('dsh 黑盒模式无法确认图片已送达模型；请安装 orchestra-node 增强件后发起，或移除图片附件');
+    }
+  }
   const lock = await acquireRunLock(root, runId);
   const rig = attachSignal();
   let result: RunResult;
@@ -492,7 +540,8 @@ async function cmdRun(args: Args): Promise<number> {
       base,
       graph,
       ...(graphArg !== undefined ? { graphText: initialGraph.text } : {}),
-      task,
+      task: snapshot?.task ?? task,
+      ...(snapshot !== null ? { input: snapshot.commit } : {}),
       jobs: args.flags.get('jobs') ? Number(args.flags.get('jobs')) : undefined,
       fake,
       home,
@@ -1096,6 +1145,7 @@ async function cmdGc(args: Args): Promise<number> {
   for (const ref of rr.removed) process.stdout?.write?.(`${verb} ref: ${ref}\n`);
   for (const k of rr.kept) process.stdout?.write?.(`保留 ref: ${k.ref}（${k.why}）\n`);
   if (rr.removed.length === 0 && rr.kept.length === 0) process.stdout?.write?.('无可回收 ref\n');
+  for (const name of rr.stagingRemoved) process.stdout?.write?.(`${verb} input staging: ${name}\n`);
   if (rr.compacted) process.stdout?.write?.('对象库已压实（git gc --prune=now）\n');
 
   const cacheLimitMiB = args.flags.get('cache-limit');
@@ -1984,7 +2034,7 @@ const COMMAND_HELP: Record<string, string> = {
     'usage: projects [--home <dir>]\n' +
     '只读，列全部已注册项目（slug、源、run 数、最近 run 状态），按最近活跃排序。\n',
   run:
-    'usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n' +
+    'usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n' +
     '发起一次交付 run。缺省走 compose 两段式构图（composer 制订初始计划）；--graph 显式选图。\n' +
     '--fake = 桩跑（不调模型）；节点级覆盖（--node-*）仅显式 --graph 可用。\n',
   resume:

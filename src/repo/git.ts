@@ -10,6 +10,8 @@ export interface GitOptions {
   timeoutMs?: number;
   /** 内部使用：stdout 解码方式 */
   encoding?: 'utf8' | 'buffer';
+  /** 单次输出上限；附件读取显式提高，普通 Git 调用保持 16 MiB */
+  maxBufferBytes?: number;
 }
 
 export interface GitRawResult {
@@ -66,7 +68,7 @@ export function gitRaw(
   const execOpts: ExecFileOptions = {
     cwd: opts.cwd,
     env: opts.env ? { ...process.env, ...opts.env } : undefined,
-    maxBuffer: 16 * 1024 * 1024,
+    maxBuffer: opts.maxBufferBytes ?? 16 * 1024 * 1024,
     encoding: opts.encoding ?? 'utf8',
     // git.exe 是控制台程序：无控制台父（detached CLI / FAKE 节点）spawn 它时 conhost
     // 分配税实测 ~10s/次（§8.61）；windowsHide = CREATE_NO_WINDOW 消除，POSIX 忽略

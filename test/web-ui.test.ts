@@ -12,7 +12,8 @@ import { searchExcerpt, searchRun, sortProjectsByActivity } from '../src/web/ui/
 import { parseArchivedList, filterVisible } from '../src/web/ui/projectArchive.ts';
 import { RUN_PAGE_SIZE, parseArchivedRunKeys, filterArchivedRuns, pageSlice, paginateRuns, runArchiveKey } from '../src/web/ui/runArchive.ts';
 import { filterVisibleGraphs, GRAPH_ARCHIVE_STORAGE_KEY, GRAPH_ARCHIVE_CHANGED_EVENT } from '../src/web/ui/graphArchive.ts';
-import { parseLaunchDraft } from '../src/web/ui/launchDraft.ts';
+import { attachmentRejectionNotice, parseLaunchDraft, planAttachmentAdditions, withImageExtension } from '../src/web/ui/launchDraft.ts';
+import { buildLaunchFormData, launchUsesMultipart } from '../src/web/ui/launchUpload.ts';
 import { clearStudioDraft, readStudioDraft, saveStudioDraft, studioDraftKey } from '../src/web/ui/studioDraft.ts';
 import { ARCHIVE_STORAGE_KEY } from '../src/web/ui/projectArchive.ts';
 import { slugOfDir, dupStateOf, dupStateOfSlug, crumbsOf, volumeRootOf } from '../src/web/ui/addProject.ts';
@@ -20,6 +21,7 @@ import { slugOfUrl } from '../src/slug.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
 import { branchChoices, DEFAULT_BASE, startupFeedback } from '../src/web/ui/launchForm.ts';
 import { credentialSteps, launchGuide } from '../src/web/ui/launchCheck.ts';
+import { inputVisionSummary } from '../src/web/input-vision-summary.ts';
 import { automaticGraph, graphChoices } from '../src/web/ui/graphChoices.ts';
 import { planningNote } from '../src/web/ui/planning.ts';
 import {
@@ -32,6 +34,7 @@ import type { GraphDoc } from '../src/graph/schema.ts';
 import type { RunDetail } from '../src/web/ui/api.ts';
 import type { Integration } from '../src/repo/integration.ts';
 import { evidenceRows, parseVerdictEvidence } from '../src/report/evidence.ts';
+import { MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_NAME_CHARS, MAX_INPUT_BYTES } from '../src/task-input/contract.ts';
 
 /** 前端纯函数单测（M19 刀 2/刀 3）：只 import 零 DOM 依赖模块——DOM 交互由浏览器验收覆盖 */
 
@@ -741,10 +744,10 @@ test('web-ui 预检文案（ADR-032）：Codex 运行时缺席给安装命令；
   assert.match(auth.title, /Codex 登录状态/);
   assert.match(JSON.stringify(auth), /codex login/);
   assert.doesNotMatch(JSON.stringify(auth), /dsh web|credentials/, 'codex 不引导去 dsh 的模型设置');
-  // 与全权限提示并存：两者都在
+  // 与旧版权限告警并存时也不展示权限文案：只保留登录提示
   const both = launchGuide({ runtime: 'codex', warnings: ['windows-full-access', 'codex-auth-unconfirmed'] })!;
   const bothJson = JSON.stringify(both);
-  assert.match(bothJson, /全权限/);
+  assert.doesNotMatch(bothJson, /全权限|工作区外|danger-full-access/);
   assert.match(bothJson, /codex login/);
   // dsh 预检文案不被 codex 分支污染
   const dshMissing = launchGuide({ runtime: 'dsh', block: { kind: 'dsh-missing' }, warnings: [] })!;
@@ -1813,19 +1816,34 @@ test('web-ui Git 产出失败只补充同一最终尝试未恢复的命令受阻
   assert.doesNotMatch(attemptExplanation(i, summary, true, ev), /命令|沙箱/);
 });
 
-test('web-ui Windows 全权限风险在首行可见，保留其他配置指引', () => {
-  const guide = launchGuide({ warnings: ['windows-full-access'] })!;
-  assert.match(guide.title, /Windows.*所有.*全权限.*工作区外/);
-  assert.match(guide.steps.join(''), /danger-full-access.*当前账户.*可信/);
-  assert.doesNotMatch(JSON.stringify(guide), /command|无法启动|不允许提交/);
+test('web-ui 不展示底层权限说明，保留其他配置指引', () => {
+  assert.equal(launchGuide({ warnings: ['windows-full-access'] }), null, '仅权限告警时不产生任何提示');
   const combined = launchGuide({ warnings: ['credentials-unconfirmed', 'windows-full-access'] })!;
-  assert.equal(combined.title, guide.title);
-  assert.match(JSON.stringify(combined.steps), /凭据.*dsh web/);
+  assert.match(combined.title, /凭据/);
+  assert.match(JSON.stringify(combined), /dsh web/);
+  assert.doesNotMatch(JSON.stringify(combined), /全权限|工作区外|danger-full-access/);
 });
 
-test('web-ui 预检不可用时仍告知 Windows 全权限风险，独立图工坊不受影响', () => {
-  assert.match(launchGuide(null)!.title, /如果.*Windows.*全权限.*工作区外.*可以直接提交/);
-  assert.doesNotMatch(launchGuide(null, true)!.title, /Windows|全权限/);
+test('web-ui 预检不可用时只说明可重试或直接提交，不出现权限顾虑文案', () => {
+  const guide = launchGuide(null)!;
+  assert.equal(guide.title, '暂时无法检查运行环境。可以重试，也可以直接提交。');
+  assert.doesNotMatch(JSON.stringify(guide), /Windows|全权限|工作区外|danger-full-access/);
+});
+
+test('web-ui 视觉能力预检：自动图、全部支持、声明未知都不出文案；仅确定不支持或送图受阻时给可操作提示', () => {
+  assert.equal(inputVisionSummary({ imageDelivery: 'native', mode: 'automatic' }), '');
+  assert.equal(inputVisionSummary({ imageDelivery: 'native', mode: 'explicit', total: 2, withoutVision: 0, unknown: 0 }), '');
+  assert.equal(inputVisionSummary({ imageDelivery: 'native', mode: 'explicit', total: 2, withoutVision: 0, unknown: 2 }), '');
+  assert.equal(inputVisionSummary({ imageDelivery: 'native', mode: 'unavailable', reason: '图不可读' }), '');
+  const blocked = inputVisionSummary({ imageDelivery: 'blocked', mode: 'explicit', total: 1, withoutVision: 0 });
+  assert.match(blocked, /无法把图片发送给模型/);
+  assert.match(blocked, /安装节点增强组件|移除图片/);
+  const noVision = inputVisionSummary({ imageDelivery: 'native', mode: 'explicit', total: 3, withoutVision: 2, unknown: 1 });
+  assert.match(noVision, /2 个节点.*不支持图片输入/);
+  assert.match(noVision, /改选支持图片的模型|移除图片/);
+  for (const text of [blocked, noVision]) {
+    assert.doesNotMatch(text, /不代表|不得声称|验收|自动图尚未形成|逐节点判断/);
+  }
 });
 
 test('web-ui 实例统计：fanout 并行轨按实例计，重试按次尝试计', () => {
@@ -1857,4 +1875,62 @@ test('web-ui 运行时读面（ADR-032）：run 页头行短名 + 节点会话�
   assert.match(unavailableSession('session-not-found：x'), /未找到会话记录/);
   assert.match(unavailableSession('unreadable：x'), /无法读取/);
   assert.match(unavailableSession('something-new：y'), /无法读取会话记录/);
+});
+test('web-ui 附件发起表单：request 是 application/json 字段，文件部分统一为 files/upload.bin（服务端契约）', async () => {
+  const png = new Blob([Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'))], { type: 'image/png' });
+  const form = buildLaunchFormData({ task: '按图处理', runtime: 'dsh', fake: true, attachments: [{ name: 'a.png', mediaType: 'image/png' }] }, [png]);
+  const request = form.get('request');
+  assert.ok(request instanceof Blob, 'request 必须是 Blob（浏览器会给它补 filename="blob"，服务端只按类型判定）');
+  assert.equal(request.type, 'application/json', 'request 部分的 Content-Type 必须是 application/json');
+  assert.deepEqual(JSON.parse(await request.text()), { task: '按图处理', runtime: 'dsh', fake: true, attachments: [{ name: 'a.png', mediaType: 'image/png' }] });
+  const files = form.getAll('files');
+  assert.equal(files.length, 1);
+  assert.ok(files[0] instanceof File);
+  assert.equal(files[0].name, 'upload.bin', '客户端文件名不下传');
+  assert.equal(files[0].type, 'image/png');
+  assert.equal(form.get('request.json'), null);
+  // 入口选择与附件清单绑定：纯复用（零上传）也走 multipart，否则服务端会拒绝 JSON 形态的附件计划
+  assert.equal(launchUsesMultipart({ task: '纯文本' }, []), false);
+  assert.equal(launchUsesMultipart({ task: '', attachments: [{ run: 'r1', index: 0 }] }, []), true);
+  assert.equal(launchUsesMultipart({ task: '' }, [png]), true);
+});
+test('web-ui 附件加入计划：同批中被拒文件不阻断其余文件，结果与文件一一对应且按用户顺序', () => {
+  const file = (name: string, size: number, type = '') => ({ name, size, type });
+  const plan = planAttachmentAdditions([{ size: 10 }], [file('a.png', 100, 'IMAGE/PNG'), file('empty.txt', 0), file('b.pdf', 200), file('huge.bin', MAX_ATTACHMENT_BYTES + 1)]);
+  assert.deepEqual(plan.map(entry => entry.addition?.name ?? null), ['a.png', null, 'b.pdf', null]);
+  assert.equal(plan[0]!.addition?.mediaType, 'image/png', '媒体类型去空白并小写化');
+  assert.equal(plan[2]!.addition?.mediaType, 'application/octet-stream', '浏览器未给出类型时按二进制流');
+  assert.match(plan[1]!.rejection!, /empty\.txt.*空文件/);
+  assert.match(plan[3]!.rejection!, /huge\.bin.*单文件/);
+  // 合计上限：已有与已接受的大小累计后判定，被拒项不计入后续累计
+  const existing = [{ size: MAX_INPUT_BYTES - 150 }];
+  const total = planAttachmentAdditions(existing, [file('x.bin', 100), file('y.bin', 100), file('z.bin', 50)]);
+  assert.deepEqual(total.map(entry => entry.addition?.name ?? null), ['x.bin', null, 'z.bin']);
+  assert.match(total[1]!.rejection!, /合计/);
+  // 数量上限：到达上限后的文件逐个被拒，并说明原因
+  const full = planAttachmentAdditions(Array.from({ length: MAX_ATTACHMENTS - 1 }, () => ({ size: 1 })), [file('p.txt', 1), file('q.txt', 1)]);
+  assert.deepEqual(full.map(entry => entry.addition !== undefined), [true, false]);
+  assert.ok(full[1]!.rejection!.includes(`超出 ${MAX_ATTACHMENTS} 个附件的数量上限`), full[1]!.rejection);
+});
+
+test('web-ui 附件拒绝提示：列出前三个原因，其余以数量概括；无拒绝时不显示', () => {
+  assert.equal(attachmentRejectionNotice([]), '');
+  assert.equal(attachmentRejectionNotice(['「a」是空文件']), '未添加 1 个文件：「a」是空文件。');
+  const many = attachmentRejectionNotice(['一', '二', '三', '四']);
+  assert.equal(many, '未添加 4 个文件：一；二；三 等。');
+});
+
+test('web-ui 附件命名：拖自网页的 GUID 名还原为 image 并补扩展名，其余无扩展名图片只补扩展名；长度上限给扩展名让位', () => {
+  assert.equal(withImageExtension('9e1334a8-d477-41fd-bbf1-a52842eac367', 'image/png'), 'image.png', 'Chromium 的 GUID 词干还原为 image');
+  assert.equal(withImageExtension('9E1334A8-D477-41FD-BBF1-A52842EAC367', 'image/gif'), 'image.gif', 'GUID 判定不分大小写');
+  assert.equal(withImageExtension('9e1334a8-d477-41fd-bbf1-a52842eac367', 'application/octet-stream'), '9e1334a8-d477-41fd-bbf1-a52842eac367', '非原生图片不改名');
+  assert.equal(withImageExtension('photo', 'image/jpeg'), 'photo.jpg');
+  assert.equal(withImageExtension('photo.JPG', 'image/png'), 'photo.JPG', '已有扩展名不改写');
+  assert.equal(withImageExtension('notes', 'text/plain'), 'notes', '非原生图片不补');
+  assert.equal(withImageExtension('x', 'image/svg+xml'), 'x', 'SVG 不在原生图片之列');
+  const long = withImageExtension('a'.repeat(MAX_ATTACHMENT_NAME_CHARS), 'image/webp');
+  assert.equal(Array.from(long).length, MAX_ATTACHMENT_NAME_CHARS);
+  assert.ok(long.endsWith('.webp'), long);
+  const planned = planAttachmentAdditions([], [{ name: '26263378-f4be-45ef-a803-7c1ffc61b51b', size: 10, type: 'image/png' }]);
+  assert.equal(planned[0]!.addition?.name, 'image.png', '加入计划走同一命名');
 });

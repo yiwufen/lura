@@ -4,7 +4,6 @@ import { builtinGraphDir, registeredGraphDir, resolveGraphFile } from '../graph/
 import { parseGraph, type PresetRef } from '../graph/schema.ts';
 import { resolvePreset } from '../graph/validate.ts';
 import { dshEnvIssues, dshVersionInfo, profilePatchPathIn } from '../nodespec/dshmodels.ts';
-import { graphNodePermissionMode } from '../scheduler/process.ts';
 import { missingNodePatch } from '../nodespec/install.ts';
 import { credentialFile, dshHome } from '../nodespec/profile.ts';
 import { loadRegistry, type Registry } from '../nodespec/registry.ts';
@@ -12,6 +11,7 @@ import { resolveExecutable } from '../pathenv.ts';
 import { defaultHome } from '../repo/project.ts';
 import { codexInstalled, codexLoggedIn, codexVersionInfo } from '../nodespec/codexmodels.ts';
 import type { RuntimeId } from '../nodespec/runtime.ts';
+import type { InputVisionCheck } from './input-vision.ts';
 
 export type LaunchBlock =
   | { kind: 'dsh-missing' }
@@ -35,6 +35,8 @@ export interface LaunchCheck {
   customHome?: string;
   customPresets?: string;
   customDshHome?: string;
+  /** 含图片时的节点视觉能力预检；缺席 = 本次未请求或旧服务端不提供。 */
+  inputVision?: InputVisionCheck;
 }
 
 interface CheckOptions {
@@ -109,7 +111,6 @@ export function checkLaunch(opts: CheckOptions): LaunchCheck {
   }
   const block = checkTemplates(opts);
   if (block) return { ...result, block };
-  if (!opts.studio && graphNodePermissionMode()) result.warnings.push('windows-full-access');
   if (runtime === 'codex') {
     // studio 恒 dsh，不会走到这里；登录态只作发起处提示（不读密钥、不代登录）；
     // 版本不可读与 CLI checkRealAssets 同口径告警

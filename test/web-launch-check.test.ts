@@ -142,7 +142,7 @@ test('web 预检：GET 限命名图，POST 不信旧结果或客户端结论，�
   assert.ok(!existsSync(join(opts.home, 'studio')));
 });
 
-test('web 预检：Windows 所有真实图都提示全权限，独立图工坊和其他平台沿用默认策略', t => {
+test('web 预检：Windows 实际权限策略不变，但预检不再产生权限提示（ADR-031 修订二）', t => {
   const { opts, version } = fixture(t);
   const oldMode = process.env.DSH_PERMISSION_MODE;
   t.after(() => {
@@ -157,14 +157,14 @@ test('web 预检：Windows 所有真实图都提示全权限，独立图工坊�
     for (const graph of [undefined, 'code-single', 'verify-single', 'code-loop']) {
       const result = check(graph);
       assert.equal(result.block, undefined);
-      assert.deepEqual(result.warnings, ['windows-full-access']);
+      assert.deepEqual(result.warnings, []);
     }
   }
   process.env.DSH_PERMISSION_MODE = 'read-only';
-  assert.deepEqual(check().warnings, ['windows-full-access']);
+  assert.deepEqual(check().warnings, []);
   assert.deepEqual(checkLaunch({ ...opts, studio: true, presetsDir: repoPresetsDir() }).warnings, []);
   version('unknown');
-  assert.deepEqual(check().warnings, ['windows-full-access', 'version-unknown']);
+  assert.deepEqual(check().warnings, ['version-unknown']);
   version('0.3.0-rc.4');
   for (const platform of ['linux', 'darwin'] as const) {
     setPlatformDialectOverride(platform);
@@ -221,7 +221,7 @@ test('web 预检（ADR-032）：Codex 运行时——命令缺席阻断、安装
   mkdirSync(join(broken, 'composer'), { recursive: true });
   assert.deepEqual(run({ pathEnv: bin, presetsDir: broken }).block, { kind: 'registry-unreadable' }, '模板检查与运行时无关、照常');
   setPlatformDialectOverride('win32');
-  assert.deepEqual(run({ pathEnv: bin }).warnings, ['windows-full-access', 'codex-auth-unconfirmed']);
+  assert.deepEqual(run({ pathEnv: bin }).warnings, ['codex-auth-unconfirmed']);
   setPlatformDialectOverride('linux');
   assert.equal(run({ pathEnv: bin, studio: true }).runtime, 'dsh', 'studio 是 dsh 专属会话机制');
   assert.equal(run({ pathEnv: bin, studio: true }).block?.kind, 'dsh-missing', 'studio 不因 codex 在场而放行 dsh 缺席');

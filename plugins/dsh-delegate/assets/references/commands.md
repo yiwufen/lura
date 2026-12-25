@@ -54,13 +54,16 @@ usage: presets install [--home <dir>] [--presets <src-dir>] [--reset-official]
 ### run
 
 ```
-usage: run --project <slug> --task <text> [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
+usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
 ```
 
 | 选项 | 说明 |
 |---|---|
-| `--project` / `--task` | 必填。task 是任务原文，原样发给每个节点。 |
+| `--project` / `--task` | `--project` 必填；任务原文由 `--task`、`--task-file` 之一提供（二选一），网页服务则用 `--run` 加 `--input` 带入已建好的快照。task 原样发给每个节点；只带附件、不写文字也能发起。 |
 | `--source` | 项目还没注册时，用这个本地路径顺手注册。 |
+| `--attach <path>` | 可重复。把本地文件按给出顺序登记为附件，每次 run 最多 20 个、单个 50 MiB、合计 100 MiB。附件连同任务原文一起存成这次 run 的输入快照（`refs/run/<id>/input`），每个节点工作区里的 `.lura-input/` 都有同一份：PNG / JPEG / WebP / GIF 作为图片输入送给模型，其他文件由节点按路径读取。dsh 黑盒模式下带图片会被拒绝。 |
+| `--task-file <path>` | 任务原文来自一个 UTF-8 文本文件，与 `--task` 二选一；用它或 `--attach` 都会建输入快照。 |
+| `--run <id>` / `--input <sha>` | 网页服务内部使用：`lura web` 先建好快照，再用这两个参数让 CLI 以指定的 run id 发起；`--input` 必须等于该 run 的 `refs/run/<id>/input`，不能与 `--task`、`--task-file`、`--attach` 同用。手工发起不需要它们。 |
 | `--graph` | 用哪张图，见下。不填就是现场构图（内置的 `compose`）：先确认任务成立，再看结构够不够，最后比成本；需求不成立时不产图，run 直接失败并说明原因，不重试（见[失败之后怎么办](#失败之后怎么办)）。 |
 | `--base` | 起点分支或 commit，默认 main，也可以写 `run/<id>/mainline`。解析结果会打在启动行里（`base: <ref>@<sha10>`）；镜像里没有 main 又没指定时报错。每次 run 启动前会先从源同步镜像，所以本地路径源直接写你当前的分支名，就能拿到最新的提交。基线 commit 记在 `run_started` 事件里，之后分支再动，不影响 resume 和 confirm。 |
 | `--runtime` | 节点运行时：`dsh`（缺省）或 `codex`。整个 run 的所有节点都在它上面跑，记进 `run_started`，resume 和 confirm 自动沿用，不切换。图工坊（聊天构图，`#/studio`）恒为 dsh。Codex 要先装好并登录，见[装 Codex](#装-codex可选第二运行时)；不认识的值直接报错，不会静默回落到 dsh。 |
@@ -267,7 +270,7 @@ usage: models [--runtime <dsh|codex>] [--home <dir>]
 
 ```
 deepseek-official
-  deepseek-official/deepseek-v4-flash   （全局缺省档）
+  deepseek-official/deepseek-flash      （全局缺省档）
   deepseek-official/deepseek-v4-pro
 zai-coding-cn
   zai-coding-cn/glm-4.7
@@ -275,7 +278,7 @@ zai-coding-cn
 ```
 
 - 目录来自两处：orchestra-node profile 的 patch（`~/.dsh/profiles/orchestra-node/cordis.patch.yml` 里的 `llm-pi-ai`、`llm-deepseek`）和 dsh 包里内置的数据。在 dsh web 里配的第三方模型属于 web profile，这里看不到，`doctor` 会提醒。
-- 全局缺省是同一个 patch 里的 `agent-default-model`；没写或者写坏了，就是 `deepseek-official/deepseek-v4-flash`。
+- 全局缺省是同一个 patch 里的 `agent-default-model`；没写或者写坏了，就是 `deepseek-official/deepseek-flash`。
 - `· vision` 只在明确声明了图片输入时才标，没声明的一律当纯文本。想让某个视觉型号被认出来，在 patch 里给它声明 `inputModalities` 或 `input`（和 dsh web 设置里是同一个字段）。
 - `--runtime codex`：目录来自 `codex app-server` 的 `model/list`，由随包桥接去问（零模型调用，和节点真正启动时走同一条路）。没装 Codex 或 app-server 起不来时如实列空并说明原因，不会拿 dsh 的目录顶上；没登录照列，末尾加一行 `提示: codex 未登录（codex login）`；空目录意味着这时不能做型号覆盖，缺省档也钉不住（发起时有一句警告），节点会用 Codex 自己的缺省型号。
 

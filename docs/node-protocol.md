@@ -23,10 +23,11 @@
 |---|---|---|
 | `NODE_AGENT_EVENTS_FILE` | 上行 NDJSON 文件的绝对路径（append + fsync） | 节点 → 编排器 |
 | `NODE_AGENT_CTRL_SOCKET` | 下行端点地址（M6 已实现：inject/cancel）。POSIX = unix socket 路径；Windows = named pipe `\\.\pipe\...`（ADR-020，Node net 同 API） | 编排器 → 节点 |
+| `NODE_AGENT_INPUT_DIR` | 用户输入快照的物化目录（ADR-039：`manifest.json` + `files/*`，已校验）。节点侧在该 agent 首个模型请求前把图片送入宿主原生图片路径、普通文件以路径清单交给模型；读取、校验或入库失败即节点尝试失败，不得静默降级 | 编排器 → 节点 |
 
 - 缺 `NODE_AGENT_EVENTS_FILE` → 节点侧协议实现完全静默（不写、不听，对宿主零干扰）；
 - 路径与布局归编排器所有（当前约定 `<worktree>/.node-agent/events.jsonl` 与下行端点：POSIX `<worktree>/.node-agent/ctrl.sock`（超长回落临时目录）/ Windows named pipe `\\.\pipe\lura-ctrl-<run>-<inst>`，socket 文件路径进 git exclude），节点侧只知道 env 说了什么。
-- Codex 桥接（`packages/codex-node-runner/`）同样只认这两个 env；`ORCH_CODEX_*`（型号/深度/沙箱/人格等）是运行时适配器与桥接之间的私有装配参数，不属于本协议。
+- Codex 桥接（`packages/codex-node-runner/`）同样只认这三个 env（`NODE_AGENT_INPUT_DIR` 缺席 = 无附件，桥接黑盒回退按 cwd 下的 `.lura-input/` 加 `--image`）；`ORCH_CODEX_*`（型号/深度/沙箱/人格等）是运行时适配器与桥接之间的私有装配参数，不属于本协议。
 
 ---
 
@@ -81,4 +82,4 @@
 
 ---
 
-*文档版本：v1.1（proto=1：hello/turn/usage/tool 上行 + inject/cancel 下行均已实现；usage 报点=每 assistant 消息流式，M6 实测修正）· 定稿先于代码（2026-09-01）。*
+*文档版本：v1.2（proto 不变：hello/turn/usage/tool 上行 + inject/cancel 下行；v1.2 增 `NODE_AGENT_INPUT_DIR`，ADR-039）· 定稿先于代码（2026-09-01）。*

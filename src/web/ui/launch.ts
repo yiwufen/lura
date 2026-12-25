@@ -8,6 +8,7 @@ export function openLaunch(prefillSlug?: string, prefillGraphId?: string): void 
   document.querySelector('.launchMask')?.remove();
 
   const close = (): void => {
+    if (form.busy()) return;
     mask.remove();
     window.removeEventListener('keydown', onKey);
     form.dispose();

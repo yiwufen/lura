@@ -1,7 +1,7 @@
 /**
  * 发起 run 表单共用件（从 launch 弹层抽出，供弹层与工作台落地页共用）：表单语义单源——
  * web 不再提供演示模式（缺省真跑，不展示 fake）；run 级 token 预算默认 0.8M（800000）。
- * POST 202 只回 pid——新 run 经列表差集轮询发现后跳转（15s 诚实超时提示）。
+ * POST 202 返回 runId——事件日志可读后才清草稿并跳转；上传或启动失败保留全部材料。
  * M26（ADR-016）hero 重做：前置条件 chip 化（项目/图/起点分支）+ 任务输入卡主角 + 底部控件行
  * （蓝本 = dsh 新建会话：单卡、选择器做小 chip、次要项收折叠）；选图后内嵌图配置面板
  * （graphConfig：可视化 + 节点点击覆盖模型档/token 上限），自动模式时隐藏。
@@ -17,7 +17,10 @@ import { hrefRun } from './router.ts';
 import { filterVisible, onArchivedChanged, readArchivedSlugs } from './projectArchive.ts';
 import { filterVisibleGraphs, onGraphArchiveChanged, readArchivedGraphIds } from './graphArchive.ts';
 import { buildGraphConfig, overrideBodyFields } from './graphConfig.ts';
-import { clearLaunchDraft, readLaunchDraft, saveLaunchDraft } from './launchDraft.ts';
+import { clearLaunchDraft, readLaunchDraft, saveLaunchDraft, type DraftAttachment } from './launchDraft.ts';
+import { buildAttachments } from './attachments.ts';
+import { iconElement } from './icon.ts';
+import { MAX_TASK_CHARS } from '../../task-input/contract.ts';
 
 /** ADR-015 规定的 CLI 缺省值。空选项不传 --base，保持 CLI 负责解析。 */
 export const DEFAULT_BASE = 'main';
@@ -37,6 +40,9 @@ export interface LaunchFormHandle {
   focus(): void;
   /** 卸载时退订归档变化监听（弹层关闭/工作台视图卸载） */
   dispose(): void;
+  busy(): boolean;
+  /** 外部落点（如整页拖放）把文件交给附件编辑器；上传中忽略。 */
+  addFiles(files: File[]): void;
 }
 
 export function buildLaunchForm(opts: {
@@ -54,14 +60,21 @@ export function buildLaunchForm(opts: {
   compact?: boolean;
   /** 从失败页重开时沿用原 run 的节点运行时（ADR-032）；缺省读草稿 */
   retryRuntime?: RuntimeId;
+  /** 原附件只带 run/index 与可编辑元数据，不复制 blob 或服务器路径。 */
+  retryAttachments?: DraftAttachment[];
+  retryProject?: string;
+  retryInputError?: string;
 } = {}): LaunchFormHandle {
   const { prefillSlug, prefillGraphId, heading, onCancel, onNavigate, compact } = opts;
+  const reuseLocked = (opts.retryAttachments ?? []).some(item => item.kind === 'reuse');
   // 上次输入草稿（launchDraft）：打开即回填；显式预选仍优先（如侧栏「新建任务」的项目意图）
   const draft = opts.retryTask === undefined ? readLaunchDraft() : null;
   // 草稿的起点分支不能开窗即设——分支选项随项目异步到达，选项就位前设 select.value 会被浏览器丢弃
   let pendingBase: string | null = draft !== null && draft.base !== '' ? draft.base : null;
   const slugSel = el('select') as HTMLSelectElement;
-  const task = el('textarea', { placeholder: '描述你要交付的任务…' }) as HTMLTextAreaElement;
+  slugSel.disabled = reuseLocked;
+  if (reuseLocked) slugSel.title = '复用附件只能从原项目读取，重新发起时不能切换项目。';
+  const task = el('textarea', { class: 'composerInput', placeholder: '描述你要交付的任务，也可只添加附件…', rows: '1', 'aria-label': '任务描述' }) as HTMLTextAreaElement;
   const graphSel = el('select') as HTMLSelectElement;
   const baseSel = el('select') as HTMLSelectElement;
   // 运行时 chip（ADR-032）：dsh 缺省；Codex 走 codex exec / app-server 桥接（节点形态不变，执行基座可换）
@@ -73,8 +86,8 @@ export function buildLaunchForm(opts: {
   const budget = el('input', { type: 'number', min: '1', 'aria-label': '任务预算（token）', placeholder: '留空使用默认值' }) as HTMLInputElement;
   budget.value = '800000'; // run 级 token 预算默认 0.8M（800000 token）
   const status = el('div', { class: 'launchStatus' }, []);
-  const submit = el('button', { class: 'primary' }, ['发起']);
-  const cancel = el('button', {}, ['取消']);
+  const submit = el('button', { type: 'button', class: 'primary composerSend' }, [iconElement('play', 'icon-sm'), '发起']);
+  const cancel = el('button', { type: 'button' }, ['取消']);
   if (onCancel !== undefined) cancel.addEventListener('click', onCancel);
 
   // 草稿回填（程序化赋值不触发 input/change，无回写环）；预算空串 = 上次被清空（走 CLI 默认），原样尊重
@@ -84,6 +97,20 @@ export function buildLaunchForm(opts: {
   } else if (opts.retryTask !== undefined) {
     task.value = opts.retryTask;
   }
+  const attachments = buildAttachments({
+    initial: opts.retryTask === undefined ? draft?.attachments : opts.retryAttachments,
+    project: () => opts.retryProject ?? slugSel.value,
+    onChange: () => {
+      if (opts.retryTask === undefined) persistDraft();
+      clearValidation();
+      syncSubmit();
+      if (attachments.hasImages() !== imagesSelected) {
+        imagesSelected = attachments.hasImages();
+        void env.inspect(graphSel.value);
+      }
+    },
+  });
+  let imagesSelected = attachments.hasImages();
   // 随填随存：任一字段输入/变更即落草稿（弹层取消/ESC、关页、刷新都不丢）
   const persistDraft = (): void => {
     if (opts.retryTask !== undefined) return;
@@ -94,6 +121,7 @@ export function buildLaunchForm(opts: {
       base: pendingBase ?? baseSel.value,
       budget: budget.value,
       runtime: runtimeSel.value as RuntimeId,
+      attachments: attachments.items(),
     });
   };
   for (const [node, ev] of [
@@ -136,6 +164,7 @@ export function buildLaunchForm(opts: {
     update: syncSubmit,
     refresh: graphCfg.refreshAssets,
     runtime: () => runtimeSel.value as RuntimeId,
+    images: () => attachments.hasImages(),
   });
   // 运行时切换：目录/深度词表随运行时重载，预检按新运行时重做
   runtimeSel.addEventListener('change', () => {
@@ -143,7 +172,12 @@ export function buildLaunchForm(opts: {
     void env.inspect(graphSel.value);
   });
   function syncSubmit(): void {
-    submit.disabled = submitting || env.disabled() || baseSel.disabled || !!baseSel.selectedOptions[0]?.disabled;
+    slugSel.disabled = submitting || reuseLocked;
+    submit.disabled = submitting || env.disabled() || baseSel.disabled || !!baseSel.selectedOptions[0]?.disabled || (task.value.trim().length === 0 && attachments.items().length === 0);
+    cancel.disabled = submitting;
+    budget.disabled = submitting;
+    task.disabled = submitting;
+    runtimeSel.disabled = submitting;
   }
   submit.disabled = true;
   const graphArea = compact
@@ -165,40 +199,92 @@ export function buildLaunchForm(opts: {
   });
 
   const baseHint = el('div', { class: 'baseHint', role: 'status' });
+  const expandTask = el('button', { type: 'button', class: 'composerExpand', hidden: true }, ['展开编辑']) as HTMLButtonElement;
+  let taskExpanded = false;
+  const resizeTask = (): void => {
+    task.style.height = 'auto';
+    const max = taskExpanded ? Math.floor(window.innerHeight * 0.65) : compact ? 240 : 380;
+    // 展开态解除样式表的 max-height 封顶，否则内联高度永远被 380/240px 压回去，按钮等于失效
+    task.classList.toggle('isExpanded', taskExpanded);
+    task.style.height = `${Math.min(task.scrollHeight, max)}px`;
+    // 展开后保留按钮用于收起（文案切换为「收起编辑」）
+    expandTask.hidden = !taskExpanded && task.scrollHeight <= max;
+  };
+  expandTask.addEventListener('click', () => {
+    taskExpanded = !taskExpanded;
+    expandTask.textContent = taskExpanded ? '收起编辑' : '展开编辑';
+    resizeTask();
+  });
+  const composer = el('div', { class: `composer${compact ? ' isCompact' : ''}` }, [
+    attachments.node,
+    el('div', { class: 'composerText' }, [task, expandTask]),
+    el('div', { class: 'composerFoot' }, [attachments.addButton, attachments.summary, el('span', { class: 'grow' }), submit]),
+  ]);
+  task.addEventListener('paste', event => {
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    // 剪贴板同时带文字与文件（如从富文本编辑器复制图片）：两者都保留，文字走原生插入以保住撤销栈
+    const text = event.clipboardData?.getData('text/plain') ?? '';
+    if (text.trim() !== '') document.execCommand('insertText', false, text);
+    void attachments.addFiles(files);
+  });
+  task.addEventListener('input', resizeTask);
+  task.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229 || submit.disabled) return;
+    event.preventDefault();
+    submit.click();
+  });
   const card = el(
     'div',
     { class: `launchCard${compact ? ' dashCompact' : ''}`, ...(heading !== undefined && opts.retryTask === undefined ? { role: 'dialog', 'aria-label': heading } : {}) },
     compact
       ? [
         ...(heading !== undefined ? [el('h2', {}, [heading])] : []),
-        el('div', { class: 'row' }, [task]),
+        composer,
         chipsRow,
         baseHint,
         env.node,
         graphArea,
-        el('div', { class: 'foot dashFoot' }, [budgetDetails, el('span', { class: 'grow' }), submit]),
+        el('div', { class: 'foot dashFoot' }, [budgetDetails, el('span', { class: 'grow' })]),
         status,
       ]
       : [
         ...(heading !== undefined ? [el('h2', {}, [heading])] : []),
-        ...(opts.retryTask === undefined ? [] : [el('div', { class: 'muted' }, ['只带入原任务和项目。请确认流程、起点分支和预算。'])]),
+        ...(opts.retryTask === undefined ? [] : [el('div', { class: 'muted' }, [`已带入原任务和可用附件。请确认流程、起点分支和预算。${reuseLocked ? '附件复用已锁定原项目。' : ''}`])]),
         ...(opts.retryWasFake ? [el('div', { class: 'baseHint' }, ['上次是模拟运行。此次发起将实际调用模型并消耗额度。'])] : []),
-        el('div', { class: 'row' }, [task]),
+        ...(opts.retryInputError ? [el('div', { class: 'error' }, ['原附件快照不可用，本次不会复用附件：', opts.retryInputError])] : []),
+        composer,
         chipsRow,
         baseHint,
         env.node,
         graphArea,
-        budgetDetails,
         status,
-        el('div', { class: 'foot' }, [...(onCancel !== undefined ? [cancel] : []), submit]),
+        el('div', { class: 'foot' }, [budgetDetails, el('span', { class: 'grow' }), ...(onCancel !== undefined ? [cancel] : [])]),
       ],
   );
+
+  // 整张发起卡是拖放落点（比输入框宽容），高亮落在 composer；无文件的拖放（文本）交给 textarea 默认行为
+  let dragDepth = 0;
+  const carriesFiles = (event: DragEvent): boolean => Array.from(event.dataTransfer?.types ?? []).includes('Files');
+  card.addEventListener('dragenter', event => { if (!carriesFiles(event)) return; event.preventDefault(); dragDepth++; composer.classList.add('isDragging'); });
+  card.addEventListener('dragover', event => { if (carriesFiles(event)) event.preventDefault(); });
+  card.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; composer.classList.remove('isDragging'); } });
+  card.addEventListener('drop', event => {
+    dragDepth = 0; composer.classList.remove('isDragging');
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void attachments.addFiles(files);
+  });
 
   // 必填错误随输入清除（错误常驻会让修正后的表单显得仍无效）
   const clearValidation = (): void => {
     if (!submitting) status.replaceChildren();
   };
   task.addEventListener('input', clearValidation);
+  attachments.node.addEventListener('input', clearValidation);
   slugSel.addEventListener('change', clearValidation);
   graphSel.addEventListener('change', clearValidation);
   baseSel.addEventListener('change', clearValidation);
@@ -277,7 +363,11 @@ export function buildLaunchForm(opts: {
       fillSlugs(filterVisible(projects, readArchivedSlugs()), prev);
       if (slugSel.value !== prev) {
         pendingBase = null;
-        if (slugSel.value !== '') void loadBranches(slugSel.value);
+        if (reuseLocked && slugSel.value !== opts.retryProject) {
+          slugSel.selectedIndex = -1;
+          status.replaceChildren(errorBar('原项目已归档或不可用。请先恢复项目，再复用原附件发起。'));
+        } else if (slugSel.value !== '') void loadBranches(slugSel.value);
+        syncSubmit();
       }
     } catch {
       // 拉取失败保留现选项（既有表单不打断）
@@ -328,7 +418,9 @@ export function buildLaunchForm(opts: {
       fillSlugs(visible, keepSlug);
       if (opts.retryTask !== undefined && slugSel.value !== prefillSlug) {
         slugSel.selectedIndex = -1;
-        status.replaceChildren(errorBar('原项目已归档或不可用，请先恢复项目或选择其他项目。'));
+        status.replaceChildren(errorBar(reuseLocked
+          ? '原项目已归档或不可用。请先恢复项目，再复用原附件发起。'
+          : '原项目已归档或不可用，请先恢复项目或选择其他项目。'));
       }
       if (draft?.slug !== slugSel.value) pendingBase = null;
       const visibleGraphs = filterVisibleGraphs(graphs.graphs, readArchivedGraphIds());
@@ -355,78 +447,89 @@ export function buildLaunchForm(opts: {
 
   submit.addEventListener('click', () => {
     const slug = slugSel.value;
-    if (slug === '' || task.value.trim().length === 0) {
-      status.replaceChildren(errorBar('项目与任务必填'));
+    if (slug === '') { status.replaceChildren(errorBar('请选择项目。')); slugSel.focus(); return; }
+    if (reuseLocked && slug !== opts.retryProject) {
+      status.replaceChildren(errorBar('复用附件只能在原项目发起，请恢复项目后重试。'));
       return;
     }
-    if (graphSel.selectedIndex < 0) {
-      status.replaceChildren(errorBar('请选择流程。'));
-      graphSel.focus();
+    if (task.value.trim().length === 0 && attachments.items().length === 0) {
+      status.replaceChildren(errorBar('请填写任务，或至少添加一个附件。'));
+      task.focus();
       return;
     }
-    if (baseSel.disabled || baseSel.selectedOptions[0]?.disabled) {
-      baseSel.focus();
+    if (Array.from(task.value.trim()).length > MAX_TASK_CHARS) {
+      status.replaceChildren(errorBar(`任务文本不能超过 ${MAX_TASK_CHARS} 个字符。`));
       return;
     }
+    if (graphSel.selectedIndex < 0) { status.replaceChildren(errorBar('请选择流程。')); graphSel.focus(); return; }
+    if (baseSel.disabled || baseSel.selectedOptions[0]?.disabled) { baseSel.focus(); return; }
     submitting = true;
-    slugSel.disabled = true;
     graphSel.disabled = true;
     baseSel.disabled = true;
+    graphArea.setAttribute('inert', '');
+    attachments.setBusy(true);
     syncSubmit();
-    status.replaceChildren(el('span', {}, ['正在发起…']));
-    const body: PostRunBody = { task: task.value, runtime: runtimeSel.value as RuntimeId };
-    if (graphSel.value !== '') body.graph = graphSel.value;
-    if (baseSel.value !== '') body.base = baseSel.value;
-    if (budget.value !== '') body.budget = Number(budget.value);
-    // 节点级覆盖（ADR-016）：只带显式项；覆盖仅显式图可用（面板隐藏时 overrides 恒空）
-    Object.assign(body, overrideBodyFields(graphCfg.overrides()));
-    // 在创建前取差集基线，否则很快启动的 run 会被误认为旧任务。
-    void api.projects()
-      .then(async ({ projects }) => {
-        const before = new Set(projects.find((p) => p.slug === slug)?.runs.map((r) => r.run) ?? []);
-        const { pid } = await api.postRun(slug, body);
-        const deadline = Date.now() + 15_000;
-        for (;;) {
-          await new Promise((r) => setTimeout(r, 500));
-          // 先观察退出，再查列表，避免在两次请求的间隙创建并结束的任务被误报为未启动。
-          const rec = await api.spawnStatus(pid).catch(() => null);
-          const now = await api.projects().catch(() => null);
-          const runs = now?.projects.find((p) => p.slug === slug)?.runs;
-          const found = runs?.find((r) => !before.has(r.run));
-          if (found !== undefined) {
-            if (opts.retryTask === undefined) clearLaunchDraft(); // run 已确认创建：草稿完成使命，清空防旧任务残留诱发重复发起
-            onNavigate?.();
-            location.hash = hrefRun(slug, found.run);
-            return;
-          }
-          const timeout = Date.now() > deadline;
-          if (timeout || (runs && rec?.exited && rec.code !== 0)) {
-            status.replaceChildren(startupReport(runs ? rec : null));
-            return;
-          }
+    status.replaceChildren(el('span', { role: 'status' }, ['正在准备任务与附件…']));
+    let navigated = false;
+    void (async () => {
+      const prepared = await attachments.prepare();
+      if (prepared === null) {
+        status.replaceChildren(errorBar('请重新添加字节缺失的附件后再发起。'));
+        return;
+      }
+      const body: PostRunBody = { task: task.value, runtime: runtimeSel.value as RuntimeId };
+      if (prepared.attachments.length > 0) body.attachments = prepared.attachments;
+      if (graphSel.value !== '') body.graph = graphSel.value;
+      if (baseSel.value !== '') body.base = baseSel.value;
+      if (budget.value !== '') body.budget = Number(budget.value);
+      Object.assign(body, overrideBodyFields(graphCfg.overrides()));
+      status.replaceChildren(el('span', { role: 'status' }, [prepared.files.length > 0 ? '正在上传附件…' : '正在发起…']));
+      const response = await api.postRun(slug, body, prepared.files, (loaded, total) => attachments.setProgress(loaded, total));
+      attachments.uploaded();
+      const deadline = Date.now() + 15_000;
+      for (;;) {
+        const detail = await api.detail(slug, response.runId).catch(() => null);
+        if (detail !== null) {
+          navigated = true;
+          await attachments.clearSubmitted();
+          if (opts.retryTask === undefined) clearLaunchDraft();
+          onNavigate?.();
+          location.hash = hrefRun(slug, response.runId);
+          return;
         }
-      })
-      .catch((e: Error) => {
-        if (env.handle(e)) status.replaceChildren();
-        else status.replaceChildren(errorBar(e.message));
-      })
-      .finally(() => {
-        submitting = false;
-        slugSel.disabled = false;
-        graphSel.disabled = false;
-        baseSel.disabled = false;
-        syncSubmit();
-      });
+        const rec = await api.spawnStatus(response.pid).catch(() => null);
+        if (Date.now() > deadline || (rec?.exited && rec.code !== 0)) {
+          status.replaceChildren(startupReport(rec));
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 400));
+      }
+    })().catch((error: Error) => {
+      if (env.handle(error)) status.replaceChildren();
+      else status.replaceChildren(errorBar(error.message));
+    }).finally(() => {
+      if (navigated) return;
+      submitting = false;
+      graphSel.disabled = false;
+      baseSel.disabled = false;
+      graphArea.removeAttribute('inert');
+      attachments.failed();
+      syncSubmit();
+    });
   });
 
+  resizeTask();
   return {
     node: card,
+    busy: () => submitting,
+    addFiles: (files) => { if (!submitting) void attachments.addFiles(files); },
     focus: (): void => task.focus(),
     dispose: (): void => {
       unsubArch();
       unsubGraphArch();
       env.dispose();
       graphCfg.dispose();
+      attachments.dispose(opts.retryTask !== undefined);
     },
   };
 }

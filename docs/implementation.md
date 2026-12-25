@@ -15,7 +15,7 @@ dsh 要求 ≥0.2，运行前检查版本窗口。增强路径使用 `orchestra-
 ### 2.2 模板、配置与换档
 
 - preset 注册表分层（[ADR-036](./decisions.md#adr-036)）：随包 `presets/` 为底层、`<home>/presets/`（或 `--presets <dir>`）为覆盖层，`loadRegistry` 合成两层并携带每个 id 的来源目录；同 id 的用户副本按安装清单判身份——清单完整或与随包整树相同 = 托管（随包接管，解析时不读旧副本），否则 = 定制（用户目录优先，默认路径不改写不删除）。运行时从来源目录读 `node-spec.yml` / `preset.yml`，dsh 通过 `--patch` 消费 `node.patch.yml`，所有位点经注册表取来源目录，不拼 `<home>/presets/<id>`。`presets install` 不复制随包模板：默认只做环境装配（profile、旧 settings 迁移、provider 同步），不改用户目录；`--reset-official` 才把官方 id 副本对齐随包——仅整树完全一致的托管副本删除，其余备份到不覆盖旧件的新 `.retired/<id>[-n]`；`--presets <src>` 把 src 装进用户目录、清单标 `source: custom`、同 id 旧副本先唯一备份、不动其他 id。定制副本的清单与漂移警告见 [ADR-023](./decisions.md#adr-023)。
-- 模型目录读取 `<DSH_HOME>/profiles/orchestra-node/cordis.patch.yml`。安装或 `doctor --fix` 同步其他 profile 的 provider，web 同名配置优先，保留目标独有项，默认模型只补缺。运行前检查只读。不要恢复旧的 settings 整文档透传。
+- 模型目录读取 `<DSH_HOME>/profiles/orchestra-node/cordis.patch.yml`。安装或 `doctor --fix` 同步其他 profile 的 provider，web 同名配置优先，保留目标独有项，默认模型只补缺。运行前检查只读。llm-deepseek 无 patch `models` 覆盖时，默认型号、显示名与 `inputModalities` 从已安装 dsh 的 `@deepseek-ai/dsh-llm-deepseek` 公开配置导出读取，与 dsh 同源；加载失败才回退纯文本缺省目录，不推断视觉能力。不要恢复旧的 settings 整文档透传。
 - 显式选图支持逐节点覆盖。型号优先级为本次覆盖、节点默认、全局默认。按声明核对图像能力。覆盖随启动事件记录，续跑复用。两条执行路径的环境 patch 都带模型、凭据插件启用行与已配置的 provider。参见 [ADR-016 修订四、五](./decisions.md#adr-016)以及 [ADR-025 决策 7 和凭据补记](./decisions.md#adr-025)。
 
 ### 2.3 会话与审计
@@ -52,6 +52,8 @@ Node ≥24 直接运行可擦除 TypeScript，相对导入带 `.ts`。系统 Git
 | 图加载、解析、静态验证 | [src/graph](../src/graph/) | 设计 §6，图先验证再冻结。实例、反馈与收敛见 §6.9 和 ADR-007、008；图修订语义哈希见 §6.5.1 与 [ADR-037](./decisions.md#adr-037) |
 | preset 注册表（分层解析）、安装、型号与配置检查 | [src/nodespec](../src/nodespec/) | §2、§6.1、[ADR-036](./decisions.md#adr-036) 和设计 §13，覆盖不得改变图语言 |
 | 节点输入、契约与登记 | [job](../src/job/)、[contract](../src/contract/)、[artifacts](../src/repo/artifacts/) | §6.2–4，登记即信任边界 |
+| 用户任务输入快照 | [src/repo/task-input.ts](../src/repo/task-input.ts)、[src/task-input](../src/task-input/) | 设计 §8.4.1、ADR-039。Git 对象、manifest 校验、run input ref 单一入口；`contract.ts` 是浏览器、服务端与运行时共用的纯契约 |
+| Web 发起上传与输入读面 | [multipart.ts](../src/web/multipart.ts)、[run-input.ts](../src/web/run-input.ts)、[input-vision.ts](../src/web/input-vision.ts)、[ui/launchUpload.ts](../src/web/ui/launchUpload.ts) | §6.2.1、ADR-039。有界 multipart、附件计划与复用校验、视觉预检；浏览器与服务端共用同一表单构造 |
 | 仓库、工作树、集成、回收 | [src/repo](../src/repo/)、[gc.ts](../src/gc.ts) | 设计 §7–9，交付出口见 §7；run 图版本存档（`graphs.ts`）见 §6.5.1 |
 | 调度、控制和恢复 | [src/scheduler](../src/scheduler/)、[src/events](../src/events/) | §6.5–12、§6.14–15，只有事件可持久化运行事实；失败续跑与图修订入口见 §6.9.1；运行中节点参数修订（mailbox、派发边界生效）见 §6.9.2 |
 | 节点参数修订（有效参数叠加、校验、mailbox 消费） | [src/scheduler/params.ts](../src/scheduler/params.ts) | [ADR-038](./decisions.md#adr-038)、§6.9.2。只有持锁者调用 drain；参数不进节点哈希、不持久化 |
@@ -102,6 +104,14 @@ budget: { max_attempts: 2 }   # 可选；wall_clock_s / max_tokens 已退役不�
 **重试反馈（[ADR-010](./decisions.md#adr-010) 决策 12）**：重试派发的 job 文本在输入清单之后带一行「上一次尝试（第 N 次）未通过：<种类>：<详情>」。来源是 fold 从 `attempt_failed.detail` 推导出的同节点（fanout 节点同轨）上一次尝试——仅当它是失败且带详情时才有反馈行，中间夹成功（如 verdict 红重臂）即无反馈行；resume 重放得到同一文本。worktree 仍全新物化。
 
 **分层规则**：运行时只陈述事实（身份/输入指针/工作区），交付契约（产出落位、是否提交、纯度）**单源**于 node-spec 的 completion——通用尾句「完成后所有产出落在约定位置并提交」曾对 file 信道节点构成不可能指令，已删除；新 preset 的 completion 自洽陈述交付方式即可（规则停在原理层，不按信道形态枚举条款——枚举随新形态漂移，原理不漂移）。
+
+### 6.2.1 用户输入快照与附件（ADR-039）
+
+`src/task-input/contract.ts` 是纯契约（常量、校验、文件名清洗、图片签名识别，浏览器与服务端共用），`src/task-input/node.ts` 是已物化快照的运行时读取入口，`src/repo/task-input.ts` 是唯一写入口。Web multipart 在 `src/web/multipart.ts` 做有界流式解析，附件计划、复用来源与快照创建在 `src/web/run-input.ts`，发起期图片能力预检在 `src/web/input-vision.ts`；CLI 文件路径与 Web 临时文件都转换为同一附件输入，对象写入不使用共享 index，不经过 shell。manifest v1 是 Web、CLI、job 与运行时插件的共同契约，字段校验与上限在该模块单源。
+
+有 input 的 run 在每次 worktree 建立后、节点 spawn 前，把 commit 物化到 `.lura-input/`。job 增加“用户附件”指针段；节点是否具备视觉能力由有效模型目录派生，文本模型节点收到明确能力警示。dsh 插件通过 `NODE_AGENT_INPUT_DIR` 找到快照，在 `agent/pre-step` 瀑布（dsh 会等待它）里为每个 agent 的首个步骤注入一次：图片经 attachment store `saveImages` 成原生内容块，普通文件以路径清单进入同一条消息；读取、校验或入库任一环节抛错即瀑布拒绝，turn 以 error 结束、退出码非零。不用 `agent/created`，dsh 不等待其异步监听。Codex 桥接首轮直接构造 `localImage`，黑盒加 `--image`。
+
+Web 草稿的文件字节在 IndexedDB，元数据仍走 launchDraft。上传使用 XHR 以取得真实进度。浏览器表单只由 `src/web/ui/launchUpload.ts` 构造：`request` 是 `application/json` 的 Blob，文件部分统一叫 `files`；`launchUsesMultipart` 规定带附件清单（含零字节的纯复用）一律 multipart，服务端 `request` 部分只按 Content-Type 与 JSON 本体判定，不看 filename（浏览器对 Blob 部分总会补 `filename="blob"`）。Web 发起的每个 run 都建快照并以 `--run <id> --input <sha>` 启动 CLI；CLI 直接发起只在 `--task-file` 或 `--attach` 时建快照。run 读面从 input commit 读取 manifest 和内容，路径与响应类型受服务端约束，不接受任意 Git 对象或绝对路径。拖放落点（发起卡与整页）在 `dragenter` 与 `dragover` 都取消默认——只在 dragover 取消时 Chromium 不派发 drop（真实浏览器复验发现）；拖自网页的图片由 Chromium 以 GUID 命名且无扩展名，加入计划把 GUID 词干还原为 image 并按媒体类型补扩展名（`withImageExtension`）。
 
 ### 6.3 制品登记（无工作区的 git plumbing 序列）
 

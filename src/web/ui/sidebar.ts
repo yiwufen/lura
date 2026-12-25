@@ -36,7 +36,7 @@ export interface SidebarHandle {
   destroy(): void;
 }
 
-const title = (r: RunSummary): string => (r.task !== null && r.task.length > 0 ? truncate(r.task, 26) : r.run);
+const title = (r: RunSummary): string => (r.task === '' ? '附件任务' : r.task !== null && r.task.length > 0 ? truncate(r.task, 26) : r.run);
 const isActive = (r: RunSummary): boolean => ['dot-run', 'dot-gate'].includes(dotClass(r.status, r.awaitingGate));
 
 /** 项目按最近活跃排序（纯函数；最近事件时间取各 run updatedAt 最大值） */

@@ -14,7 +14,7 @@ import { fold } from './events/fold.ts';
 import { EventLog } from './events/log.ts';
 import { removeWorktree } from './repo/worktree.ts';
 import { git } from './repo/git.ts';
-import { artifactsRef, graphsRef, mainlineBranch } from './repo/refs.ts';
+import { artifactsRef, graphsRef, inputRef, mainlineBranch } from './repo/refs.ts';
 
 export interface GcOptions {
   root: string;
@@ -95,6 +95,8 @@ export interface RefGcResult {
   kept: { ref: string; why: string }[];
   /** 实清后是否执行了对象库压实（git gc --prune=now，ref 删除本身不回收对象空间） */
   compacted: boolean;
+  /** 已清理的过期上传暂存目录；dry-run 只报不动磁盘。 */
+  stagingRemoved: string[];
 }
 
 async function collectRef(result: RefGcResult, opts: RefGcOptions, ref: string): Promise<void> {
@@ -106,7 +108,16 @@ async function collectRef(result: RefGcResult, opts: RefGcOptions, ref: string):
 
 export async function gcRefs(opts: RefGcOptions): Promise<RefGcResult> {
   const keepN = opts.keepFailedRuns ?? 5;
-  const result: RefGcResult = { removed: [], kept: [], compacted: false };
+  const result: RefGcResult = { removed: [], kept: [], compacted: false, stagingRemoved: [] };
+  const stagingRoot = join(opts.repoDir, 'input-tmp');
+  if (existsSync(stagingRoot)) {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    for (const entry of readdirSync(stagingRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || statSync(join(stagingRoot, entry.name)).mtimeMs >= cutoff) continue;
+      result.stagingRemoved.push(entry.name);
+      if (!opts.dryRun) rmSync(join(stagingRoot, entry.name), { recursive: true, force: true });
+    }
+  }
   let out = '';
   try {
     out = await git(['for-each-ref', '--format=%(refname)', 'refs/heads/run/', 'refs/run/'], { gitDir: opts.repoDir });
@@ -144,9 +155,10 @@ export async function gcRefs(opts: RefGcOptions): Promise<RefGcResult> {
       const keepMainline = mainlineBranch(id);
       const keepArtifacts = artifactsRef(id);
       const keepGraphs = graphsRef(id);
+      const keepInput = inputRef(id);
       for (const ref of refs) {
-        if (ref === keepMainline || ref === keepArtifacts || ref === keepGraphs) {
-          result.kept.push({ ref, why: '成功 run 交付历史/证据，长期保留（ADR-009 决策 6）' });
+        if (ref === keepMainline || ref === keepArtifacts || ref === keepGraphs || ref === keepInput) {
+          result.kept.push({ ref, why: '成功 run 交付历史/证据/输入，长期保留（ADR-009/039）' });
         } else {
           // 实例分支：已并入 mainline，无独立价值
           await collectRef(result, opts, ref);

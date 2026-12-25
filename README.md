@@ -70,6 +70,8 @@ lura web
 
 > 登录时，如果邮箱为空，返回 400，且不要查询数据库。补一条回归测试，并确认正常登录仍然成功。
 
+有截图、设计稿或接口文档要一起交给它？任务框下方点「+」加附件，或直接把文件拖进卡片、粘贴剪贴板里的图片。图片会作为图片输入送给模型，其他文件放进节点工作区由它读取。
+
 点开执行图中的「需求」看验收清单，点开「验证」看逐项结果。验证未通过会自动退回修改，最多 3 轮。即使通过，也请留意报告中的**保留项和未验证项**。
 
 ### 4 · 审阅分支
@@ -109,7 +111,7 @@ git diff main...run/RUN_ID/mainline
 
 ## 深入了解
 
-- **日常使用**　[控制用量](docs/usage.md#花费与预算) · [中断与恢复](docs/usage.md#中断恢复与人工门禁) · [调整流程后继续](docs/usage.md#调整流程后继续) · [运行中调整参数](docs/usage.md#运行中调整节点参数) · [故障排查](docs/usage.md#故障排查) · [升级](docs/usage.md#升级)
+- **日常使用**　[控制用量](docs/usage.md#花费与预算) · [附件与多模态输入](docs/usage.md#附件与多模态输入) · [中断与恢复](docs/usage.md#中断恢复与人工门禁) · [调整流程后继续](docs/usage.md#调整流程后继续) · [运行中调整参数](docs/usage.md#运行中调整节点参数) · [故障排查](docs/usage.md#故障排查) · [升级](docs/usage.md#升级)
 - **定制流程**　[命令参考](docs/usage.md#命令参考) · [内置图](docs/usage.md#内置图) · [自建图](docs/usage.md#自建图指南) · [自建 preset](docs/usage.md#自建-preset-指南)
 - **参与开发**　[设计](docs/design.md) · [架构决策](docs/decisions.md) · [实现](docs/implementation.md) · [节点协议](docs/node-protocol.md) · [评估](eval/README.md) · [路线图](docs/roadmap.md) · [协作约定](AGENTS.md)
 

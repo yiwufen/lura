@@ -62,6 +62,18 @@
 | 读面 | run 读面带 runtime；`status` 列表行与头行、Web run 列表带 runtime（旧日志按 dsh 呈现）；Codex 节点会话页诚实降级；网页发起表单「运行时」chip 与预检在真实浏览器核验（切到 Codex 后预检重跑，本机无 Codex 告警，缺模板阻断照常显示） | 见 §8 |
 | 自动模式预算修复（2026-12-20） | Codex 首个自动模式 run：composer 1220 s / 61.5 万当量 token 采纳 `arch-latency-loop@1`；requirement 903 s 撞 900 s 墙钟被杀（token 仅 28.5%），`retry.on` 不含 timeout → run failed。[ADR-009](./decisions.md#adr-009) 决策 10：墙钟两段（软目标收尾 → 到点终止，`node_injected.scope=wall-clock`），req-analyst / arch 墙钟 900 → 3600 s（1.3.0），超时不再默认重试 | 后续策略已由 [ADR-035](./decisions.md#adr-035) 落地，见 §3.28 |
 
+### 3.31 M39 · 多模态任务输入与附件（ADR-039）｜当前状态：已收口
+
+用户于 2026-12-24 授权完整交付首期附件机制，优先用户体验与产品可维护性。决策见 [ADR-039](./decisions.md#adr-039)，规则见设计 §8.4.1，落点见实现 §6.2.1。M38 的评估关卡不因本任务改变。
+
+| 关卡 | 已有证据 | 剩余工作与限制 |
+|---|---|---|
+| 设计先行 | ADR-039（修订一：dsh 注入挂点改为 `agent/pre-step` 瀑布，普通文件走路径）；设计 §8.4.1；实现 §5 / §6.2.1；节点协议 v1.2（`NODE_AGENT_INPUT_DIR`） | — |
+| 后端与运行时 | `src/web/multipart.ts` 有界流式解析（request 在先、文件顺序落盘，头部 / 前导 / 单文件 / 合计上限）；`src/repo/task-input.ts` 唯一快照写入口（hash-object → 临时索引 → commit-tree → update-ref，失败不更新 ref）；CLI 与 Web 共用 `--run/--input`；每次 attempt 物化到 `.lura-input/`，契约校验拒绝交付分支含该目录；GC 保留成功 run 的 input ref 并清理 24 小时前的上传暂存；dsh 插件 pre-step 注入原生图片；Codex 桥接 `localImage` / `--image`；dsh 模型目录从已安装 dsh 包公开导出的默认型号与 `inputModalities` 读取（缺包或坏形才回退纯文本），`models --runtime dsh` 实测 `deepseek-official/deepseek-flash · vision`、`deepseek-v4-pro` 纯文本；`models --runtime codex` 实测 `codex/ccs-deepseek/deepseek-flash · vision` | dsh 部署自身的图片上限可能低于 50 MiB；附件下载整块读入内存，受 50 MiB 上限约束 |
+| 真模型图片理解（2026-12-25，用户授权轻量验证） | 探针图 `probe.png`（900×500，白底黑色数字 `482`，左红圆、中绿方、右蓝三角，SHA-256 `59F98B55…AA3D78BB`）只以附件送达，任务仅要求据图写出答案并提交。**DSH** run `rmy2zgeoniadr`：`deepseek-official/deepseek-flash`（DeepSeek-V4.1-Flash），input 快照 `cd33d617…`，mainline `79294332…`，delivered，单 attempt `exited code=0`，交付 `vision-answer.txt` 逐字 `482 red green blue`，节点 87.835 s / run 100.1 s，累计 52,649 tokens；dsh 会话 `request/header` 为 `provider=deepseek-official, model=deepseek-flash`，原生 image block 的附件 SHA-256 与探针图一致且 attachment store 对象存在。**Codex** run `rmy2zjfjck037`：`codex/ccs-deepseek/deepseek-flash`，input 快照 `00f0a45c…`，mainline `9fff9021…`，delivered，单 attempt `exited code=0`，交付逐字一致，节点 79.159 s / run 83.4 s，累计 517,716 tokens（uncached input 72,888 / output 3,100 / cache read 441,728）；rollout 用户消息与工具返回均含原生 `input_image`（`data:image/png;base64,…`，`detail=original`），`session_meta` 模型 provenance 为 `ccs-deepseek/deepseek-flash` | 单次轻量探针只验证「图片原生到达模型并被正确理解」；更复杂图像推理与多图上限未覆盖 |
+| Web 体验 | 组合输入框（Enter 发起 / Shift+Enter 换行 / IME 不误触）；按钮、拖拽（整页落点，dragenter/dragover 双取消；网页拖入图片还原为 image.png）、粘贴（文字 + 图片混合也保留文字）；同批部分拒绝不丢其余文件；卡片排序 / 重命名 / 说明；缩略图与安全预览（HTML / SVG 只下载）；上传进度；失败保留材料；localStorage + IndexedDB 草稿恢复；重新发起只传 run/index 与元数据；run 页附件读面；窄屏抽屉 | 图库页窄屏布局为既有问题，不在本次范围 |
+| 验证 | 零模型回归：`test/multipart`、`test/task-input`、`test/task-input-run`、`test/web-input`、`test/web-ui`、`test/codex-node-runner`、`packages/node-plugin/test/input`；真实浏览器（1280×720 与 390px）走通粘贴图片 / 文本、混合粘贴、文件选择器同批空文件拒绝提示、卡片内与整页两处拖放落点（Chromium 合成文件拖放）、排序 / 重命名 / 说明、刷新恢复、预览 / 下载、仅附件发起、multipart 进度 → 202 → 草稿清理、服务端拒绝保留材料、run 页读面、重新发起仅发元数据，服务端 input commit 树（无父根提交 / manifest v1 / files/NN）逐项核对；usage / README / 节点协议同步；界面文案（ADR-039 修订二、ADR-031 修订二）：自动图 / 能力未知 / 全部支持时不显示泛化免责说明，仅送图受阻或确定存在不支持图片的节点时给可操作提示，附件说明占位为「添加说明（可选）」，Web 不展示 Windows 全权限与风险提示；`test/dshmodels` 钉住从安装包读取目录、坏形与缺包回退 | — |
+
 ### 3.28 节点预算策略落地（ADR-035）｜当前状态：已收口
 
 用户 2026-12-22 拍板：取消按角色设置的常规节点预算，只保留异常兜底与 run 级显式约束。决策与兼容规则见 [ADR-035 修订一](./decisions.md#adr-035)，规则见[设计 §13.1](./design.md#node-budget-policy)，落点见[实现 §6.10](./implementation.md)。

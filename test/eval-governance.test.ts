@@ -53,7 +53,7 @@ test('eval ledger: 单价取同集近期中位数，无历史取 M31 先例；�
 
 test('eval ledger: 修订一之前的 {folded, raw} 台账行按 raw 记入 total——旧账不会让日限变成 NaN 而失守', () => {
   const legacy = { unit: 'old', day: TODAY, at: new Date().toISOString(), set: 'anchor:a', folded: 100, raw: 800, limited: false };
-  assert.deepEqual(normalizeLedgerRow(legacy), row('old', 800));
+  assert.deepEqual(normalizeLedgerRow(legacy), row('old', 800, { at: legacy.at }));
   assert.equal(normalizeLedgerRow({ ...legacy, folded: null, raw: null }).total, null, '没有读数的黑盒单元两版都是 null');
   const fresh = row('new', 1000);
   assert.equal(normalizeLedgerRow(fresh), fresh, '新行原样通过');

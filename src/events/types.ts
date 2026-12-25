@@ -13,6 +13,8 @@ export interface RunStartedEvent {
   base: string;
   /** run 任务原文：resume 时 re-compose job 文本需要（M2 增补，implementation §6.5） */
   task?: string;
+  /** 用户输入快照 commit（ADR-039）：项目 bare 仓对象，refs/run/<id>/input；旧日志无此字段。 */
+  input?: string;
   /** run 以 --fake 启动（v5 T18.5）：resume/confirm 缺省跟随的依据；
    * 缺省（旧版本日志）= 身份未记录，CLI 按真跑处理并提示 */
   fake?: boolean;

@@ -20,12 +20,15 @@ import {
   type ProtocolLine,
 } from './protocol.ts';
 import { type CodexCommand, resolveCodexCommand } from './command.ts';
+import { codexImageArgs, codexTurnInput } from './input.ts';
 
 export type CodexSandbox = 'workspace-write' | 'danger-full-access';
 
 export interface BridgeOptions {
   jobText: string;
   cwd?: string;
+  /** 本次 attempt 的 .lura-input；图片走 localImage / --image，其他文件由 job 路径读取。 */
+  inputDir?: string;
   eventsFile?: string;
   ctrlSocket?: string;
   model?: string;
@@ -106,6 +109,7 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
     if (opts.model !== undefined) args.push('-m', opts.model);
     if (opts.effort !== undefined) args.push('-c', `model_reasoning_effort=${opts.effort}`);
     if (opts.persona !== undefined) args.push('-c', `developer_instructions=${opts.persona}`);
+    args.push(...codexImageArgs(opts.inputDir));
     args.push('--skip-git-repo-check', opts.jobText);
     if (opts.execFallback !== undefined) return opts.execFallback(codexCommand, args, cwd);
     return new Promise((resolve) => {
@@ -261,7 +265,7 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
       'turn/start',
       {
         threadId,
-        input: [{ type: 'text', text: opts.jobText, text_elements: [] }],
+        input: codexTurnInput(opts.jobText, opts.inputDir),
         ...(opts.effort !== undefined ? { effort: opts.effort } : {}),
       },
       60_000,

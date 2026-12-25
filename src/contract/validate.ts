@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { git } from '../repo/git.ts';
+import { INPUT_DIR } from '../task-input/contract.ts';
 import type { NodeSpec, OutputConvention } from '../nodespec/schema.ts';
 
 /**
@@ -53,6 +54,15 @@ export interface ContractResult {
 export async function validateContract(repoDir: string, input: ContractInput): Promise<ContractResult> {
   const problems: string[] = [];
   const spec = input.spec;
+
+  if (input.branch !== null) {
+    const inputDiff = await git(['diff', '--name-only', input.baseCommit, input.branch, '--', INPUT_DIR], {
+      gitDir: repoDir,
+    });
+    if (inputDiff.split('\n').some((path) => path === INPUT_DIR || path.startsWith(`${INPUT_DIR}/`))) {
+      problems.push(`user input: ${INPUT_DIR}/ must never be committed to a delivery branch`);
+    }
+  }
 
   for (const [name, o] of Object.entries(spec.outputs)) {
     if (o.channel === 'file') {

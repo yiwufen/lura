@@ -8,15 +8,15 @@
  * dsh 包定位失败（未装/桩环境）= 诚实降级为 deepseek 缺省目录，不造假数据。
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { commandEntryCandidates } from '../pathenv.ts';
 import { dshHome, ORCHESTRA_PROFILE } from './profile.ts';
 
-/** deepseek-official 缺省目录（llm-deepseek DEFAULT_MODELS；patch llm-deepseek.models 可覆盖）。
- *  兜底常量不带模态（ADR-016 修订四）：Lura 不复制插件内部 JS 常量里的能力声明——
- *  未声明一律 text，能力事实只认 patch / pi-ai data 的显式声明 */
-const DEEPSEEK_DEFAULT_MODELS = ['deepseek-v4-flash', 'deepseek-v4-pro'];
+/** deepseek-official 兜底目录：已安装 dsh 的公开配置导出不可读时使用（ADR-025 决策 2）。
+ *  兜底不带模态（ADR-016 修订六）：加载失败只诚实回退为纯文本，不凭空声明视觉能力。 */
+const DEEPSEEK_DEFAULT_MODELS = ['deepseek-flash', 'deepseek-v4-pro'];
 
 /** 一个 provider 的可选型号 */
 export interface ModelGroup {
@@ -136,12 +136,64 @@ function modalityList(v: unknown): string[] | null {
   return [...v as unknown[]] as string[];
 }
 
+/** 从已安装 dsh 的 llm-deepseek 公开配置导出读取默认型号声明（ADR-025 决策 2）：
+ *  优先 deepSeekConfigFields.models.meta.default，其次 plainOptions(Config({})).models。
+ *  模块缺失或结构不可读 = null（调用方诚实回退纯文本缺省目录）。 */
+function declaredDeepseekModels(pathEnv?: string): { id: string; name?: string; inputModalities: string[] }[] | null {
+  const root = findDshPackageRoot(pathEnv);
+  if (root === null) return null;
+  try {
+    const require = createRequire(join(root, 'package.json'));
+    const mod = require('@deepseek-ai/dsh-llm-deepseek') as Record<string, unknown>;
+    let raw: unknown;
+    const fields = mod['deepSeekConfigFields'];
+    if (typeof fields === 'object' && fields !== null) {
+      const models = (fields as Record<string, unknown>)['models'];
+      if (typeof models === 'object' && models !== null) {
+        const meta = (models as Record<string, unknown>)['meta'];
+        if (typeof meta === 'object' && meta !== null) raw = (meta as Record<string, unknown>)['default'];
+      }
+    }
+    if (raw === undefined) {
+      const Config = mod['Config'];
+      const plainOptions = mod['plainOptions'];
+      if (typeof Config === 'function' && typeof plainOptions === 'function') {
+        const resolved = (plainOptions as (value: unknown) => unknown)((Config as (value: unknown) => unknown)({}));
+        const models = typeof resolved === 'object' && resolved !== null
+          ? (resolved as Record<string, unknown>)['models']
+          : undefined;
+        raw = Array.isArray(models) ? models : undefined;
+      }
+    }
+    if (!Array.isArray(raw)) return null;
+    const out: { id: string; name?: string; inputModalities: string[] }[] = [];
+    for (const m of raw) {
+      if (typeof m !== 'object' || m === null) continue;
+      const rec = m as Record<string, unknown>;
+      if (typeof rec['id'] !== 'string' || rec['id'].length === 0) continue;
+      out.push({
+        id: rec['id'],
+        ...(typeof rec['name'] === 'string' ? { name: rec['name'] } : {}),
+        inputModalities: modalityList(rec['inputModalities']) ?? ['text'],
+      });
+    }
+    return out.length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 /** patch 的 llm-deepseek entry config 的 models 覆盖（条目 = 对象 {id,...} 或裸 id；坏形条目跳过）。
- *  条目可带 inputModalities 声明（ADR-016 修订四）；缺省目录条目一律 text（兜底常量不带模态） */
-function deepseekModels(config: Record<string, unknown> | undefined): { id: string; name?: string; inputModalities: string[] }[] {
+ *  条目可带 inputModalities 声明（ADR-016 修订六）；无 patch 覆盖时读已安装 dsh 的公开声明，
+ *  读取失败才回退纯文本兜底常量。 */
+function deepseekModels(
+  config: Record<string, unknown> | undefined,
+  pathEnv?: string,
+): { id: string; name?: string; inputModalities: string[] }[] {
   const models = config === undefined ? undefined : config['models'];
   if (!Array.isArray(models) || models.length === 0) {
-    return DEEPSEEK_DEFAULT_MODELS.map((id) => ({ id, inputModalities: ['text'] }));
+    return declaredDeepseekModels(pathEnv)
+      ?? DEEPSEEK_DEFAULT_MODELS.map((id) => ({ id, inputModalities: ['text'] }));
   }
   const out: { id: string; name?: string; inputModalities: string[] }[] = [];
   for (const m of models) {
@@ -158,7 +210,9 @@ function deepseekModels(config: Record<string, unknown> | undefined): { id: stri
       inputModalities: modalityList(rec['inputModalities']) ?? ['text'],
     });
   }
-  return out.length > 0 ? out : DEEPSEEK_DEFAULT_MODELS.map((id) => ({ id, inputModalities: ['text'] }));
+  return out.length > 0
+    ? out
+    : declaredDeepseekModels(pathEnv) ?? DEEPSEEK_DEFAULT_MODELS.map((id) => ({ id, inputModalities: ['text'] }));
 }
 
 /** pi-ai 内置数据里某 provider 的型号（<dataDir>/<provider>.json：{api: {id: {id, name, input,...}}}）；
@@ -247,7 +301,7 @@ export function readModelCatalog(paths: { profilePatch?: string; piAiDataDir?: s
   const entries = readProfilePatch(paths.profilePatch ?? profilePatchPath());
 
   const deepseekConfig = entries.find((e) => e.id === 'llm-deepseek')?.config;
-  const groups: ModelGroup[] = [{ provider: 'deepseek-official', models: deepseekModels(deepseekConfig) }];
+  const groups: ModelGroup[] = [{ provider: 'deepseek-official', models: deepseekModels(deepseekConfig, paths.pathEnv) }];
 
   const piAiConfig = entries.find((e) => e.id === 'llm-pi-ai')?.config;
   const providers = piAiConfig === undefined ? undefined : piAiConfig['providers'];
