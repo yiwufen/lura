@@ -30,8 +30,10 @@ export function tmpRoot(t: TestContext): string {
  * 写 shebang 假体；PATH 前插分隔符按平台取。
  */
 export function stubDshOnPath(): void {
-  const dir = join(tmpdir(), 'lura-fake-bin');
+  const pkg = join(tmpdir(), 'lura-fake-dsh-pkg');
+  const dir = join(pkg, 'bin');
   mkdirSync(dir, { recursive: true });
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0' }));
   if (process.platform === 'win32') {
     writeFileSync(join(dir, 'dsh.cmd'), '@echo off\r\nexit /b 0\r\n');
   } else {

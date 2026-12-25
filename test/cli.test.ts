@@ -186,7 +186,7 @@ test('cli: --node-model/--node-effort/--node-budget/--node-time 节点级覆盖�
     '--task', '覆盖冒烟',
     '--source', src,
     '--graph', V2_GRAPH,
-    '--node-model', 'requirement=deepseek-official/deepseek-v4-pro,testing=deepseek-official/deepseek-v4-flash',
+    '--node-model', 'requirement=deepseek-official/deepseek-v4-pro,testing=deepseek-official/deepseek-flash',
     '--node-effort', 'requirement=max',
     '--node-budget', 'requirement=500000',
     '--node-time', 'requirement=7200',
@@ -204,7 +204,7 @@ test('cli: --node-model/--node-effort/--node-budget/--node-time 节点级覆盖�
     node_budgets?: Record<string, number>;
     node_times?: Record<string, number>;
   };
-  deepStrictEqual(started.node_models, { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-v4-flash' });
+  deepStrictEqual(started.node_models, { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-flash' });
   deepStrictEqual(started.node_efforts, { requirement: 'max' });
   deepStrictEqual(started.node_budgets, { requirement: 500000 });
   deepStrictEqual(started.node_times, { requirement: 7200 });
@@ -221,14 +221,14 @@ test('cli: 发起期能力硬拦截（ADR-016 修订四）——无 image 声明
     'graph: vision@1.0.0\nnodes:\n  vision: { preset: vision-eval@1.x, produces: [shot] }\nedges: []\n',
   );
 
-  // DSH_HOME 隔离：空夹具 = deepseek 缺省目录（flash/pro 全 text、无 vision-exp）
+  // DSH_HOME 隔离：空夹具 + 假 dsh 包（无 llm-deepseek 模块）= 纯文本兜底目录（flash/pro 全 text、无 vision-exp）
   const dshHome = join(root, 'dshhome');
   mkdirSync(dshHome, { recursive: true });
 
   // ① 覆盖到无 image 声明型号 → 发起即拒（早于 run_started，无 events 落盘）
   const reject = await sh(process.execPath, [
     CLI, 'run', '--project', 'vgate', '--task', 'x', '--source', src, '--graph', graphFile,
-    '--node-model', 'vision=deepseek-official/deepseek-v4-flash',
+    '--node-model', 'vision=deepseek-official/deepseek-v4-pro',
     '--home', home, '--presets', FIXTURES, '--fake',
   ], { env: { DSH_HOME: dshHome } });
   strictEqual(reject.code, 1, reject.stdout + reject.stderr);
@@ -1334,10 +1334,10 @@ test('cli: models 值域读口——provider 分组 + vision 标注 + 全局缺�
   const dshHome = join(root, 'dsh-home');
   mkdirSync(dshHome, { recursive: true });
 
-  // 空 DSH_HOME = deepseek 缺省目录（无 image 声明）；home 无 settings = 缺省档回落冒烟档 flash
+  // 空 DSH_HOME + 假 dsh 包 = 纯文本兜底目录（无 image 声明）；home 无 patch = 缺省档回落冒烟档 flash
   const res = await sh(process.execPath, [CLI, 'models', '--home', home], { env: { DSH_HOME: dshHome } });
   strictEqual(res.code, 0, res.stderr);
-  ok(res.stdout.includes('deepseek-official\n  deepseek-official/deepseek-v4-flash  （全局缺省档）\n'), res.stdout);
+  ok(res.stdout.includes('deepseek-official\n  deepseek-official/deepseek-flash  （全局缺省档）\n'), res.stdout);
   ok(res.stdout.includes('deepseek-official/deepseek-v4-pro'), res.stdout);
   ok(!res.stdout.includes('vision'), res.stdout); // 能力 = 声明：缺省目录未声明 image
 

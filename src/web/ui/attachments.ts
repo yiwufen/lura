@@ -197,7 +197,7 @@ export function buildAttachments(opts: AttachmentEditorOptions) {
         opts.onChange();
       });
       name.addEventListener('blur', () => { name.value = item.name; });
-      const note = el('input', { class: 'attachmentNote', value: item.note ?? '', placeholder: '添加说明，例如“以这张图为准”', 'aria-label': `${item.name} 的说明`, maxlength: String(MAX_ATTACHMENT_NOTE_CHARS), disabled: busy }) as HTMLInputElement;
+      const note = el('input', { class: 'attachmentNote', value: item.note ?? '', placeholder: '添加说明（可选）', 'aria-label': `${item.name} 的说明`, maxlength: String(MAX_ATTACHMENT_NOTE_CHARS), disabled: busy }) as HTMLInputElement;
       note.addEventListener('input', () => {
         const value = note.value.trim();
         if (value === '') delete item.note; else item.note = value;

@@ -21,6 +21,7 @@ import { slugOfUrl } from '../src/slug.ts';
 import { convergeRows } from '../src/web/ui/view-session.ts';
 import { branchChoices, DEFAULT_BASE, startupFeedback } from '../src/web/ui/launchForm.ts';
 import { credentialSteps, launchGuide } from '../src/web/ui/launchCheck.ts';
+import { inputVisionSummary } from '../src/web/input-vision-summary.ts';
 import { automaticGraph, graphChoices } from '../src/web/ui/graphChoices.ts';
 import { planningNote } from '../src/web/ui/planning.ts';
 import {
@@ -743,10 +744,10 @@ test('web-ui 预检文案（ADR-032）：Codex 运行时缺席给安装命令；
   assert.match(auth.title, /Codex 登录状态/);
   assert.match(JSON.stringify(auth), /codex login/);
   assert.doesNotMatch(JSON.stringify(auth), /dsh web|credentials/, 'codex 不引导去 dsh 的模型设置');
-  // 与全权限提示并存：两者都在
+  // 与旧版权限告警并存时也不展示权限文案：只保留登录提示
   const both = launchGuide({ runtime: 'codex', warnings: ['windows-full-access', 'codex-auth-unconfirmed'] })!;
   const bothJson = JSON.stringify(both);
-  assert.match(bothJson, /全权限/);
+  assert.doesNotMatch(bothJson, /全权限|工作区外|danger-full-access/);
   assert.match(bothJson, /codex login/);
   // dsh 预检文案不被 codex 分支污染
   const dshMissing = launchGuide({ runtime: 'dsh', block: { kind: 'dsh-missing' }, warnings: [] })!;
@@ -1815,19 +1816,34 @@ test('web-ui Git 产出失败只补充同一最终尝试未恢复的命令受阻
   assert.doesNotMatch(attemptExplanation(i, summary, true, ev), /命令|沙箱/);
 });
 
-test('web-ui Windows 全权限风险在首行可见，保留其他配置指引', () => {
-  const guide = launchGuide({ warnings: ['windows-full-access'] })!;
-  assert.match(guide.title, /Windows.*所有.*全权限.*工作区外/);
-  assert.match(guide.steps.join(''), /danger-full-access.*当前账户.*可信/);
-  assert.doesNotMatch(JSON.stringify(guide), /command|无法启动|不允许提交/);
+test('web-ui 不展示底层权限说明，保留其他配置指引', () => {
+  assert.equal(launchGuide({ warnings: ['windows-full-access'] }), null, '仅权限告警时不产生任何提示');
   const combined = launchGuide({ warnings: ['credentials-unconfirmed', 'windows-full-access'] })!;
-  assert.equal(combined.title, guide.title);
-  assert.match(JSON.stringify(combined.steps), /凭据.*dsh web/);
+  assert.match(combined.title, /凭据/);
+  assert.match(JSON.stringify(combined), /dsh web/);
+  assert.doesNotMatch(JSON.stringify(combined), /全权限|工作区外|danger-full-access/);
 });
 
-test('web-ui 预检不可用时仍告知 Windows 全权限风险，独立图工坊不受影响', () => {
-  assert.match(launchGuide(null)!.title, /如果.*Windows.*全权限.*工作区外.*可以直接提交/);
-  assert.doesNotMatch(launchGuide(null, true)!.title, /Windows|全权限/);
+test('web-ui 预检不可用时只说明可重试或直接提交，不出现权限顾虑文案', () => {
+  const guide = launchGuide(null)!;
+  assert.equal(guide.title, '暂时无法检查运行环境。可以重试，也可以直接提交。');
+  assert.doesNotMatch(JSON.stringify(guide), /Windows|全权限|工作区外|danger-full-access/);
+});
+
+test('web-ui 视觉能力预检：自动图、全部支持、声明未知都不出文案；仅确定不支持或送图受阻时给可操作提示', () => {
+  assert.equal(inputVisionSummary({ imageDelivery: 'native', mode: 'automatic' }), '');
+  assert.equal(inputVisionSummary({ imageDelivery: 'native', mode: 'explicit', total: 2, withoutVision: 0, unknown: 0 }), '');
+  assert.equal(inputVisionSummary({ imageDelivery: 'native', mode: 'explicit', total: 2, withoutVision: 0, unknown: 2 }), '');
+  assert.equal(inputVisionSummary({ imageDelivery: 'native', mode: 'unavailable', reason: '图不可读' }), '');
+  const blocked = inputVisionSummary({ imageDelivery: 'blocked', mode: 'explicit', total: 1, withoutVision: 0 });
+  assert.match(blocked, /无法把图片发送给模型/);
+  assert.match(blocked, /安装节点增强组件|移除图片/);
+  const noVision = inputVisionSummary({ imageDelivery: 'native', mode: 'explicit', total: 3, withoutVision: 2, unknown: 1 });
+  assert.match(noVision, /2 个节点.*不支持图片输入/);
+  assert.match(noVision, /改选支持图片的模型|移除图片/);
+  for (const text of [blocked, noVision]) {
+    assert.doesNotMatch(text, /不代表|不得声称|验收|自动图尚未形成|逐节点判断/);
+  }
 });
 
 test('web-ui 实例统计：fanout 并行轨按实例计，重试按次尝试计', () => {

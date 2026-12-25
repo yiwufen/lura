@@ -393,7 +393,7 @@ test('web 实际模型基线：/api/models 全局缺省档（型号 + 思考深�
   };
   assert.equal(empty.default, undefined, '无 profile patch = default 缺席不造假');
   assert.equal(empty.reasoningEffort, undefined);
-  assert.ok(empty.groups.some((g) => g.provider === 'deepseek-official' && g.models.some((m) => m.id === 'deepseek-v4-flash')), 'deepseek 缺省目录随响应');
+  assert.ok(empty.groups.some((g) => g.provider === 'deepseek-official' && g.models.some((m) => m.id === 'deepseek-flash')), 'deepseek 缺省目录随响应');
 
   // 种一份 profile patch 形态的全局缺省档（ADR-025：agent-default-model entry）
   mkdirSync(join(ctx.dshHome, 'profiles', 'orchestra-node'), { recursive: true });
@@ -602,7 +602,7 @@ test('web 动作面：POST run 节点级覆盖（ADR-016 修订）——非法�
       task: '覆盖全链冒烟',
       graph: 'dev-flow@1.3.0',
       fake: true,
-      nodeModels: { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-v4-flash' },
+      nodeModels: { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-flash' },
       nodeEfforts: { requirement: 'off' },
       nodeBudgets: { requirement: 600000 },
       nodeTimes: { requirement: 7200 },
@@ -633,7 +633,7 @@ test('web 动作面：POST run 节点级覆盖（ADR-016 修订）——非法�
   const detail = (await (await j(`${ctx.api}/api/projects/demo/runs/${runId}`)).json()) as {
     run: { nodeModels?: Record<string, string>; nodeEfforts?: Record<string, string>; nodeBudgets?: Record<string, number>; nodeTimes?: Record<string, number> };
   };
-  assert.deepEqual(detail.run.nodeModels, { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-v4-flash' });
+  assert.deepEqual(detail.run.nodeModels, { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-flash' });
   assert.deepEqual(detail.run.nodeEfforts, { requirement: 'off' });
   assert.deepEqual(detail.run.nodeBudgets, { requirement: 600000 });
   assert.deepEqual(detail.run.nodeTimes, { requirement: 7200 });
@@ -648,7 +648,7 @@ test('web 动作面：POST run 节点级覆盖（ADR-016 修订）——非法�
     node_efforts?: Record<string, string>;
     node_budgets?: Record<string, number>;
   };
-  assert.deepEqual(started.node_models, { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-v4-flash' });
+  assert.deepEqual(started.node_models, { requirement: 'deepseek-official/deepseek-v4-pro', testing: 'deepseek-official/deepseek-flash' });
   assert.deepEqual(started.node_efforts, { requirement: 'off' });
   assert.deepEqual(started.node_budgets, { requirement: 600000 });
 });

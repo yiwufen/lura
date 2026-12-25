@@ -986,10 +986,6 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     else if (d.summary.status === 'stopped') notes.push('任务已停止。点「恢复」可继续执行。');
     else if (d.summary.status === 'stopped-unknown') notes.push('无法确认任务是否还在运行。若已停止，可尝试恢复。');
 
-    if (notes.length && d.resumePermissionMode) {
-      notes.push(`继续执行后，所有后续节点都将请求 ${d.resumePermissionMode}，可用当前账户权限修改工作区外的文件。仅继续可信任务。`);
-    }
-
     const noteBox = notes.length ? el('div', { class: 'runConclusion' }, notes) : null;
     const statusRows: HTMLElement[] = [];
     const summary = failureSummary(d);
