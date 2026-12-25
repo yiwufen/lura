@@ -42,34 +42,34 @@ usage: presets install [--home <dir>] [--presets <src-dir>] [--reset-official]
 
 官方 preset 不需要安装：它们随 npm 包一起装，Lura 直接从包里读（升级 Lura 即升级）。这条命令默认只做环境装配，不改动 `<home>/presets/` 里的任何用户副本；第一次装好 Lura 后跑一次即可，升级后一般不用再跑，重复执行没问题。它做这些事：
 
-- 在 `$DSH_HOME/profiles/orchestra-node` 装 orchestra-node profile（用 pnpm link 到随包的插件，最多等 180 秒）。失败只是警告（警告里带 pnpm 的错误码；Windows 上常见原因是没有符号链接权限——开「开发者模式」后重跑），退回黑盒模式。本机没装 dsh（只用 Codex）时这一步整个跳过：输出 `node profile: 已跳过（dsh 不在场；codex 运行时不依赖 dsh profile）`，不往 `$DSH_HOME` 写东西，也不跑 pnpm。
+- 在 `$DSH_HOME/profiles/orchestra-node` 装 orchestra-node profile（用 pnpm link 到随包的插件，最多等 180 秒）。失败只是警告（警告里带 pnpm 的错误码；Windows 上常见原因是没有符号链接权限——开「开发者模式」后重跑），退回黑盒模式。本机没装 dsh（只用 Codex 或 Antigravity）时这一步整个跳过：不往 `$DSH_HOME` 写东西，也不跑 pnpm。
 - 把别的 dsh profile（比如 dsh web）里已经配好的模型配置，同步到这个 profile 的 `cordis.patch.yml`。旧版本留在 `<home>/dsh/settings.yaml` 里的全局配置会被一次性迁移过来，原文件改名成 `.migrated` 留着。模型和凭据见[模型与凭据](#模型与凭据)。
 
 `--reset-official` 是显式对齐开关：检查 `<home>/presets/` 里和官方同名的副本，只有整棵目录树与随包完全一致的托管副本才直接删除；改过的、带新增文件或空目录的、缺文件或读不了的、旧版内容的、以及用 `--presets` 显式装入的副本，都会先放进 `<home>/presets/.retired/` 保留，再由随包版本接管。备份目录使用 `<id>`、`<id>-1`、`<id>-2`… 中第一个空位，绝不覆盖旧备份；命令会打印每个副本的实际备份路径，需要继续使用时把它拷回 `<home>/presets/<id>` 即可。
 
 `--presets <src-dir>` 是另一种用法：把 `<src-dir>` 里的每个 preset 装进 `<home>/presets/`；同 id 的已有目录会先备份到唯一的 `.retired/` 路径，不覆盖历史备份，其他 preset 不动。自定义 preset 放进用户目录就是耐久的，不会被执行默认安装清掉。从 src 装进去的副本清单标 `custom`，即使和官方同 id 也算你的定制、优先生效。`--reset-official` 与 `--presets` 不能同时使用。
 
-输出 `presets:`（随包数 + 用户数）、`bundled:`（随包 id）、`retired:`（保留的备份及实际目录，一条一个 id）、`cleaned:`（仅 `--reset-official` 删除的整树完全一致副本）、`installed:`（`--presets` 装入的 id）、`model profile patch:`、`node profile:`、`codex runtime:` 几行；没有对应动作的行不打印。
+输出 `presets:`（随包数 + 用户数）、`bundled:`（随包 id）、`retired:`（保留的备份及实际目录，一条一个 id）、`cleaned:`（仅 `--reset-official` 删除的整树完全一致副本）、`installed:`（`--presets` 装入的 id）、`model profile patch:`、`node profile:`、`codex runtime:`、`agy runtime:` 几行；没有对应动作的行不打印。
 
 ### run
 
 ```
-usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
+usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex|agy>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
 ```
 
 | 选项 | 说明 |
 |---|---|
 | `--project` / `--task` | `--project` 必填；任务原文由 `--task`、`--task-file` 之一提供（二选一），网页服务则用 `--run` 加 `--input` 带入已建好的快照。task 原样发给每个节点；只带附件、不写文字也能发起。 |
 | `--source` | 项目还没注册时，用这个本地路径顺手注册。 |
-| `--attach <path>` | 可重复。把本地文件按给出顺序登记为附件，每次 run 最多 20 个、单个 50 MiB、合计 100 MiB。附件连同任务原文一起存成这次 run 的输入快照（`refs/run/<id>/input`），每个节点工作区里的 `.lura-input/` 都有同一份：PNG / JPEG / WebP / GIF 作为图片输入送给模型，其他文件由节点按路径读取。dsh 黑盒模式下带图片会被拒绝。 |
+| `--attach <path>` | 可重复。把本地文件按给出顺序登记为附件，每次 run 最多 20 个、单个 50 MiB、合计 100 MiB。附件连同任务原文一起存成这次 run 的输入快照（`refs/run/<id>/input`），每个节点工作区里的 `.lura-input/` 都有同一份：PNG / JPEG / WebP / GIF 作为图片输入送给模型，其他文件由节点按路径读取。dsh 与 agy 黑盒模式下带图片会被拒绝；agy 增强路径（ACP）另受单图 20 MiB / 合计 30 MiB 限制。 |
 | `--task-file <path>` | 任务原文来自一个 UTF-8 文本文件，与 `--task` 二选一；用它或 `--attach` 都会建输入快照。 |
 | `--run <id>` / `--input <sha>` | 网页服务内部使用：`lura web` 先建好快照，再用这两个参数让 CLI 以指定的 run id 发起；`--input` 必须等于该 run 的 `refs/run/<id>/input`，不能与 `--task`、`--task-file`、`--attach` 同用。手工发起不需要它们。 |
 | `--graph` | 用哪张图，见下。不填就是现场构图（内置的 `compose`）：先确认任务成立，再看结构够不够，最后比成本；需求不成立时不产图，run 直接失败并说明原因，不重试（见[失败之后怎么办](#失败之后怎么办)）。 |
 | `--base` | 起点分支或 commit，默认 main，也可以写 `run/<id>/mainline`。解析结果会打在启动行里（`base: <ref>@<sha10>`）；镜像里没有 main 又没指定时报错。每次 run 启动前会先从源同步镜像，所以本地路径源直接写你当前的分支名，就能拿到最新的提交。基线 commit 记在 `run_started` 事件里，之后分支再动，不影响 resume 和 confirm。 |
-| `--runtime` | 节点运行时：`dsh`（缺省）或 `codex`。整个 run 的所有节点都在它上面跑，记进 `run_started`，resume 和 confirm 自动沿用，不切换。图工坊（聊天构图，`#/studio`）恒为 dsh。Codex 要先装好并登录，见[装 Codex](#装-codex可选第二运行时)；不认识的值直接报错，不会静默回落到 dsh。 |
+| `--runtime` | 节点运行时：`dsh`（缺省）、`codex` 或 `agy`。整个 run 的所有节点都在它上面跑，记进 `run_started`，resume 和 confirm 自动沿用，不切换。图工坊（聊天构图，`#/studio`）恒为 dsh。Codex 或 Antigravity 要先装好并登录，见[装 Codex](#装-codex可选第二运行时)与[装 Antigravity](#装-antigravity可选第三运行时)；不认识的值直接报错，不会静默回落到 dsh。 |
 | `--budget` | 正整数，单位 token。只是 composer 决定结构时的一个参考，运行时不会拿它卡任何节点。节点默认只有异常兜底，想真正卡住某个节点用 `--node-budget` 或 `--node-time`，见[花费与预算](#花费与预算)。 |
-| `--node-model` | 给单个节点换模型：`<节点>=<provider>/<型号>[,...]`，比如 `zai-coding-cn/glm-4.7`。型号必须在所选运行时的 `models` 目录里（`models --runtime <运行时>`；Codex 的型号形如 `codex/<型号>`），不在会报「未知模型」并列出你能选的。没写的节点用它 preset 里的默认型号，preset 也没写就用全局缺省。还有一个限制：preset 声明了 `model_requires: [vision]` 的节点（比如 ux-eval），选的型号没有声明支持图片输入时，发起时就会拒绝。要用它，发起时得用 `--graph` 选定一张图；节点名不在图里会报错。覆盖会记进 `run_started`，resume 和 confirm 时自动沿用。 |
-| `--node-effort` | 单个节点的思考深度：`<节点>=<深度>[,...]`。值域随运行时：dsh 是 `off\|high\|max`，默认 high；Codex 是 `none\|minimal\|low\|medium\|high\|xhigh`（型号目录里声明了别的档位也认），不写就用 Codex 自己的缺省。其余和 `--node-model` 一样。 |
+| `--node-model` | 给单个节点换模型：`<节点>=<provider>/<型号>[,...]`，比如 `zai-coding-cn/glm-4.7`。型号必须在所选运行时的 `models` 目录里（`models --runtime <运行时>`；Codex 形如 `codex/<型号>`，Antigravity 形如 `agy/<型号>`），不在会报「未知模型」并列出你能选的。没写的节点用它 preset 里的默认型号，preset 也没写就用全局缺省。还有一个限制：preset 声明了 `model_requires: [vision]` 的节点（比如 ux-eval），选的型号没有声明支持图片输入时，发起时就会拒绝。要用它，发起时得用 `--graph` 选定一张图；节点名不在图里会报错。覆盖会记进 `run_started`，resume 和 confirm 时自动沿用。 |
+| `--node-effort` | 单个节点的思考深度：`<节点>=<深度>[,...]`。值域随运行时：dsh 是 `off\|high\|max`，默认 high；Codex 是 `none\|minimal\|low\|medium\|high\|xhigh`；Antigravity 是 `low\|medium\|high\|xhigh\|max`（型号目录里声明了别的档位也认），不写就用运行时缺省。其余和 `--node-model` 一样。 |
 | `--node-budget` | 单个节点的 token 上限：`<节点>=<正整数>[,...]`，这是唯一的节点 token 约束（preset 里的 `budget.max_tokens` 已不生效）。用到 80% 时提醒收尾，到上限取消这个实例；不填就只有 1 亿的异常兜底。重试次数不归它管。其余和 `--node-model` 一样。 |
 | `--node-time` | 单个节点的时限，单位秒：`<节点>=<正整数>[,...]`，这是唯一的节点时限（preset 里的 `budget.wall_clock_s` 已不生效）。用到最后四分之一（至少留 15 分钟）时提醒收尾，到点才终止；不填就只有 24 小时的异常兜底，不定时收尾。其余和 `--node-model` 一样。 |
 | `--jobs` | 并发数，默认 `max(1, min(8, 总内存/2/300MB, CPU数-1))`。 |
@@ -170,7 +170,7 @@ usage: status --project <slug> [--run <id>] [--home <dir>]
 <run-id>  <图>  <运行时>  <状态>  <完成>/<总数> inst  [⏸门禁待确认][⚠N 孤儿待收敛]  「任务截断24字」
 ```
 
-`<运行时>` 是这个 run 发起时选的节点执行基座（`dsh` 或 `codex`）；旧日志里没记运行时的 run 按 `dsh` 显示。
+`<运行时>` 是这个 run 发起时选的节点执行基座（`dsh`、`codex` 或 `agy`）；旧日志里没记运行时的 run 按 `dsh` 显示。
 
 带 `--run`：每个实例一行（状态、第几次尝试、分支、用量），后面是 token 合计、路由记录、门禁记录和终态。例：
 
@@ -263,10 +263,10 @@ usage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]
 ### models
 
 ```
-usage: models [--runtime <dsh|codex>] [--home <dir>]
+usage: models [--runtime <dsh|codex|agy>] [--home <dir>]
 ```
 
-列出你能用的全部型号，按 provider 分组，每行是 `<provider>/<型号>`，也就是 `--node-model` 要写的样子。会标出哪个是全局缺省、哪些支持图片输入。缺省列 dsh 运行时的目录；`--runtime codex` 列 Codex 的，每行是 `codex/<型号>`（Codex 自己配置的缺省型号同样标出来）：
+列出你能用的全部型号，按 provider 分组，每行是 `<provider>/<型号>`，也就是 `--node-model` 要写的样子。会标出哪个是全局缺省、哪些支持图片输入。缺省列 dsh 运行时的目录；`--runtime codex` 列 Codex 的（`codex/<型号>`）；`--runtime agy` 列 Antigravity 的（`agy/<型号>`）：
 
 ```
 deepseek-official
@@ -281,6 +281,7 @@ zai-coding-cn
 - 全局缺省是同一个 patch 里的 `agent-default-model`；没写或者写坏了，就是 `deepseek-official/deepseek-flash`。
 - `· vision` 只在明确声明了图片输入时才标，没声明的一律当纯文本。想让某个视觉型号被认出来，在 patch 里给它声明 `inputModalities` 或 `input`（和 dsh web 设置里是同一个字段）。
 - `--runtime codex`：目录来自 `codex app-server` 的 `model/list`，由随包桥接去问（零模型调用，和节点真正启动时走同一条路）。没装 Codex 或 app-server 起不来时如实列空并说明原因，不会拿 dsh 的目录顶上；没登录照列，末尾加一行 `提示: codex 未登录（codex login）`；空目录意味着这时不能做型号覆盖，缺省档也钉不住（发起时有一句警告），节点会用 Codex 自己的缺省型号。
+- `--runtime agy`：目录优先经随包 helper 与 `agy acp` 握手读取（零模型调用），不可达时回落解析 `agy models`。没装 `agy` 或均不可达时如实列空并说明原因；未登录时在末尾提示 `agy login`。
 
 换模型的做法见[模型与凭据](#模型与凭据)。
 
@@ -292,11 +293,12 @@ zai-coding-cn
 usage: doctor [--verify] [--fix] [--home <dir>]
 ```
 
-检查节点运行时配好没有：dsh 这边逐项查，再报告 Codex 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 0.2 以上（没装 dsh 但 Codex 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex`；两个都没有才是红项）；注册表先报一行随包几个 + 用户几个，再把 `<home>/presets/` 里和官方同名的副本逐个判身份——安装后没改过的报一行中性提示（已由随包接管，`presets install --reset-official` 可清理），改过的报 `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install --reset-official`；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh（只用 Codex）时，dsh 侧那几项整段跳过，只打一行 `- dsh 侧检查已跳过（…）：dsh 不在场；codex 运行时不依赖这些`，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看 Codex 段和注册表对账。
+检查节点运行时配好没有：dsh 这边逐项查，再依次报告 Codex 与 Antigravity 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 0.2 以上（没装 dsh 但 Codex 或 Antigravity 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex` 或 `--runtime agy`；三者都没有才是红项）；注册表先报一行随包几个 + 用户几个，再把 `<home>/presets/` 里和官方同名的副本逐个判身份——安装后没改过的报一行中性提示（已由随包接管，`presets install --reset-official` 可清理），改过的报 `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install --reset-official`；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh 时，dsh 侧那几项整段跳过，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看其余运行时段和注册表对账。
 
 - `--verify`：再跑一次 `dsh --dump-config`，核对上面那些模型配置真的被注进去了。
 - `--fix`：把别的 profile（主要是 dsh web）里的 `llm-pi-ai` 配置抄进 orchestra-node 的 patch。provider 合并，同名的以源为准，Lura 自己有的保留，源里删掉的不跟着删；全局缺省只补空缺，不覆盖已有值。`presets install` 也会做同样的同步，所以在 dsh web 里改过模型配置以后，跑一次 `doctor --fix` 就行。
-- Codex 段：Codex CLI 在不在 PATH、版本、随包桥接在不在、`codex login status` 过没过。没装 Codex 不算红项（本机有 dsh 时 dsh 运行时不受影响）；登录态单独一行：`✓ codex 已登录`，或者 `! codex 未登录`（黄项，不是红项）——真要用 `--runtime codex` 发起前先 `codex login`。
+- Codex 段：Codex CLI 在不在 PATH、版本、随包桥接在不在、`codex login status` 过没过。没装 Codex 不算红项；登录态单独一行：`✓ codex 已登录`，或者 `! codex 未登录`（黄项，不是红项）——真要用 `--runtime codex` 发起前先 `codex login`。
+- Antigravity 段：`agy` 在不在 PATH、版本、随包桥接在不在、`agy login --status` 过没过。没装 `agy` 不算红项；登录态单独一行：`✓ agy 已登录`，或者 `! agy 未登录`（黄项，不是红项）——真要用 `--runtime agy` 发起前先 `agy login`。
 
 ### web
 

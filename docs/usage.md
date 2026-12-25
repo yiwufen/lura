@@ -1,11 +1,11 @@
 # Lura 用户手册
 
-你把一个任务交给 Lura，它组织几个智能体分着做完（分析需求、写代码、独立验证；底座可以是 dsh，也可以是 Codex），结果是一条 git 分支，由你取回自己的仓库。第一次用，照[快速上手](#快速上手web-模式)走；其余章节当参考查。命令行和网页界面是同一个程序的两个入口，两边都写。
+你把一个任务交给 Lura，它组织几个智能体分着做完（分析需求、写代码、独立验证；底座可以是 dsh、Codex 或 Antigravity），结果是一条 git 分支，由你取回自己的仓库。第一次用，照[快速上手](#快速上手web-模式)走；其余章节当参考查。命令行和网页界面是同一个程序的两个入口，两边都写。
 
 ## 从哪读起
 
 - 第一次装、想尽快跑通一个任务：先看[环境与安装](#环境与安装)，再照[快速上手（Web 模式）](#快速上手web-模式)做。
-- dsh / Codex 怎么装、模型凭据怎么配、想用自己的模型、只给某个节点换模型，或者把节点跑在 Codex 上：[环境与安装](#环境与安装)、[模型与凭据](#模型与凭据)。
+- dsh / Codex / Antigravity 怎么装、模型凭据怎么配、想用自己的模型、只给某个节点换模型，或者切换节点运行时：[环境与安装](#环境与安装)、[模型与凭据](#模型与凭据)。
 - 只在终端里用：[命令行模式](#命令行模式)。挑哪张图，看[内置图](#内置图)。
 - 一次要花多少 token、怎么设上限：[花费与预算](#花费与预算)。
 - run 跑到一半停了、断了，或者停下来等人确认：[中断、恢复与人工门禁](#中断恢复与人工门禁)。
@@ -48,7 +48,8 @@
 - 节点运行时至少装一个，发起时按 run 选（`--runtime`，缺省 dsh）：
   - dsh 0.2 或更高，在 PATH 里。每个节点都是一次 dsh 进程，装法见下一小节。版本太旧会在启动前被拒绝，并提示升级
   - Codex CLI，在 PATH 里（可选的第二运行时；只装它不装 dsh 也能跑，发起时带 `--runtime codex`）。装法见[装 Codex](#装-codex可选第二运行时)；没装不影响 dsh 运行时
-- 可选：pnpm。装了它，`presets install` 会把节点代理插件接进 dsh（dsh 运行时的增强模式）；没装也能用，只是退回黑盒模式，按退出码和时限判断节点成败，用量归因没那么细。Codex 运行时不用它——桥接随 Lura 发布包一起装
+  - Antigravity CLI（`agy`），在 PATH 里（可选的第三运行时；只装它不装 dsh 也能跑，发起时带 `--runtime agy`）。装法见[装 Antigravity](#装-antigravity可选第三运行时)；没装不影响其他运行时
+- 可选：pnpm。装了它，`presets install` 会把节点代理插件接进 dsh（dsh 运行时的增强模式）；没装也能用，只是退回黑盒模式，按退出码和时限判断节点成败，用量归因没那么细。Codex 与 Antigravity 运行时不用它——桥接随 Lura 发布包一起装
 - 可选：docker。deploy 节点构建镜像时用，`gc` 回收镜像时也要用
 
 Windows 上推荐用 WSL2。Windows 原生已适配，但不稳定，存在潜在弹窗等影响体验的风险，暂不推荐。
@@ -72,7 +73,18 @@ codex login status   # 应显示已登录
 
 装好以后 Lura 就能把同一套 preset 跑在 Codex 上：命令行发起时带 `--runtime codex`，网页上在发起表单的「运行时」里选 Codex。节点还是那些节点（preset、人格、预算、制品契约都不变），换的只是底下执行它的 agent。Codex 侧的桥接（把 `codex app-server` 接进节点代理协议）随 Lura 发布包一起装，不需要 pnpm，也不用再跑别的安装命令；`lura doctor` 会报告 Codex 在不在、版本、登录态和桥接状态。模型和凭据都归 Codex CLI 自己管，见[模型与凭据](#模型与凭据)。还有一点和 dsh 不同：Codex 节点的会话由 Codex 自己保存（写进 `~/.codex/sessions`，每次尝试一条，首轮就失败的也留档），用 `codex resume` 或 Codex 桌面端按工作目录（`worktrees/<run>-<节点>`）或任务原文找；网页的节点会话页不解析 Codex 会话档，只指路 Codex 侧，过程看 run 页的事件与协议行。
 
-只装 Codex、不装 dsh 也能用：命令行发起时带 `--runtime codex`，网页上在发起表单的「运行时」里选 Codex。`presets install` 会跳过 dsh profile 的装配（输出 `node profile: 已跳过（dsh 不在场；codex 运行时不依赖 dsh profile）`），`doctor` 把 dsh 侧那几项整段跳过、只看 Codex 段。忘了带 `--runtime` 时缺省仍是 dsh，会在发车前停下并提示加 `--runtime codex`，不会先建任务再失败。图工坊（聊天构图）只支持 dsh。
+只装 Codex、不装 dsh 也能用：命令行发起时带 `--runtime codex`，网页上在发起表单的「运行时」里选 Codex。`presets install` 会跳过 dsh profile 的装配，`doctor` 把 dsh 侧那几项整段跳过、只看其他运行时段。忘了带 `--runtime` 时缺省仍是 dsh，会在发车前停下并提示加 `--runtime codex`，不会先建任务再失败。图工坊（聊天构图）只支持 dsh。
+
+### 装 Antigravity（可选，第三运行时）
+
+```bash
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+agy login            # 按提示登录 Google 账号；无浏览器环境用 agy login --no-browser
+agy --version
+agy login --status   # 应退出 0（已登录）
+```
+
+装好以后 Lura 就能把同一套 preset 跑在 Antigravity 上：命令行发起时带 `--runtime agy`，网页上在发起表单的「运行时」里选 Antigravity。Antigravity 侧的桥接（通过 `agy acp` 接进节点代理协议）随 Lura 发布包一起装，不需要 pnpm，也不用再跑别的安装命令；`lura doctor` 会报告 `agy` 在不在、版本、登录态和桥接状态。模型与凭据归 Antigravity CLI 自己管（支持 Google 账号登录、`GEMINI_API_KEY` 或 `AGY_ADC_AUTH`），见[模型与凭据](#模型与凭据)。节点会话由 Antigravity CLI 自己保存（写进 `~/.gemini/antigravity-cli/brain/`），用 `agy conversations list` 或 `agy --conversation <id>` 查看；网页的节点会话页不解析其会话档，只指路 `agy` 侧，过程看 run 页的事件与协议行。只装 Antigravity、不装 dsh 也能单独使用；图工坊（聊天构图）仍只支持 dsh。
 
 ### 装 Lura
 
@@ -113,9 +125,11 @@ API key 由 dsh 管，Lura 不复制也不代管任何密钥。key 在 `~/.dsh/.
 
 用 Codex 运行时（`--runtime codex`）时，模型和凭据都归 Codex CLI 管：登录靠 `codex login`，型号来自 Codex 自己的配置，上面 dsh 的 profile、patch 和 `doctor --fix` 都跟它无关。`lura models --runtime codex` 列出 Codex 这边当前能选的型号，每行是 `codex/<型号>`，Codex 自己配置的缺省型号会标出来。没写 `--node-model` 的节点就用这个缺省档，而且是发起时读到哪个就钉哪个——中途用 CC Switch 之类工具改了 Codex 的配置，不影响已经在跑的 run。给单个节点换型号写 `--node-model <节点>=codex/<型号>`：型号必须带 `codex/` 前缀，dsh 那边的 `deepseek-official/…`、`zai-coding-cn/…` 在 Codex 运行时下会被拒绝，反过来也一样——不会静默换底座。思考深度写 `--node-effort <节点>=<深度>`，值域是 `none | minimal | low | medium | high | xhigh` 再并上型号目录里声明的档位，网页下拉里列的就是当前可选的值。没装 Codex 或 `codex app-server` 起不来时，`models --runtime codex` 如实列空并说明原因，这时不能做型号覆盖，节点用 Codex 自己的缺省型号跑；没登录不影响列目录，只是末尾多一行提示（`codex login`），发起前得先登录。还有一点：preset 里写死型号的节点（目前只有 ux-eval 的视觉型号）在 Codex 运行时下会按 `codex/<那个型号>` 去解析，Codex 目录里没有它时发起期只提示不拦（和 dsh 下目录外型号同口径），到 Codex 那边能不能跑由它自己定——跑 ux-loop 前用 `--node-model` 给它换成 Codex 这边支持图片输入的型号。
 
+用 Antigravity 运行时（`--runtime agy`）时，模型和凭据都归 Antigravity CLI 管：登录靠 `agy login`（或按 Antigravity 文档配置 `GEMINI_API_KEY` / `AGY_ADC_AUTH`），与 dsh 的 profile、patch 和 `doctor --fix` 无关。`lura models --runtime agy` 列出 Antigravity 当前可选的型号，每行是 `agy/<型号>`（优先经 `agy acp` 握手读取，不可达时回落 `agy models`）；思考深度值域为 `low | medium | high | xhigh | max` 并上目录声明档位。给单个节点换型号写 `--node-model <节点>=agy/<型号>`，其他运行时的 provider 前缀会被拒绝。图片附件在增强路径（`agy acp`）下按原生图片块送达（单图 ≤ 20 MiB、单次内联媒体合计 ≤ 30 MiB）；`agy -p` 黑盒模式不支持原生送图，含图片附件时会在发起期拒绝。
+
 ## 快速上手（Web 模式）
 
-下面从 dsh、Lura 都装好、模型 key 也配好之后开始，见[环境与安装](#环境与安装)和[模型与凭据](#模型与凭据)。中间的步骤会真的调用模型。只装 Codex 不装 dsh 也可以：发起时把运行时选 Codex（命令行加 `--runtime codex`），其余步骤一样，见[装 Codex](#装-codex可选第二运行时)。
+下面从 dsh、Lura 都装好、模型 key 也配好之后开始，见[环境与安装](#环境与安装)和[模型与凭据](#模型与凭据)。中间的步骤会真的调用模型。只装 Codex 或 Antigravity、不装 dsh 也可以：发起时把运行时切到 Codex 或 Antigravity（命令行加 `--runtime codex` 或 `--runtime agy`），其余步骤一样。
 
 ```bash
 lura presets install      # 首次装配：接入 dsh 增强模式、同步模型配置（官方 preset 随包，不需要安装）
@@ -123,6 +137,7 @@ lura presets install      # 首次装配：接入 dsh 增强模式、同步模�
 # model profile patch: ~/.dsh/profiles/orchestra-node/cordis.patch.yml
 # node profile: 增强模式就绪（profile orchestra-node）
 # codex runtime: 0.179.0 · 桥接随包
+# agy runtime: 1.6.3 · 桥接随包
 
 lura web
 # web: http://127.0.0.1:8787
@@ -140,7 +155,7 @@ lura web
 
 > 给登录接口补上参数校验，并加两条测试。
 
-发起表单里的「运行时」缺省是 dsh；装了 Codex 并登录以后，也可以切成 Codex 跑同一张图（见[装 Codex](#装-codex可选第二运行时)）。提交。页面会跳到这次 run，图上是三个节点：需求、实现、验证。验证不过时，它带着测试报告回去重修，最多 3 轮，中间不需要你操作。跑完，状态变成 delivered。图上能看到每个节点的状态、验证结论和 token 用量，点一个节点能看它做了什么。花多少见[花费与预算](#花费与预算)。
+发起表单里的「运行时」缺省是 dsh；装了 Codex 或 Antigravity 并登录以后，也可以切过去跑同一张图。提交。页面会跳到这次 run，图上是三个节点：需求、实现、验证。验证不过时，它带着测试报告回去重修，最多 3 轮，中间不需要你操作。跑完，状态变成 delivered。图上能看到每个节点的状态、验证结论和 token 用量，点一个节点能看它做了什么。花多少见[花费与预算](#花费与预算)。
 
 有截图、设计稿、接口文档或数据文件要一起交给它，点任务框下方的「+」加附件，或者直接把文件拖进卡片、在任务框里粘贴剪贴板里的图片。图片（PNG / JPEG / WebP / GIF）会作为图片输入送给模型，其他文件按原样放进节点工作区由它读取。细节见[附件与多模态输入](#附件与多模态输入)。
 
@@ -168,19 +183,20 @@ git log --oneline main..run/<id>/mainline
 - project：交付对象，一个仓库注册成一个 project。`init` 把仓库克隆成编排目录下的一个 bare 仓库（下文叫基座仓），每次 run 都从基座仓出发。
 - run：一次任务执行。过程写成事件日志（`events/<run>.jsonl`），状态、报告、恢复都是从这份日志算出来的。
 - preset：节点用的 agent 角色。一个目录，里面有一份人格和工具清单，和一份 `node-spec.yml`（它吃进什么、产出什么、预算多少、要什么环境）。
-- 运行时（runtime）：preset 底下真正执行它的 agent 进程。现在有两种：`dsh`（DeepSeek harness，缺省）和 `codex`（OpenAI Codex CLI）。运行时是 run 级的选择，记在 `run_started` 事件里，resume 和 confirm 自动沿用；同一个 home 里两种运行时的 run 可以并存。
+- 运行时（runtime）：preset 底下真正执行它的 agent 进程。现在有三种：`dsh`（DeepSeek harness，缺省）、`codex`（OpenAI Codex CLI）和 `agy`（Google Antigravity CLI）。运行时是 run 级的选择，记在 `run_started` 事件里，resume 和 confirm 自动沿用；同一个 home 里不同运行时的 run 可以并存。
 - 制品：节点的产出，只有两种形式：写进工作区 `.dsh-outputs/` 的文件，或者提交到这个节点自己的分支上的代码。运行时按 `node-spec.yml` 里的声明去收集。
 - 图：一个 YAML 文件，写明有哪些节点、制品怎么传、失败了转到哪、哪里停下来等人确认。加载时完整校验一遍。一次派发及其在途实例运行期间，使用的图修订不会变；需要调整时，在没有在途实例的安全边界用 `resume --graph` 显式提交新版本，见[调整流程后继续](#调整流程后继续)。
 - 现场构图（compose）：发起时不选图，就由 composer 读任务：先确认任务成立，再看结构够不够（谁出规格与验收、谁独立验证、验证不过沿哪条回环），最后才比成本（用量、可能的问题、定位难易），决定这次用哪种结构（一个节点、某条内置图，或者现场写一张图），再照它交付。拿不准时偏向结构更多的一侧；单节点图只用于改完自检即可、无需独立验证的任务。需求不成立（当前仓库不可行、验收自相矛盾或说不出做完长什么样、决定性歧义、与仓库既有验收冲突而任务未取舍）时不产图，run 诚实失败，原因以「规划拒绝执行：」开头，不进入执行、不重试；按理由补全或澄清后重新发起，或显式 `--graph` 跳过规划。规划时能看到每个 preset 的用途说明和预算、每张图的描述。想自己定流程，发起时选图，或者去图工坊画一张。
 - mainline：run 成功后得到的那条分支（`refs/heads/run/<id>/mainline`），也就是你要取回的东西。`fetch` 把它变成你仓库里的同名分支，`merge` 和 `pr` 把它合进 main。
 
-两个目录别搞混：
+几个目录别搞混：
 
 | 路径 | 归属 | 内容 |
 |---|---|---|
 | `~/.dsh-orchestra`（`--home` 可覆盖） | 编排运行时 | projects、presets 注册表、图、缓存 |
 | `$DSH_HOME`（默认 `~/.dsh`） | dsh 本体 | 模型凭据与模型配置（orchestra-node profile，见[模型与凭据](#模型与凭据)） |
 | `~/.codex` | Codex 本体（可选运行时） | 登录凭据与模型配置；Lura 不读不写，只用 `codex login status` 看登录态 |
+| `~/.gemini/antigravity-cli` | Antigravity 本体（可选运行时） | 登录凭据、配置与会话存档；Lura 不读不写，只用 `agy login --status` 看登录态 |
 
 ## 命令行模式
 
@@ -188,11 +204,11 @@ git log --oneline main..run/<id>/mainline
 
 ### 真实运行
 
-发起前会先检查两件事，不过就直接报错：每个节点的 `node.patch.yml` 得在（随包自带；`<home>/presets/` 里的定制副本得完整），以及所选运行时在不在 PATH 里（缺省 dsh；`--runtime codex` 时是 Codex CLI）、图里要求的守护进程在不在。缺省 dsh 而 dsh 不在 PATH 时直接报 `dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到 codex（<版本>）：加 --runtime codex 发起，或安装 dsh（≥0.2）`（Codex 也不在时提示至少装一个）——不会先建任务再在节点启动时失败。
+发起前会先检查两件事，不过就直接报错：每个节点的 `node.patch.yml` 得在（随包自带；`<home>/presets/` 里的定制副本得完整），以及所选运行时在不在 PATH 里（缺省 dsh；`--runtime codex` 时是 Codex CLI；`--runtime agy` 时是 Antigravity CLI）、图里要求的守护进程在不在。缺省 dsh 而 dsh 不在 PATH 时直接拦截并提示已检测到的可用运行时（`--runtime codex` 或 `--runtime agy`），不会先建任务再在节点启动时失败。
 
-启动时会打一行当前是哪种模式。dsh 运行时装了节点代理插件（需要 pnpm）是增强模式，每个节点的用量和结束原因统计得更细；没装就是黑盒模式，按退出码和时限判断节点成败。Codex 运行时用随包发布的桥接（`codex app-server`）走同一条节点代理协议，是增强模式；桥接文件缺失或带 `--no-plugin` 时回退 `codex exec` 黑盒。各种模式的交付结果一样。
+启动时会打一行当前是哪种模式。dsh 运行时装了节点代理插件（需要 pnpm）是增强模式，每个节点的用量和结束原因统计得更细；没装就是黑盒模式，按退出码和时限判断节点成败。Codex 与 Antigravity 运行时分别用随包发布的桥接（`codex app-server` / `agy acp`）走同一条节点代理协议，是增强模式；桥接文件缺失或带 `--no-plugin` 时分别回退 `codex exec` / `agy -p` 黑盒。各种模式的交付结果一样。
 
-dsh 运行时模型没配的话用的是 `deepseek-official/deepseek-flash`；Codex 运行时用 Codex CLI 自己配置的缺省型号（发起时读取并固定）。换模型见[模型与凭据](#模型与凭据)。
+dsh 运行时模型没配的话用的是 `deepseek-official/deepseek-flash`；Codex 与 Antigravity 运行时用各自模型目录的缺省型号（发起时读取并固定）。换模型见[模型与凭据](#模型与凭据)。
 
 ```bash
 # 需求 → 实现 → 独立验证；验证不过带着测试报告回去重修，最多 3 轮
@@ -381,34 +397,34 @@ usage: presets install [--home <dir>] [--presets <src-dir>] [--reset-official]
 
 官方 preset 不需要安装：它们随 npm 包一起装，Lura 直接从包里读（升级 Lura 即升级）。这条命令默认只做环境装配，不改动 `<home>/presets/` 里的任何用户副本；第一次装好 Lura 后跑一次即可，升级后一般不用再跑，重复执行没问题。它做这些事：
 
-- 在 `$DSH_HOME/profiles/orchestra-node` 装 orchestra-node profile（用 pnpm link 到随包的插件，最多等 180 秒）。失败只是警告（警告里带 pnpm 的错误码；Windows 上常见原因是没有符号链接权限——开「开发者模式」后重跑），退回黑盒模式。本机没装 dsh（只用 Codex）时这一步整个跳过：输出 `node profile: 已跳过（dsh 不在场；codex 运行时不依赖 dsh profile）`，不往 `$DSH_HOME` 写东西，也不跑 pnpm。
+- 在 `$DSH_HOME/profiles/orchestra-node` 装 orchestra-node profile（用 pnpm link 到随包的插件，最多等 180 秒）。失败只是警告（警告里带 pnpm 的错误码；Windows 上常见原因是没有符号链接权限——开「开发者模式」后重跑），退回黑盒模式。本机没装 dsh（只用 Codex 或 Antigravity）时这一步整个跳过：不往 `$DSH_HOME` 写东西，也不跑 pnpm。
 - 把别的 dsh profile（比如 dsh web）里已经配好的模型配置，同步到这个 profile 的 `cordis.patch.yml`。旧版本留在 `<home>/dsh/settings.yaml` 里的全局配置会被一次性迁移过来，原文件改名成 `.migrated` 留着。模型和凭据见[模型与凭据](#模型与凭据)。
 
 `--reset-official` 是显式对齐开关：检查 `<home>/presets/` 里和官方同名的副本，只有整棵目录树与随包完全一致的托管副本才直接删除；改过的、带新增文件或空目录的、缺文件或读不了的、旧版内容的、以及用 `--presets` 显式装入的副本，都会先放进 `<home>/presets/.retired/` 保留，再由随包版本接管。备份目录使用 `<id>`、`<id>-1`、`<id>-2`… 中第一个空位，绝不覆盖旧备份；命令会打印每个副本的实际备份路径，需要继续使用时把它拷回 `<home>/presets/<id>` 即可。
 
 `--presets <src-dir>` 是另一种用法：把 `<src-dir>` 里的每个 preset 装进 `<home>/presets/`；同 id 的已有目录会先备份到唯一的 `.retired/` 路径，不覆盖历史备份，其他 preset 不动。自定义 preset 放进用户目录就是耐久的，不会被执行默认安装清掉。从 src 装进去的副本清单标 `custom`，即使和官方同 id 也算你的定制、优先生效。`--reset-official` 与 `--presets` 不能同时使用。
 
-输出 `presets:`（随包数 + 用户数）、`bundled:`（随包 id）、`retired:`（保留的备份及实际目录，一条一个 id）、`cleaned:`（仅 `--reset-official` 删除的整树完全一致副本）、`installed:`（`--presets` 装入的 id）、`model profile patch:`、`node profile:`、`codex runtime:` 几行；没有对应动作的行不打印。
+输出 `presets:`（随包数 + 用户数）、`bundled:`（随包 id）、`retired:`（保留的备份及实际目录，一条一个 id）、`cleaned:`（仅 `--reset-official` 删除的整树完全一致副本）、`installed:`（`--presets` 装入的 id）、`model profile patch:`、`node profile:`、`codex runtime:`、`agy runtime:` 几行；没有对应动作的行不打印。
 
 ### run
 
 ```
-usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
+usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex|agy>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
 ```
 
 | 选项 | 说明 |
 |---|---|
 | `--project` / `--task` | `--project` 必填；任务原文由 `--task`、`--task-file` 之一提供（二选一），网页服务则用 `--run` 加 `--input` 带入已建好的快照。task 原样发给每个节点；只带附件、不写文字也能发起。 |
 | `--source` | 项目还没注册时，用这个本地路径顺手注册。 |
-| `--attach <path>` | 可重复。把本地文件按给出顺序登记为附件，每次 run 最多 20 个、单个 50 MiB、合计 100 MiB。附件连同任务原文一起存成这次 run 的输入快照（`refs/run/<id>/input`），每个节点工作区里的 `.lura-input/` 都有同一份：PNG / JPEG / WebP / GIF 作为图片输入送给模型，其他文件由节点按路径读取。dsh 黑盒模式下带图片会被拒绝。 |
+| `--attach <path>` | 可重复。把本地文件按给出顺序登记为附件，每次 run 最多 20 个、单个 50 MiB、合计 100 MiB。附件连同任务原文一起存成这次 run 的输入快照（`refs/run/<id>/input`），每个节点工作区里的 `.lura-input/` 都有同一份：PNG / JPEG / WebP / GIF 作为图片输入送给模型，其他文件由节点按路径读取。dsh 与 agy 黑盒模式下带图片会被拒绝；agy 增强路径（ACP）另受单图 20 MiB / 合计 30 MiB 限制。 |
 | `--task-file <path>` | 任务原文来自一个 UTF-8 文本文件，与 `--task` 二选一；用它或 `--attach` 都会建输入快照。 |
 | `--run <id>` / `--input <sha>` | 网页服务内部使用：`lura web` 先建好快照，再用这两个参数让 CLI 以指定的 run id 发起；`--input` 必须等于该 run 的 `refs/run/<id>/input`，不能与 `--task`、`--task-file`、`--attach` 同用。手工发起不需要它们。 |
 | `--graph` | 用哪张图，见下。不填就是现场构图（内置的 `compose`）：先确认任务成立，再看结构够不够，最后比成本；需求不成立时不产图，run 直接失败并说明原因，不重试（见[失败之后怎么办](#失败之后怎么办)）。 |
 | `--base` | 起点分支或 commit，默认 main，也可以写 `run/<id>/mainline`。解析结果会打在启动行里（`base: <ref>@<sha10>`）；镜像里没有 main 又没指定时报错。每次 run 启动前会先从源同步镜像，所以本地路径源直接写你当前的分支名，就能拿到最新的提交。基线 commit 记在 `run_started` 事件里，之后分支再动，不影响 resume 和 confirm。 |
-| `--runtime` | 节点运行时：`dsh`（缺省）或 `codex`。整个 run 的所有节点都在它上面跑，记进 `run_started`，resume 和 confirm 自动沿用，不切换。图工坊（聊天构图，`#/studio`）恒为 dsh。Codex 要先装好并登录，见[装 Codex](#装-codex可选第二运行时)；不认识的值直接报错，不会静默回落到 dsh。 |
+| `--runtime` | 节点运行时：`dsh`（缺省）、`codex` 或 `agy`。整个 run 的所有节点都在它上面跑，记进 `run_started`，resume 和 confirm 自动沿用，不切换。图工坊（聊天构图，`#/studio`）恒为 dsh。Codex 或 Antigravity 要先装好并登录，见[装 Codex](#装-codex可选第二运行时)与[装 Antigravity](#装-antigravity可选第三运行时)；不认识的值直接报错，不会静默回落到 dsh。 |
 | `--budget` | 正整数，单位 token。只是 composer 决定结构时的一个参考，运行时不会拿它卡任何节点。节点默认只有异常兜底，想真正卡住某个节点用 `--node-budget` 或 `--node-time`，见[花费与预算](#花费与预算)。 |
-| `--node-model` | 给单个节点换模型：`<节点>=<provider>/<型号>[,...]`，比如 `zai-coding-cn/glm-4.7`。型号必须在所选运行时的 `models` 目录里（`models --runtime <运行时>`；Codex 的型号形如 `codex/<型号>`），不在会报「未知模型」并列出你能选的。没写的节点用它 preset 里的默认型号，preset 也没写就用全局缺省。还有一个限制：preset 声明了 `model_requires: [vision]` 的节点（比如 ux-eval），选的型号没有声明支持图片输入时，发起时就会拒绝。要用它，发起时得用 `--graph` 选定一张图；节点名不在图里会报错。覆盖会记进 `run_started`，resume 和 confirm 时自动沿用。 |
-| `--node-effort` | 单个节点的思考深度：`<节点>=<深度>[,...]`。值域随运行时：dsh 是 `off\|high\|max`，默认 high；Codex 是 `none\|minimal\|low\|medium\|high\|xhigh`（型号目录里声明了别的档位也认），不写就用 Codex 自己的缺省。其余和 `--node-model` 一样。 |
+| `--node-model` | 给单个节点换模型：`<节点>=<provider>/<型号>[,...]`，比如 `zai-coding-cn/glm-4.7`。型号必须在所选运行时的 `models` 目录里（`models --runtime <运行时>`；Codex 形如 `codex/<型号>`，Antigravity 形如 `agy/<型号>`），不在会报「未知模型」并列出你能选的。没写的节点用它 preset 里的默认型号，preset 也没写就用全局缺省。还有一个限制：preset 声明了 `model_requires: [vision]` 的节点（比如 ux-eval），选的型号没有声明支持图片输入时，发起时就会拒绝。要用它，发起时得用 `--graph` 选定一张图；节点名不在图里会报错。覆盖会记进 `run_started`，resume 和 confirm 时自动沿用。 |
+| `--node-effort` | 单个节点的思考深度：`<节点>=<深度>[,...]`。值域随运行时：dsh 是 `off\|high\|max`，默认 high；Codex 是 `none\|minimal\|low\|medium\|high\|xhigh`；Antigravity 是 `low\|medium\|high\|xhigh\|max`（型号目录里声明了别的档位也认），不写就用运行时缺省。其余和 `--node-model` 一样。 |
 | `--node-budget` | 单个节点的 token 上限：`<节点>=<正整数>[,...]`，这是唯一的节点 token 约束（preset 里的 `budget.max_tokens` 已不生效）。用到 80% 时提醒收尾，到上限取消这个实例；不填就只有 1 亿的异常兜底。重试次数不归它管。其余和 `--node-model` 一样。 |
 | `--node-time` | 单个节点的时限，单位秒：`<节点>=<正整数>[,...]`，这是唯一的节点时限（preset 里的 `budget.wall_clock_s` 已不生效）。用到最后四分之一（至少留 15 分钟）时提醒收尾，到点才终止；不填就只有 24 小时的异常兜底，不定时收尾。其余和 `--node-model` 一样。 |
 | `--jobs` | 并发数，默认 `max(1, min(8, 总内存/2/300MB, CPU数-1))`。 |
@@ -509,7 +525,7 @@ usage: status --project <slug> [--run <id>] [--home <dir>]
 <run-id>  <图>  <运行时>  <状态>  <完成>/<总数> inst  [⏸门禁待确认][⚠N 孤儿待收敛]  「任务截断24字」
 ```
 
-`<运行时>` 是这个 run 发起时选的节点执行基座（`dsh` 或 `codex`）；旧日志里没记运行时的 run 按 `dsh` 显示。
+`<运行时>` 是这个 run 发起时选的节点执行基座（`dsh`、`codex` 或 `agy`）；旧日志里没记运行时的 run 按 `dsh` 显示。
 
 带 `--run`：每个实例一行（状态、第几次尝试、分支、用量），后面是 token 合计、路由记录、门禁记录和终态。例：
 
@@ -602,10 +618,10 @@ usage: graphs save --project <slug> --run <id> [--home <dir>] [--presets <dir>]
 ### models
 
 ```
-usage: models [--runtime <dsh|codex>] [--home <dir>]
+usage: models [--runtime <dsh|codex|agy>] [--home <dir>]
 ```
 
-列出你能用的全部型号，按 provider 分组，每行是 `<provider>/<型号>`，也就是 `--node-model` 要写的样子。会标出哪个是全局缺省、哪些支持图片输入。缺省列 dsh 运行时的目录；`--runtime codex` 列 Codex 的，每行是 `codex/<型号>`（Codex 自己配置的缺省型号同样标出来）：
+列出你能用的全部型号，按 provider 分组，每行是 `<provider>/<型号>`，也就是 `--node-model` 要写的样子。会标出哪个是全局缺省、哪些支持图片输入。缺省列 dsh 运行时的目录；`--runtime codex` 列 Codex 的（`codex/<型号>`）；`--runtime agy` 列 Antigravity 的（`agy/<型号>`）：
 
 ```
 deepseek-official
@@ -620,6 +636,7 @@ zai-coding-cn
 - 全局缺省是同一个 patch 里的 `agent-default-model`；没写或者写坏了，就是 `deepseek-official/deepseek-flash`。
 - `· vision` 只在明确声明了图片输入时才标，没声明的一律当纯文本。想让某个视觉型号被认出来，在 patch 里给它声明 `inputModalities` 或 `input`（和 dsh web 设置里是同一个字段）。
 - `--runtime codex`：目录来自 `codex app-server` 的 `model/list`，由随包桥接去问（零模型调用，和节点真正启动时走同一条路）。没装 Codex 或 app-server 起不来时如实列空并说明原因，不会拿 dsh 的目录顶上；没登录照列，末尾加一行 `提示: codex 未登录（codex login）`；空目录意味着这时不能做型号覆盖，缺省档也钉不住（发起时有一句警告），节点会用 Codex 自己的缺省型号。
+- `--runtime agy`：目录优先经随包 helper 与 `agy acp` 握手读取（零模型调用），不可达时回落解析 `agy models`。没装 `agy` 或均不可达时如实列空并说明原因；未登录时在末尾提示 `agy login`。
 
 换模型的做法见[模型与凭据](#模型与凭据)。
 
@@ -631,11 +648,12 @@ zai-coding-cn
 usage: doctor [--verify] [--fix] [--home <dir>]
 ```
 
-检查节点运行时配好没有：dsh 这边逐项查，再报告 Codex 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 0.2 以上（没装 dsh 但 Codex 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex`；两个都没有才是红项）；注册表先报一行随包几个 + 用户几个，再把 `<home>/presets/` 里和官方同名的副本逐个判身份——安装后没改过的报一行中性提示（已由随包接管，`presets install --reset-official` 可清理），改过的报 `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install --reset-official`；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh（只用 Codex）时，dsh 侧那几项整段跳过，只打一行 `- dsh 侧检查已跳过（…）：dsh 不在场；codex 运行时不依赖这些`，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看 Codex 段和注册表对账。
+检查节点运行时配好没有：dsh 这边逐项查，再依次报告 Codex 与 Antigravity 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 0.2 以上（没装 dsh 但 Codex 或 Antigravity 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex` 或 `--runtime agy`；三者都没有才是红项）；注册表先报一行随包几个 + 用户几个，再把 `<home>/presets/` 里和官方同名的副本逐个判身份——安装后没改过的报一行中性提示（已由随包接管，`presets install --reset-official` 可清理），改过的报 `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install --reset-official`；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh 时，dsh 侧那几项整段跳过，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看其余运行时段和注册表对账。
 
 - `--verify`：再跑一次 `dsh --dump-config`，核对上面那些模型配置真的被注进去了。
 - `--fix`：把别的 profile（主要是 dsh web）里的 `llm-pi-ai` 配置抄进 orchestra-node 的 patch。provider 合并，同名的以源为准，Lura 自己有的保留，源里删掉的不跟着删；全局缺省只补空缺，不覆盖已有值。`presets install` 也会做同样的同步，所以在 dsh web 里改过模型配置以后，跑一次 `doctor --fix` 就行。
-- Codex 段：Codex CLI 在不在 PATH、版本、随包桥接在不在、`codex login status` 过没过。没装 Codex 不算红项（本机有 dsh 时 dsh 运行时不受影响）；登录态单独一行：`✓ codex 已登录`，或者 `! codex 未登录`（黄项，不是红项）——真要用 `--runtime codex` 发起前先 `codex login`。
+- Codex 段：Codex CLI 在不在 PATH、版本、随包桥接在不在、`codex login status` 过没过。没装 Codex 不算红项；登录态单独一行：`✓ codex 已登录`，或者 `! codex 未登录`（黄项，不是红项）——真要用 `--runtime codex` 发起前先 `codex login`。
+- Antigravity 段：`agy` 在不在 PATH、版本、随包桥接在不在、`agy login --status` 过没过。没装 `agy` 不算红项；登录态单独一行：`✓ agy 已登录`，或者 `! agy 未登录`（黄项，不是红项）——真要用 `--runtime agy` 发起前先 `agy login`。
 
 ### web
 
@@ -828,7 +846,7 @@ retry:
 | `outputs` | ✓ | 每种产出怎么收集。`{ channel: git }`：实例分支上的提交就是制品，没有别的字段。`{ channel: file, path: <工作区相对路径> }`：路径不能有 `..`、不能是绝对路径、不能用反斜杠。file 还可以加 `multiple: true`，表示一个目录（只算顶层的普通文件，不递归）。文件名撞了，或者落进 `multiple` 目录里，都会拒绝，制品树里每个位置只能有一样东西 |
 | `completion` | ✓ 非空 | 作业指令原文，逐字进节点的任务文本，写给节点里的模型看。怎么写见[写好 completion 与人格](#写好-completion-与人格) |
 | `evidence` | — | 证据伴随：`{ <产出类型>: { requires: <outputs 键> } }`。比如 ux-eval 出报告必须连带截图 |
-| `environment` | — | `requires`：PATH 里要有的可执行文件，只写节点进程自己依赖的（如 docker）——不要写 dsh 或 codex，运行时由发起时的 `--runtime` 决定、在场性由运行时自己检查；`daemons`：要先跑起来的守护进程，run 前用 `<exe> info` 探活 |
+| `environment` | — | `requires`：PATH 里要有的可执行文件，只写节点进程自己依赖的（如 docker）——不要写 dsh、codex 或 agy，运行时由发起时的 `--runtime` 决定、在场性由运行时自己检查；`daemons`：要先跑起来的守护进程，run 前用 `<exe> info` 探活 |
 | `budget` | — | 整体可选。`wall_clock_s`、`max_tokens`：已退役，写了也只按正整数解析、不执法（ADR-035），节点时限与 token 上限只认发起时的 `--node-time` / `--node-budget`，未指定走异常兜底。`max_attempts`：只解析，不管重试，重试次数以图的 `retry` 为准 |
 | `model` | — | 这个节点的默认型号；没写就用全局缺省 |
 | `model_requires` | — | 节点要的输入能力，现在只有 `[vision]`。发起时会检查实际用的型号有没有声明图片输入 |
@@ -850,7 +868,7 @@ completion: |-
   交付 = 把文件写进 .dsh-outputs/ 即完成，不要执行 git commit——收集与登记由运行时负责。
 ```
 
-没有 `environment`：dsh / codex 不是节点的环境要求，节点跑在哪个运行时上由发起时的 `--runtime` 决定（见[核心概念](#核心概念)的「运行时」）；`requires` 只写节点进程自己依赖的可执行（如 docker）。
+没有 `environment`：dsh / codex / agy 不是节点的环境要求，节点跑在哪个运行时上由发起时的 `--runtime` 决定（见[核心概念](#核心概念)的「运行时」）；`requires` 只写节点进程自己依赖的可执行（如 docker）。
 
 ```yaml
 # <源目录>/doc-writer/preset.yml——人读元数据（可选但建议）
@@ -983,13 +1001,13 @@ refs/run/<id>/input             # 用户输入快照：task.md + manifest.json +
 | `preset '<id>' missing node.patch.yml at …` | 这个副本不完整，多半是 `<home>/presets/<id>` 里的定制副本：补齐 `node.patch.yml`，或删掉该副本目录改用随包版本 |
 | `preset '<id>' not installed (looked in <用户目录> + 随包)` | 图引用的 preset 既不在随包也不在用户目录：自定义 preset 放进 `<home>/presets/`，或用 `--presets` 指到正确目录 |
 | `graph <名>@<版本> rejected (N errors): …` | 图没过校验，错误会全列出来，带节点和边的位置：类型接不上（`type break — …`）、成环（`cycle in edges …`）、路由缺 `max`、preset 版本对不上等。照着清单改 |
-| `environment requires 'dsh' not found on PATH（随包 preset 已不要求 dsh 在 PATH；报错来自用户目录里的定制副本时，改该副本或删掉它）` | 要求 dsh 的是 `<home>/presets/<id>` 里你自己改过的定制副本（随包 preset 不要求 dsh）。改该副本的 `environment`，或删掉它改用随包版本；确实要用 dsh 运行时而没装 dsh，再去[环境与安装](#环境与安装)装，或者发起时带 `--runtime codex` |
+| `environment requires 'dsh' not found on PATH（随包 preset 已不要求 dsh 在 PATH；报错来自用户目录里的定制副本时，改该副本或删掉它）` | 要求 dsh 的是 `<home>/presets/<id>` 里你自己改过的定制副本（随包 preset 不要求 dsh）。改该副本的 `environment`，或删掉它改用随包版本；确实要用 dsh 运行时而没装 dsh，再去[环境与安装](#环境与安装)装，或者发起时带 `--runtime codex` / `--runtime agy` |
 | `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install --reset-official`（doctor） | `<home>/presets/<id>` 是你改过的副本，它优先于随包版本。属预期就忽略；要回到随包版本跑 `presets install --reset-official`，副本先备份到唯一的 `.retired/` 目录并打印实际路径，可原样找回 |
 | `node '<节点>' 需要 vision（model_requires），有效型号 '…' 无 image 输入声明…--node-model <节点>=<provider>/<型号>` | 这个节点要能看图，它的型号却只声明了文本输入。用 `--node-model` 换成 `models` 里标 `· vision` 的型号，或者改用不带 `model_requires: [vision]` 的 preset |
-| `codex 环境检查未过：未定位到 codex 命令…` | 带了 `--runtime codex` 但 Codex CLI 不在 PATH。按[装 Codex](#装-codex可选第二运行时)装好；本机装有 dsh 的话也可以去掉 `--runtime` 用 dsh 跑 |
-| `dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到 codex（…）：加 --runtime codex 发起…` | 本机只有 Codex、发起时没带 `--runtime`。加 `--runtime codex`（网页上把运行时选 Codex），或者按[装 dsh 与配模型凭据](#装-dsh-与配模型凭据)装 dsh；提示「codex 也不在 PATH」则是两个都没装，至少装一个 |
-| `unknown runtime '<值>'（已知：dsh, codex）` | `--runtime` 只认 `dsh` 和 `codex`，检查拼写。不会静默回落到 dsh |
-| `codex 运行时不提供 provider '<provider>'（型号 '…'）…` | 这个节点的型号属于别的运行时（preset 写死的 dsh 型号，或 `--node-model` 没带前缀）。用 `--node-model <节点>=codex/<型号>` 换成 Codex 这边的型号 |
+| `codex 环境检查未过：未定位到 codex 命令…` / `agy 环境检查未过：未定位到 agy 命令…` | 带了 `--runtime codex` 或 `--runtime agy` 但对应 CLI 不在 PATH。按[装 Codex](#装-codex可选第二运行时)或[装 Antigravity](#装-antigravity可选第三运行时)装好；本机装有其他运行时也可以换用 |
+| `dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到…` | 本机未装 dsh、发起时没带 `--runtime`。按提示加上 `--runtime codex` 或 `--runtime agy`（网页上切换运行时），或者按[装 dsh 与配模型凭据](#装-dsh-与配模型凭据)装 dsh；提示全都不在 PATH 则是至少装一个 |
+| `unknown runtime '<值>'（已知：dsh, codex, agy）` | `--runtime` 只认 `dsh`、`codex` 和 `agy`，检查拼写。不会静默回落到 dsh |
+| `codex 运行时不提供 provider '<provider>'（型号 '…'）…` / `agy 运行时不提供 provider '<provider>'（型号 '…'）…` | 这个节点的型号属于别的运行时（preset 写死的 dsh 型号，或 `--node-model` 没带前缀）。用 `--node-model <节点>=<codex|agy>/<型号>` 换成当前运行时的型号 |
 | `environment daemons '<exe>' not alive ('<exe> info' failed) — 启动守护进程后重试` | 图里要求的守护进程没在跑 |
 | `project '<slug>' not initialized at …; pass --source <git-url\|path> or run init first` | 先 `init`，或者 run 时带 `--source` |
 | `no event log for run '<id>' at <path>` | 这个 run id 不属于该项目。用 `status --project <slug>` 查所有的 run id |
@@ -1007,8 +1025,8 @@ refs/run/<id>/input             # 用户输入快照：task.md + manifest.json +
 | `节点参数修订引用了当前图 '…' 中不存在的节点 '…` | `revise` / `resume --node-*` 的节点名写错了。用图里的节点名（不是 preset id），页面图上或 `report` 能看到 |
 | `revise：run '<id>' 已 delivered，节点参数修订被拒绝…` / `…已 aborted…` | 已交付或已放弃的 run 不再改参数。要重做就重新发起 |
 | `revise：run '<id>' 仍在规划段…` | 自动规划还没产出执行图，等规划采纳后再改 |
-| `未知模型 '<模型>'` / `未知思考深度 '<深度>'` | 模型写成 `<provider>/<型号>`，可选的见 `models`（值域随 `--runtime`：Codex 要写 `codex/<型号>`）；深度 dsh 是 off、high、max，Codex 以报错里列出的值为准。检查拼写 |
-| 网页：「找不到 Codex 命令行工具」/「未确认 Codex 登录状态」 | 发起表单的「运行时」选了 Codex。前者按[装 Codex](#装-codex可选第二运行时)装好后点「重新检查」；后者在终端 `codex login` 登录后再检查（点「重新检查」即可，不用重启网页服务）。本机装有 dsh 的话也可以把运行时切回 dsh |
+| `未知模型 '<模型>'` / `未知思考深度 '<深度>'` | 模型写成 `<provider>/<型号>`，可选的见 `models`（值域随 `--runtime`：Codex 写 `codex/<型号>`，Antigravity 写 `agy/<型号>`）；深度 dsh 是 off、high、max，Codex 与 Antigravity 以报错里列出的值为准。检查拼写 |
+| 网页：「找不到 Codex / Antigravity 命令行工具」/「未确认登录状态」 | 发起表单选了对应运行时。按[装 Codex](#装-codex可选第二运行时)或[装 Antigravity](#装-antigravity可选第三运行时)装好并登录（`codex login` / `agy login`）后点「重新检查」（不用重启网页服务），或切换其他运行时 |
 | `节点 '<node>' 声明的默认型号 '…' 不在模型清单…` | 这个 preset 写的型号本机模型目录里没有。用 `--node-model` 换一个 `models` 里列出的型号；若是 `<home>/presets/` 里的定制副本，改它的 `model:` |
 | `节点覆盖引用了图中不存在的节点 '<node>'` | 覆盖的键是图里的节点名，检查拼写。在发起表单里点图选节点不会出这个错 |
 | `git <args> failed (exit N): …` | git 命令失败了，后面跟着 stderr 的最后几行，多半是源仓库的状态有问题 |

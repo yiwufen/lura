@@ -4,7 +4,7 @@
 
 ## 1. 运行边界
 
-一个 supervisor 调度一份冻结图。每次尝试在独立 worktree 内运行节点子进程（dsh 或 codex，[ADR-032](./decisions.md#adr-032)），文件和 Git 提交承担交付。登记时核验契约、记录来源。事件日志经 fold 推导调度态，读面再结合进程存活信息呈现。进程中断后从同一份日志恢复。节点插件仅经协议提供增强能力，黑盒执行保留完整回退语义。
+一个 supervisor 调度一份冻结图。每次尝试在独立 worktree 内运行节点子进程（`dsh`、`codex` 或 `agy`，[ADR-032](./decisions.md#adr-032)、[ADR-040](./decisions.md#adr-040)），文件和 Git 提交承担交付。登记时核验契约、记录来源。事件日志经 fold 推导调度态，读面再结合进程存活信息呈现。进程中断后从同一份日志恢复。节点插件仅经协议提供增强能力，黑盒执行保留完整回退语义。
 
 ## 2. 节点运行时集成
 
@@ -20,15 +20,23 @@ dsh 要求 ≥0.2，运行前检查版本窗口。增强路径使用 `orchestra-
 
 ### 2.3 会话与审计
 
-dsh 管理会话存档，Web 只读回放。运行时独立维护事件、制品树与分支，回收不清理 dsh 会话。会话档格式随 dsh 演进，读取侧对档缺失、格式版本不识别一律诚实降级（设计 §18）。Codex 运行时的节点会话由 Codex 自身存档（§2.4），不进这条读路径。
+dsh 管理会话存档，Web 只读回放。运行时独立维护事件、制品树与分支，回收不清理 dsh 会话。会话档格式随 dsh 演进，读取侧对档缺失、格式版本不识别一律诚实降级（设计 §18）。Codex 与 Antigravity 运行时的节点会话分别由各自宿主存档（§2.4、§2.5），不进这条读路径。
 
 ### 2.4 Codex 运行时（[ADR-032](./decisions.md#adr-032)）
 
-- **适配器**：`src/nodespec/runtime.ts` 定义 `RuntimeId = 'dsh' | 'codex'` 与适配器接口（探测、模型目录、思考深度词表、argv 映射）。run 级选择，写入 `run_started.runtime`，续跑回放不切换。
+- **适配器**：`src/nodespec/runtime.ts` 定义 `RuntimeId = 'dsh' | 'codex' | 'agy'` 与适配器接口（探测、模型目录、思考深度词表、argv 映射）。run 级选择，写入 `run_started.runtime`，续跑回放不切换。
 - **增强**：`packages/codex-node-runner` 以 `codex app-server --stdio` 为宿主，实现与 dsh 插件同形的节点代理协议（hello/usage/turn/tool 上行，inject→`turn/steer`、cancel→`turn/interrupt` 下行）。桥接随主包分发（构建产物 `dist/codex-node-runner/`），缺席或 `--no-plugin` 即黑盒。
 - **黑盒**：`codex exec -C <worktree> [--add-dir <repoDir>] -s <policy> [-m <model>] [-c model_reasoning_effort=<effort>] [-c developer_instructions=<persona>] --skip-git-repo-check <jobText>`。Windows 用 `danger-full-access`（与 ADR-031 修订一同理），POSIX 用 `workspace-write` 加 `--add-dir` 并开 `sandbox_workspace_write.network_access`。
 - **模型目录**：`model/list` 经同一 app-server 握手读取（零模型调用），provider 固定 `codex`，复合 id `codex/<model>`；不可读 = 空目录诚实降级。覆盖链末端的全局缺省档（`isDefault`）在节点 spawn 时由适配器显式钉住——桥接 `thread/start.model`、黑盒 `-m`，与发起期能力校验同一事实源，不交宿主自读配置（[ADR-032 修订三](./decisions.md#adr-032)）；适配器完整声明 `ORCH_CODEX_*`，未设项置空、不继承父环境。人格（node.patch.yml 的 system-prompt.persona）作为 `developerInstructions` 注入，黑盒经 `developer_instructions` 配置注入。
 - **会话落盘与读面**：节点会话由 Codex 落盘——桥接 `thread/start` 不传 `ephemeral`、黑盒 `codex exec` 不带 `--ephemeral`，rollout 自首轮 turn 起增量写进 Codex 会话目录（`$CODEX_HOME/sessions`），查看走 `codex resume` / Codex 桌面端（按实例 worktree 目录或任务原文定位）；Lura 读面不解析 Codex 会话档（节点会话页 reason `unsupported-runtime` 指路 Codex 侧），run 事件与协议行仍是主读面；Lura GC 不触碰 Codex 会话目录（[ADR-032 修订四](./decisions.md#adr-032)）。图工坊仍只跑 dsh。
+
+### 2.5 Antigravity 运行时（[ADR-040](./decisions.md#adr-040)）
+
+- **适配器与探测**：`src/nodespec/agymodels.ts` 提供 `agyInstalled` / `agyVersionInfo`（`agy --version`）/ `agyLoggedIn`（`agy login --status`）与 `readAgyModelCatalog`；`src/nodespec/runtime.ts` 注册 `agyRuntime`。provider 固定 `agy`，复合 id `agy/<model>`；思考深度基线 `['low', 'medium', 'high', 'xhigh', 'max']` 并上目录声明。
+- **增强**：`packages/agy-node-runner` 以 `agy acp --process-per-session --disable-telemetry` 为宿主，实现同一节点代理协议（hello/usage/turn/tool 上行，inject→运行中 `session/prompt` steering、cancel→`session/cancel` 下行，自动受理 `session/request_permission` 放行）。桥接随主包分发（构建产物 `dist/agy-node-runner/`），缺席或 `--no-plugin` 即黑盒（含原生图片附件时拒绝静默回退到无图黑盒）。
+- **黑盒**：`agy -p <promptText> --disable-slash-commands [--add-dir <repoDir>] [--sandbox --settings <inlineJson> | --dangerously-skip-permissions] [--model <model>] [--effort <effort>]`。Windows 沿用 ADR-031 修订一传 `--dangerously-skip-permissions`；POSIX 传 `--sandbox` + `--add-dir <repoDir>` + 单次会话 `--settings` 内联 JSON（不改写用户 `~/.gemini/antigravity-cli/settings.json`）。
+- **模型目录与人格**：随包 `model-list` helper 优先经 `agy acp`（`initialize` → `session/new`，零模型调用）读取 `models` / `configOptions` 与 `promptCapabilities.image`；失败或为空时回落解析 `agy models` 输出；均不可读 = 空目录诚实降级。覆盖链末端由适配器显式钉住 `isDefault`；适配器完整拥有 `ORCH_AGY_*`（未设项置空，不继承父环境）。preset 人格（`readPresetPersona`）以 `<system_persona>` 前置段注入首轮 prompt，不向 worktree 写入 `.agents/`。
+- **会话落盘与读面**：节点会话由 Antigravity CLI 自行持久化（`~/.gemini/antigravity-cli/brain/<conversationId>/`），查看走 `agy conversations list` / `agy --conversation <id>`；Lura 读面不解析其会话档（reason `unsupported-runtime` 并指路 `agy` 侧），Lura GC 不触碰其目录。
 
 ## 3. 技术选型
 
@@ -58,8 +66,8 @@ Node ≥24 直接运行可擦除 TypeScript，相对导入带 `.ts`。系统 Git
 | 调度、控制和恢复 | [src/scheduler](../src/scheduler/)、[src/events](../src/events/) | §6.5–12、§6.14–15，只有事件可持久化运行事实；失败续跑与图修订入口见 §6.9.1；运行中节点参数修订（mailbox、派发边界生效）见 §6.9.2 |
 | 节点参数修订（有效参数叠加、校验、mailbox 消费） | [src/scheduler/params.ts](../src/scheduler/params.ts) | [ADR-038](./decisions.md#adr-038)、§6.9.2。只有持锁者调用 drain；参数不进节点哈希、不持久化 |
 | 节点预算策略（兜底常量、显式覆盖解析） | [src/budget-policy.ts](../src/budget-policy.ts) | 设计 §13.1、[ADR-035](./decisions.md#adr-035)。supervisor 与 web 读面共用的唯一事实源，零依赖 |
-| 节点增强 | [packages/node-plugin](../packages/node-plugin/)、[packages/codex-node-runner](../packages/codex-node-runner/) | §6.10、§10.1、[节点协议](./node-protocol.md)、设计 §10.9。双方零 import |
-| 运行时适配器 | [src/nodespec/runtime.ts](../src/nodespec/runtime.ts) | §2.4、[ADR-032](./decisions.md#adr-032)。探测/模型目录/argv 映射三件事，不进调度与契约 |
+| 节点增强 | [packages/node-plugin](../packages/node-plugin/)、[packages/codex-node-runner](../packages/codex-node-runner/)、[packages/agy-node-runner](../packages/agy-node-runner/) | §6.10、§10.1、[节点协议](./node-protocol.md)、设计 §10.9。双方零 import |
+| 运行时适配器 | [src/nodespec/runtime.ts](../src/nodespec/runtime.ts) | §2.4–§2.5、[ADR-032](./decisions.md#adr-032)、[ADR-040](./decisions.md#adr-040)。探测/模型目录/argv 映射三件事，不进调度与契约 |
 | 状态、报告与 Web | [report](../src/report/)、[web](../src/web/)、[studio](../src/studio/) | §6.13、[ADR-019](./decisions.md#adr-019)、[ADR-020 决策 4（探活修订）](./decisions.md#adr-020)及设计 §18，写动作复用 CLI |
 | 第三方委托 | [plugins](../plugins/)、[packages/delegate](../packages/delegate/) | §10.2，保留防递归三道闸 |
 | 测试与独立评估 | [桩](../src/fake/)、[test](../test/)、[eval](../eval/) | §6.7、[ADR-028](./decisions.md#adr-028)。评估器经 CLI 调用产品，套件禁止调用模型 |
@@ -109,7 +117,7 @@ budget: { max_attempts: 2 }   # 可选；wall_clock_s / max_tokens 已退役不�
 
 `src/task-input/contract.ts` 是纯契约（常量、校验、文件名清洗、图片签名识别，浏览器与服务端共用），`src/task-input/node.ts` 是已物化快照的运行时读取入口，`src/repo/task-input.ts` 是唯一写入口。Web multipart 在 `src/web/multipart.ts` 做有界流式解析，附件计划、复用来源与快照创建在 `src/web/run-input.ts`，发起期图片能力预检在 `src/web/input-vision.ts`；CLI 文件路径与 Web 临时文件都转换为同一附件输入，对象写入不使用共享 index，不经过 shell。manifest v1 是 Web、CLI、job 与运行时插件的共同契约，字段校验与上限在该模块单源。
 
-有 input 的 run 在每次 worktree 建立后、节点 spawn 前，把 commit 物化到 `.lura-input/`。job 增加“用户附件”指针段；节点是否具备视觉能力由有效模型目录派生，文本模型节点收到明确能力警示。dsh 插件通过 `NODE_AGENT_INPUT_DIR` 找到快照，在 `agent/pre-step` 瀑布（dsh 会等待它）里为每个 agent 的首个步骤注入一次：图片经 attachment store `saveImages` 成原生内容块，普通文件以路径清单进入同一条消息；读取、校验或入库任一环节抛错即瀑布拒绝，turn 以 error 结束、退出码非零。不用 `agent/created`，dsh 不等待其异步监听。Codex 桥接首轮直接构造 `localImage`，黑盒加 `--image`。
+有 input 的 run 在每次 worktree 建立后、节点 spawn 前，把 commit 物化到 `.lura-input/`。job 增加“用户附件”指针段；节点是否具备视觉能力由有效模型目录派生，文本模型节点收到明确能力警示。dsh 插件通过 `NODE_AGENT_INPUT_DIR` 找到快照，在 `agent/pre-step` 瀑布（dsh 会等待它）里为每个 agent 的首个步骤注入一次：图片经 attachment store `saveImages` 成原生内容块，普通文件以路径清单进入同一条消息；读取、校验或入库任一环节抛错即瀑布拒绝，turn 以 error 结束、退出码非零。不用 `agent/created`，dsh 不等待其异步监听。Codex 桥接首轮直接构造 `localImage`，黑盒加 `--image`。Antigravity 桥接首轮构造 ACP `image` content block（单图 ≤ 20 MiB、合计 ≤ 30 MiB，超限即尝试失败），黑盒 `agy -p` 不支持原生送图，含图片附件时发起期拦截且桥接握手失败不静默回退。
 
 Web 草稿的文件字节在 IndexedDB，元数据仍走 launchDraft。上传使用 XHR 以取得真实进度。浏览器表单只由 `src/web/ui/launchUpload.ts` 构造：`request` 是 `application/json` 的 Blob，文件部分统一叫 `files`；`launchUsesMultipart` 规定带附件清单（含零字节的纯复用）一律 multipart，服务端 `request` 部分只按 Content-Type 与 JSON 本体判定，不看 filename（浏览器对 Blob 部分总会补 `filename="blob"`）。Web 发起的每个 run 都建快照并以 `--run <id> --input <sha>` 启动 CLI；CLI 直接发起只在 `--task-file` 或 `--attach` 时建快照。run 读面从 input commit 读取 manifest 和内容，路径与响应类型受服务端约束，不接受任意 Git 对象或绝对路径。拖放落点（发起卡与整页）在 `dragenter` 与 `dragover` 都取消默认——只在 dragover 取消时 Chromium 不派发 drop（真实浏览器复验发现）；拖自网页的图片由 Chromium 以 GUID 命名且无扩展名，加入计划把 GUID 词干还原为 image 并按媒体类型补扩展名（`withImageExtension`）。
 

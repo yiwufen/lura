@@ -102,6 +102,16 @@
 | 文档先行 | ADR-038 七项决策；设计 §6.5 新增「派发边界的节点参数修订」档并澄清结构突变不含参数；§10.6 mailbox 单写者；实现 §5 / §6.9.2；usage / README / 插件 references 同步 | — |
 | 实现与离线回归 | `node_params_revised` 事件与 fold 叠加（`state.nodeParams`、`paramRevisions`、`inst.params`；增量 `null` = 清除覆盖）；`src/scheduler/params.ts` 校验与 mailbox 消费（`request_id` 幂等）；派发循环顶部应用、在途等待短轮询；`resume --node-*`、CLI `revise`（`node=` 留空 = 清除）、Web `POST /runs/:id/revise`（mailbox / CLI 两形态）与结果回读；run 页点节点抽屉「参数」卡（跨刷新复用，「应用」有改动才可点，图节点卡标注非默认覆盖；提交后按 requestId / pid 轮询到结果）。`test/node-params-revision.test.ts` 钉住重试生效、在途不变、已成功不重跑、拒绝零事件、崩溃幂等、failed 续命、清除回到默认；`test/web.test.ts` 钉住 400 矩阵、CLI 路径、mailbox pending → 消费 → 结果、delivered 拒绝 | 未做真模型冒烟：桩已覆盖派发边界与 mailbox 路径，本次无新增真跑授权 |
 
+### 3.32 节点运行时适配器：Antigravity 作为第三运行时（ADR-040）｜当前状态：进行中
+
+用户 2026-12-25 要求完整交付 Antigravity（`agy`）节点运行时支持。沿用 [ADR-032](./decisions.md#adr-032) 的薄适配器与随包桥接模式，决策见 [ADR-040](./decisions.md#adr-040)，模块落点见[实现指南 §2.5](./implementation.md)。
+
+| 关卡 | 已有证据 | 剩余工作与限制 |
+|---|---|---|
+| 文档先行 | ADR-040 六项决策；设计 §1.1/§3.1/§10.9/§13.1、实现 §1/§2.5/§5/§6.2.1、节点协议 §2/§6、usage / README / 插件 references 同步 | — |
+| 适配器与桥接 | `src/nodespec/agymodels.ts` + `src/nodespec/runtime.ts`（`agy` 探测 / ACP + CLI 双源目录 / 思考深度 / argv 映射）；`packages/agy-node-runner`（`agy acp` 桥接：steer / cancel、自动权限放行、usage / tool / stopReason、ADR-039 图片块 20/30 MiB 执法、握手失败回退 `agy -p` 黑盒且含图不静默回退）；随包构建 `dist/agy-node-runner/` | — |
+| 离线回归与读面 | `test/agy-runtime.test.ts`、`test/agy-node-runner.test.ts`、`test/agy-e2e.test.ts`、`test/agy-only.test.ts`、dist 打包冒烟、Web 预检 / 表单 / 会话降级回归、全量 `npm test` 与插件测试零回归 | 真机 `agy acp` 实握手对账（`usage_update` 推送形态、mid-turn steering 响应时序、未信任目录 Workspace Trust、POSIX 沙箱提交）待在装有 `agy` 的本机执行一次定点冒烟 |
+
 <a id="authorization"></a>
 
 ## 5. 测试与授权
@@ -128,6 +138,7 @@
 | M38 | 评估时发现产品侧 code-loop、dist-smoke、single 安装测试的隔离缺口和本机注册表版本落后。处理前重新核实，评估侧不代改 |
 | 已知缺陷 | `status --porcelain`（`src/repo/project.ts`）与 `worktree list --porcelain`（`src/repo/worktree.ts`）未带 `core.quotepath=false`，非 ASCII 路径会带引号八进制转义返回，`materialize.ts` 的 ls-tree 已修同类。修法须收口到 git 调用咽喉，不在两处各补参数 |
 | [ADR-032](./decisions.md#adr-032) | Codex 运行时首期已收口（§3.27）。**待拍板**：① 到点（H）的墙钟 inject 发出且 steer `{ok:true}`，但 `node_injected` 不落事件（ADR-020 既有「注入后不落事件」设计；软目标 S 的注入已落事件，ADR-009 决策 10）；② 桥接握手失败回退黑盒后，黑盒进程的协议行不进事件流，读面只见墙钟与退出码。**待排期**：Codex 会话档回放（会话已由 Codex 落盘，见修订四；Lura 读面解析仍未做）、图工坊跨运行时、ux-eval 写死的 dsh 视觉型号在 Codex 下的缺省处置、POSIX 登录态真机。**既有事实**：`--home` 不隔离 dsh profile patch（`presets install` 装配 `orchestra-node` profile 时写的是用户真实 `~/.dsh`）；Windows 全权限下 dev 节点曾把 `inputs/` 追加进裸仓 `repo.git/info/exclude`（ADR-031 范围内的越出工作树写入，读面可见） |
+| [ADR-040](./decisions.md#adr-040) | Antigravity（`agy`）运行时适配器、ACP 桥接与离线回归已实现（§3.32）。**待真机冒烟对账**：`agy acp` 实时 `usage_update` 推送与 `session/prompt` 返回字段、运行中 steering 响应时序、新 worktree 的 Workspace Trust 行为与 POSIX 沙箱 `git commit` |
 | [ADR-033](./decisions.md#adr-033) | 产品更名 Lura 已落地，旧标识迁移**待拍板**：`~/.dsh-orchestra` 主目录与 `~/.dsh-orchestra-eval`、`orchestra-node` profile 与 `orchestra-only` provider 键、`ORCH_NODE` / `DSH_ORCHESTRA_GH`、镜像 label `org.dsh-orchestra.run`、Web localStorage 键前缀、评估夹具名。任一迁移都要搬迁或双读机制，先立 ADR 再做。用户操作项（2026-12-21 进度）：主仓已改名 `yiwufen/lura`、市场仓已改名 `yiwufen/lura-plugins`、npm 旧包已弃用、`repository.url` 与安装命令已同步；剩余 npm Trusted Publisher 仓库名改 `lura`、部署侧切换到 `ghcr.io/yiwufen/lura-web`、已装旧插件的机器重装 |
 | [ADR-034](./decisions.md#adr-034) | 失败 run 断点续跑已落地（2026-12-22）：`resume --retry` / Web「继续执行」，保留已完成节点，每次追加一次尝试。第二期「调整后继续」已由 [ADR-037](./decisions.md#adr-037) 实现：`resume --graph` 显式修订当前图，复用兼容成功结果并保留历史版本 |
 
