@@ -4,7 +4,7 @@
 
 ## 1. 运行边界
 
-一个 supervisor 调度一份冻结图。每次尝试在独立 worktree 内运行节点子进程（`dsh`、`codex` 或 `agy`，[ADR-032](./decisions.md#adr-032)、[ADR-040](./decisions.md#adr-040)），文件和 Git 提交承担交付。登记时核验契约、记录来源。事件日志经 fold 推导调度态，读面再结合进程存活信息呈现。进程中断后从同一份日志恢复。节点插件仅经协议提供增强能力，黑盒执行保留完整回退语义。
+一个 supervisor 调度一份冻结图。每次尝试在独立 worktree 内运行节点子进程（`dsh`、`codex` 或 `agy`，支持按节点混编与运行中热切换，[ADR-032](./decisions.md#adr-032)、[ADR-040](./decisions.md#adr-040)、[ADR-041](./decisions.md#adr-041)），文件和 Git 提交承担交付。登记时核验契约、记录来源。事件日志经 fold 推导调度态，读面再结合进程存活信息呈现。进程中断后从同一份日志恢复。节点插件仅经协议提供增强能力，黑盒执行保留完整回退语义。
 
 ## 2. 节点运行时集成
 
@@ -24,7 +24,7 @@ dsh 管理会话存档，Web 只读回放。运行时独立维护事件、制品
 
 ### 2.4 Codex 运行时（[ADR-032](./decisions.md#adr-032)）
 
-- **适配器**：`src/nodespec/runtime.ts` 定义 `RuntimeId = 'dsh' | 'codex' | 'agy'` 与适配器接口（探测、模型目录、思考深度词表、argv 映射）。run 级选择，写入 `run_started.runtime`，续跑回放不切换。
+- **适配器**：`src/nodespec/runtime.ts` 定义 `RuntimeId = 'dsh' | 'codex' | 'agy'` 与适配器接口（探测、模型目录、思考深度词表、argv 映射）。`run_started.runtime` 记 run 级默认底座，节点级运行时覆盖与运行中热切换由 [ADR-041](./decisions.md#adr-041) 规定（见 §6.9.2）。
 - **增强**：`packages/codex-node-runner` 以 `codex app-server --stdio` 为宿主，实现与 dsh 插件同形的节点代理协议（hello/usage/turn/tool 上行，inject→`turn/steer`、cancel→`turn/interrupt` 下行）。桥接随主包分发（构建产物 `dist/codex-node-runner/`），缺席或 `--no-plugin` 即黑盒。
 - **黑盒**：`codex exec -C <worktree> [--add-dir <repoDir>] -s <policy> [-m <model>] [-c model_reasoning_effort=<effort>] [-c developer_instructions=<persona>] --skip-git-repo-check <jobText>`。Windows 用 `danger-full-access`（与 ADR-031 修订一同理），POSIX 用 `workspace-write` 加 `--add-dir` 并开 `sandbox_workspace_write.network_access`。
 - **模型目录**：`model/list` 经同一 app-server 握手读取（零模型调用），provider 固定 `codex`，复合 id `codex/<model>`；不可读 = 空目录诚实降级。覆盖链末端的全局缺省档（`isDefault`）在节点 spawn 时由适配器显式钉住——桥接 `thread/start.model`、黑盒 `-m`，与发起期能力校验同一事实源，不交宿主自读配置（[ADR-032 修订三](./decisions.md#adr-032)）；适配器完整声明 `ORCH_CODEX_*`，未设项置空、不继承父环境。人格（node.patch.yml 的 system-prompt.persona）作为 `developerInstructions` 注入，黑盒经 `developer_instructions` 配置注入。
@@ -64,11 +64,11 @@ Node ≥24 直接运行可擦除 TypeScript，相对导入带 `.ts`。系统 Git
 | Web 发起上传与输入读面 | [multipart.ts](../src/web/multipart.ts)、[run-input.ts](../src/web/run-input.ts)、[input-vision.ts](../src/web/input-vision.ts)、[ui/launchUpload.ts](../src/web/ui/launchUpload.ts) | §6.2.1、ADR-039。有界 multipart、附件计划与复用校验、视觉预检；浏览器与服务端共用同一表单构造 |
 | 仓库、工作树、集成、回收 | [src/repo](../src/repo/)、[gc.ts](../src/gc.ts) | 设计 §7–9，交付出口见 §7；run 图版本存档（`graphs.ts`）见 §6.5.1 |
 | 调度、控制和恢复 | [src/scheduler](../src/scheduler/)、[src/events](../src/events/) | §6.5–12、§6.14–15，只有事件可持久化运行事实；失败续跑与图修订入口见 §6.9.1；运行中节点参数修订（mailbox、派发边界生效）见 §6.9.2 |
-| 节点参数修订（有效参数叠加、校验、mailbox 消费） | [src/scheduler/params.ts](../src/scheduler/params.ts) | [ADR-038](./decisions.md#adr-038)、§6.9.2。只有持锁者调用 drain；参数不进节点哈希、不持久化 |
+| 节点参数修订（有效参数叠加、校验、mailbox 消费） | [src/scheduler/params.ts](../src/scheduler/params.ts) | [ADR-038](./decisions.md#adr-038)、[ADR-041](./decisions.md#adr-041)、§6.9.2。只有持锁者调用 drain；含 `nodeRuntimes` 合并后一致性与目标底座可用性校验；参数不进节点哈希、不持久化 |
 | 节点预算策略（兜底常量、显式覆盖解析） | [src/budget-policy.ts](../src/budget-policy.ts) | 设计 §13.1、[ADR-035](./decisions.md#adr-035)。supervisor 与 web 读面共用的唯一事实源，零依赖 |
 | 节点增强 | [packages/node-plugin](../packages/node-plugin/)、[packages/codex-node-runner](../packages/codex-node-runner/)、[packages/agy-node-runner](../packages/agy-node-runner/) | §6.10、§10.1、[节点协议](./node-protocol.md)、设计 §10.9。双方零 import |
-| 运行时适配器 | [src/nodespec/runtime.ts](../src/nodespec/runtime.ts) | §2.4–§2.5、[ADR-032](./decisions.md#adr-032)、[ADR-040](./decisions.md#adr-040)。探测/模型目录/argv 映射三件事，不进调度与契约 |
-| 状态、报告与 Web | [report](../src/report/)、[web](../src/web/)、[studio](../src/studio/) | §6.13、[ADR-019](./decisions.md#adr-019)、[ADR-020 决策 4（探活修订）](./decisions.md#adr-020)及设计 §18，写动作复用 CLI |
+| 运行时适配器 | [src/nodespec/runtime.ts](../src/nodespec/runtime.ts) | §2.4–§2.5、[ADR-032](./decisions.md#adr-032)、[ADR-040](./decisions.md#adr-040)、[ADR-041](./decisions.md#adr-041)。探测/模型目录/argv 映射与 `effectiveNodeRuntime` / `involvedRuntimes`，不进调度与契约 |
+| 状态、报告与 Web | [report](../src/report/)、[web](../src/web/)、[studio](../src/studio/) | §6.13、[ADR-019](./decisions.md#adr-019)、[ADR-020 决策 4（探活修订）](./decisions.md#adr-020)、[ADR-041](./decisions.md#adr-041)及设计 §18，写动作复用 CLI |
 | 第三方委托 | [plugins](../plugins/)、[packages/delegate](../packages/delegate/) | §10.2，保留防递归三道闸 |
 | 测试与独立评估 | [桩](../src/fake/)、[test](../test/)、[eval](../eval/) | §6.7、[ADR-028](./decisions.md#adr-028)。评估器经 CLI 调用产品，套件禁止调用模型 |
 
@@ -142,7 +142,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 
 事件词表见 [events/types.ts](../src/events/types.ts)，追加和回放分别见 [log.ts](../src/events/log.ts)、[fold.ts](../src/events/fold.ts)。调度状态只从事件推导，展示状态见 §6.13。启动事件记录本次任务、基线、图、桩身份与覆盖项。恢复时跟随已记录的身份，旧日志缺身份时按真跑处理并提示。人工门禁确认沿用 `interrupt_fired`，显式放弃记 `run_terminal` 的 aborted 状态。失败详情随 `attempt_failed.detail` 落日志（重试反馈的求值源），超长按码点截断到 4000。
 
-图修订使用 control 事件 `graph_revised`（[ADR-037](./decisions.md#adr-037)），事件闭集由此扩为 20 类；节点参数修订的 `node_params_revised`（[ADR-038](./decisions.md#adr-038)，§6.9.2）再扩为 21 类。该事件记录单调修订号、父修订、当前图身份、`graphs` ref 内相对路径、来源、节点执行语义哈希与前一版哈希，failed run 同时续命时带 `reopen: true`。`graph_adopted` 只代表初始执行图 r1，`state.adopted` 保持 composer 决策锚点不被修订覆盖。fold 在消费事件时给 `node_ready` 与 `run_reopened` 实例赋当前修订号，并保留与事件序号对齐的路由、门禁修订侧表；不改变既有 `routes`、`gates`、`nodeFacts` 对象的形状，不持久化修订状态。修订相关性的纯查询收口在 `src/scheduler/revision.ts`：实例相关 = 定义兼容（任意相位，`revisionRelevant`）；路由相关 = 触发端在路由发生修订与当前修订的哈希一致（`relevantRoutes`，goto 定义变化不抹掉已触发义务）；门禁相关 = 两端哈希一致（`relevantGates`）。就绪扫描把兼容节点的旧修订 ready 以新实例名重新就绪，节点最近就绪取全部相关实例，复用成功不跳过新鲜度与路由消费判定；终态判定逐节点取唯一归宿。旧日志没有 `graph_revised` 时全部按 r1 单版本语义重放。instance verdict 也随 `contract_checked` 落到实例，调度不再直接采用可能来自旧定义的全局 verdict。`graph_revised {reopen:true}` 清终态并把 run 置回 running，后续 `run_reopened` 清除待补齐语义，崩溃窗口见 §6.9.1。
+图修订使用 control 事件 `graph_revised`（[ADR-037](./decisions.md#adr-037)），事件闭集由此扩为 20 类；节点参数修订的 `node_params_revised`（[ADR-038](./decisions.md#adr-038)，§6.9.2）再扩为 21 类；节点级多运行时混编与热切换（[ADR-041](./decisions.md#adr-041)）只对 `run_started`（`node_runtimes`）、`node_params_revised`（`node_runtimes`）与 `spawned`（`model`）做加法可选字段扩展，事件闭集保持 21 类。该事件记录单调修订号、父修订、当前图身份、`graphs` ref 内相对路径、来源、节点执行语义哈希与前一版哈希，failed run 同时续命时带 `reopen: true`。`graph_adopted` 只代表初始执行图 r1，`state.adopted` 保持 composer 决策锚点不被修订覆盖。fold 在消费事件时给 `node_ready` 与 `run_reopened` 实例赋当前修订号，并保留与事件序号对齐的路由、门禁修订侧表；不改变既有 `routes`、`gates`、`nodeFacts` 对象的形状，不持久化修订状态。修订相关性的纯查询收口在 `src/scheduler/revision.ts`：实例相关 = 定义兼容（任意相位，`revisionRelevant`）；路由相关 = 触发端在路由发生修订与当前修订的哈希一致（`relevantRoutes`，goto 定义变化不抹掉已触发义务）；门禁相关 = 两端哈希一致（`relevantGates`）。就绪扫描把兼容节点的旧修订 ready 以新实例名重新就绪，节点最近就绪取全部相关实例，复用成功不跳过新鲜度与路由消费判定；终态判定逐节点取唯一归宿。旧日志没有 `graph_revised` 时全部按 r1 单版本语义重放。instance verdict 也随 `contract_checked` 落到实例，调度不再直接采用可能来自旧定义的全局 verdict。`graph_revised {reopen:true}` 清终态并把 run 置回 running，后续 `run_reopened` 清除待补齐语义，崩溃窗口见 §6.9.1。
 
 ### 6.5.1 图修订哈希与存档
 
@@ -209,6 +209,22 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
 - **CLI `revise`**：`readRunLock` 探活——活着就写 mailbox 请求并按 `--wait`（缺省 10 s）等结果文件，超时打印「仍在等待生效」并退出 0；无 supervisor 则取锁（死锁接管语义沿用；取锁失败且锁活则回到 mailbox）后调用 `drainParamRequests`。输出 `节点参数已修订（事件 #N）：<增量>` / `revise：<原因>`（与 usage 报错对照同文），退出码 0 = 已生效或仍待生效、1 = 被拒绝。四类 `--node-*` 经 `parseWithClear`：`node=` 留空 = 清除，其余值交发起期同一解析器校验值域。Web `POST /runs/:id/revise` 与之同形：supervisor 活着返回 `202 { mode: 'mailbox', requestId }`（`GET /runs/:id/revise/:requestId` 回读，未消费为 `{ pending: true }`），否则 spawn `revise`（清除拼成 `node=`）返回 `202 { mode: 'cli', pid }`；值校验复用 `parseNodeOverrides(…, allowClear)`（`null` = 清除），节点名按当前图校验（图不可回读时交 CLI 权威拒绝）。
 - **读面**：`reconcile` RunView 增 `nodeParams` / `paramRevisions`，`InstView.params`；Web detail 原样透出，run 页点执行图节点 → 抽屉顶部「参数」卡（`paramCardFor`；紧凑设置行——28px 行高、左标签右控件，控件悬停 / 聚焦才显形，有覆盖的转信息色，默认值写在占位符；token 上限与时限用 `ui/paramControls.ts` 的「人话单位」控件——档位下拉 + 自定义、数字 + 单位——发起面板节点配置卡同一控件，窄容器下配置格转 2×2）用 `nodeParams` 预填：卡跨 5 s 刷新复用，换节点 / 图版本变化 / 应用成功 / 进入不可修订态才重建（输入不被冲掉；选「默认」= 当前有覆盖时提交 `null`），「应用」只在有改动时可点；图上 `.gmodel` 型号行与 `.gparam` 覆盖行（`runNodeModelTags` / `runNodeParamTags`）读有效参数；修订历史折叠区列出 `paramRevisions`，实例卡显示 `inst.params`。已交付 / 已放弃 / 规划段 / 图不可回读时参数卡只剩原因行；提交后 mailbox 按 `requestId` 轮询（500 ms，15 s），CLI 模式按 pid 轮询，结果写在卡内。`status` / `report` 列表形态不变。
 - **回归**：`test/node-params-revision.test.ts` 钉住——运行中修订作用于重试与后续节点、在途实例参数不变、已成功节点不重跑、非法值 / 终态 / 规划段拒绝零事件、`request_id` 崩溃幂等、`resume --node-*` 与 failed 续命、fold / reconcile 读面、清除（`null`）同批按序叠加回到默认与 CLI `node=`；`test/web.test.ts` 钉住 `POST /revise` 的 400 矩阵、无 supervisor 的 CLI 路径（含 `null` 清除）、活锁的 mailbox 路径（pending → 消费 → 结果）与 delivered 拒绝；桩 `FakePlan.params` 把当次参数写进产物供断言。
+
+### 6.9.3 节点级多运行时混编与热切换（[ADR-041](./decisions.md#adr-041)）
+
+- **单点推导与事件扩展**：`src/nodespec/runtime.ts` 导出两个纯函数——`effectiveNodeRuntime(runDefault, nodeParams, node) = nodeParams?.nodeRuntimes?.[node] ?? runDefault ?? 'dsh'` 与 `involvedRuntimes(graph, runDefault, nodeParams)`（图内节点有效运行时的去重有序集；无显式图时为 `[runDefault]`）。`src/events/types.ts` 仅作加法扩展：`RunStartedEvent.node_runtimes?: Record<string, RuntimeId>`、`NodeParamsRevisedEvent.node_runtimes?: Record<string, RuntimeId | null>`、`SpawnedEvent.model?: string`（事件闭集保持 21 类）。`src/events/fold.ts`：`NodeParamSet` / `NodeParamDelta` / `InstParams` 增 `nodeRuntimes` / `runtime`，`mergeNodeParams` 与 `instParamsOf` 同律处理 `null` 清除；`spawned` 时给 `InstState` 冻结推导 `runtime = effectiveNodeRuntime(state.run?.runtime ?? 'dsh', state.nodeParams, inst.node)` 与 `model = ev.model ?? inst.params?.model`（`ready` 尚无 `inst.runtime`）。
+- **合并后一致性校验与热切换闸门**：`src/scheduler/params.ts` 的 `validateNodeParamDelta` 接收当前 `state.nodeParams`（修订前快照）与运行态上下文（`fake`、`noPlugin`、`hasNativeImages`）：
+  1. 先计算 `next = mergeNodeParams(current, delta)`，对 `delta` 触及的每个节点 `N` 校验节点存在性、预算/时限正整数及 `nodeRuntimes[N] ∈ RUNTIME_IDS`；
+  2. 对每个受触及节点 `N` 按其合并后的有效运行时 `R = effectiveNodeRuntime(runDefault, next, N)` 校验 `next.nodeModels?.[N]`（须 `<provider>/<型号>` 且在 `getRuntime(R).modelCatalog()` 内）与 `next.nodeEfforts?.[N]`（须在 `getRuntime(R).efforts()` 内）；切换或清除 `nodeRuntimes[N]` 后若遗留的旧 `nodeModels[N]` / `nodeEfforts[N]` 不合法于 `R`，原子抛错拒绝、不静默清键，报错明示冲突项与同步调整/清除写法（`--node-model N=` / `--node-effort N=`）；
+  3. 凡 `delta` 改动了 `nodeRuntimes[N]` 或 `nodeModels[N]`（含 `null` 清除）的节点，按 `R` 目录与 `getRuntime(R).baseModel()` 对 `model_requires: [vision]` 执行 `checkVisionRequirement` 硬拦截；
+  4. 非 `fake` run 经 `delta.nodeRuntimes` 引入或切换到目标底座 `R` 时，检查 `R` 已安装（`dsh` 须版本 ≥ 0.2）；若 `hasNativeImages` 为真，还须满足 `runtimeSupportsBlackboxImages(R) || (!noPlugin && getRuntime(R).probe().enhanced)`，否则原子拒绝、零事件。
+- **派发与桩**：`src/scheduler/loop.ts` 在 `dispatch` 中逐节点解析 `nodeRuntime = effectiveNodeRuntime(runtime, state.nodeParams, node.name)`、`adapter = getRuntime(nodeRuntime)`、`enhanced = !opts.noPlugin && adapter.probe().enhanced` 与 `userInput.vision`（按 `nodeRuntime` 目录判断）；真节点 `spawned` 附带解析后的 `model`（覆盖 ?? `spec.model` ?? `adapter.baseModel()`，目录无缺省则省略）；`--fake` 路径 `FakePlan` 增 `runtime: nodeRuntime`（与 `params` 并列）供离线断言。
+- **CLI 与全链路多底座预检**：`run` / `resume` / `revise` 增 `--node-runtime <node>=<dsh|codex|agy>[,...]`（`resume` / `revise` 支持 `node=` 清除；`run` 无显式 `--graph` 拒收；`confirm` 拒收）；CLI 解析先解 `--node-runtime` 再按合并后的节点有效运行时解 `--node-model` / `--node-effort` 与 `checkVisionRequirement`。`checkRealAssets` 与发起/续跑图片送达拦截按 `involvedRuntimes` 逐底座检查并归因到具体运行时与节点，未涉及底座不检查不误报。同步更新 `docs/usage.md`、`README.md` 并运行 `npm run skill:refs`（含 `packages/delegate` 与 `plugins/dsh-delegate` 零漂移）。
+- **Web 预检、接口与三级联动**：`src/web/launch-check.ts`（`GET /api/launch-check` 增可选 `nodeRuntimes`、`nodeModels`）按 `involvedRuntimes` 逐底座检查，保留顶层兼容 `block` / `warnings`，增 `runtimes` 与 `runtimeChecks`（附节点清单）；`src/web/input-vision.ts` 按节点有效运行时与有效模型计算 `withoutVisionNames` / `unknownNames` 并增 `blockedRuntimes` / `blockedNodes`。`POST /api/projects/:slug/runs` 与 `POST /api/projects/:slug/runs/:id/revise` 接受 `nodeRuntimes`（后者支持 `null` 清除并走同一合并后一致性校验与 mailbox / CLI 双形态）。`ui/graphConfig.ts` 与 `ui/view-run.ts` 抽屉「参数」卡实现运行时 → 模型 → 思考深度三级联动（按需缓存 `/api/models?runtime=<r>`）：切换单节点运行时不清空他节点覆盖，不兼容的旧模型/深度在表单中重置为「默认」并在提交时以显式 `null` 原子随发；切换 run 默认底座时保留已显式指定运行时的节点。
+- **读面、分底座用量分账与按实例分流**：
+  - `src/report/reconcile.ts`：`RunView.runtime` 类型收正为 `RuntimeId`，增 `runtimes: RuntimeId[]`（终态有已派发实例取实际已派发去重序，否则取已派发 ∪ 当前 `nodeRuntimes` ∪ `runDefault` 去重序）；`InstView` 增 `runtime?: RuntimeId` 与 `model?: string`；
+  - `src/report/` 共享纯函数计算用量分账（ADR-017 四桶原样和，只计有 `node_usage` 的实例并报覆盖率）：输出总计、按 `runtime` 分账与按 `(runtime, model)` 分账（未记录归「默认模型 / 未记录」），供 CLI `report`、`status --run` 与 Web run 详情共用；
+  - `src/web/server.ts` 节点会话端点按 `instState.runtime ?? state.run?.runtime ?? 'dsh'` 分流（混编 run 的 dsh 节点可回放，codex/agy 各自诚实降级）；`src/web/ui/view-run.ts` 失败认证提示按失败实例的 `inst.runtime` 分流展示 `dsh web` / `codex login` / `agy login`，不再对非 dsh 节点硬编码 `DSH_HOME`；run 列表与执行图节点卡仅在有效运行时去重数 ≥ 2 时呈现混编标注（如 `AGY · Codex · dsh`），单底座保持简洁。
 
 ### 6.10 节点代理协议落地（v1.5 / M5）
 

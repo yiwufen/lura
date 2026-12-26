@@ -39,14 +39,16 @@
 | ADR-029 | Web 节点失败说明按每次尝试的证据呈现 | 现行 | [#adr-029](#adr-029) |
 | ADR-030 | 在发起处检查运行条件，在失败处给出修复步骤 | 现行 | [#adr-030](#adr-030) |
 | ADR-031 | Git 信道的沙箱能力前提与执行受阻证据 | 现行（修订一、二）；第 7 项待裁定 | [#adr-031](#adr-031) |
-| ADR-032 | 节点运行时适配器：从 dsh 单底座到多运行时 | 现行 | [#adr-032](#adr-032) |
+| ADR-032 | 节点运行时适配器：从 dsh 单底座到多运行时 | 现行（作用域由 ADR-041 扩至节点级） | [#adr-032](#adr-032) |
 | ADR-033 | 产品更名 Lura：品牌与技术运行时解绑 | 现行；旧标识迁移待裁定 | [#adr-033](#adr-033) |
 | ADR-034 | 失败 run 的断点续跑 | 现行（续命沿用当前图修订） | [#adr-034](#adr-034) |
 | ADR-035 | 取消按角色设置的常规节点预算 | 现行（修订一已实现） | [#adr-035](#adr-035) |
 | ADR-036 | preset 注册表分层：随包为底、用户目录覆盖 | 现行 | [#adr-036](#adr-036) |
 | ADR-037 | run 图修订：派发期冻结与显式版本切换 | 现行 | [#adr-037](#adr-037) |
-| ADR-038 | 运行中节点参数修订：派发边界生效与 run 级 mailbox | 现行 | [#adr-038](#adr-038) |
+| ADR-038 | 运行中节点参数修订：派发边界生效与 run 级 mailbox | 现行（ADR-041 增 `node_runtimes` 维度） | [#adr-038](#adr-038) |
 | ADR-039 | 多模态任务输入与附件快照 | 现行（修订一、二 2026-12-25） | [#adr-039](#adr-039) |
+| ADR-040 | 节点运行时适配器：Antigravity（`agy`）作为第三运行时 | 现行 | [#adr-040](#adr-040) |
+| ADR-041 | 节点级多运行时混编与运行中底座热切换 | 现行 | [#adr-041](#adr-041) |
 
 ## 一、存储基座
 
@@ -303,7 +305,7 @@
 
 **理由**　ADR-037 把冻结粒度缩到派发期之后，用户在 run 中途最常想改的东西——模型、深度、预算、时限——仍要等到安全边界再重传命令。参数不是结构：它不改变节点语义、不影响已登记制品、不需要重新验证图；把它钉死在 `run_started` 是实现上的省事，不是可靠性所需。按派发边界生效既守住「在途实例契约稳定」（attempt 间零共享状态），又让新尝试（尤其是失败重试）立即受益。走 mailbox 而不是第二个写者：supervisor 持锁期间外部进程不能落事件，单写者不变量不破；无 supervisor 时 `revise` 取锁走同一落点，不留两条写入路径。
 
-**状态**　现行。六项运行时资产、图是数据、状态由 fold 推导、登记信任边界均不变；图结构修订仍只在 [ADR-037](#adr-037) 的安全边界。
+**状态**　现行（[ADR-041](#adr-041) 将节点运行时 `node_runtimes` 纳入同一套派发参数修订机制，并规定跨底座切换时的合并后一致性校验）。六项运行时资产、图是数据、状态由 fold 推导、登记信任边界均不变；图结构修订仍只在 [ADR-037](#adr-037) 的安全边界。
 
 ## 四、节点、预算、模型与平台
 
@@ -483,7 +485,7 @@ Windows 上所有真实图节点统一使用 `danger-full-access`。此项替代
 
 **理由**　通用性来自「运行时可替换」，不是「节点类型可增加」。差异收在适配器与桥接两处，图/调度/契约/事件零改动；黑盒回退让正确性不依赖增强件。选择桥接而非 `codex exec --json` 的原因是后者只给观测流，不给运行中注入与取消（N1），而预算软着陆依赖它们。
 
-**状态**　现行。
+**状态**　现行（运行时作用域已由 [ADR-041](#adr-041) 从 run 级单底座升级为「run 默认 + 节点级覆盖与热切换」；`run_started.runtime` 成为 run 级默认底座）。
 
 <a id="adr-040"></a>
 ### ADR-040 · 节点运行时适配器：Antigravity（`agy`）作为第三运行时（2026-12-25）
@@ -500,6 +502,36 @@ Windows 上所有真实图节点统一使用 `danger-full-access`。此项替代
 **理由**　沿用 ADR-032 的运行时适配缝，Antigravity 原生提供的 `agy acp` 协议在控制面（mid-turn steering + cancel）与多模态送图上与 Lura 节点协议同构，而 `agy -p` 提供完备的黑盒回退语义。把差异收敛在 `agymodels.ts` 与 `packages/agy-node-runner/` 内，核心调度零分叉、依赖保持为零。
 
 **状态**　现行（已完成离线回归、dist 打包与 Linux 下真实 `agy 1.6.4` 单节点/三节点 `code-loop` 真机冒烟——已核验 `models.availableModels` 目录去重、`usage_update._meta.antigravity.turnUsage` 四桶与互斥 `inputTokens`、未信任 worktree + POSIX `--sandbox --add-dir` 的 git 提交；运行中 steering、多模态图片实测与 Windows 真机待后续补验，见[路线图 §3.32](./roadmap.md)）。
+
+<a id="adr-041"></a>
+### ADR-041 · 节点级多运行时混编与运行中底座热切换（2026-12-26）
+
+**决策**
+
+1. **运行时作用域升级为「run 默认 + 节点级覆盖」，核心不变量不变。** `run_started.runtime`（缺省 `dsh`）语义升级为 run 级默认底座；新增节点级运行时覆盖 `node_runtimes`（值域仍为封闭集合 `RuntimeId = 'dsh' | 'codex' | 'agy'`，未知值 fail-loud、绝不静默回落）。任意节点派发时的有效运行时由单一纯函数推导：`effectiveNodeRuntime(runDefault, nodeParams, node) = nodeParams.nodeRuntimes?.[node] ?? runDefault ?? 'dsh'`。preset 仍是唯一节点形态；不新增节点类型、图拓扑构造、事件类型（闭集保持 21 类）或运行时依赖；官方内置图不硬编码任何运行时；节点失败时绝不静默自动切换底座（保持诚实地板与成本可预期）。
+2. **事件边界与旧日志兼容。** 全部改动为既有事件的加法可选字段，零新事件类型、零持久化状态：
+   - `run_started` 增可选 `node_runtimes?: Record<string, RuntimeId>`（发起时的初始覆盖，仅显式 `--graph` 允许；空映射省略；续跑不改写原字段）；
+   - `node_params_revised`（[ADR-038](#adr-038)）增可选 `node_runtimes?: Record<string, RuntimeId | null>`（`null` 表示清除该节点的运行时覆盖，回退到 `run_started.runtime ?? 'dsh'`）；
+   - `spawned`（observe 类）增可选 `model?: string`，记录本次真节点派发时实际解析并交给适配器的 `<provider>/<型号>` 复合 id（覆盖、节点默认或运行时目录缺省档；目录不可读交宿主自决或 `--fake` 路径诚实省略）——运行时目录默认型号位于事件日志外部、可随本机配置漂移（[ADR-032 修订三](#adr-032)），将其在派发观察事实中落盘，使事后分底座/分模型用量分账与审计脱离外部配置变化。`spawned` 不冗余记 `runtime`：实例当次派发实际使用的运行时在 `spawned` 时刻可由事件流确定性推导；
+   - **fold 推导（`src/events/fold.ts`）**：`NodeParamSet` / `NodeParamDelta` / `InstParams` 增 `nodeRuntimes` / `runtime`；`InstState` 在 `spawned` 时冻结推导 `inst.runtime = effectiveNodeRuntime(state.run?.runtime ?? 'dsh', state.nodeParams, inst.node)` 与 `inst.model = ev.model ?? inst.params?.model`（`ready` 尚未派发时 `inst.runtime` 为 `undefined`，派发前的新修订仍可生效；派发后不再随后续修订回写）。旧日志（无 `node_runtimes`、无 `run_started.runtime`、无 `spawned.model`）零迁移、零补事件：全部实例确定性推导为 `state.run?.runtime ?? 'dsh'`，未记录型号时读面诚实归入「默认模型 / 未记录」。
+3. **运行中热切换沿用 ADR-038 派发边界与 mailbox 单写者。** `node_runtimes` 与模型/深度/预算/时限同属派发参数、不是图结构：不进节点执行语义哈希（[ADR-037](#adr-037)），不产生图修订，不重跑已成功节点，不使已登记制品失效，不中断在途 attempt；仅作用于未派发的就绪实例、自动重试、`resume --retry` 与后续节点。fanout 节点的运行时覆盖对全部实例轨生效。入口：`run` / `resume` / `revise` 增 `--node-runtime <node>=<dsh|codex|agy>[,...]`（`resume` / `revise` 遵循 ADR-038 `node=` 留空清除语义）；`run` 无显式 `--graph` 时拒收 `--node-runtime`（节点在规划前未定）；`revise` / `resume` 在 `delivered` / `aborted` 与规划段（`graph_adopted` 前）拒收，规划采纳执行图后允许热切任意执行节点；`failed` 允许修订（终态不变）后配 `resume --retry` 生效；`confirm` 继续拒收全部 `--node-*`（含 `--node-runtime`）。图修订移除了某节点时，旧 `nodeParams.nodeRuntimes` 中的残留键为惰性键，不参与派发与预检。
+4. **跨维度联动校验与切换冲突规则（合并后一致性，零静默清键）。**
+   - 发起期与修订期对每个受触及节点 `N` 先计算**合并后有效参数** `next = mergeNodeParams(current, delta)` 及其有效运行时 `R = effectiveNodeRuntime(runDefault, next, N)`，再按 `getRuntime(R)` 的模型目录与思考深度词表逐项校验：`next.nodeModels[N]` 必须为 `<provider>/<型号>` 且属于 `R` 目录；`next.nodeEfforts[N]` 必须属于 `R` 思考深度词表；若 `N` 的 `node_runtimes` 或 `node_models` 在本次发生变化（含清除回默认），还须按 `R` 目录与 `getRuntime(R).baseModel()` 对 `model_requires: [vision]` 节点执行能力硬拦截（[ADR-016 修订四](#adr-016)）。
+   - **冲突处置——核心与 CLI 严格原子拒收、Web 表单显式联合提交**：`fold` 是离线纯函数，不能在重放时读外部目录推断「某旧模型是否失效」，因此任何清除都必须作为显式 `null` 记入 `node_params_revised`。当用户通过 `revise` / `resume` 切换或清除某节点的 `node_runtimes`，而该节点合并后遗留的旧 `node_models[N]` 或 `node_efforts[N]` 不合法于目标底座 `R` 时，**校验必须原子拒绝并写零事件**，报错点名冲突字段并给出明确指令（例如在同次命令中传 `--node-model N=<新型号>` 或 `--node-model N=` 清除）；若旧 `node_efforts[N]` 在目标底座同样合法（如 `codex` 与 `agy` 均认 `high`）且无不兼容模型，则无缝通过。Web 发起页与 run 页参数卡在用户切换节点运行时后，立即拉取目标底座目录并在表单中将不兼容的型号/深度显式重置为「默认」（提交时在同一次 `POST /runs/:id/revise` 中原子带上 `nodeModels: { N: null }` / `nodeEfforts: { N: null }`），兼顾界面顺滑与事件日志完全显式自洽。
+5. **热切换时的目标底座可用性与送图检查。** 对非 `fake` run，经 `revise` / `resume --node-runtime` 或 `POST /runs/:id/revise` 切换/引入新目标底座 `R` 时，须在写事件前检查 `R` 已安装（若 `R === 'dsh'` 则版本 ≥ 0.2）；若该 run 带有原生图片附件（`state.run.input` 含原生图片），还须确认 `R` 具备原生送图能力（`runtimeSupportsBlackboxImages(R) || (!noPlugin && getRuntime(R).probe().enhanced)`）。任一不满足即原子拒绝、零事件，防止把后续尝试切到一个本机不可用或会静默丢图的底座。登录态未确认与空目录仍为非阻断提示（与发起期同口径）。`--fake` run 跳过真实环境检查，派发桩 `FakePlan` 增 `runtime: nodeRuntime` 供离线端到端断言。
+6. **全链路多底座预检与无误报边界。** 定义单一纯函数 `involvedRuntimes(graph, runRuntime, nodeParams)` = 图内全部节点有效运行时的去重有序集（自动规划无显式图时即 `[runRuntime]`）。CLI `checkRealAssets`、发起/续跑图片送达拦截、Web `checkLaunch`（`GET /api/launch-check` 增可选 `nodeRuntimes` / `nodeModels` 查询参数）与 `checkInputVision` 全部改按 `involvedRuntimes` 逐底座检查安装、版本窗口、登录态、增强件在场与图片送达，并逐节点按其自身有效运行时校验 `model_requires: [vision]` 与图片附件兼容。**未涉及的底座不检查、不拦截、不告警**（例如默认 `dsh` 未安装但显式图全部节点均覆盖为 `agy` / `codex` 时，不报 `dsh-missing`）。`LaunchCheck` 保留向后兼容的顶层 `block` / `warnings`，增 `runtimes: RuntimeId[]` 与按底座归因的 `runtimeChecks`（附涉及节点清单）；`InputVisionCheck` 增 `blockedRuntimes` / `blockedNodes`，精准归因到运行时与节点。
+7. **读面、混编标识与分底座/分模型用量分账。**
+   - `reconcile`（`src/report/reconcile.ts`）将 `RunView.runtime` 类型收正为 `RuntimeId`，增推导字段 `runtimes: RuntimeId[]`（终态且有已派发实例时取实际已派发 `inst.runtime` 去重序；非终态或尚无派发实例时取已派发 `inst.runtime` 与当前 `nodeParams.nodeRuntimes` 及 `runDefault` 的去重序）；`InstView` 增 `runtime?: RuntimeId` 与 `model?: string`。
+   - 用量分账收口为 `src/report/` 共享纯函数，CLI `report`、`status --run` 与 Web run 详情共用同一推导：严格沿用 [ADR-017](#adr-017) 四桶原样相加口径，只统计上报了 `node_usage` 的实例并如实标注覆盖率（黑盒不造数），同时产出**总计**、**按运行时分账**与**按 `(运行时, 模型)` 分账**（旧日志或未落型号的归入「默认模型 / 未记录」）。单底座单模型保持紧凑展示，多底座或多模型清晰分项呈现。
+   - 混编标识只看有效运行时去重集大小 ≥ 2（不因冗余写出与默认相同的覆盖而误标混编）：run 列表（Web 侧栏/工作台与 CLI `status`）对混编 run 显示组合标识（如 Web `AGY · Codex · dsh`、CLI `agy+codex+dsh`）；执行图节点卡在单底座保持简洁，在混编 run 清晰标出各节点底座与模型；节点实例卡显示当次派发实际使用的 `runtime` 与 `model`。
+8. **按实例实际底座分流会话读路径与认证修复指引。**
+   - Web 节点会话端点（`/api/projects/:slug/runs/:id/insts/:inst/session`）改按该实例的实际 `inst.runtime`（旧日志回落 `state.run?.runtime ?? 'dsh'`）分流：混编 run 中 `dsh` 实例照常回放 dsh 会话档，`codex` 与 `agy` 实例分别按各自宿主诚实降级并给出 `codex resume` / `agy conversations list` 指引；
+   - Web 失败页认证/缺密钥提示（`src/web/ui/view-run.ts`）按失败实例的实际 `inst.runtime` 分流展示修复步骤——`dsh` 沿用 `DSH_HOME` / `dsh web` / `lura presets install`，`codex` 指引 `codex login` 与 `codex login status`，`agy` 指引 `agy login`（或 `GEMINI_API_KEY` / `AGY_ADC_AUTH`）与 `agy login --status`，不再对非 dsh 节点硬编码 `DSH_HOME`。
+9. **Web 三级联动交互面与边界。** 发起页图配置卡（`src/web/ui/graphConfig.ts`）与 run 页节点抽屉「参数」卡（`src/web/ui/view-run.ts`）均按「运行时 → 模型 → 思考深度」三级联动：节点运行时默认跟随 run 底座，切换单节点运行时按需加载并缓存目标运行时的 `/api/models?runtime=<r>` 目录，**不清空其他节点的覆盖**；切换 run 级默认底座时保留已显式指定运行时的节点覆盖，仅校验跟随默认底座的节点。preset 声明的 `node.spec.model` 跨底座默认视觉型号（如 `ux-eval`）语义本次不改，留待协作方案专题（#208）统一收口。
+
+**理由**　三套运行时（`dsh` / `codex` / `agy`）已共享同一 `NodeSpec`、制品契约、worktree 隔离与节点协议 v1.2，但把 `runtime` 锁在 run 级使「异构去相关验证」（如 Antigravity 分析 → Codex 实现 → dsh 独立验证）与「限流/配额耗尽后保留上游成果原地换底座续跑」无法成立。将 `node_runtimes` 纳入 ADR-038 既有的派发参数体系，使事件闭集、图冻结、调度内核与 mailbox 单写者零扩张；以「核心原子拒收 + Web 显式联合清除」替代隐式清键，守住 `fold` 离线纯函数确定性与事件自洽；在 `spawned` 记录解析后的 `model`，在不冗余 `runtime` 的前提下彻底消除默认型号漂移导致的分账失真。
+
+**状态**　现行（规格已定调，实现与离线/浏览器验证推进见[路线图 §3.33](./roadmap.md)与 #207）。
 
 <a id="adr-036"></a>
 ### ADR-036 · preset 注册表分层：随包为底、用户目录覆盖（2026-12-22）
