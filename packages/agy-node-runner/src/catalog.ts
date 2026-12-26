@@ -137,8 +137,9 @@ export function extractAcpSessionCatalog(
     });
   }
 
-  // 3) 补充/主读 configOptions[id=model]（Antigravity ACP 文档显式列出的 session option）
-  if (modelConfig !== null) {
+  // 3) 仅当 models.availableModels 缺席或为空时，回退读取 configOptions[id=model]
+  //    （实测 agy 1.6.4 同时返回 23 个带档位 slug 的 availableModels 与 8 个家族名 configOptions，合并会产生重复项与双 isDefault）
+  if (models.length === 0 && modelConfig !== null) {
     const currentValue = typeof modelConfig['currentValue'] === 'string' ? modelConfig['currentValue'] : undefined;
     for (const entry of flattenConfigOptions(modelConfig['options'])) {
       const id = typeof entry['value'] === 'string' ? entry['value'] : typeof entry['id'] === 'string' ? entry['id'] : '';
@@ -147,13 +148,6 @@ export function extractAcpSessionCatalog(
       const explicitModalities = readModalities(entry);
       const modalities = explicitModalities ?? (promptImageCapable === true ? ['text', 'image'] : promptImageCapable === false ? ['text'] : undefined);
       const isDefault = entry['isDefault'] === true || (currentValue !== undefined && id === currentValue);
-      if (seen.has(id)) {
-        if (isDefault) {
-          const existing = models.find((x) => x.id === id);
-          if (existing !== undefined) existing.isDefault = true;
-        }
-        continue;
-      }
       pushModel({
         id,
         ...(name !== undefined ? { displayName: name } : {}),

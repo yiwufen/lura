@@ -75,16 +75,16 @@ function sendCtrl(sockPath: string, payload: Record<string, unknown>): Promise<v
   });
 }
 
-test('agy 协议纯函数：四桶用量换算（Antigravity snake_case 与 ACP camelCase）', () => {
+test('agy 协议纯函数：四桶用量换算（Antigravity snake_case 与 agy 1.6.4 ACP camelCase 均不重减缓存读）', () => {
   // Antigravity 原生 snake_case：input_tokens 已是未命中输入，output_tokens 已含 thinking_tokens
   assert.deepEqual(
     agyUsageToTokens({ input_tokens: 278, output_tokens: 4, cache_read_tokens: 30214, thinking_tokens: 2, total_tokens: 282 }),
     { uncachedInputTokens: 278, outputTokens: 4, cacheReadTokens: 30214, cacheWriteTokens: 0 },
   );
-  // ACP camelCase：inputTokens 含 cachedReadTokens → 未命中 = inputTokens - cachedReadTokens
+  // agy 1.6.4 实测 ACP camelCase：inputTokens 与 cachedReadTokens 互斥（均为未命中输入），不得相减
   assert.deepEqual(
-    agyUsageToTokens({ inputTokens: 100, cachedReadTokens: 40, cachedWriteTokens: 5, outputTokens: 20 }),
-    { uncachedInputTokens: 60, outputTokens: 20, cacheReadTokens: 40, cacheWriteTokens: 5 },
+    agyUsageToTokens({ inputTokens: 15510, cachedReadTokens: 10796, cachedWriteTokens: 5, outputTokens: 746, thoughtTokens: 200 }),
+    { uncachedInputTokens: 15510, outputTokens: 746, cacheReadTokens: 10796, cacheWriteTokens: 5 },
   );
   // 缺字段或非法值不发射虚假零读数
   assert.equal(agyUsageToTokens(undefined), null);
@@ -105,7 +105,7 @@ test('agy 协议纯函数：stopReason 与错误文本分流（鉴权/配额严�
   assert.equal(agyStopReasonToTurnReason('error', 'network reset'), 'error');
 });
 
-test('agy 协议纯函数：session/update 工具/用量映射与权限选项选择', () => {
+test('agy 协议纯函数：session/update 工具/用量映射（含 _meta.antigravity.turnUsage）与权限选项选择', () => {
   assert.deepEqual(
     agySessionUpdateToTool({ sessionUpdate: 'tool_call', kind: 'execute', title: 'Run test', rawInput: { command: 'npm test' } }),
     { name: 'execute', summary: '{"command":"npm test"}' },
@@ -115,6 +115,19 @@ test('agy 协议纯函数：session/update 工具/用量映射与权限选项选
   assert.deepEqual(
     agySessionUpdateToUsage({ sessionUpdate: 'usage_update', usage: { input_tokens: 10, output_tokens: 5 } }),
     { uncachedInputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0 },
+  );
+  assert.deepEqual(
+    agySessionUpdateToUsage({
+      sessionUpdate: 'usage_update',
+      used: 12319,
+      size: 1048576,
+      _meta: {
+        antigravity: {
+          turnUsage: { inputTokens: 12300, outputTokens: 19, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 17, totalTokens: 12319 },
+        },
+      },
+    }),
+    { uncachedInputTokens: 12300, outputTokens: 19, cacheReadTokens: 0, cacheWriteTokens: 0 },
   );
   assert.deepEqual(
     selectPermissionOutcome({

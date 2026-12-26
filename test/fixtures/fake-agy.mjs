@@ -109,7 +109,7 @@ function finishPrompt(reqId, stopReason, isErrorRpc = false) {
     return;
   }
   const usage = modes.has('camel-usage')
-    ? { inputTokens: 100, cachedReadTokens: 40, cachedWriteTokens: 5, outputTokens: 20 }
+    ? { inputTokens: 60, cachedReadTokens: 40, cachedWriteTokens: 5, outputTokens: 20, thoughtTokens: 8, totalTokens: 80 }
     : { input_tokens: 60, output_tokens: 20, cache_read_tokens: 40, cache_write_tokens: 5 };
   const result = { stopReason, usage };
   const msg = { jsonrpc: '2.0', id: reqId, result };
@@ -244,14 +244,16 @@ function handle(msg) {
 
       const emitUpdatesAndFinish = () => {
         const usagePayload = modes.has('camel-usage')
-          ? { inputTokens: 100, cachedReadTokens: 40, cachedWriteTokens: 5, outputTokens: 20 }
+          ? { inputTokens: 60, cachedReadTokens: 40, cachedWriteTokens: 5, outputTokens: 20, thoughtTokens: 8, totalTokens: 80 }
           : { input_tokens: 60, output_tokens: 20, cache_read_tokens: 40, cache_write_tokens: 5 };
         write({
           jsonrpc: '2.0',
           method: 'session/update',
           params: {
             sessionId: 'agy-sess-fake',
-            update: { sessionUpdate: 'usage_update', usage: usagePayload },
+            update: modes.has('camel-usage')
+              ? { sessionUpdate: 'usage_update', used: 80, size: 1048576, _meta: { antigravity: { turnUsage: usagePayload } } }
+              : { sessionUpdate: 'usage_update', usage: usagePayload },
           },
         });
         write({

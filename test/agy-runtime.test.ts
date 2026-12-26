@@ -163,7 +163,7 @@ test('agy 目录线形归一与 ACP / 文本解析：坏条目丢弃、缺省与
     true,
   );
   assert.deepEqual(extracted.efforts, ['low', 'xhigh', 'max']);
-  assert.equal(extracted.models.length, 3);
+  assert.equal(extracted.models.length, 2, 'availableModels 非空时不重复合并 configOptions[id=model] 家族别名');
   assert.deepEqual(extracted.models[0], {
     id: 'gemini-3.1-pro-high',
     displayName: 'Gemini 3.1 Pro',
@@ -172,7 +172,29 @@ test('agy 目录线形归一与 ACP / 文本解析：坏条目丢弃、缺省与
     isDefault: true,
   });
   assert.deepEqual(extracted.models[1]?.inputModalities, ['text'], '型号显式 _meta.inputModalities 优先于全局 promptCapabilities');
-  assert.equal(extracted.models[2]?.id, 'claude-sonnet-4-6');
+
+  const configFallback = extractAcpSessionCatalog(
+    {
+      configOptions: [
+        {
+          id: 'model',
+          currentValue: 'gemini-4-neon',
+          options: [
+            { value: 'gemini-4-neon', name: 'Gemini Neon' },
+            { value: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
+          ],
+        },
+      ],
+    },
+    true,
+  );
+  assert.deepEqual(
+    configFallback.models.map((m) => ({ id: m.id, isDefault: m.isDefault })),
+    [
+      { id: 'gemini-4-neon', isDefault: true },
+      { id: 'claude-sonnet-5-5', isDefault: undefined },
+    ],
+  );
 
   const textModels = parseAgyModelsText(
     'Available models:\n  gemini-3.1-pro-high   Gemini 3.1 Pro (High)\n  gemini-3-flash        Gemini 3 Flash\nWarning: ignore me\n',

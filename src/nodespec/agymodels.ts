@@ -134,21 +134,24 @@ export function resetAgyVersionCache(): void {
 /** `agy --version` 探测（未装/不可执行/输出无版本号 = null；agy 无钉死的版本窗口） */
 export function agyVersionInfo(pathEnv?: string): AgyVersionInfo | null {
   if (versionOverride !== undefined) return versionOverride;
-  if (versionCache !== undefined) return versionCache;
+  if (versionCache !== undefined && pathEnv === undefined) return versionCache;
   const plan = spawnPlan('agy', ['--version'], { pathEnv });
   try {
     const out = execFileSync(plan.file, plan.args, {
       encoding: 'utf8',
       timeout: 15_000,
       windowsHide: true,
+      ...(pathEnv !== undefined ? { env: { ...process.env, PATH: pathEnv } } : {}),
       ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     const m = /(?<!\S)v?(\d+\.\d+\.\d+[^\s]*)/.exec(out);
-    versionCache = m === null ? null : { version: m[1]! };
+    const info = m === null ? null : { version: m[1]! };
+    if (pathEnv === undefined) versionCache = info;
+    return info;
   } catch {
-    versionCache = null;
+    if (pathEnv === undefined) versionCache = null;
+    return null;
   }
-  return versionCache;
 }
 
 /** agy 可执行在场性（PATH 解析，与 spawn 同一信任链） */
@@ -171,18 +174,20 @@ export function resetAgyAuthCache(): void {
 /** 登录态探测（`agy login --status` 退出码；只作发起处提示，不读密钥、不代登录） */
 export function agyLoggedIn(pathEnv?: string): boolean {
   if (authOverride !== undefined) return authOverride;
-  if (authCache !== undefined) return authCache;
+  if (authCache !== undefined && pathEnv === undefined) return authCache;
   const plan = spawnPlan('agy', ['login', '--status'], { pathEnv });
   try {
     execFileSync(plan.file, plan.args, {
       stdio: 'ignore',
       timeout: 15_000,
       windowsHide: true,
+      ...(pathEnv !== undefined ? { env: { ...process.env, PATH: pathEnv } } : {}),
       ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
-    authCache = true;
+    if (pathEnv === undefined) authCache = true;
+    return true;
   } catch {
-    authCache = false;
+    if (pathEnv === undefined) authCache = false;
+    return false;
   }
-  return authCache;
 }

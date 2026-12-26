@@ -51,11 +51,9 @@ function finiteNonNeg(v: unknown): number | null {
 
 /**
  * Antigravity / ACP usage → 协议四桶：
- * - Antigravity 原生 snake_case（input_tokens / cache_read_tokens / output_tokens）：
- *   input_tokens 本身即未命中输入，output_tokens 已含 thinking_tokens；
- * - ACP 标准 camelCase（inputTokens / cachedReadTokens / outputTokens）：
- *   inputTokens 为总输入（含缓存读），未命中输入 = inputTokens - cacheRead（若前者 ≥ 后者）；
- * - 显式 uncachedInputTokens 优先采用。
+ * 实测 agy 1.6.4（多步回合 _meta.antigravity.turnUsage 与 session/prompt.usage）确认：
+ * - inputTokens / input_tokens 均为未命中输入（与 cachedReadTokens / cache_read_tokens 互斥，单调递增），
+ * - outputTokens / output_tokens 已包含 thoughtTokens / thinking_tokens。
  * 没有任何有效数字字段时返回 null（不发射虚假全零读数）。
  */
 export function agyUsageToTokens(raw: unknown): UsageTokens | null {
@@ -89,14 +87,7 @@ export function agyUsageToTokens(raw: unknown): UsageTokens | null {
   }
 
   const cr = cacheRead ?? 0;
-  let uncached = 0;
-  if (explicitUncached !== null) {
-    uncached = explicitUncached;
-  } else if (snakeInput !== null) {
-    uncached = snakeInput;
-  } else if (camelInput !== null) {
-    uncached = camelInput >= cr ? camelInput - cr : camelInput;
-  }
+  const uncached = explicitUncached ?? snakeInput ?? camelInput ?? 0;
 
   return {
     uncachedInputTokens: uncached,
@@ -156,10 +147,19 @@ export function agySessionUpdateToTool(update: unknown): { name: string; summary
   return { name, summary: toolSummary(rawInput) };
 }
 
-/** ACP session/update → 协议 usage（宽容识别 usage_update 或内嵌 usage/tokenUsage） */
+/** ACP session/update → 协议 usage（支持 agy 1.6.4 实测的 _meta.antigravity.turnUsage 及标准 usage/tokenUsage） */
 export function agySessionUpdateToUsage(update: unknown): UsageTokens | null {
   if (typeof update !== 'object' || update === null) return null;
   const u = update as Record<string, unknown>;
+  const meta = typeof u['_meta'] === 'object' && u['_meta'] !== null ? (u['_meta'] as Record<string, unknown>) : null;
+  const agyMeta =
+    meta !== null && typeof meta['antigravity'] === 'object' && meta['antigravity'] !== null
+      ? (meta['antigravity'] as Record<string, unknown>)
+      : null;
+  if (agyMeta?.['turnUsage'] !== undefined) {
+    const parsed = agyUsageToTokens(agyMeta['turnUsage']);
+    if (parsed !== null) return parsed;
+  }
   if (u['sessionUpdate'] === 'usage_update') {
     return agyUsageToTokens(u['usage'] ?? u['tokenUsage'] ?? u);
   }
