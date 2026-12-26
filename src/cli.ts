@@ -27,8 +27,9 @@ import {
   findPiAiDataDir,
   syncProviderConfigFromProfiles,
 } from './nodespec/dshmodels.ts';
-import { getRuntime, parseRuntimeId, type RuntimeId } from './nodespec/runtime.ts';
+import { getRuntime, parseRuntimeId, runtimeSupportsBlackboxImages, type RuntimeId } from './nodespec/runtime.ts';
 import { codexLoggedIn } from './nodespec/codexmodels.ts';
+import { agyLoggedIn } from './nodespec/agymodels.ts';
 import { setupOrchestraProfile, credentialFile, orchestraProfileDir } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
@@ -293,14 +294,29 @@ function checkRealAssets(home: string, registry: Registry, graph: FrozenGraph, r
     if (getRuntime('codex').modelCatalog().groups.length === 0) {
       process.stderr.write('警告: codex 模型目录为空（app-server 不可达或未安装）——节点型号无法由 Lura 钉住，将交 Codex 自身配置的缺省型号\n');
     }
+  } else if (runtime === 'agy') {
+    const probe = getRuntime('agy').probe();
+    if (!probe.installed) {
+      throw new Error('agy 环境检查未过：未定位到 agy 命令，agy 运行时的真节点无法启动');
+    }
+    if (probe.version === null) process.stderr.write('警告: 已找到 agy 命令，但无法核实版本。\n');
+    if (!agyLoggedIn()) process.stderr.write('警告: agy 未登录（agy login --status 未通过）——发起前先 agy login\n');
+    if (getRuntime('agy').modelCatalog().groups.length === 0) {
+      process.stderr.write('警告: agy 模型目录为空（agy acp / agy models 不可达或未安装）——节点型号无法由 Lura 钉住，将交 Antigravity 自身配置的缺省型号\n');
+    }
   } else {
-    // 缺省运行时是 dsh：只装了 Codex 的用户最容易在这里撞墙——发车前拦住并指路，不等 run 创建后 spawn ENOENT
+    // 缺省运行时是 dsh：只装了 Codex 或 Antigravity 的用户最容易在这里撞墙——发车前拦住并指路，不等 run 创建后 spawn ENOENT
     if (!resolveExecutable('dsh')) {
-      const codex = getRuntime('codex').probe();
+      const alts = [getRuntime('codex').probe(), getRuntime('agy').probe()].filter((p) => p.installed);
+      if (alts.length > 0) {
+        const found = alts.map((p) => `${p.id}（${p.version ?? '版本未知'}）`).join('、');
+        const flags = alts.map((p) => `--runtime ${p.id}`).join(' 或 ');
+        throw new Error(
+          `dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到 ${found}：加 ${flags} 发起，或安装 dsh（≥0.2）`,
+        );
+      }
       throw new Error(
-        codex.installed
-          ? `dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到 codex（${codex.version ?? '版本未知'}）：加 --runtime codex 发起，或安装 dsh（≥0.2）`
-          : 'dsh 环境检查未过：未定位到 dsh 命令，codex 也不在 PATH——节点运行时至少装一个（dsh ≥0.2 或 Codex CLI）',
+        'dsh 环境检查未过：未定位到 dsh 命令，codex 与 agy 也不在 PATH——节点运行时至少装一个（dsh ≥0.2、Codex CLI 或 Antigravity CLI）',
       );
     }
     const issues = dshEnvIssues();
@@ -395,7 +411,7 @@ async function cmdRun(args: Args): Promise<number> {
   }
   if (requestedRun !== undefined) assertRefComponent(requestedRun);
   if (!slug || (inputCommit === undefined && task.trim().length === 0 && attachPaths.length === 0)) {
-    process.stdout?.write?.('usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
+    process.stdout?.write?.('usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex|agy>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
     return 2;
   }
   if (inputCommit === undefined) validateTaskText(task, attachPaths.length);
@@ -505,10 +521,14 @@ async function cmdRun(args: Args): Promise<number> {
       enhanced
         ? runtime === 'codex'
           ? '增强模式：codex 桥接（节点代理协议——hello/用量/终态归因）\n'
-          : '增强模式：orchestra-node profile（节点代理协议——hello/用量/终态归因）\n'
+          : runtime === 'agy'
+            ? '增强模式：agy 桥接（节点代理协议——hello/用量/终态归因）\n'
+            : '增强模式：orchestra-node profile（节点代理协议——hello/用量/终态归因）\n'
         : runtime === 'codex'
           ? '黑盒模式：codex exec（墙钟预算 + 退出码判定）\n'
-          : '黑盒模式：墙钟预算 + 退出码判定（v1 语义）\n',
+          : runtime === 'agy'
+            ? '黑盒模式：agy -p（墙钟预算 + 退出码判定）\n'
+            : '黑盒模式：墙钟预算 + 退出码判定（v1 语义）\n',
     );
   }
 
@@ -522,11 +542,15 @@ async function cmdRun(args: Args): Promise<number> {
       mediaType: 'application/octet-stream',
     })));
   }
-  if (!fake && runtime === 'dsh' && snapshot !== null && snapshot.manifest.files.some((file) => isNativeImage(file.mediaType))) {
+  if (!fake && !runtimeSupportsBlackboxImages(runtime) && snapshot !== null && snapshot.manifest.files.some((file) => isNativeImage(file.mediaType))) {
     const enhanced = !noPlugin && getRuntime(runtime).probe().enhanced;
     if (!enhanced) {
       await git(['update-ref', '-d', inputRef(runId)], { gitDir: repoDir });
-      throw new Error('dsh 黑盒模式无法确认图片已送达模型；请安装 orchestra-node 增强件后发起，或移除图片附件');
+      throw new Error(
+        runtime === 'agy'
+          ? 'agy 黑盒模式无法确认图片已送达模型；请确认 agy 桥接可用（不要带 --no-plugin），或移除图片附件'
+          : 'dsh 黑盒模式无法确认图片已送达模型；请安装 orchestra-node 增强件后发起，或移除图片附件',
+      );
     }
   }
   const lock = await acquireRunLock(root, runId);
@@ -634,13 +658,27 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
     const graph = revision?.graph ?? currentGraph.graph;
     const fake = resolveRunFake(args, state.run.fake);
     const noPlugin = args.flags.has('no-plugin');
+    const runRuntime = state.run.runtime ?? 'dsh';
     // ADR-038：--node-* 与续跑同提交——resumeRun 在收敛后落 node_params_revised（effective 图 = 修订图 ?? 当前图）
-    const nodeParams = parseNodeParams(args, state.run.runtime ?? 'dsh');
+    const nodeParams = parseNodeParams(args, runRuntime);
     const wantsParams = hasAnyParam(nodeParams);
     if (!fake) {
-      checkRealAssets(home, registry, graph, state.run.runtime ?? 'dsh');
+      checkRealAssets(home, registry, graph, runRuntime);
       const daemonErr = await checkDaemonsAlive(graph.nodes.map((n) => n.spec));
       if (daemonErr !== null) throw new Error(daemonErr);
+      if (!runtimeSupportsBlackboxImages(runRuntime) && state.run.input !== undefined) {
+        const enhanced = !noPlugin && getRuntime(runRuntime).probe().enhanced;
+        if (!enhanced) {
+          const snapshot = await readTaskInput(repoDir, state.run.input);
+          if (snapshot.manifest.files.some((file) => isNativeImage(file.mediaType))) {
+            throw new Error(
+              runRuntime === 'agy'
+                ? 'agy 黑盒模式无法确认图片已送达模型；请确认 agy 桥接可用（不要带 --no-plugin），或移除图片附件'
+                : 'dsh 黑盒模式无法确认图片已送达模型；请安装 orchestra-node 增强件后发起，或移除图片附件',
+            );
+          }
+        }
+      }
     }
 
     const rig = attachSignal();
@@ -1060,11 +1098,12 @@ function cmdPresetsInstall(args: Args): number {
     resetOfficial,
   });
   // v1.5：顺带装配 orchestra-node profile（协议实现插件）；失败仅警告，保持黑盒模式。
-  // dsh 不在场（Codex-only）就没有 dsh profile 可装配：跳过，不往 ~/.dsh 写一份用不上的目录、不跑 pnpm
+  // dsh 不在场（Codex/Antigravity-only）就没有 dsh profile 可装配：跳过，不往 ~/.dsh 写一份用不上的目录、不跑 pnpm
   const profile = resolveExecutable('dsh')
     ? setupOrchestraProfile()
-    : { ok: false, dir: orchestraProfileDir(), message: '已跳过（dsh 不在场；codex 运行时不依赖 dsh profile）' };
+    : { ok: false, dir: orchestraProfileDir(), message: '已跳过（dsh 不在场；codex / agy 运行时不依赖 dsh profile）' };
   const codex = getRuntime('codex').probe();
+  const agy = getRuntime('agy').probe();
   // 用户数按注册表来源标签数（定制副本 + 自定义 preset）；随包数即 install 自检通过的那份。
   // 用户层坏形不让已完成的装配结果丢掉：照常汇报，再如实报注册表错误、非零退出
   let userCount = 0;
@@ -1083,6 +1122,7 @@ function cmdPresetsInstall(args: Args): number {
       (r.cleaned.length > 0 ? `cleaned: ${r.cleaned.join(', ')}（与随包整树完全一致，已删；随包版本接管）\n` : '') +
       `model profile patch: ${profilePatchPath()}\nnode profile: ${profile.message}\n` +
       `codex runtime: ${codex.installed ? `${codex.version ?? 'codex（版本未知）'}${codex.enhanced ? ' · 桥接随包' : ' · 桥接未构建（黑盒回退）'}` : '未安装（可选运行时）'}\n` +
+      `agy runtime: ${agy.installed ? `${agy.version ?? 'agy（版本未知）'}${agy.enhanced ? ' · 桥接随包' : ' · 桥接未构建（黑盒回退）'}` : '未安装（可选运行时）'}\n` +
       (r.migratedFrom !== null ? `migrated: 旧全局档 ${r.migratedFrom} → profile patch（原文件改名 .migrated 留档）\n` : '') +
       (r.sync.updatedProviders.length > 0 || r.sync.filledDefaultModel !== null
         ? `synced: llm-pi-ai ${r.sync.updatedProviders.join(', ')}${r.sync.filledDefaultModel !== null ? ` + 全局档 ${r.sync.filledDefaultModel.provider}/${r.sync.filledDefaultModel.model}` : ''}（源：${r.sync.sources.length} 个 profile patch）\n`
@@ -1723,13 +1763,15 @@ function cmdModels(args: Args): number {
   const base = adapter.baseModel();
   const defaultId = `${base.provider}/${base.model}`;
   const catalog = adapter.modelCatalog();
-  // codex 目录来自内置/宿主型号表，未登录也列得出——登录态单独说，别让「列得出」被读成「能用」；空目录时未登录也是候选原因
-  const loggedIn = runtime === 'codex' ? codexLoggedIn() : true;
+  // codex / agy 目录来自宿主 CLI，未登录也可能列得出——登录态单独说，别让「列得出」被读成「能用」；空目录时未登录也是候选原因
+  const loggedIn = runtime === 'codex' ? codexLoggedIn() : runtime === 'agy' ? agyLoggedIn() : true;
   if (catalog.groups.length === 0) {
     process.stdout?.write?.(
       runtime === 'codex'
         ? `模型目录: （空）——${loggedIn ? 'codex app-server 不可达或未安装' : 'codex 未登录（codex login）或 app-server 不可达'}；本运行时不提供型号覆盖值域\n`
-        : '模型目录: （空）——dsh 环境无可用 provider 目录\n',
+        : runtime === 'agy'
+          ? `模型目录: （空）——${loggedIn ? 'agy acp / agy models 不可达或未安装' : 'agy 未登录（agy login）或 agy acp / agy models 不可达'}；本运行时不提供型号覆盖值域\n`
+          : '模型目录: （空）——dsh 环境无可用 provider 目录\n',
     );
     return 0;
   }
@@ -1742,7 +1784,11 @@ function cmdModels(args: Args): number {
     }
   }
   if (!loggedIn) {
-    process.stdout?.write?.('提示: codex 未登录（codex login）——目录可列，发起前需登录\n');
+    process.stdout?.write?.(
+      runtime === 'agy'
+        ? '提示: agy 未登录（agy login）——目录可列，发起前需登录\n'
+        : '提示: codex 未登录（codex login）——目录可列，发起前需登录\n',
+    );
   }
   return 0;
 }
@@ -1759,17 +1805,22 @@ function cmdDoctor(args: Args): number {
   const say = (s: string): void => { process.stdout?.write?.(`${s}\n`); };
 
   const ver = dshVersionInfo();
-  // codex 探测一次，dsh 段与 codex 段共用：dsh 缺席而 codex 可用时，是「缺省运行时不可用」不是「整机不可用」
+  // codex / agy 各探测一次，dsh 段与各自体检段共用：dsh 缺席而其他运行时可用时，是「缺省运行时不可用」不是「整机不可用」
   const codex = getRuntime('codex').probe();
+  const agy = getRuntime('agy').probe();
   if (ver === null) {
     if (resolveExecutable('dsh')) {
       say('✗ 已找到 dsh 命令，但无法核实版本。');
       bad += 1;
-    } else if (codex.installed) {
-      // 桥接是增强件不是可用前提（ADR-032）：缺席即 codex exec 黑盒回退，这里不拿 enhanced 判可用
-      say(`! 未定位到 dsh 命令——dsh 运行时不可用；codex 运行时可用（${codex.version ?? '版本未知'}${codex.enhanced ? ' · 桥接随包' : ' · 黑盒回退'}，发起时加 --runtime codex）`);
+    } else if (codex.installed || agy.installed) {
+      // 桥接是增强件不是可用前提（ADR-032 / ADR-040）：缺席即无头黑盒回退，这里不拿 enhanced 判可用
+      const avail = [codex, agy].filter((p) => p.installed);
+      const summary = avail
+        .map((p) => `${p.id} 运行时可用（${p.version ?? '版本未知'}${p.enhanced ? ' · 桥接随包' : ' · 黑盒回退'}，发起时加 --runtime ${p.id}）`)
+        .join('；');
+      say(`! 未定位到 dsh 命令——dsh 运行时不可用；${summary}`);
     } else {
-      say('✗ 未定位到 dsh 命令，codex 运行时也不可用——真节点无法启动（dsh 与 Codex 至少装一个）。');
+      say('✗ 未定位到 dsh 命令，codex 与 agy 运行时也不可用——真节点无法启动（dsh、Codex 与 Antigravity 至少装一个）。');
       bad += 1;
     }
   } else {
@@ -1798,6 +1849,17 @@ function cmdDoctor(args: Args): number {
     if (codex.version === null) say('! 已找到 codex 命令，但无法核实版本。');
   }
 
+  // agy 运行时体检（ADR-040）：在场/版本/桥接/登录态——与 dsh / codex 并列
+  if (!agy.installed) {
+    say(`agy: 未定位到 agy 命令（可选运行时${ver !== null ? '；dsh 运行时不受影响' : ''}）`);
+  } else {
+    say(`agy: ${agy.version ?? '已安装（版本未知）'}${agy.enhanced ? ' · 桥接随包就绪' : ''}`);
+    if (!agy.enhanced) say('! agy 桥接未构建——agy 运行时将回退 agy -p 黑盒');
+    if (agyLoggedIn()) say('✓ agy 已登录');
+    else say('! agy 未登录（agy login --status 未通过）——agy 运行时发起前需完成登录（agy login）');
+    if (agy.version === null) say('! 已找到 agy 命令，但无法核实版本。');
+  }
+
   // 注册表读面（ADR-036 分层）：随包为底、用户目录覆盖。官方 id 的用户副本按安装清单判身份——
   // 托管（安装后未改）= 已由随包接管，中性一句、显式重置可清理；定制 = 用户目录优先，黄项提醒
   // （属预期可忽略；回到随包版本用 presets install --reset-official）。升级 0.7→0.8 后旧副本声明 requires dsh 把
@@ -1822,9 +1884,9 @@ function cmdDoctor(args: Args): number {
   }
 
   // 以下全是 dsh 侧体检（profile patch / 全局档 / 递归闸 / 模型目录 / 凭据 / pi-ai / --fix 同步 / --verify 核验）：
-  // dsh 不在场时逐条报「缺席 / 未定位」是噪声，还会把 Codex-only 用户带去修一个用不上的 dsh
+  // dsh 不在场时逐条报「缺席 / 未定位」是噪声，还会把 Codex/Antigravity-only 用户带去修一个用不上的 dsh
   if (ver === null && !resolveExecutable('dsh')) {
-    say(`- dsh 侧检查已跳过（profile patch / 全局档 / 模型目录 / 凭据 / pi-ai 数据源${args.flags.has('fix') ? ' / --fix 同步' : ''}${args.flags.has('verify') ? ' / --verify 核验' : ''}）：dsh 不在场；codex 运行时不依赖这些`);
+    say(`- dsh 侧检查已跳过（profile patch / 全局档 / 模型目录 / 凭据 / pi-ai 数据源${args.flags.has('fix') ? ' / --fix 同步' : ''}${args.flags.has('verify') ? ' / --verify 核验' : ''}）：dsh 不在场；codex / agy 运行时不依赖这些`);
     return bad > 0 ? 1 : 0;
   }
 
@@ -1996,8 +2058,8 @@ const SUBCOMMANDS: readonly (readonly [string, string])[] = [
   ['gc', '回收 worktree / ref / 缓存 / 镜像（--dry-run 先行）'],
   ['presets', '环境装配与用户 preset 安装（presets install；官方 preset 随包）'],
   ['graphs', '图注册处（list / register / save）'],
-  ['models', '列出模型目录（--runtime dsh|codex；--node-model 值域）'],
-  ['doctor', '运行时集成面体检（dsh / codex；--verify / --fix）'],
+  ['models', '列出模型目录（--runtime dsh|codex|agy；--node-model 值域）'],
+  ['doctor', '运行时集成面体检（dsh / codex / agy；--verify / --fix）'],
   ['web', '起本机 web 界面（默认 127.0.0.1:8787）'],
 ];
 
@@ -2034,7 +2096,7 @@ const COMMAND_HELP: Record<string, string> = {
     'usage: projects [--home <dir>]\n' +
     '只读，列全部已注册项目（slug、源、run 数、最近 run 状态），按最近活跃排序。\n',
   run:
-    'usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n' +
+    'usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex|agy>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n' +
     '发起一次交付 run。缺省走 compose 两段式构图（composer 制订初始计划）；--graph 显式选图。\n' +
     '--fake = 桩跑（不调模型）；节点级覆盖（--node-*）仅显式 --graph 可用。\n',
   resume:
@@ -2096,14 +2158,14 @@ const COMMAND_HELP: Record<string, string> = {
     '（过与运行时相同的静态验证，内置名保留、同 id 拒重名）；save 默认把 run 当前修订图沉淀为命名资产（当前修订存档优先，其次采纳制品与当前图身份）。\n' +
     '删除 = 删文件。\n',
   models:
-    'usage: models [--runtime <dsh|codex>] [--home <dir>]\n' +
-    '只读，列所选运行时的模型目录（--node-model 的值域；缺省 dsh，--runtime codex 列 Codex 的 codex/<型号>）：\n' +
+    'usage: models [--runtime <dsh|codex|agy>] [--home <dir>]\n' +
+    '只读，列所选运行时的模型目录（--node-model 的值域；缺省 dsh，--runtime codex 列 codex/<型号>，--runtime agy 列 agy/<型号>）：\n' +
     '按 provider 分组的 <provider>/<型号> 复合 id，标注全局缺省档与 vision（image 输入声明）。\n' +
     '目录不可读时如实列空。\n',
   doctor:
     'usage: doctor [--verify] [--fix] [--home <dir>] [--presets <dir>]\n' +
     'dsh 集成面体检：版本窗口 / profile patch / 模型目录 / 配置矛盾 / 凭据 / pi-ai 数据源；\n' +
-    '并列出 Codex 运行时（可选）状态：在场 / 版本 / 桥接 / 登录态。\n' +
+    '并列出 Codex 与 Antigravity 运行时（可选）状态：在场 / 版本 / 桥接 / 登录态。\n' +
     '--verify 追加换档 patch 生效核验（dsh --dump-config 文本级）；--fix 执行配置同步。红项退出码 1。\n',
   web:
     'usage: web [--port <n>] [--home <dir>] [--presets <dir>]\n' +

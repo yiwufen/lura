@@ -68,9 +68,9 @@ export interface PresetSpecView {
 export interface ModelEnv {
   /** 本次目录所属的节点运行时（ADR-032）；旧服务端缺席 = dsh */
   runtime?: RuntimeId;
-  /** 全局缺省型号（settings.yaml agent-default-model.model；codex = 目录 isDefault 型号） */
+  /** 全局缺省型号（settings.yaml agent-default-model.model；codex / agy = 目录 isDefault 型号） */
   default?: string;
-  /** 全局思考深度基线（agent-default-model.reasoningEffort）；codex 无全局基线 = 缺席 */
+  /** 全局思考深度基线（agent-default-model.reasoningEffort）；codex / agy 无全局基线 = 缺席 */
   reasoningEffort?: string;
   /** 思考深度值域（运行时词表，服务端给出；旧服务端缺席时 UI 用 dsh 基线 off/high/max） */
   efforts?: string[];

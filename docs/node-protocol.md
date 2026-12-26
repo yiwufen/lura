@@ -28,6 +28,7 @@
 - 缺 `NODE_AGENT_EVENTS_FILE` → 节点侧协议实现完全静默（不写、不听，对宿主零干扰）；
 - 路径与布局归编排器所有（当前约定 `<worktree>/.node-agent/events.jsonl` 与下行端点：POSIX `<worktree>/.node-agent/ctrl.sock`（超长回落临时目录）/ Windows named pipe `\\.\pipe\lura-ctrl-<run>-<inst>`，socket 文件路径进 git exclude），节点侧只知道 env 说了什么。
 - Codex 桥接（`packages/codex-node-runner/`）同样只认这三个 env（`NODE_AGENT_INPUT_DIR` 缺席 = 无附件，桥接黑盒回退按 cwd 下的 `.lura-input/` 加 `--image`）；`ORCH_CODEX_*`（型号/深度/沙箱/人格等）是运行时适配器与桥接之间的私有装配参数，不属于本协议。
+- Antigravity 桥接（`packages/agy-node-runner/`）同样只认这三个 env（`NODE_AGENT_INPUT_DIR` 缺席 = 无附件；增强路径经 ACP `image` content block 送图并执行单图 20 MiB / 合计 30 MiB 协议上限，黑盒回退 `agy -p` 不支持原生送图，含图时拒绝静默回退）；`ORCH_AGY_*` 是运行时适配器与桥接之间的私有装配参数，不属于本协议。
 
 ---
 
@@ -44,7 +45,7 @@
 
 - **hello**：协议实现激活后立即发出；`proto` 为协议版本（正整数，当前 1）。消费方见到 hello 即切换增强模式，缺席即黑盒模式——不设窗口，事件驱动。
 - **turn**：每次 turn/end 一行，`n` 为 turn 序号。**`reason` 语义由生产方定义、原样透传**——协议不做中立化改写（改写即信息损失 + 双倍翻译）。dsh 实现的值域 = `TurnEndReason.kind`（`completed`/`error`/`max-tokens`/`aborted`/`blocked`/`interrupted`）；映射为编排概念（如 `max-tokens → budget-exhausted`）是消费方 adapter 的职责，与协议无关。失败终态可带 `error`（可选）：宿主给出的错误文本（如 401、限额、模型拒绝），生产方折叠为单行并截断；消费方只把它呈现进归因文案（`exited.detail.message`），不做语义判断。
-- **usage**：`tokens` 为数字字典，字段名与口径由生产方定义（dsh 实现 = token-meter 累计投影：`uncachedInputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`；codex 实现同名同形）；消费方容忍未知字段。
+- **usage**：`tokens` 为数字字典，字段名与口径由生产方定义（dsh 实现 = token-meter 累计投影：`uncachedInputTokens`/`outputTokens`/`cacheReadTokens`/`cacheWriteTokens`；codex 与 agy 实现同名同形）；消费方容忍未知字段。
 - **tool**：观测流（增强件）；`summary` 为短摘要文本。**指针纪律**：协议永不内联制品内容。
 
 扩词规则：新增 `type` 须经 §1 公理 1 审查，且 `proto` 递增。
@@ -77,6 +78,7 @@
 
 - 节点侧：`packages/node-plugin/`（`@lura/node-runner`，cordis 函数插件形态）；
 - 节点侧（Codex 运行时同构实现）：`packages/codex-node-runner/`（随主包分发的桥接进程，以 `codex app-server --stdio` 为宿主：上行 hello/usage/turn/tool 同形，下行 inject→`turn/steer`、cancel→`turn/interrupt`；零 import dsh。FAKE 夹具 `test/fixtures/fake-codex.mjs` 按同一协议实现）；
+- 节点侧（Antigravity 运行时同构实现）：`packages/agy-node-runner/`（随主包分发的桥接进程，以 `agy acp` 为宿主：上行 hello/usage/turn/tool 同形，下行 inject→运行中 `session/prompt` steering、cancel→`session/cancel`，并自动受理 `session/request_permission`；零 import dsh。FAKE 夹具 `test/fixtures/fake-agy.mjs` 按同一协议实现）；
 - 编排侧消费：`src/scheduler/nodeevents.ts`（唯一翻译点）；
 - FAKE 桩（Lura 测试设施）的 plugin 行为按本文档实现——桩与真插件是同一协议的两个实现，**理解漂移只能靠真模型冒烟的实握手对账**。
 

@@ -144,7 +144,7 @@ export function parseLaunchDraft(raw: string | null): LaunchDraft | null {
       fields[key] = rec[key] as string;
     }
     const runtime = rec.runtime === undefined ? 'dsh' : rec.runtime;
-    if (runtime !== 'dsh' && runtime !== 'codex') return null;
+    if (runtime !== 'dsh' && runtime !== 'codex' && runtime !== 'agy') return null;
     const out = { ...fields, runtime } as LaunchDraft;
     const attachments = parseAttachmentDraft(rec.attachments);
     if (attachments === null) return null;

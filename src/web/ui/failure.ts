@@ -194,7 +194,12 @@ export function unavailableSession(reason: string): string {
   if (reason.startsWith('no-worktree：')) return '缺少查找这次会话所需的信息。';
   if (reason.startsWith('session-not-found：')) return '未找到会话记录，可能未生成或已清理。';
   if (reason.startsWith('unsupported-version：')) return '当前版本不支持这种会话格式。';
-  if (reason.startsWith('unsupported-runtime：')) return '这个节点由 Codex 运行时执行，Lura 不读取 Codex 的会话档。会话由 Codex 自己保存，可在 Codex 桌面端或 codex resume 中按工作目录（worktrees/<run>-<节点>）找到；早期运行的会话是一次性的，没有保存。工具调用与用量见运行记录。';
+  if (reason.startsWith('unsupported-runtime：')) {
+    if (reason.includes('Antigravity')) {
+      return '这个节点由 Antigravity 运行时执行，Lura 不读取 Antigravity 的会话档。会话由 Antigravity CLI 自己保存，可在终端运行 agy conversations list 或 agy --conversation <id> 查看。工具调用与用量见运行记录。';
+    }
+    return '这个节点由 Codex 运行时执行，Lura 不读取 Codex 的会话档。会话由 Codex 自己保存，可在 Codex 桌面端或 codex resume 中按工作目录（worktrees/<run>-<节点>）找到；早期运行的会话是一次性的，没有保存。工具调用与用量见运行记录。';
+  }
   if (reason.startsWith('unreadable：')) return '已找到会话记录，但无法读取。';
   return '无法读取会话记录，暂时无法确认原因。';
 }

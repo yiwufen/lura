@@ -14,14 +14,18 @@ export function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n)}…` : s;
 }
 
-/** 节点运行时的用户面短名（ADR-032）：run 页头行读面；旧日志缺席 = dsh（与 status 读面同口径） */
+/** 节点运行时的用户面短名（ADR-032 / ADR-040）：run 页头行读面；旧日志缺席 = dsh（与 status 读面同口径） */
 export function runtimeLabel(runtime: RuntimeId | undefined): string {
-  return runtime === 'codex' ? 'Codex' : 'dsh';
+  if (runtime === 'codex') return 'Codex';
+  if (runtime === 'agy') return 'Antigravity';
+  return 'dsh';
 }
 
-/** run 列表行的运行时标记：缺省 dsh 不标（与发起表单缺省一致），Codex 标出；旧日志缺席按 dsh */
+/** run 列表行的运行时标记：缺省 dsh 不标（与发起表单缺省一致），非 dsh 标出；旧日志缺席按 dsh */
 export function runtimeTag(runtime: RuntimeId | undefined): string | null {
-  return runtime === 'codex' ? 'Codex' : null;
+  if (runtime === 'codex') return 'Codex';
+  if (runtime === 'agy') return 'Antigravity';
+  return null;
 }
 
 export function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: number): (...args: A) => void {

@@ -77,9 +77,9 @@ export function buildLaunchForm(opts: {
   const task = el('textarea', { class: 'composerInput', placeholder: '描述你要交付的任务，也可只添加附件…', rows: '1', 'aria-label': '任务描述' }) as HTMLTextAreaElement;
   const graphSel = el('select') as HTMLSelectElement;
   const baseSel = el('select') as HTMLSelectElement;
-  // 运行时 chip（ADR-032）：dsh 缺省；Codex 走 codex exec / app-server 桥接（节点形态不变，执行基座可换）
+  // 运行时 chip（ADR-032 / ADR-040）：dsh 缺省；Codex / Antigravity 走各自桥接或无头黑盒（节点形态不变，执行基座可换）
   const runtimeSel = el('select', { 'aria-label': '节点运行时' }) as HTMLSelectElement;
-  for (const [value, label] of [['dsh', 'dsh（DeepSeek harness）'], ['codex', 'Codex']] as const) {
+  for (const [value, label] of [['dsh', 'dsh（DeepSeek harness）'], ['codex', 'Codex'], ['agy', 'Antigravity']] as const) {
     runtimeSel.append(el('option', { value }, [label]));
   }
   runtimeSel.value = draft?.runtime ?? opts.retryRuntime ?? 'dsh';

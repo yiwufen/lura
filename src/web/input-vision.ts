@@ -1,7 +1,7 @@
 import { loadNamedGraph } from '../graph/resolve.ts';
 import { loadRegistry } from '../nodespec/registry.ts';
 import { catalogEntryOf } from '../nodespec/dshmodels.ts';
-import { getRuntime, resolveRuntimeModel, type RuntimeId } from '../nodespec/runtime.ts';
+import { getRuntime, resolveRuntimeModel, runtimeSupportsBlackboxImages, type RuntimeId } from '../nodespec/runtime.ts';
 
 export interface InputVisionCheck {
   imageDelivery: 'native' | 'blocked';
@@ -16,7 +16,7 @@ export interface InputVisionCheck {
 
 /** 只统计默认模型；节点覆盖后的权威拦截仍在发起入口与调度器。 */
 export function checkInputVision(opts: { graph: string; runtime: RuntimeId; home: string; presetsDir?: string }): InputVisionCheck {
-  const imageDelivery = opts.runtime === 'codex' || getRuntime(opts.runtime).probe().enhanced ? 'native' : 'blocked';
+  const imageDelivery = runtimeSupportsBlackboxImages(opts.runtime) || getRuntime(opts.runtime).probe().enhanced ? 'native' : 'blocked';
   if (opts.graph === '') return { imageDelivery, mode: 'automatic' };
   try {
     const registry = loadRegistry(opts.presetsDir ?? `${opts.home}/presets`);

@@ -10,6 +10,7 @@ import { loadRegistry, type Registry } from '../nodespec/registry.ts';
 import { resolveExecutable } from '../pathenv.ts';
 import { defaultHome } from '../repo/project.ts';
 import { codexInstalled, codexLoggedIn, codexVersionInfo } from '../nodespec/codexmodels.ts';
+import { agyInstalled, agyLoggedIn, agyVersionInfo } from '../nodespec/agymodels.ts';
 import type { RuntimeId } from '../nodespec/runtime.ts';
 import type { InputVisionCheck } from './input-vision.ts';
 
@@ -26,11 +27,12 @@ export type LaunchWarning =
   | 'legacy-settings'
   | 'config-elsewhere'
   | 'credentials-unconfirmed'
-  | 'codex-auth-unconfirmed';
+  | 'codex-auth-unconfirmed'
+  | 'agy-auth-unconfirmed';
 export interface LaunchCheck {
   block?: LaunchBlock;
   warnings: LaunchWarning[];
-  /** 本次检查的节点运行时（ADR-032）；图工坊恒为 dsh */
+  /** 本次检查的节点运行时（ADR-032 / ADR-040）；图工坊恒为 dsh */
   runtime: RuntimeId;
   customHome?: string;
   customPresets?: string;
@@ -104,6 +106,8 @@ export function checkLaunch(opts: CheckOptions): LaunchCheck {
   if (opts.presetsDir !== undefined) result.customPresets = resolve(opts.presetsDir);
   if (runtime === 'codex') {
     if (!codexInstalled(opts.pathEnv)) return { ...result, block: { kind: 'runtime-missing', runtime: 'codex' } };
+  } else if (runtime === 'agy') {
+    if (!agyInstalled(opts.pathEnv)) return { ...result, block: { kind: 'runtime-missing', runtime: 'agy' } };
   } else {
     if (!resolveExecutable('dsh', { pathEnv: opts.pathEnv })) return { ...result, block: { kind: 'dsh-missing' } };
     const ver = dshVersionInfo(opts.pathEnv);
@@ -116,6 +120,11 @@ export function checkLaunch(opts: CheckOptions): LaunchCheck {
     // 版本不可读与 CLI checkRealAssets 同口径告警
     if (codexVersionInfo(opts.pathEnv) === null) result.warnings.push('version-unknown');
     if (!codexLoggedIn(opts.pathEnv)) result.warnings.push('codex-auth-unconfirmed');
+    return result;
+  }
+  if (runtime === 'agy') {
+    if (agyVersionInfo(opts.pathEnv) === null) result.warnings.push('version-unknown');
+    if (!agyLoggedIn(opts.pathEnv)) result.warnings.push('agy-auth-unconfirmed');
     return result;
   }
   const ver = dshVersionInfo(opts.pathEnv);

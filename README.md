@@ -2,7 +2,7 @@
 
 # 把任务交给 Lura，回来审代码
 
-Lura 在本机调度 dsh 或 Codex。选择 `code-loop` 时，一个 Agent 写代码，另一个按你的要求独立验收。如果测试没过，Lura 会把失败报告交回给写代码的 Agent，让它修好再试。
+Lura 在本机调度 dsh、Codex 或 Antigravity。选择 `code-loop` 时，一个 Agent 写代码，另一个按你的要求独立验收。如果测试没过，Lura 会把失败报告交回给写代码的 Agent，让它修好再试。
 
 改动留在独立的 Git 分支里。你可以在当前工作区继续开发，等任务完成，再看代码差异和验证报告，决定是否合并。
 
@@ -23,7 +23,7 @@ Lura 给自己的图库加了归档功能。第一版里，归档的流程会从
 
 ### 1 · 选一个运行时
 
-已经在用 dsh 或 Codex CLI？直接到第 2 步。首次配置时，任选其一。
+已经在用 dsh、Codex CLI 或 Antigravity CLI？直接到第 2 步。首次配置时，任选其一。
 
 <details>
 <summary><strong>dsh 0.2+</strong>（默认）</summary>
@@ -46,6 +46,18 @@ codex login
 ```
 
 登录后，在 Lura 工作台把运行时切换到 Codex。
+
+</details>
+
+<details>
+<summary><strong>Antigravity CLI（<code>agy</code>）</strong>（可单独使用）</summary>
+
+```bash
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+agy login
+```
+
+登录后，在 Lura 工作台把运行时切换到 Antigravity（命令行带 `--runtime agy`）。
 
 </details>
 
@@ -81,7 +93,7 @@ lura web
 <details>
 <summary><strong>更喜欢终端？用 CLI 发起任务</strong></summary>
 
-安装并运行过 `lura presets install` 后，在仓库根目录执行。这里以 dsh 和 `main` 为例。使用 Codex 时在 `lura run` 命令末尾加上 `--runtime codex`。
+安装并运行过 `lura presets install` 后，在仓库根目录执行。这里以 dsh 和 `main` 为例。使用 Codex 或 Antigravity 时在 `lura run` 命令末尾加上 `--runtime codex` 或 `--runtime agy`。
 
 ```bash
 lura init . --name demo

@@ -15,6 +15,7 @@ import { buildRunReport } from '../src/report/run.ts';
 import { collectVerdicts } from '../src/report/verdicts.ts';
 import { makeSrcRepo, tmpRoot } from './helpers.ts';
 import { setCodexModelCatalogOverride } from '../src/nodespec/codexmodels.ts';
+import { setAgyModelCatalogOverride } from '../src/nodespec/agymodels.ts';
 import type { TestContext } from 'node:test';
 
 /** T4.3：交付报告与失败归因的 C端可读文案（design §7.5/§10.5）。 */
@@ -177,6 +178,25 @@ test('report v5: Codex 运行时的采纳单节点图失败——重跑建议带
   ok(text.includes('运行时：codex'), text);
   const advice = text.split('\n').find((l) => l.includes('重跑建议')) ?? '';
   ok(advice.includes('--graph dev-flow --runtime codex'), advice);
+  ok(advice.includes('--project demo'), advice);
+});
+
+test('report v5: Antigravity 运行时的采纳单节点图失败——重跑建议带 --runtime agy', async (t: TestContext) => {
+  setAgyModelCatalogOverride({ groups: [] });
+  t.after(() => setAgyModelCatalogOverride(null));
+  const p = await setup(t);
+  const result = await runGraph({
+    root: p.root, repoDir: p.repoDir, base: p.base,
+    graph: loadBuiltinGraph('compose', registry), task: '误路由演示', runtime: 'agy',
+    fake: { behaviors: { compose: 'compose-single', deliver: 'crash' } }, registry,
+  });
+  strictEqual(result.status, 'failed', result.why);
+
+  const events = new EventLog(join(p.root, 'events', `${result.runId}.jsonl`)).readAll();
+  const text = await buildRunReport({ repoDir: p.repoDir, runId: result.runId, events, slug: 'demo' });
+  ok(text.includes('运行时：agy'), text);
+  const advice = text.split('\n').find((l) => l.includes('重跑建议')) ?? '';
+  ok(advice.includes('--graph dev-flow --runtime agy'), advice);
   ok(advice.includes('--project demo'), advice);
 });
 

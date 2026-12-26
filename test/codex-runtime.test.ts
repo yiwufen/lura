@@ -74,15 +74,17 @@ function fakeCodexOnPath(root: string): string {
   return bin;
 }
 
-test('运行时解析：缺省 dsh；闭集 dsh/codex；未知值 fail-loud 不回落', () => {
-  assert.deepEqual([...RUNTIME_IDS], ['dsh', 'codex']);
+test('运行时解析：缺省 dsh；闭集 dsh/codex/agy；未知值 fail-loud 不回落', () => {
+  assert.deepEqual([...RUNTIME_IDS], ['dsh', 'codex', 'agy']);
   assert.equal(parseRuntimeId(undefined), 'dsh');
   assert.equal(parseRuntimeId('dsh'), 'dsh');
   assert.equal(parseRuntimeId('codex'), 'codex');
-  assert.throws(() => parseRuntimeId('claude'), /unknown runtime 'claude'.*dsh, codex/);
+  assert.equal(parseRuntimeId('agy'), 'agy');
+  assert.throws(() => parseRuntimeId('claude'), /unknown runtime 'claude'.*dsh, codex, agy/);
   assert.throws(() => parseRuntimeId(''), /unknown runtime ''/);
   assert.equal(getRuntime('dsh').id, 'dsh');
   assert.equal(getRuntime('codex').id, 'codex');
+  assert.equal(getRuntime('agy').id, 'agy');
 });
 
 test('codex 探测：命令缺席 = 未装且不可判定；在场 + 版本可读 = supported；增强件在场', (t) => {

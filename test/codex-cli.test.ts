@@ -195,5 +195,5 @@ test('codex CLI：--runtime 未知值 fail-loud（不静默回落 dsh）', async
     env,
   );
   assert.equal(res.code, 1);
-  assert.match(res.stderr + res.stdout, /unknown runtime 'claude'（已知：dsh, codex）/);
+  assert.match(res.stderr + res.stdout, /unknown runtime 'claude'（已知：dsh, codex, agy）/);
 });
