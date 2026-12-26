@@ -29,7 +29,7 @@ export function extractAcpPromptImageCapable(initResult: unknown): boolean | nul
   return typeof image === 'boolean' ? image : null;
 }
 
-function normalizeEffortSlug(raw: string): string | null {
+export function normalizeEffortSlug(raw: string): string | null {
   const s = raw.trim().toLowerCase();
   if (s.length === 0) return null;
   if (s === 'extra' || s === 'extra high' || s === 'extra_high') return 'xhigh';
@@ -53,7 +53,7 @@ function readModalities(obj: Record<string, unknown>): string[] | undefined {
   return undefined;
 }
 
-function flattenConfigOptions(raw: unknown): Record<string, unknown>[] {
+export function flattenConfigOptions(raw: unknown): Record<string, unknown>[] {
   if (!Array.isArray(raw)) return [];
   const out: Record<string, unknown>[] = [];
   for (const item of raw) {
@@ -170,18 +170,20 @@ export function parseAgyModelsText(output: string): WireAgyModel[] {
   const models: WireAgyModel[] = [];
   const seen = new Set<string>();
   for (const rawLine of output.split(/\r?\n/)) {
-    const line = rawLine.trim();
+    // 剥离 ANSI 色彩转义后再解析，防止 CLI 在 TTY/FORCE_COLOR 下带入控制序列
+    const line = rawLine.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim();
     if (line.length === 0) continue;
     // 跳过表头/提示/省略号行
     if (/^(?:available models|model\b|warning:|error:|hint:|\.\.\.)/i.test(line)) continue;
-    const m = /^([a-z0-9][a-z0-9._:/-]*)(?:\s{2,}(.+)|\s+(.+))?$/i.exec(line);
+    const m = /^([a-z0-9][a-z0-9._:/-]*)(?:\s+(.+))?$/i.exec(line);
     if (m === null) continue;
     const id = m[1]!;
-    // 至少含连字符/斜杠/数字的 slug 形态，过滤普通英文提示句首词
-    if (!/[-_:/\d]/.test(id)) continue;
+    // 拒绝以冒号或句点结尾的标签词（如 Note: / Info: / Default:），并要求含有效 slug 分隔或数字
+    if (/[.:]$/.test(id)) continue;
+    if (!/[-_/\d]|:[a-z0-9]/i.test(id)) continue;
     if (seen.has(id)) continue;
     seen.add(id);
-    const displayName = (m[2] ?? m[3])?.trim();
+    const displayName = m[2]?.trim();
     models.push({
       id,
       ...(displayName !== undefined && displayName.length > 0 ? { displayName } : {}),

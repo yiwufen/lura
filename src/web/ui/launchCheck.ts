@@ -73,13 +73,13 @@ export function launchGuide(check: LaunchCheck | null): Guide | null {
         return { title: '找不到 Antigravity 命令行工具，暂时无法用该运行时发起。', steps: [
           '在本机终端安装 Antigravity CLI（macOS / Linux 可直接运行下方命令；Windows 请见 antigravity.google 官方安装指引）。已经安装的话，请确认启动网页服务的终端能运行 agy，然后重启网页服务。',
           installAgy,
-          '如果本机装有 dsh，也可以把运行时切回 dsh 继续发起。',
+          '如果本机装有 dsh 或 Codex，也可以切换运行时继续发起。',
         ] };
       }
       return { title: `找不到 ${b.runtime === 'codex' ? 'Codex 命令行工具' : '节点运行时'}，暂时无法用该运行时发起。`, steps: [
         '在本机终端安装 Codex CLI。已经安装的话，请确认启动网页服务的终端能运行 codex，然后重启网页服务。',
         installCodex,
-        '如果本机装有 dsh，也可以把运行时切回 dsh 继续发起。',
+        '如果本机装有 dsh，也可以把运行时切回 dsh 继续发起（或切到 Antigravity）。',
       ] };
     case 'graph-unavailable':
       return { title: '无法读取所选流程。', steps: ['请从图库重新选择流程，或检查该流程是否已删除、重名或文件损坏。'] };

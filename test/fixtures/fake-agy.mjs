@@ -172,38 +172,58 @@ function handle(msg) {
         return write({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'session rejected' } });
       }
       record('session/new', msg.params);
+      const strictModel = modes.has('strict-model-config');
+      const extraHighEffort = modes.has('extra-high-effort');
       return write({
         jsonrpc: '2.0',
         id: msg.id,
         result: {
           sessionId: 'agy-sess-fake',
-          models: {
-            currentModelId: 'gemini-3.1-pro-high',
-            availableModels: [
-              { modelId: 'gemini-3.1-pro-high', name: 'Gemini 3.1 Pro (High)' },
-              { modelId: 'gemini-3-flash', name: 'Gemini 3 Flash' },
-            ],
-          },
+          models: strictModel
+            ? {
+                currentModelId: 'gemini-4-neon-high',
+                availableModels: [
+                  { modelId: 'gemini-4-neon-high', name: 'Gemini Neon (High)' },
+                  { modelId: 'gemini-helium-low', name: 'Gemini Helium (Low)' },
+                ],
+              }
+            : {
+                currentModelId: 'gemini-3.1-pro-high',
+                availableModels: [
+                  { modelId: 'gemini-3.1-pro-high', name: 'Gemini 3.1 Pro (High)' },
+                  { modelId: 'gemini-3-flash', name: 'Gemini 3 Flash' },
+                ],
+              },
           configOptions: [
             {
               id: 'model',
               category: 'model',
-              currentValue: 'gemini-3.1-pro-high',
-              options: [
-                { value: 'gemini-3.1-pro-high', name: 'Gemini 3.1 Pro (High)' },
-                { value: 'gemini-3-flash', name: 'Gemini 3 Flash' },
-              ],
+              currentValue: strictModel ? 'gemini-4-neon' : 'gemini-3.1-pro-high',
+              options: strictModel
+                ? [
+                    { value: 'gemini-4-neon', name: 'Gemini Neon' },
+                    { value: 'gemini-helium', name: 'Gemini Helium' },
+                  ]
+                : [
+                    { value: 'gemini-3.1-pro-high', name: 'Gemini 3.1 Pro (High)' },
+                    { value: 'gemini-3-flash', name: 'Gemini 3 Flash' },
+                  ],
             },
             {
               id: 'thought_level',
               category: 'thought_level',
               currentValue: 'high',
-              options: [
-                { value: 'low', name: 'Low' },
-                { value: 'medium', name: 'Medium' },
-                { value: 'high', name: 'High' },
-                { value: 'max', name: 'Max' },
-              ],
+              options: extraHighEffort
+                ? [
+                    { id: 'low', name: 'Low' },
+                    { value: 'Extra High', name: 'Extra High' },
+                  ]
+                : [
+                    { value: 'low', name: 'Low' },
+                    { value: 'medium', name: 'Medium' },
+                    { value: 'high', name: 'High' },
+                    { value: 'max', name: 'Max' },
+                  ],
             },
           ],
         },
@@ -212,6 +232,16 @@ function handle(msg) {
 
     case 'session/set_config_option': {
       record('session/set_config_option', msg.params);
+      if (modes.has('strict-model-config') && msg.params?.configId === 'model') {
+        const val = String(msg.params.value ?? '');
+        if (!['gemini-4-neon', 'gemini-helium'].includes(val)) {
+          return write({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: { code: -32602, message: `invalid model config value: ${val}` },
+          });
+        }
+      }
       if (msg.params?.configId === 'model') currentModel = String(msg.params.value ?? currentModel);
       if (msg.params?.configId === 'thought_level') currentEffort = String(msg.params.value ?? '');
       return write({ jsonrpc: '2.0', id: msg.id, result: { configOptions: [] } });

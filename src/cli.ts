@@ -658,13 +658,27 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
     const graph = revision?.graph ?? currentGraph.graph;
     const fake = resolveRunFake(args, state.run.fake);
     const noPlugin = args.flags.has('no-plugin');
+    const runRuntime = state.run.runtime ?? 'dsh';
     // ADR-038：--node-* 与续跑同提交——resumeRun 在收敛后落 node_params_revised（effective 图 = 修订图 ?? 当前图）
-    const nodeParams = parseNodeParams(args, state.run.runtime ?? 'dsh');
+    const nodeParams = parseNodeParams(args, runRuntime);
     const wantsParams = hasAnyParam(nodeParams);
     if (!fake) {
-      checkRealAssets(home, registry, graph, state.run.runtime ?? 'dsh');
+      checkRealAssets(home, registry, graph, runRuntime);
       const daemonErr = await checkDaemonsAlive(graph.nodes.map((n) => n.spec));
       if (daemonErr !== null) throw new Error(daemonErr);
+      if (!runtimeSupportsBlackboxImages(runRuntime) && state.run.input !== undefined) {
+        const enhanced = !noPlugin && getRuntime(runRuntime).probe().enhanced;
+        if (!enhanced) {
+          const snapshot = await readTaskInput(repoDir, state.run.input);
+          if (snapshot.manifest.files.some((file) => isNativeImage(file.mediaType))) {
+            throw new Error(
+              runRuntime === 'agy'
+                ? 'agy 黑盒模式无法确认图片已送达模型；请确认 agy 桥接可用（不要带 --no-plugin），或移除图片附件'
+                : 'dsh 黑盒模式无法确认图片已送达模型；请安装 orchestra-node 增强件后发起，或移除图片附件',
+            );
+          }
+        }
+      }
     }
 
     const rig = attachSignal();

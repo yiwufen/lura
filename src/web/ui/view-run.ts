@@ -589,7 +589,8 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     modelSel.value = cur.model ?? '';
 
     const effortSel = el('select', { 'aria-label': `${node} 思考深度` }) as HTMLSelectElement;
-    const effortFollow = el('option', {}, [`默认 · ${models?.reasoningEffort ?? 'high'}`]);
+    const defaultEffort = models?.reasoningEffort ?? ((d.run?.runtime ?? 'dsh') !== 'dsh' ? '运行时缺省' : 'high');
+    const effortFollow = el('option', {}, [`默认 · ${defaultEffort}`]);
     effortFollow.value = '';
     effortSel.append(effortFollow);
     const effortIds = models?.efforts ?? ['off', 'high', 'max'];

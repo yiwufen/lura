@@ -41,6 +41,7 @@ import { resolveExecutable } from '../pathenv.ts';
 import { codexImageArgs } from '../../packages/codex-node-runner/src/input.ts';
 import { agyHeadlessArgs } from '../../packages/agy-node-runner/src/bridge.ts';
 import { INPUT_DIR } from '../task-input/contract.ts';
+import { nativeInputImagePaths } from '../task-input/node.ts';
 
 export const RUNTIME_IDS = ['dsh', 'codex', 'agy'] as const;
 export type RuntimeId = (typeof RUNTIME_IDS)[number];
@@ -258,6 +259,10 @@ const agyRuntime: RuntimeAdapter = {
           ORCH_AGY_PERSONA: persona ?? '',
         },
       };
+    }
+    const inputDir = join(o.cwd, INPUT_DIR);
+    if (existsSync(join(inputDir, 'manifest.json')) && nativeInputImagePaths(inputDir).length > 0) {
+      throw new Error('agy 黑盒模式无法确认图片已送达模型；请确认 agy 桥接可用（不要带 --no-plugin），或移除图片附件');
     }
     const args = agyHeadlessArgs({
       jobText: o.jobText,

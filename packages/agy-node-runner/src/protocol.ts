@@ -191,7 +191,7 @@ export function selectPermissionOutcome(params: unknown): {
     valid.find((o) => o.kind === 'allow_always') ??
     valid.find((o) => o.kind === 'allow_once') ??
     valid.find((o) => o.kind.startsWith('allow')) ??
-    valid[0];
+    valid.find((o) => o.kind === '');
   if (picked === undefined) return { outcome: { outcome: 'cancelled' } };
   return { outcome: { outcome: 'selected', optionId: picked.optionId } };
 }

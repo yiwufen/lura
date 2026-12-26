@@ -138,20 +138,38 @@ test('presets install / doctor / models: agy-only 整链通过，dsh 侧体检�
   assert.match(models.stdout, /^提示: agy 未登录（agy login）——目录可列，发起前需登录$/m);
 });
 
-test('run --runtime agy --no-plugin 含图片附件: 黑盒拦截并提示使用桥接或移除图片', async (t) => {
+test('run / resume --runtime agy --no-plugin 含图片附件: 黑盒拦截并提示使用桥接或移除图片', async (t) => {
   const { root, home, dshHome, env } = isolated(t);
   const src = join(root, 'src');
   await makeSrcRepo(src, { 'README.md': '# agy-img\n' });
   installRegistry(home, dshHome);
   const img = join(root, 'a.png');
   writeFileSync(img, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const baseEnv = { ...env, PATH: agyOnlyPath(t), ORCH_AGY_CMD_JSON: JSON.stringify([process.execPath, FAKE_AGY]) };
   const r = await shAt(
     CLI,
     ['run', '--project', 'ai', '--task', '看图', '--attach', img, '--source', src, '--graph', 'dev-flow', '--runtime', 'agy', '--no-plugin', '--home', home],
-    { ...env, PATH: agyOnlyPath(t), ORCH_AGY_CMD_JSON: JSON.stringify([process.execPath, FAKE_AGY]) },
+    baseEnv,
   );
   assert.equal(r.code, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /agy 黑盒模式无法确认图片已送达模型/);
+
+  // 增强模式落盘一个含图失败 run，随后 resume --no-plugin 必须在发车前即拦截，绝不切进无图黑盒
+  const failed = await shAt(
+    CLI,
+    ['run', '--project', 'ai', '--task', '看图', '--attach', img, '--source', src, '--graph', 'code-single', '--runtime', 'agy', '--home', home],
+    { ...baseEnv, FAKE_AGY_MODE: 'failed' },
+  );
+  assert.notEqual(failed.code, 0);
+  const runId = readdirSync(join(home, 'projects', 'ai', 'events')).find((f) => f.endsWith('.jsonl'))?.replace(/\.jsonl$/, '');
+  assert.ok(runId, '应已落盘 run 事件日志');
+  const resumed = await shAt(
+    CLI,
+    ['resume', '--project', 'ai', '--run', runId, '--no-plugin', '--retry', '--home', home],
+    baseEnv,
+  );
+  assert.equal(resumed.code, 1, resumed.stdout + resumed.stderr);
+  assert.match(resumed.stdout, /agy 黑盒模式无法确认图片已送达模型/);
 });
 
 test('agyVersionInfo: 只认含版本号输出，警告行或空输出返回 null', (t) => {

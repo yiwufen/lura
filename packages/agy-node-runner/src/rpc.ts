@@ -5,6 +5,7 @@
  * timeoutMs <= 0 表示无 RPC 层超时（用于覆盖整轮 turn 的 session/prompt）。
  */
 import type { ChildProcess } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 
 export interface RpcError {
   code?: unknown;
@@ -13,7 +14,7 @@ export interface RpcError {
 }
 
 interface WireMessage {
-  id?: number | string;
+  id?: number | string | null;
   result?: unknown;
   error?: RpcError | null;
   method?: string;
@@ -32,9 +33,11 @@ interface Pending {
 
 export class AcpJsonRpc {
   private buf = '';
+  private readonly decoder = new StringDecoder('utf8');
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private exited = false;
+  private stdinClosed = false;
   private exitError: Error | null = null;
   private readonly child: ChildProcess;
   private readonly onNotification: NotificationHandler;
@@ -49,12 +52,14 @@ export class AcpJsonRpc {
     this.onNotification = onNotification;
     this.onRequest = onRequest;
     child.stdout?.on('data', (chunk: Buffer) => this.onData(chunk));
+    child.stdout?.on('end', () => this.flushDecoder());
     child.on('exit', (code, signal) => {
       this.exited = true;
       this.exitError = new Error(`agy acp 已退出（code=${code ?? 'null'}, signal=${signal ?? 'null'}）`);
       // 宿主写完最终 JSON-RPC 响应（如 session/prompt result）后立刻退出时，exit 可能先于最后一块 stdout 到达：
       // 等待 stdout end 或短宽限后再 failAll，防止合法响应被误判成进程异常退出
       if (child.stdout === null || child.stdout.readableEnded) {
+        this.flushDecoder();
         this.failAll();
       } else {
         let settled = false;
@@ -62,6 +67,7 @@ export class AcpJsonRpc {
           if (settled) return;
           settled = true;
           clearTimeout(grace);
+          this.flushDecoder();
           this.failAll();
         };
         const grace = setTimeout(finish, 500);
@@ -74,15 +80,28 @@ export class AcpJsonRpc {
       this.exitError = e;
       this.failAll();
     });
+    // stdin 管道断开不代表子进程已退出：仅标记不可写并终止挂起请求，保持 hasExited=false 让调用方仍可执行 terminate(child)
     child.stdin?.on('error', () => {
-      this.exited = true;
-      this.exitError = new Error('agy acp stdin 已关闭');
+      this.stdinClosed = true;
+      this.exitError ??= new Error('agy acp stdin 已关闭');
       this.failAll();
     });
   }
 
   private onData(chunk: Buffer): void {
-    this.buf += chunk.toString('utf8');
+    this.buf += this.decoder.write(chunk);
+    this.drainBuffer();
+  }
+
+  private flushDecoder(): void {
+    const tail = this.decoder.end();
+    if (tail.length > 0) {
+      this.buf += tail;
+      this.drainBuffer();
+    }
+  }
+
+  private drainBuffer(): void {
     let nl: number;
     while ((nl = this.buf.indexOf('\n')) !== -1) {
       const raw = this.buf.slice(0, nl);
@@ -94,9 +113,9 @@ export class AcpJsonRpc {
       } catch {
         continue;
       }
-      // 有 method = 宿主通知或服务端请求（id + method），必须先判——服务端请求 id 与客户端命名空间可能重叠
+      // 有 method = 宿主通知或服务端请求（非 null id + method），必须先判——服务端请求 id 与客户端命名空间可能重叠
       if (typeof msg.method === 'string') {
-        if (msg.id !== undefined) {
+        if (msg.id !== undefined && msg.id !== null) {
           this.handleServerRequest(msg.id, msg.method, msg.params);
         } else {
           try {
@@ -159,7 +178,7 @@ export class AcpJsonRpc {
   }
 
   send(msg: unknown): void {
-    if (this.exited) throw this.exitError ?? new Error('agy acp 已退出');
+    if (this.exited || this.stdinClosed) throw this.exitError ?? new Error('agy acp 已退出');
     const stdin = this.child.stdin;
     if (stdin === null) throw new Error('agy acp stdin 不可用');
     stdin.write(`${JSON.stringify(msg)}\n`);

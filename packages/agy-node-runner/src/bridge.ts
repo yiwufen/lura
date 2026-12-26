@@ -24,6 +24,7 @@ import {
 } from './protocol.ts';
 import { type AgyCommand, resolveAgyCommand } from './command.ts';
 import { agyPromptBlocks, formatAgyPromptText, type AgyContentBlock } from './input.ts';
+import { flattenConfigOptions, normalizeEffortSlug } from './catalog.ts';
 
 export type AgySandbox = 'workspace-write' | 'danger-full-access';
 
@@ -139,26 +140,13 @@ function findConfigOption(sessionNewResult: unknown, idOrCategory: string): Reco
   return null;
 }
 
-function matchEffortOptionValue(effort: string, opt: Record<string, unknown> | null): string {
-  if (opt === null || !Array.isArray(opt['options'])) return effort;
-  const target = effort.trim().toLowerCase();
-  const candidates: string[] = [];
-  for (const raw of opt['options'] as unknown[]) {
-    if (typeof raw !== 'object' || raw === null) continue;
-    const rec = raw as Record<string, unknown>;
-    if (Array.isArray(rec['options'])) {
-      for (const sub of rec['options'] as unknown[]) {
-        if (typeof sub === 'object' && sub !== null && typeof (sub as Record<string, unknown>)['value'] === 'string') {
-          candidates.push((sub as Record<string, unknown>)['value'] as string);
-        }
-      }
-    } else if (typeof rec['value'] === 'string') {
-      candidates.push(rec['value']);
-    }
-  }
-  const alias = target === 'xhigh' ? ['xhigh', 'extra', 'extra_high'] : [target];
-  for (const val of candidates) {
-    if (alias.includes(val.trim().toLowerCase())) return val;
+export function matchEffortOptionValue(effort: string, opt: Record<string, unknown> | null): string {
+  if (opt === null) return effort;
+  const target = normalizeEffortSlug(effort);
+  if (target === null) return effort;
+  for (const rec of flattenConfigOptions(opt['options'])) {
+    const rawVal = typeof rec['value'] === 'string' ? rec['value'] : typeof rec['id'] === 'string' ? rec['id'] : undefined;
+    if (rawVal !== undefined && normalizeEffortSlug(rawVal) === target) return rawVal;
   }
   return effort;
 }
@@ -321,22 +309,47 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
   try {
     if (opts.model !== undefined) {
       const modelOpt = findConfigOption(started, 'model');
-      if (modelOpt !== null) {
+      const configModelValues =
+        modelOpt !== null
+          ? flattenConfigOptions(modelOpt['options'])
+              .map((rec) =>
+                typeof rec['value'] === 'string' ? rec['value'] : typeof rec['id'] === 'string' ? rec['id'] : '',
+              )
+              .filter((v) => v.length > 0)
+          : [];
+      const inConfigModelOptions = configModelValues.includes(opts.model);
+      const setConfigModel = async (): Promise<void> => {
+        await rpc.request(
+          'session/set_config_option',
+          { sessionId, configId: String(modelOpt?.['id'] ?? 'model'), value: opts.model },
+          15_000,
+        );
+      };
+      const setSessionModel = async (): Promise<void> => {
+        await rpc.request('session/set_model', { sessionId, modelId: opts.model }, 15_000);
+      };
+      // 与目录优先级对齐：仅当目标型号显式位于 configOptions[id=model] 时优先 set_config_option，
+      // 其余（如 models.availableModels 的带档位 slug）优先 session/set_model，两路径遇 -32601/-32602 互为回退
+      if (inConfigModelOptions) {
         try {
-          await rpc.request(
-            'session/set_config_option',
-            { sessionId, configId: String(modelOpt['id'] ?? 'model'), value: opts.model },
-            15_000,
-          );
+          await setConfigModel();
         } catch (e) {
-          if (/code=-32601\b/.test((e as Error).message)) {
-            await rpc.request('session/set_model', { sessionId, modelId: opts.model }, 15_000);
+          if (/code=-3260[12]\b/.test((e as Error).message)) {
+            await setSessionModel();
           } else {
             throw e;
           }
         }
       } else {
-        await rpc.request('session/set_model', { sessionId, modelId: opts.model }, 15_000);
+        try {
+          await setSessionModel();
+        } catch (e) {
+          if (modelOpt !== null && /code=-3260[12]\b/.test((e as Error).message)) {
+            await setConfigModel();
+          } else {
+            throw e;
+          }
+        }
       }
     }
     if (opts.effort !== undefined) {
@@ -365,7 +378,15 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
           ? res.error.message
           : undefined;
     const reason = agyStopReasonToTurnReason(res?.stopReason, errMsg);
-    emit(turnLine(turnCounter, reason, reason === undefined ? undefined : errMsg !== undefined ? clipError(errMsg) : undefined));
+    const turnErr =
+      reason === undefined
+        ? undefined
+        : errMsg !== undefined
+          ? clipError(errMsg)
+          : reason === 'error' && typeof res?.stopReason === 'string' && res.stopReason.length > 0
+            ? clipError(`stopReason=${res.stopReason}`)
+            : undefined;
+    emit(turnLine(turnCounter, reason, turnErr));
     exitCode = reason === undefined ? 0 : 1;
   } catch (e) {
     turnActive = false;
@@ -379,7 +400,7 @@ export async function runBridge(opts: BridgeOptions): Promise<number> {
     turnActive = false;
     server.close();
     rpc.close();
-    await terminate(child);
+    await terminate(child, rpc.hasExited);
   }
   return exitCode;
 }
@@ -430,7 +451,17 @@ function startCtrlServer(
         while ((nl = buf.indexOf('\n')) !== -1) {
           const raw = buf.slice(0, nl);
           buf = buf.slice(nl + 1);
-          if (raw.trim() !== '') void execute(raw.trim()).then((payload) => conn.write(`${JSON.stringify(payload)}\n`));
+          if (raw.trim() !== '') {
+            void execute(raw.trim()).then((payload) => {
+              if (!conn.destroyed && conn.writable) {
+                try {
+                  conn.write(`${JSON.stringify(payload)}\n`);
+                } catch {
+                  // 对端已断开
+                }
+              }
+            });
+          }
         }
       });
     });

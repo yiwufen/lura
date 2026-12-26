@@ -30,7 +30,7 @@ import {
 import { AcpJsonRpc } from '../packages/agy-node-runner/src/rpc.ts';
 import { resolveAgyCommand, type AgyCommand } from '../packages/agy-node-runner/src/command.ts';
 import { AGY_ACP_MAX_IMAGE_BYTES, agyPromptBlocks, formatAgyPromptText } from '../packages/agy-node-runner/src/input.ts';
-import { runBridge } from '../packages/agy-node-runner/src/bridge.ts';
+import { matchEffortOptionValue, runBridge } from '../packages/agy-node-runner/src/bridge.ts';
 import { attachmentTreePath } from '../src/task-input/contract.ts';
 
 const FAKE = join(import.meta.dirname, 'fixtures', 'fake-agy.mjs');
@@ -143,6 +143,21 @@ test('agy 协议纯函数：session/update 工具/用量映射（含 _meta.antig
     selectPermissionOutcome({ options: [{ optionId: 'a1', kind: 'allow_once' }] }),
     { outcome: { outcome: 'selected', optionId: 'a1' } },
   );
+  // 只有 reject_* 选项时绝不选拒绝项，诚实返回 cancelled
+  assert.deepEqual(
+    selectPermissionOutcome({
+      options: [
+        { optionId: 'r1', kind: 'reject_once' },
+        { optionId: 'r2', kind: 'reject_always' },
+      ],
+    }),
+    { outcome: { outcome: 'cancelled' } },
+  );
+  // 无 kind 标记的中性选项仍可兜底选择
+  assert.deepEqual(
+    selectPermissionOutcome({ options: [{ optionId: 'neutral-1' }] }),
+    { outcome: { outcome: 'selected', optionId: 'neutral-1' } },
+  );
   assert.deepEqual(selectPermissionOutcome({ options: [] }), { outcome: { outcome: 'cancelled' } });
 
   assert.deepEqual(helloLine('agy-node-runner@0.1.0'), { proto: 1, type: 'hello', impl: 'agy-node-runner@0.1.0' });
@@ -161,17 +176,18 @@ test('agy 命令解析：缺省 agy；ORCH_AGY_CMD_JSON 覆盖与坏形回落', 
   assert.deepEqual(resolveAgyCommand({ ORCH_AGY_CMD_JSON: '[]' }), { file: 'agy', preArgs: [] });
 });
 
-test('AcpJsonRpc：stdin EPIPE 保护 + 服务端请求与客户端同 id 不互串 + 未处理请求回 -32601', async () => {
+test('AcpJsonRpc：多字节 UTF-8 分片解码 + id:null 通知 + 服务端请求不互串 + stdin EPIPE 保持 hasExited=false', async () => {
   const fake = new EventEmitter() as unknown as ChildProcess;
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   Object.assign(fake, { stdin, stdout, stderr: new PassThrough(), exitCode: null, signalCode: null });
   const writes: string[] = [];
+  const notifications: { method: string; params: unknown }[] = [];
   stdin.on('data', (c: Buffer) => writes.push(c.toString('utf8')));
 
   const rpc = new AcpJsonRpc(
     fake,
-    () => {},
+    (method, params) => notifications.push({ method, params }),
     (method) =>
       method === 'session/request_permission'
         ? { handled: true, result: { outcome: { outcome: 'selected', optionId: 'ok' } } }
@@ -182,6 +198,13 @@ test('AcpJsonRpc：stdin EPIPE 保护 + 服务端请求与客户端同 id 不互
   // 服务端请求与客户端 pending 使用同一 id=1：必须分流处理，不能误 resolve pending
   stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'session/request_permission', params: {} })}\n`);
   stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'unknown/server_req', params: {} })}\n`);
+  // id: null + method 属于通知，不得回 -32601
+  stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: null, method: 'session/update', params: { tag: 'null-id' } })}\n`);
+  // 多字节 UTF-8（中文）跨 chunk 边界切分，不得产生 \uFFFD
+  const utf8Line = Buffer.from(`${JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { text: '中文分片测试' } })}\n`, 'utf8');
+  const splitAt = utf8Line.indexOf(0xe4) + 1;
+  stdout.write(utf8Line.subarray(0, splitAt));
+  stdout.write(utf8Line.subarray(splitAt));
   await sleep(20);
   const parsedWrites = writes.join('').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
   assert.deepEqual(parsedWrites.find((m) => m['id'] === 1 && 'result' in m), {
@@ -190,14 +213,22 @@ test('AcpJsonRpc：stdin EPIPE 保护 + 服务端请求与客户端同 id 不互
     result: { outcome: { outcome: 'selected', optionId: 'ok' } },
   });
   assert.equal((parsedWrites.find((m) => m['id'] === 2) as { error?: { code?: number } })?.error?.code, -32601);
+  assert.ok(!parsedWrites.some((m) => m['id'] === null), 'id:null 通知不得当作服务端请求回复');
+  assert.deepEqual(notifications, [
+    { method: 'session/update', params: { tag: 'null-id' } },
+    { method: 'session/update', params: { text: '中文分片测试' } },
+  ]);
 
   stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { stopReason: 'end_turn' } })}\n`);
   assert.deepEqual(await pending, { stopReason: 'end_turn' });
 
-  // stdin EPIPE 不崩进程，后续发送立即拒绝
+  // stdin EPIPE 不崩进程、挂起及后续发送立即拒绝，但子进程未退出前 hasExited 保持 false（让 terminate 仍能杀进程）
   const p2 = rpc.request('slow', {}, 2_000);
   stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
   await assert.rejects(p2, /stdin/);
+  assert.equal(rpc.hasExited, false);
+  await assert.rejects(() => rpc.request('after-epipe', {}, 2_000), /stdin/);
+  fake.emit('exit', 1, null);
   assert.equal(rpc.hasExited, true);
 });
 
@@ -447,4 +478,99 @@ test('agy model-list helper：优先 ACP session/new；ACP 不可达时回落 ag
     textJson.models.map((m) => m.id),
     ['gemini-3.1-pro-high', 'gemini-3-flash'],
   );
+});
+
+test('agy 桥接：matchEffortOptionValue 与目录归一同源（含 Extra High 与 id 键）及端到端往返', async (t: TestContext) => {
+  const opt = {
+    id: 'thought_level',
+    options: [
+      { id: 'low', name: 'Low' },
+      { options: [{ value: 'Extra High', name: 'Extra High' }] },
+    ],
+  };
+  assert.equal(matchEffortOptionValue('xhigh', opt), 'Extra High');
+  assert.equal(matchEffortOptionValue('low', opt), 'low');
+  assert.equal(matchEffortOptionValue('max', opt), 'max');
+
+  const root = tmpRoot(t);
+  const record = join(root, 'rec.jsonl');
+  const code = await runBridge({
+    jobText: 'effort test',
+    cwd: root,
+    sandbox: 'workspace-write',
+    effort: 'xhigh',
+    agyCommand: FAKE_CMD,
+    spawnAgy: fakeSpawn('extra-high-effort', record),
+    emit: () => {},
+    log: () => {},
+  });
+  assert.equal(code, 0);
+  const rec = readRecord(record);
+  const prompt = rec.find((r) => r.kind === 'session/prompt')!.params as { resolvedEffort: string };
+  assert.equal(prompt.resolvedEffort, 'Extra High', 'xhigh 应还原为宿主声明的线形值 Extra High');
+});
+
+test('agy 桥接：型号切换 RPC 优先级与目录对齐（availableModels 全量 slug 走 set_model，configOptions 家族名走 set_config_option）', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const recFull = join(root, 'rec-full.jsonl');
+  const codeFull = await runBridge({
+    jobText: 'full slug',
+    cwd: root,
+    sandbox: 'workspace-write',
+    model: 'gemini-helium-low',
+    agyCommand: FAKE_CMD,
+    spawnAgy: fakeSpawn('strict-model-config', recFull),
+    emit: () => {},
+    log: () => {},
+  });
+  assert.equal(codeFull, 0, 'availableModels 全量 slug 应直接走 session/set_model，不被 strict set_config_option 拒之门外');
+  const fullEvents = readRecord(recFull);
+  assert.ok(fullEvents.some((r) => r.kind === 'session/set_model' && (r.params as { modelId: string }).modelId === 'gemini-helium-low'));
+  assert.ok(
+    !fullEvents.some((r) => r.kind === 'session/set_config_option' && (r.params as { configId: string }).configId === 'model'),
+    '不在 configOptions[id=model] 中的 slug 不应先触发无谓的 set_config_option(-32602)',
+  );
+
+  const recFamily = join(root, 'rec-family.jsonl');
+  const codeFamily = await runBridge({
+    jobText: 'family slug',
+    cwd: root,
+    sandbox: 'workspace-write',
+    model: 'gemini-helium',
+    agyCommand: FAKE_CMD,
+    spawnAgy: fakeSpawn('strict-model-config', recFamily),
+    emit: () => {},
+    log: () => {},
+  });
+  assert.equal(codeFamily, 0);
+  const familyEvents = readRecord(recFamily);
+  assert.ok(
+    familyEvents.some(
+      (r) =>
+        r.kind === 'session/set_config_option' &&
+        (r.params as { configId: string; value: string }).configId === 'model' &&
+        (r.params as { value: string }).value === 'gemini-helium',
+    ),
+  );
+});
+
+test('agy 桥接：无 error 文本的异常 stopReason（如 refusal）在 turn.error 中保留根因标签', async (t: TestContext) => {
+  const root = tmpRoot(t);
+  const lines: ProtocolLine[] = [];
+  const code = await runBridge({
+    jobText: 'refusal job',
+    cwd: root,
+    sandbox: 'workspace-write',
+    agyCommand: FAKE_CMD,
+    spawnAgy: fakeSpawn('refusal'),
+    emit: (l) => lines.push(l),
+    log: () => {},
+  });
+  assert.equal(code, 1);
+  assert.deepEqual(lines.find((l) => l.type === 'turn'), {
+    type: 'turn',
+    n: 1,
+    reason: 'error',
+    error: 'stopReason=refusal',
+  });
 });

@@ -131,6 +131,15 @@ export function resetAgyVersionCache(): void {
   versionCache = undefined;
 }
 
+function envWithPath(pathEnv: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === 'path') delete env[key];
+  }
+  env.PATH = pathEnv;
+  return env;
+}
+
 /** `agy --version` 探测（未装/不可执行/输出无版本号 = null；agy 无钉死的版本窗口） */
 export function agyVersionInfo(pathEnv?: string): AgyVersionInfo | null {
   if (versionOverride !== undefined) return versionOverride;
@@ -139,9 +148,10 @@ export function agyVersionInfo(pathEnv?: string): AgyVersionInfo | null {
   try {
     const out = execFileSync(plan.file, plan.args, {
       encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 15_000,
       windowsHide: true,
-      ...(pathEnv !== undefined ? { env: { ...process.env, PATH: pathEnv } } : {}),
+      ...(pathEnv !== undefined ? { env: envWithPath(pathEnv) } : {}),
       ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     const m = /(?<!\S)v?(\d+\.\d+\.\d+[^\s]*)/.exec(out);
@@ -181,7 +191,7 @@ export function agyLoggedIn(pathEnv?: string): boolean {
       stdio: 'ignore',
       timeout: 15_000,
       windowsHide: true,
-      ...(pathEnv !== undefined ? { env: { ...process.env, PATH: pathEnv } } : {}),
+      ...(pathEnv !== undefined ? { env: envWithPath(pathEnv) } : {}),
       ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     if (pathEnv === undefined) authCache = true;

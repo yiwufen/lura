@@ -42,6 +42,7 @@ import { formatAgyPromptText } from '../packages/agy-node-runner/src/input.ts';
 import { readPresetPersona } from '../src/nodespec/persona.ts';
 import { setPlatformDialectOverride } from '../src/scheduler/process.ts';
 import { repoPresetsDir } from '../src/nodespec/install.ts';
+import { attachmentTreePath } from '../src/task-input/contract.ts';
 
 const FAKE_CATALOG = {
   groups: [
@@ -197,11 +198,21 @@ test('agy 目录线形归一与 ACP / 文本解析：坏条目丢弃、缺省与
   );
 
   const textModels = parseAgyModelsText(
-    'Available models:\n  gemini-3.1-pro-high   Gemini 3.1 Pro (High)\n  gemini-3-flash        Gemini 3 Flash\nWarning: ignore me\n',
+    [
+      'Available models:',
+      '  \x1b[32mgemini-3.1-pro-high\x1b[0m   Gemini 3.1 Pro (High)',
+      '  gemini-3-flash        Gemini 3 Flash',
+      '  provider:custom-v2    Custom Model',
+      'Note: requires active login',
+      'Info: 2 models available',
+      'Default: gemini-3.1-pro-high',
+      'Warning: ignore me',
+    ].join('\n'),
   );
   assert.deepEqual(textModels, [
     { id: 'gemini-3.1-pro-high', displayName: 'Gemini 3.1 Pro (High)' },
     { id: 'gemini-3-flash', displayName: 'Gemini 3 Flash' },
+    { id: 'provider:custom-v2', displayName: 'Custom Model' },
   ]);
 
   const normalized = normalizeAgyModels([
@@ -224,7 +235,7 @@ test('agy 目录线形归一与 ACP / 文本解析：坏条目丢弃、缺省与
   assert.deepEqual(normalizeAgyModels(undefined), { groups: [] });
 });
 
-test('agy 黑盒可执行体：`agy -p` argv（POSIX 沙箱+--add-dir+--settings；win32 --dangerously-skip-permissions）', (t) => {
+test('agy 黑盒可执行体：`agy -p` argv（POSIX 沙箱+--add-dir+--settings；win32 --dangerously-skip-permissions）与含图单点拦截', (t) => {
   isolated(t);
   const root = tmpRoot(t);
   const presets = repoPresetsDir();
@@ -278,6 +289,38 @@ test('agy 黑盒可执行体：`agy -p` argv（POSIX 沙箱+--add-dir+--settings
     '--model',
     'gemini-3.1-pro-high',
   ]);
+
+  // 单一咽喉拦截：worktree 物化了原生图片附件时，黑盒模式（enhanced=false）必抛错；纯文本附件放行
+  setPlatformDialectOverride('linux');
+  const txtCwd = join(root, 'wt-txt');
+  const txtRel = attachmentTreePath(0, 'note.txt');
+  mkdirSync(join(txtCwd, '.lura-input', 'files'), { recursive: true });
+  writeFileSync(join(txtCwd, '.lura-input', txtRel), 'hello');
+  writeFileSync(
+    join(txtCwd, '.lura-input', 'manifest.json'),
+    JSON.stringify({
+      version: 1,
+      files: [{ path: txtRel, name: 'note.txt', mediaType: 'text/plain', size: 5, blob: 'a'.repeat(40) }],
+    }),
+  );
+  assert.equal(getRuntime('agy').executable({ ...base, cwd: txtCwd }).exe.file, 'agy');
+
+  const imgCwd = join(root, 'wt-img');
+  const imgRel = attachmentTreePath(0, 'shot.png');
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  mkdirSync(join(imgCwd, '.lura-input', 'files'), { recursive: true });
+  writeFileSync(join(imgCwd, '.lura-input', imgRel), pngBytes);
+  writeFileSync(
+    join(imgCwd, '.lura-input', 'manifest.json'),
+    JSON.stringify({
+      version: 1,
+      files: [{ path: imgRel, name: 'shot.png', mediaType: 'image/png', size: pngBytes.length, blob: 'b'.repeat(40) }],
+    }),
+  );
+  assert.throws(
+    () => getRuntime('agy').executable({ ...base, cwd: imgCwd }),
+    /agy 黑盒模式无法确认图片已送达模型/,
+  );
 });
 
 test('agy 增强件可执行体与 ORCH_AGY_* env 全量归属隔离（绝不泄漏父环境）', (t) => {
