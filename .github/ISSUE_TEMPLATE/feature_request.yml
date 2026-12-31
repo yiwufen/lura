@@ -1,0 +1,34 @@
+name: 功能建议
+description: 提出新功能、工作流改进或体验优化建议
+title: '[Feature]: '
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提出改进建议。涉及核心机制或新事件/新字段的提案，建议先结合 `docs/design.md` 与 `docs/decisions.md` 说明动机。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题或使用场景
+      description: 你想解决什么问题？当前流程哪里不足？
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      description: 描述你希望看到的行为、命令面或交互方式
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 替代方案或补充信息
+      description: 目前的临时做法、参考案例、相关文档或截图
+    validations:
+      required: false

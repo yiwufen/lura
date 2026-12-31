@@ -1,6 +1,6 @@
 # 官网镜像部署（ghcr + Caddy）
 
-镜像已就绪：`ghcr.io/yiwufen/lura-web`（私有 package，CI 随 main 自动构建）。
+镜像已就绪：`ghcr.io/yiwufen/lura-web`（CI 随 main 自动构建）。
 
 | 标签 | 语义 |
 |---|---|
@@ -12,7 +12,7 @@
 ## 1. 部署机前置
 
 - docker（含 compose 插件）
-- 一个可读 ghcr 的 PAT（GitHub → Settings → Developer settings → Personal access tokens，勾 `read:packages`）
+- 若 package 设为私有：一个可读 ghcr 的 PAT（GitHub → Settings → Developer settings → Personal access tokens，勾 `read:packages`）；公开 package 可跳过登录
 
 登录（一次性，提示 Password 时粘贴 PAT）：
 

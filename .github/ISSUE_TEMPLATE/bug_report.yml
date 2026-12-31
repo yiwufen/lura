@@ -1,0 +1,86 @@
+name: Bug 报告
+description: 反馈 Lura 运行、界面、契约或安装升级中的问题
+title: '[Bug]: '
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈问题！请提供足够信息以便复现。
+        如涉及安全漏洞，请勿提交公开 Issue，改用 [Security Advisories](https://github.com/yiwufen/lura/security/advisories/new)。
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: 问题出现的模块
+      options:
+        - CLI
+        - 本地 Web 工作台
+        - dsh 运行时 / node-plugin
+        - Codex 运行时
+        - Antigravity (agy) 运行时
+        - 内置图 / preset
+        - delegate / 市场插件
+        - 安装 / 升级 / 文档
+        - 其他
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统
+      options:
+        - Windows
+        - Linux
+        - macOS
+        - WSL
+        - 其他
+    validations:
+      required: true
+
+  - type: input
+    id: lura_version
+    attributes:
+      label: Lura 版本
+      description: 运行 `lura --version` 或填写源码提交哈希
+      placeholder: v0.13.0
+    validations:
+      required: true
+
+  - type: input
+    id: node_and_runtime
+    attributes:
+      label: Node.js 与运行时版本
+      description: 如 `node -v` 以及所使用的 dsh / codex / agy 版本
+      placeholder: Node v24.x, dsh 0.2.x / codex x.y.z / agy x.y.z
+    validations:
+      required: false
+
+  - type: textarea
+    id: details
+    attributes:
+      label: 问题描述与复现步骤
+      placeholder: |
+        简述现象：
+
+        预期行为：
+
+        实际行为：
+
+        复现步骤：
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志或报告摘录（请勿粘贴密钥/凭据）
+      description: 可附上 `lura doctor`、`lura report` 或终端报错关键片段
+      render: shell
+    validations:
+      required: false

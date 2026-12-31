@@ -1,7 +1,7 @@
 # ux-eval 节点组装叠加：视觉验收人格 + mcp-playwright（浏览器 computer use，含截图视觉能力）。
 # 模型档（vision）不在此处：settings 换文档的路径含机器绝对路径，由 presets install 生成
 # <home>/dsh/model.patch.vision.yml，exec 按 node-spec 的 model 字段组装（design §13.1 v6 增补）。
-# LD_LIBRARY_PATH 为 WSL 本机 chromium 依赖路径——其他机器按需调整（安装后的副本即用户可编辑数据）。
+# 如在无系统级 Chromium 依赖的环境（如精简 Linux/WSL）运行，可在用户目录覆盖副本中按需配置 mcp-playwright 的 env.LD_LIBRARY_PATH。
 - id: system-prompt
   config:
     persona: >-
@@ -20,8 +20,9 @@
         transport: stdio
         command: npx
         args: ['-y', '@playwright/mcp@latest', '--browser', 'chromium', '--headless', '--caps', 'vision']
-        env:
-          LD_LIBRARY_PATH: /home/wsl_ywf/.local/share/dsh-chromium-deps/usr/lib/x86_64-linux-gnu
+        # 如在无系统级浏览器依赖的 Linux/WSL 环境中运行，可在用户目录覆盖副本中按需取消注释并填写依赖目录：
+        # env:
+        #   LD_LIBRARY_PATH: /path/to/chromium-deps/usr/lib/x86_64-linux-gnu
 - id: tool-web
   disabled: true
 - id: tool-jobs

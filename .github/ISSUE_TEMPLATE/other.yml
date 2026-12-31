@@ -1,0 +1,17 @@
+name: 其他问题
+description: 使用疑问、文档反馈或其他不属于 Bug / 功能建议的话题
+title: '[Other]: '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前可先查阅 [docs/usage.md](https://github.com/yiwufen/lura/blob/main/docs/usage.md)。
+        安全漏洞请勿在此提交，请改用 [Security Advisories](https://github.com/yiwufen/lura/security/advisories/new)。
+
+  - type: textarea
+    id: details
+    attributes:
+      label: 详细说明
+      description: 描述你的问题、背景或建议
+    validations:
+      required: true

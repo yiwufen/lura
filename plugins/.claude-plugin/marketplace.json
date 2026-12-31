@@ -1,10 +1,10 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "lura",
-  "description": "Lura agent plugins marketplace (auto-published snapshot from the private source repo)",
+  "description": "Lura agent plugins marketplace (auto-published snapshot from yiwufen/lura)",
   "owner": {
     "name": "yiwufen",
-    "email": "2928475199@qq.com"
+    "email": "95032361+yiwufen@users.noreply.github.com"
   },
   "plugins": [
     {

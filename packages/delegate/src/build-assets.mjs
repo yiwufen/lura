@@ -63,6 +63,7 @@ writeFileSync(
       name: pkg.name,
       version: pkg.version,
       description: pkg.description,
+      license: pkg.license,
       type: pkg.type,
       main: pkg.main,
       types: pkg.types,

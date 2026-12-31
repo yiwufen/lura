@@ -1,6 +1,6 @@
 name: plugins-marketplace
 
-# plugins/ 目录快照发布到公开市场仓（M30）：私有主仓是唯一源，公开仓是纯产物——
+# plugins/ 目录快照发布到公开市场仓（M30）：主仓是唯一源，公开仓是纯产物——
 # 只含当前文件快照、不带源仓历史，可随时删除重建。快照式（而非 git subtree split）
 # 的理由：零历史暴露面——未来 plugins/ 下误提交的内容 revert 即从下次快照消失。
 # 触发语义：仅 plugins/** 变更的 main push；workflow_dispatch 供手动首发/重发。
@@ -16,6 +16,7 @@ permissions:
 
 jobs:
   publish:
+    if: github.repository == 'yiwufen/lura'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
