@@ -45,7 +45,7 @@ website/
 
   新字不在子集里会掉到系统宋体，所以 `render-docs.mjs` 在镜像构建期拿字表核对，缺字就让构建停下并点名是哪几个字。
 
-## 文档同步（闭源：无公开仓库，文档住官网）
+## 文档同步（文档由仓库 docs/usage.md 现场渲染）
 
 源文件是仓库 `docs/usage.md`；**改文档零手工步**——镜像构建期由 Dockerfile builder 阶段自动渲染
 （`.dockerignore` 白名单只放行 `website/` 与 `docs/usage.md`），产物不入 git，无新鲜度门禁可违反。
@@ -63,7 +63,7 @@ node website/scripts/render-docs.mjs   # 产物 website/docs/usage.html（已 gi
 2. 页内链接逐个有落点（标题一改名，断链第一时间现形）；
 3. 标题用字都在字体子集的字表里（见「主题与标题字体」）。
 
-`design.md` / `implementation.md` 默认**不发布**（内部设计真理；闭源策略下公开全套设计推导是独立决策，要发布时在脚本 PAGES 里加一行）。
+`design.md` / `implementation.md` 默认**不发布**到官网（仓库内可读；要在官网发布时在脚本 PAGES 里加一行）。
 
 ## 设计红线（改站前必读）
 
@@ -72,7 +72,7 @@ node website/scripts/render-docs.mjs   # 产物 website/docs/usage.html（已 gi
 3. **欲望叙事主线**：主标「把任务交出去，把经过验证的交付收回来」——卖目的地，不卖病；痛点区是可信性桥段（「为什么裸 agent 兑现不了」），不是开场。
 4. **没有的数据不冒充**：star 数、用户数、录屏未就绪时不放占位假图，用文字实录顶位。
 5. **无「证据区」**（用户拍板）：访客不对声明逐条开庭，挂「证据」招牌的专区是防御性排版。可信度织进全页——机制讲透（看懂即信一半）、文案嵌具体数字、npm 分发面可验证；真跑素材以「一次交付，长这样」示例区呈现，叙事是产品展示，不是法庭抗辩。
-6. **闭源策略**（用户拍板）：代码不公开、无公开仓库——官网**零 GitHub 链接**；使用手册住官网 `/docs/`（`design.md`/`implementation.md` 不发布）；事实徽标只说真话（不放「文档全公开」「源码可通读」类假话）。
+6. **历史约束说明（开源前曾采用闭源策略）**：早期官网按闭源口径建设（零 GitHub 链接、使用手册住官网 `/docs/`）；仓库现已开源，后续改版可按需补充开源仓库链接。
    - **2026-11-12 补注（发布视频挂载裁决）**：示例区发布视频的落版画面含插件市场 URL——属**视频内容**而非站内链接，站点自身仍零 GitHub 链接/文字引用；视频自托管 `assets/video/launch.mp4`，不外链任何 GitHub 资源。
    - **2026-11-23 补注（解说版换装）**：示例区视频换为 60 秒原速解说版（原挂的 35.7s 为同一支片的加速版；画面同源，新增解说与垫乐音轨），同名自托管文件整体替换——落版画面仍含插件市场 URL（同上条：属视频内容，站点自身仍零 GitHub 链接）；主 README / 插件 README 的公开直链随版换新。
    - **2026-12-04 补注（网页编码）**：同一支 60 秒解说版换为网页编码——1080p H.264（CRF 23）+ AAC 128 kbps，7.4 MB，moov 前置；内容不变，57.7 MB 的母版不再入库（需要时从 git 历史取）。
@@ -116,7 +116,7 @@ docker run -d -p 8080:80 lura-web   # http://127.0.0.1:8080
 拉取 CI 镜像（push main 自动构建推送，`.github/workflows/website-image.yml`）；**完整部署文档**（ghcr 登录 / Caddy 域名绑定 / compose / 更新回滚 / 排查）见 [DEPLOY.md](DEPLOY.md)：
 
 ```bash
-# 私有 package：首次用 PAT（read:packages）登录
+# 若 package 为私有：首次用 PAT（read:packages）登录
 echo <PAT> | docker login ghcr.io -u yiwufen --password-stdin
 docker pull ghcr.io/yiwufen/lura-web:latest
 docker run -d -p 80:80 ghcr.io/yiwufen/lura-web:latest
@@ -133,5 +133,5 @@ docker run -d -p 80:80 ghcr.io/yiwufen/lura-web:latest
 ## 待办资产
 
 - [ ] code-loop 真跑完整录屏（可选：示例区已上线两个 ux-loop 交互回放（2026-09-14），录屏降为锦上添花；再上视频沿用现有做法——1080p 网页编码，单文件控制在 10 MB 以内）
-- [ ] 域名定后：根 `README.md` 的文档链接从仓库相对路径改为官网 `/docs/` 绝对地址（闭源后仓库路径外网不可达），website 补 canonical / og:url
+- [ ] 域名定后：website 补 canonical / og:url，按需在根 `README.md` 补充官网 `/docs/` 链接
 - [ ] i18n（中文首发；出现真实英文受众需求时再引入，不为可能性付复杂度）

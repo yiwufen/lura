@@ -118,7 +118,7 @@ console.log(`端点 ${jobs.filter((j) => j.kind !== 'artifact').length} 个 + �
 
 let homePrefix = null;
 try {
-  homePrefix = (await getJson('/api/projects')).home; // 如 /home/wsl_ywf/.dsh-orchestra → 取其仓库根前的用户目录
+  homePrefix = (await getJson('/api/projects')).home; // 如 /home/user/.dsh-orchestra → 取其仓库根前的用户目录
   homePrefix = homePrefix.split('/.dsh-orchestra')[0];
 } catch { /* home 缺席则无从改写，扫描兜底 */ }
 const SECRET_PATTERNS = [

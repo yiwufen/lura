@@ -21,7 +21,7 @@ import {
 
 test('dshsessions: projectKey 基本向量（分隔符折叠/安全字符直通/-- 包裹）', () => {
   strictEqual(projectKey('/home/u/proj'), '--home-u-proj--');
-  strictEqual(projectKey('/home/wsl_ywf/.dsh-orchestra/projects/demo/repo'), '--home-wsl_ywf-.dsh-orchestra-projects-demo-repo--');
+  strictEqual(projectKey('/home/user/.dsh-orchestra/projects/demo/repo'), '--home-user-.dsh-orchestra-projects-demo-repo--');
   strictEqual(projectKey('C:\\Users\\x\\proj'), '--C-Users-x-proj--');
   strictEqual(projectKey('/'), '--root--');
   strictEqual(projectKey('//a'), '--a--');
