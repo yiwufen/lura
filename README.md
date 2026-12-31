@@ -126,5 +126,6 @@ git diff main...run/RUN_ID/mainline
 - **日常使用**　[控制用量](docs/usage.md#花费与预算) · [附件与多模态输入](docs/usage.md#附件与多模态输入) · [中断与恢复](docs/usage.md#中断恢复与人工门禁) · [调整流程后继续](docs/usage.md#调整流程后继续) · [运行中调整参数](docs/usage.md#运行中调整节点参数) · [故障排查](docs/usage.md#故障排查) · [升级](docs/usage.md#升级)
 - **定制流程**　[命令参考](docs/usage.md#命令参考) · [内置图](docs/usage.md#内置图) · [自建图](docs/usage.md#自建图指南) · [自建 preset](docs/usage.md#自建-preset-指南)
 - **参与开发**　[设计](docs/design.md) · [架构决策](docs/decisions.md) · [实现](docs/implementation.md) · [节点协议](docs/node-protocol.md) · [评估](eval/README.md) · [路线图](docs/roadmap.md) · [协作约定](AGENTS.md)
+- **社区与维护**　[参与贡献](CONTRIBUTING.md) · [发布流程](RELEASING.md) · [安全策略](SECURITY.md) · [行为准则](CODE_OF_CONDUCT.md) · [问题反馈](https://github.com/yiwufen/lura/issues/new/choose)
 
 [@lihangcz/lura](https://www.npmjs.com/package/@lihangcz/lura) · [Apache-2.0](LICENSE) · 演示视频保留了更名前的界面。

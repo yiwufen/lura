@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用手册（CLI / 工作台 / 排障）
+    url: https://github.com/yiwufen/lura/blob/main/docs/usage.md
+    about: 发起任务、常见报错、升级与权限说明
+  - name: 安全漏洞私密报告
+    url: https://github.com/yiwufen/lura/security/advisories/new
+    about: 请勿在公开 Issue 中提交可利用的安全漏洞，详见 SECURITY.md
