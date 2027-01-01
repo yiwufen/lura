@@ -23,13 +23,14 @@ Lura 给自己的图库加了归档功能。第一版里，归档的流程会从
 
 ### 1 · 选一个运行时
 
-已经在用 dsh、Codex CLI 或 Antigravity CLI？直接到第 2 步。首次配置时，任选其一。
+已装 dsh 请先核对[支持的版本](docs/usage.md#装-dsh-与配模型凭据)。已装 Codex CLI 或 Antigravity CLI 可直接到第 2 步。首次配置时，任选其一。
 
 <details>
-<summary><strong>dsh 0.2+</strong>（默认）</summary>
+<summary><strong>dsh 0.4.0-rc.2</strong>（默认）</summary>
 
 ```bash
-npm install -g @deepseek-ai/dsh@latest
+npm install -g @deepseek-ai/dsh@0.4.0-rc.2
+dsh --version
 dsh web
 ```
 

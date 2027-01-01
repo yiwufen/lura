@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { FrozenGraph } from '../graph/loader.ts';
 import { effectiveNodeRuntime, getRuntime, involvedRuntimes, parseRuntimeId, runtimeSupportsBlackboxImages, type RuntimeId } from '../nodespec/runtime.ts';
+import { dshUpgrade, DSH_INSTALL } from '../nodespec/dsh-policy.ts';
 import { agentBaseModel } from '../nodespec/install.ts';
 import { profilePatchPathIn, readModelCatalog, catalogIds, checkVisionRequirement, splitComposite } from '../nodespec/dshmodels.ts';
 import type { Envelope, NodeParamsRevisedEvent } from '../events/types.ts';
@@ -73,9 +74,12 @@ export interface RuntimeContext {
 export function checkRuntimeTarget(runtime: RuntimeId, nodes: string, ctx: RuntimeContext) {
   const probe = getRuntime(runtime).probe({ dshHome: ctx.dshHome });
   const label = `节点 ${nodes}（${runtime}）`;
-  if (!probe.installed) throw new Error(`${label}：${runtime} 环境检查未过：未定位到 ${runtime} 命令`);
+  if (!probe.installed) {
+    const install = runtime === 'dsh' ? `\n请运行 ${DSH_INSTALL}` : '';
+    throw new Error(`${label}：${runtime} 环境检查未过：未定位到 ${runtime} 命令${install}`);
+  }
   if (runtime === 'dsh' && probe.supported !== true) {
-    throw new Error(`${label}：dsh 环境检查未过：需要 dsh ≥0.2，当前 ${probe.version ?? '版本未知'}`);
+    throw new Error(`${label}：dsh 环境检查未过：${dshUpgrade(probe.version)}`);
   }
   const enhanced = !ctx.noPlugin && probe.enhanced;
   if (ctx.hasNativeImages && !runtimeSupportsBlackboxImages(runtime) && !enhanced) {

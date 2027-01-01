@@ -22,6 +22,19 @@ export function tmpRoot(t: TestContext): string {
   return dir;
 }
 
+export function writeDshHost(root: string, version = '0.2.2-rc.2', zod = '4.6.6'): void {
+  const manifest = (dir: string, name: string, v: string) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version: v }));
+  };
+  manifest(root, '@deepseek-ai/dsh', version);
+  for (const part of ['base', 'agent', 'llm', 'token-meter', 'session-projection', 'user-approval']) {
+    const name = '@deepseek-ai/dsh-' + part;
+    manifest(join(root, 'node_modules', name), name, version);
+  }
+  manifest(join(root, 'node_modules', 'zod'), 'zod', zod);
+}
+
 /**
  * 发包 preset 声明 requires:[dsh]，loader 静态验证只查 PATH 存在性（pathEnvChecker，
  * design §6.2 第五条）；FAKE e2e 从不真调 dsh，而 CI runner 无 dsh——存在性桩进 PATH。
@@ -30,10 +43,11 @@ export function tmpRoot(t: TestContext): string {
  * 写 shebang 假体；PATH 前插分隔符按平台取。
  */
 export function stubDshOnPath(): void {
-  const pkg = join(tmpdir(), 'lura-fake-dsh-pkg');
+  const pkg = mkdtempSync(join(tmpdir(), 'lura-fake-dsh-pkg-'));
+  process.on('exit', () => rmSync(pkg, { recursive: true, force: true }));
   const dir = join(pkg, 'bin');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0' }));
+  writeDshHost(pkg);
   if (process.platform === 'win32') {
     writeFileSync(join(dir, 'dsh.cmd'), '@echo off\r\nexit /b 0\r\n');
   } else {

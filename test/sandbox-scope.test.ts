@@ -17,7 +17,7 @@ import { artifactsRef, revParse } from '../src/repo/refs.ts';
 import { git } from '../src/repo/git.ts';
 import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
-import { makeFakeBin, makeSrcRepo, tmpRoot } from './helpers.ts';
+import { makeFakeBin, makeSrcRepo, tmpRoot, writeDshHost } from './helpers.ts';
 import type { TestContext } from 'node:test';
 
 /**
@@ -50,7 +50,7 @@ interface SpawnRecord {
 function installFakeDsh(t: TestContext, dump: string): string {
   const root = tmpRoot(t);
   const bin = join(root, 'bin');
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0' }));
+  writeDshHost(root);
   makeFakeBin(bin, 'dsh', `
     const fs = require('node:fs');
     fs.appendFileSync(${JSON.stringify(dump)}, JSON.stringify({

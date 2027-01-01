@@ -340,7 +340,7 @@ export function startWebServer(opts: {
   function inspectLaunch(graph: string, runtime: RuntimeId, delta: NodeParamDelta, fake = false, allowFile = false) {
     if (!graph && hasAnyParam(delta)) throw new RunHttpError('节点参数覆盖需要显式 graph（缺省路径由 composer 现场构图）');
     const params = mergeNodeParams({}, delta);
-    const options = { ...checkOptions, graph, runtime, allowFile, params, enforceRuntimeVersion: true };
+    const options = { ...checkOptions, graph, runtime, allowFile, params };
     const check = fake ? { runtime, warnings: [] } as ReturnType<typeof checkLaunch> : checkLaunch(options);
     // Template failures carry guidance even when the graph cannot be frozen.
     if (check.block && (!graph || ['registry-unreadable', 'graph-unavailable', 'preset-missing', 'preset-version', 'patch-missing'].includes(check.block.kind))) {

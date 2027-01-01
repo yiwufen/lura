@@ -46,7 +46,7 @@
 - Node.js 24 或更高
 - git，在 PATH 里
 - 节点运行时至少装一个，发起时选默认运行时（`--runtime`，缺省 dsh）：
-  - dsh 0.2 或更高，在 PATH 里。每个节点都是一次 dsh 进程，装法见下一小节。版本太旧会在启动前被拒绝，并提示升级
+  - dsh 在 PATH 里。支持 0.2.2-rc.2 至 rc.5、0.3.0-rc.1 至 rc.5、0.4.0-rc.1 至 rc.2，见下一小节。
   - Codex CLI，在 PATH 里（可选的第二运行时；只装它不装 dsh 也能跑，发起时带 `--runtime codex`）。装法见[装 Codex](#装-codex可选第二运行时)；没装不影响 dsh 运行时
   - Antigravity CLI（`agy`），在 PATH 里（可选的第三运行时；只装它不装 dsh 也能跑，发起时带 `--runtime agy`）。装法见[装 Antigravity](#装-antigravity可选第三运行时)；没装不影响其他运行时
 - 可选：pnpm。装了它，`presets install` 会把节点代理插件接进 dsh（dsh 运行时的增强模式）；没装也能用，只是退回黑盒模式，按退出码和时限判断节点成败，用量归因没那么细。Codex 与 Antigravity 运行时不用它——桥接随 Lura 发布包一起装
@@ -57,8 +57,12 @@ Windows 上推荐用 WSL2。Windows 原生已适配，但不稳定，存在潜�
 ### 装 dsh 与配模型凭据
 
 ```bash
-npm install -g @deepseek-ai/dsh@latest
+npm install -g @deepseek-ai/dsh@0.4.0-rc.2
+dsh --version
+lura doctor
 ```
+
+dsh 0.2.2-rc.1 的核心组件依赖受影响的 Zod 4.4.3。Lura 检查实际宿主和核心组件解析的 Zod（4.6.6 及以上 4.x 正式版）。版本未知、未经核验或依赖不符时，dsh 节点、图工坊和 dsh profile 装配会被阻止。升级后重启网页服务，运行 `lura presets install` 再续跑原任务。只用 Codex 或 Antigravity 的图无需 dsh。
 
 API key 也归 dsh 管，怎么配见[模型与凭据](#模型与凭据)。
 
@@ -657,7 +661,7 @@ zai-coding-cn
 usage: doctor [--verify] [--fix] [--home <dir>]
 ```
 
-检查节点运行时配好没有：dsh 这边逐项查，再依次报告 Codex 与 Antigravity 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 0.2 以上（没装 dsh 但 Codex 或 Antigravity 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex` 或 `--runtime agy`；三者都没有才是红项）；注册表先报一行随包几个 + 用户几个，再把 `<home>/presets/` 里和官方同名的副本逐个判身份——安装后没改过的报一行中性提示（已由随包接管，`presets install --reset-official` 可清理），改过的报 `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install --reset-official`；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh 时，dsh 侧那几项整段跳过，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看其余运行时段和注册表对账。
+检查节点运行时配好没有：dsh 这边逐项查，再依次报告 Codex 与 Antigravity 运行时的状态。装完先跑一次，几秒钟跑完，不花 token。dsh 这边查的是：找不找得到 dsh、版本是不是 已核验版本且核心依赖符合要求（没装 dsh 但 Codex 或 Antigravity 可用是黄项——缺省运行时不可用，发起时加 `--runtime codex` 或 `--runtime agy`；三者都没有才是红项）；注册表先报一行随包几个 + 用户几个，再把 `<home>/presets/` 里和官方同名的副本逐个判身份——安装后没改过的报一行中性提示（已由随包接管，`presets install --reset-official` 可清理），改过的报 `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install --reset-official`；orchestra-node profile 的 patch 和全局缺省模型；模型目录；有没有互相矛盾的配置（0.1.x 时代留下的 settings、配在别的 profile 里的第三方模型）；凭据文件在不在；pi-ai 的数据源。有问题退出码 1。本机没装 dsh 时，dsh 侧那几项整段跳过，不算问题（`--fix` / `--verify` 同样跳过）——这时退出码只看其余运行时段和注册表对账。
 
 - `--verify`：再跑一次 `dsh --dump-config`，核对上面那些模型配置真的被注进去了。
 - `--fix`：把别的 profile（主要是 dsh web）里的 `llm-pi-ai` 配置抄进 orchestra-node 的 patch。provider 合并，同名的以源为准，Lura 自己有的保留，源里删掉的不跟着删；全局缺省只补空缺，不覆盖已有值。`presets install` 也会做同样的同步，所以在 dsh web 里改过模型配置以后，跑一次 `doctor --fix` 就行。
@@ -1005,7 +1009,7 @@ refs/run/<id>/input             # 用户输入快照：task.md + manifest.json +
 
 | 报错 | 怎么办 |
 |---|---|
-| `dsh <版本> < 0.2：Lura 仅支持 dsh ≥0.2…` | dsh 太旧。升级 dsh（`npm install -g @deepseek-ai/dsh@latest`），或者降级 Lura |
+| `dsh … 未通过宿主或 Zod 依赖检查` | 用 `npm install -g @deepseek-ai/dsh@0.4.0-rc.2` 安装已核验版本，运行 `dsh --version` 和 `lura doctor` 检查 PATH，重启网页服务 |
 | `检测到 llm-pi-ai 配置在别处…` / `检测到 dsh 0.1.x 时代的 ~/.dsh/settings.yaml` | dsh 0.2 以后模型配置按 profile 存。跑 `presets install` 或 `doctor --fix`，它会把 dsh web 那边的模型配置抄过来，再跑 `doctor` 确认 |
 | `preset '<id>' missing node.patch.yml at …` | 这个副本不完整，多半是 `<home>/presets/<id>` 里的定制副本：补齐 `node.patch.yml`，或删掉该副本目录改用随包版本 |
 | `preset '<id>' not installed (looked in <用户目录> + 随包)` | 图引用的 preset 既不在随包也不在用户目录：自定义 preset 放进 `<home>/presets/`，或用 `--presets` 指到正确目录 |

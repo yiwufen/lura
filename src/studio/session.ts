@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { loadGraph } from '../graph/loader.ts';
 import { graphCatalog } from '../graph/resolve.ts';
 import { graphCatalogLines, rosterEntries, rosterLines, type GraphCatalogEntry, type RosterEntry } from '../job/compose.ts';
+import { checkRuntimeTarget } from '../scheduler/params.ts';
 import { realNodeExecutable } from '../scheduler/exec.ts';
 import { escalateKill } from '../scheduler/process.ts';
 import { spawnPlan } from '../pathenv.ts';
@@ -156,6 +157,7 @@ export class StudioSession {
 
   /** 发一轮：组装 task → spawn 受管子进程（回合完成 = 进程退出）→ 回读工件验证 */
   async send(userMessage: string, opts: { timeoutMs?: number } = {}): Promise<StudioTurnResult & { artifact: StudioArtifact }> {
+    if (!this.fake) checkRuntimeTarget('dsh', 'composer', { dshHome: this.dshHome });
     mkdirSync(this.dir, { recursive: true });
     const turn = this.turns() + 1;
     const prev = this.artifact();

@@ -1137,8 +1137,8 @@ test('web-ui 正常启动不占位；缺命令、版本过旧和缺模板给对�
   assert.equal(launchGuide({ warnings: [] }), null);
   for (const block of [{ kind: 'dsh-missing' }, { kind: 'version-unsupported', version: '0.1.0' }] as const) {
     const guide = launchGuide({ block, warnings: ['credentials-unconfirmed'] })!;
-    assert.match(guide.title, block.kind === 'dsh-missing' ? /找不到 dsh/ : /0\.1\.0.*0\.2/);
-    assert.ok(guide.steps.some(s => typeof s !== 'string' && s.command === 'npm install -g @deepseek-ai/dsh@latest'));
+    assert.match(guide.title, block.kind === 'dsh-missing' ? /找不到 dsh/ : /0\.1\.0.*Zod/);
+    assert.ok(guide.steps.some(s => typeof s !== 'string' && s.command === 'npm install -g @deepseek-ai/dsh@0.4.0-rc.2'));
     assert.doesNotMatch(guide.title, /凭据|密钥/);
   }
   // ADR-036：内置模板随包永远在场——随包模板自身坏形 = 安装包问题，指向重装 Lura；不再是「没装模板」

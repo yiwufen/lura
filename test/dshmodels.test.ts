@@ -2,7 +2,7 @@ import { test, type TestContext } from 'node:test';
 import { strictEqual, deepStrictEqual, ok } from 'node:assert';
 import { mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpRoot } from './helpers.ts';
+import { tmpRoot, writeDshHost } from './helpers.ts';
 import {
   agentDefaultModelEntry,
   catalogIds,
@@ -183,21 +183,43 @@ test('dshmodels: profile patch 读取矩阵——缺席/非数组/坏条目跳�
   deepStrictEqual(readProfilePatch(tmp), [], '非数组文档 = 空数组');
 });
 
-test('dshmodels: dshVersionInfo——包根 package.json version 窗口判定（≥0.2；1.x 视为窗口内）', async (t: TestContext) => {
+test('dshmodels: dshVersionInfo——包根 package.json version 窗口判定（核实已安装的宿主和依赖）', async (t: TestContext) => {
   const root = tmpRoot(t);
   const mk = (version: string): string => {
     const pkg = join(root, `dsh-${version.replace(/[^0-9]/g, '_')}`, 'bin');
     mkdirSync(pkg, { recursive: true });
     writeFileSync(join(pkg, 'dsh'), '#!/bin/sh\n');
-    writeFileSync(join(pkg, '..', 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version }));
+    writeDshHost(join(pkg, '..'), version);
     return pkg;
   };
   strictEqual(dshVersionInfo('/nonexistent'), null, '未装 = null');
   const old = dshVersionInfo(mk('0.1.5-rc.1'));
   strictEqual(old?.supported, false, '0.1.x 窗口外');
   strictEqual(old?.version, '0.1.5-rc.1');
-  strictEqual(dshVersionInfo(mk('0.2.2-rc.1'))?.supported, true, '0.2.x 窗口内');
-  strictEqual(dshVersionInfo(mk('1.0.0'))?.supported, true, '1.x 视为窗口内（canary 负责发现 1.x 断裂）');
+  for (const version of ['0.2.2-rc.1', '0.2.2-alpha.3', '0.4.1-alpha.2', '1.0.0']) {
+    strictEqual(dshVersionInfo(mk(version))?.supported, false, version);
+  }
+  for (const version of ['unknown', '0.2', '0.2.2-rc.02', '0.2.2-rc.2junk!']) {
+    strictEqual(dshVersionInfo(mk(version)), null, version);
+  }
+  for (const version of ['0.2.2-rc.2', '0.3.0-rc.4', '0.4.0-rc.2']) {
+    const bin = mk(version);
+    strictEqual(dshVersionInfo(bin)?.supported, true);
+    writeDshHost(join(bin, '..'), version, '4.4.3');
+    strictEqual(dshVersionInfo(bin)?.supported, false);
+  }
+
+  const nested = mk('0.2.2-rc.3');
+  const local = join(nested, '..', 'node_modules', '@deepseek-ai', 'dsh-agent', 'node_modules', 'zod');
+  mkdirSync(local, { recursive: true });
+  for (const version of ['4.6.5', '4.6.6-rc.1', 'unknown']) {
+    writeFileSync(join(local, 'package.json'), JSON.stringify({ name: 'zod', version }));
+    strictEqual(dshVersionInfo(nested)?.supported, false, version);
+  }
+  writeFileSync(join(local, 'package.json'), JSON.stringify({ name: 'zod', version: '4.6.7' }));
+  strictEqual(dshVersionInfo(nested)?.supported, true);
+  writeFileSync(join(local, 'package.json'), '{}');
+  strictEqual(dshVersionInfo(nested), null);
 
   const badPkg = mk('0.2.0');
   writeFileSync(join(badPkg, '..', 'package.json'), '{ not json');
@@ -311,7 +333,7 @@ function fakeDsh(t: TestContext, moduleSource?: string): { bin: string; profileP
   const bin = join(pkg, 'bin');
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, 'dsh'), '#!/bin/sh\n');
-  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0' }));
+  writeDshHost(pkg);
   if (moduleSource !== undefined) {
     const mod = join(pkg, 'node_modules', '@deepseek-ai', 'dsh-llm-deepseek');
     mkdirSync(mod, { recursive: true });

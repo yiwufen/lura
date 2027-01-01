@@ -203,6 +203,7 @@ export function installPresets(opts: {
   home?: string;
   presetsDir?: string;
   resetOfficial?: boolean;
+  skipDsh?: boolean;
   profilePatch?: string;
   dshHomeDir?: string;
 } = {}): InstallResult {
@@ -248,9 +249,13 @@ export function installPresets(opts: {
   }
 
   const patchFile = opts.profilePatch ?? profilePatchPath();
-  mkdirSync(dirname(patchFile), { recursive: true });
-  const migratedFrom = migrateLegacyModelSettings(home, patchFile);
-  const sync = syncProviderConfigFromProfiles(patchFile, { dshHomeDir: opts.dshHomeDir });
+  let migratedFrom: string | null = null;
+  let sync: ProviderSyncResult = { sources: [], updatedProviders: [], filledDefaultModel: null };
+  if (!opts.skipDsh) {
+    mkdirSync(dirname(patchFile), { recursive: true });
+    migratedFrom = migrateLegacyModelSettings(home, patchFile);
+    sync = syncProviderConfigFromProfiles(patchFile, { dshHomeDir: opts.dshHomeDir });
+  }
   return {
     home,
     presetsDir,

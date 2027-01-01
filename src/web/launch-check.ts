@@ -64,7 +64,6 @@ interface CheckOptions {
   allowFile?: boolean;
   runtime?: RuntimeId;
   params?: NodeParamSet;
-  enforceRuntimeVersion?: boolean;
 }
 
 export function launchGraphSource(opts: CheckOptions): { file: string; text: string } {
@@ -157,7 +156,7 @@ function checkRuntime(runtime: RuntimeId, nodes: string[], opts: CheckOptions, h
   }
   const ver = dshVersionInfo(opts.pathEnv);
   if (ver && !ver.supported) return { ...result, block: { kind: 'version-unsupported', version: ver.version } };
-  if (!ver && opts.enforceRuntimeVersion) return { ...result, block: { kind: 'dsh-version-unconfirmed' } };
+  if (!ver) return { ...result, block: { kind: 'dsh-version-unconfirmed' } };
   if (!opts.studio) {
     const issues = dshEnvIssues({ profilePatch: profilePatchPathIn(home), dshHomeDir: home }, ver);
     for (const issue of issues) {
@@ -165,6 +164,5 @@ function checkRuntime(runtime: RuntimeId, nodes: string[], opts: CheckOptions, h
     }
   }
   if (!credentialFile(home).present) result.warnings.push('credentials-unconfirmed');
-  if (!ver) result.warnings.push('version-unknown');
   return result;
 }

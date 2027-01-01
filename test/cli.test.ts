@@ -4,7 +4,7 @@ import { execFile, spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { ok, strictEqual, deepStrictEqual } from 'node:assert';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { makeFakeBin, makeSrcRepo, stubDshOnPath, tmpRoot, IDENTITY } from './helpers.ts';
+import { makeFakeBin, makeSrcRepo, stubDshOnPath, tmpRoot, writeDshHost, IDENTITY } from './helpers.ts';
 import type { TestContext } from 'node:test';
 import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
@@ -78,12 +78,39 @@ test('cli: run --fake 端到端 delivered，status 展示节点态', async (t: T
   ok(statusRes.stdout.includes('mainline:'), statusRes.stdout);
 });
 
+test('dsh preflight blocks old and unknown hosts before dispatch, profile setup or verification', async t => {
+  const root = tmpRoot(t);
+  const bin = join(root, 'bin');
+  const home = join(root, 'home');
+  const src = join(root, 'src');
+  const marker = join(root, 'invoked');
+  await makeSrcRepo(src, { 'README.md': 'base' });
+  makeFakeBin(bin, 'dsh', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'called')`);
+  const env = { DSH_HOME: join(root, 'profile'), PATH: [bin, process.env.PATH].join(process.platform === 'win32' ? ';' : ':') };
+  for (const version of ['0.2.2-rc.1', 'unknown']) {
+    writeDshHost(root, version);
+    for (const args of [
+      ['run', '--graph', 'code-single', '--project', 'blocked', '--source', src, '--task', 'test', '--no-plugin'],
+      ['doctor', '--verify', '--fix'],
+      ['presets', 'install'],
+    ]) {
+      const result = await sh(process.execPath, [CLI, ...args, '--home', home], { env });
+      const output = result.stdout + result.stderr;
+      ok(output.includes('npm install -g @deepseek-ai/dsh@0.4.0-rc.2'), output);
+      strictEqual(result.code === 0, args[0] === 'presets', output);
+      strictEqual(existsSync(marker), false);
+      strictEqual(existsSync(join(env.DSH_HOME, 'profiles', 'orchestra-node')), false);
+    }
+  }
+});
+
 test('cli: 真实图启动前说明 Windows 权限，桩命令完成 Git 和文件交付', async t => {
   const root = tmpRoot(t);
   const src = join(root, 'src');
   const bin = join(root, 'bin');
   const home = join(root, 'home');
   await makeSrcRepo(src, { 'app.txt': 'base' });
+  writeDshHost(root);
   const shim = makeFakeBin(bin, 'dsh', `
     const expected = process.platform === 'win32' ? 'danger-full-access' : 'read-only';
     require('node:assert/strict').equal(process.env.DSH_PERMISSION_MODE, expected);

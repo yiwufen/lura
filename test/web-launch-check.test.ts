@@ -2,7 +2,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpRoot } from './helpers.ts';
+import { tmpRoot, writeDshHost } from './helpers.ts';
 import { EventLog } from '../src/events/log.ts';
 import type { RunDetail } from '../src/web/ui/api.ts';
 import { repoPresetsDir } from '../src/nodespec/install.ts';
@@ -31,8 +31,8 @@ function fixture(t: TestContext) {
   mkdirSync(pathEnv);
   mkdirSync(dshHome);
   writeFileSync(join(pathEnv, 'dsh'), '');
-  const version = (v: string) => writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: v }));
-  version('0.2.2-rc.1');
+  const version = (v: string) => writeDshHost(root, v);
+  version('0.2.2-rc.2');
   const composer = join(home, 'presets', 'composer');
   const install = () => {
     mkdirSync(composer, { recursive: true });
@@ -49,15 +49,35 @@ test('web 预检：命令缺席、旧版本、未知版本与凭据文件缺席�
   version('0.1.8');
   assert.deepEqual(checkLaunch(opts).block, { kind: 'version-unsupported', version: '0.1.8' });
   version('unknown');
-  assert.equal(checkLaunch(opts).block, undefined);
-  assert.ok(checkLaunch(opts).warnings.includes('version-unknown'));
-  version('0.2.0');
+  assert.equal(checkLaunch(opts).block?.kind, 'dsh-version-unconfirmed');
+  assert.equal(checkLaunch({ ...opts, studio: true }).block?.kind, 'dsh-version-unconfirmed');
+  version('0.2.2-rc.2');
   assert.equal(checkLaunch(opts).block, undefined);
   assert.deepEqual(checkLaunch(opts).warnings, ['credentials-unconfirmed']);
   assert.ok(!existsSync(join(opts.dshHome, '.credentials.yaml')));
   // 空占位文件即可消除缺席提示，检查不验证内容。
   writeFileSync(join(opts.dshHome, '.credentials.yaml'), '');
   assert.deepEqual(checkLaunch(opts).warnings, []);
+});
+
+test('mixed launch blocks an affected dsh node and ignores an unused dsh default', t => {
+  const { opts, version } = fixture(t);
+  version('0.2.2-rc.1');
+  writeFileSync(join(opts.pathEnv, 'codex'), '');
+  setCodexVersionOverride({ version: '0.179.0' });
+  setCodexAuthOverride(true);
+  t.after(() => {
+    setCodexVersionOverride(undefined);
+    setCodexAuthOverride(undefined);
+  });
+  const graph = 'code-loop';
+  const mixed = checkLaunch({ ...opts, graph, runtime: 'codex', params: { nodeRuntimes: { dev: 'dsh' } } });
+  assert.equal(mixed.block?.kind, 'version-unsupported');
+  assert.deepEqual(mixed.runtimeChecks?.dsh?.nodes, ['dev']);
+  const allCodex = checkLaunch({ ...opts, graph, runtime: 'dsh',
+    params: { nodeRuntimes: { requirement: 'codex', dev: 'codex', verify: 'codex' } } });
+  assert.equal(allCodex.block, undefined);
+  assert.equal(allCodex.runtimeChecks?.dsh, undefined);
 });
 
 test('web 预检：自动只查第一跳，显式图查自身，区分注册表、版本与装配文件；空 home 由随包供给（ADR-036）', t => {
@@ -127,7 +147,7 @@ test('web 预检：GET 限命名图，POST 不信旧结果或客户端结论，�
   assert.equal((await read()).block, undefined);
   install();
   assert.equal((await read()).block, undefined);
-  version('0.1.9');
+  version('0.2.2-rc.1');
   for (const route of ['/projects/demo/runs', '/studio/sessions']) {
     const response = await fetch(url + route, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -152,7 +172,7 @@ test('web 预检：Windows 实际权限策略不变，但预检不再产生权�
   writeFileSync(join(opts.dshHome, '.credentials.yaml'), '');
   const check = (graph?: string) => checkLaunch({ ...opts, graph, presetsDir: repoPresetsDir() });
   setPlatformDialectOverride('win32');
-  for (const v of ['0.2.2-rc.1', '0.3.0-rc.4']) {
+  for (const v of ['0.2.2-rc.2', '0.3.0-rc.4']) {
     version(v);
     for (const graph of [undefined, 'code-single', 'verify-single', 'code-loop']) {
       const result = check(graph);
@@ -164,7 +184,7 @@ test('web 预检：Windows 实际权限策略不变，但预检不再产生权�
   assert.deepEqual(check().warnings, []);
   assert.deepEqual(checkLaunch({ ...opts, studio: true, presetsDir: repoPresetsDir() }).warnings, []);
   version('unknown');
-  assert.deepEqual(check().warnings, ['version-unknown']);
+  assert.equal(check().block?.kind, 'dsh-version-unconfirmed');
   version('0.3.0-rc.4');
   for (const platform of ['linux', 'darwin'] as const) {
     setPlatformDialectOverride(platform);
@@ -230,7 +250,7 @@ test('web 预检（ADR-032）：Codex 运行时——命令缺席阻断、安装
 test('web API（ADR-032）：launch-check/models 带 runtime；未知运行时 400；POST run 缺 codex 阻断；run 读面带 runtime、会话诚实降级', async t => {
   const { opts, version, install } = fixture(t);
   install();
-  version('0.2.2-rc.1');
+  version('0.2.2-rc.2');
   const bin = join(opts.home, 'bin');
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, 'codex'), '');

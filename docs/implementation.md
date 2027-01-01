@@ -10,7 +10,7 @@
 
 ### 2.1 dsh 运行时
 
-dsh 要求 ≥0.2，运行前检查版本窗口。增强路径使用 `orchestra-node`，黑盒路径使用 `headless`。插件缺席或指定 `--no-plugin` 时仍按退出事实、文件和分支收集。stdout 只供诊断。版本检查、配置和凭据规则见 [ADR-025](./decisions.md#adr-025)，节点协议见 §6.10。
+dsh 运行前按 ADR-025 核验宿主、dsh-base、agent、llm、session-projection、token-meter、user-approval 和各组件实际解析的 Zod 4.6.6 及以上 4.x 正式版。增强路径使用 `orchestra-node`，黑盒路径使用 `headless`。插件缺席或指定 `--no-plugin` 时仍按退出事实、文件和分支收集。stdout 只供诊断。版本检查、配置和凭据规则见 [ADR-025](./decisions.md#adr-025)，节点协议见 §6.10。
 
 ### 2.2 模板、配置与换档
 
@@ -219,7 +219,7 @@ git update-ref refs/run/r1/artifacts $commit            # append-only，单写�
     1. 先计算 `next = mergeNodeParams(currentNodeParams, delta)`，对 `delta` 触及的每个节点 `N` 校验节点存在性（含清除项），非空值才检查预算/时限正整数及 `nodeRuntimes[N] ∈ RUNTIME_IDS`；
     2. 逐节点按 `R = effectiveNodeRuntime(runDefault, next, N)` 校验。以增量是否含该节点的键为准（含 `null`）：有运行时键或型号键才查合并后仍显式指定的型号（`<provider>/<型号>` 且在 `R` 目录中），有运行时键或深度键才查保留的深度（在 `R` 的 `efforts()` 中）。单改深度只取深度词表，不复核旧型号，单改型号不重查旧深度，单改预算/时限不读取目录或深度词表。任一冲突整批拒绝，指明节点、目标底座与同步调整或清除写法（`--node-model N=` / `--node-effort N=`），不隐式删键；
     3. 凡 `delta` 改动了 `nodeRuntimes[N]` 或 `nodeModels[N]`（含 `null` 清除）的节点，按 `R` 目录与 `getRuntime(R).baseModel()` 对 `model_requires: [vision]` 执行 `checkVisionRequirement`（含清除后回退到节点声明或底座默认，分级同发起）；
-    4. 非 `fake` run 经 `delta.nodeRuntimes` 设置或清除覆盖后，检查目标底座 `R` 已安装（`dsh` 须版本 ≥ 0.2）；若 `hasNativeImages` 为真，还须满足 `runtimeSupportsBlackboxImages(R) || (!noPlugin && getRuntime(R).probe().enhanced)`，否则按下述拒收边界处理。
+    4. 非 `fake` run 经 `delta.nodeRuntimes` 设置或清除覆盖后，检查目标底座 `R` 已安装（`dsh` 须通过 ADR-025 宿主检查）；若 `hasNativeImages` 为真，还须满足 `runtimeSupportsBlackboxImages(R) || (!noPlugin && getRuntime(R).probe().enhanced)`，否则按下述拒收边界处理。
   - `drainParamRequests` 的两处调用方同步透传上下文：`src/scheduler/loop.ts` 传入 `opts.fake != null`、`opts.noPlugin === true` 及由 `inputSnapshot` 判定的 `hasNativeImages`；离线 `src/cli.ts` `cmdRevise` 以 `fake = state.run.fake === true`、`noPlugin = false` 调用，且仅当 `!fake && state.run.input !== undefined && delta.nodeRuntimes` 非空时惰性读 `readTaskInput` 判定 `hasNativeImages`。
 - **派发与桩**：`src/scheduler/loop.ts` 在 `dispatch` 中逐节点解析 `nodeRuntime = effectiveNodeRuntime(runtime, state.nodeParams, node.name)`、`adapter = getRuntime(nodeRuntime)`、`enhanced = !opts.noPlugin && adapter.probe().enhanced` 与 `userInput.vision`（按 `nodeRuntime` 目录判断）；真节点 `spawned` 附带解析后的 `model`（覆盖 ?? `spec.model` ?? `adapter.baseModel()`，目录无缺省则省略）；`src/fake/plan.ts` 的 `FakePlan` 增 `runtime?: RuntimeId` 与 `params.runtime?: RuntimeId`，`src/fake/node.ts` 将 `runtime` 写入产物文本供离线断言。
 - **CLI 与 `resumeRun` 的解析与检查顺序（`src/cli.ts`、`src/scheduler/resume.ts`）**：
