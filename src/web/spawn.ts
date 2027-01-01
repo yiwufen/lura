@@ -41,13 +41,20 @@ export function spawnCli(args: readonly string[], dshHome?: string): number {
     windowsHide: true,
     ...(dshHome !== undefined ? { env: { ...process.env, DSH_HOME: dshHome } } : {}),
   });
+  const pid = child.pid;
+  if (pid === undefined) {
+    // Node emits the spawn error asynchronously, even when it never assigned a pid.
+    child.once('error', () => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    });
+    throw new Error('无法启动 Lura CLI');
+  }
   const rec: SpawnRecord = { exited: false, code: null, signal: null, output: '' };
-  if (child.pid !== undefined) {
-    records.set(child.pid, rec);
-    if (records.size > MAX_RECORDS) {
-      const oldest = records.keys().next().value;
-      if (oldest !== undefined) records.delete(oldest);
-    }
+  records.set(pid, rec);
+  if (records.size > MAX_RECORDS) {
+    const oldest = records.keys().next().value;
+    if (oldest !== undefined) records.delete(oldest);
   }
   const drain = (chunk: Buffer): void => {
     if (rec.output.length < MAX_OUTPUT) rec.output += chunk.toString();
@@ -65,5 +72,5 @@ export function spawnCli(args: readonly string[], dshHome?: string): number {
     child.stderr?.destroy();
   });
   child.unref();
-  return child.pid ?? -1;
+  return pid;
 }

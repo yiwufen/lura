@@ -192,7 +192,8 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh', changed: () 
   const title = el('div', { class: 'launchGraphTitle muted' }, [
     '点击节点配置运行时、模型、思考深度、token 上限与时限（不改动 = 跟随节点默认 / 全局基线）',
   ]);
-  root.append(title, svgHolder, cfgBox, chipsBox);
+  const retryCatalog = el('button', { type: 'button', hidden: true }, ['重试读取模型目录']);
+  root.append(title, svgHolder, cfgBox, chipsBox, retryCatalog);
   root.style.display = 'none';
 
   let graphId: string | null = null;
@@ -208,6 +209,19 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh', changed: () 
   let assetsRequest = 0;
   let graphRequest = 0;
   const nodeRuntime = (name: string): RuntimeId => overrides[name]?.runtime ?? runtime;
+
+  function failedCatalogs(): RuntimeId[] {
+    const nodes = selected === null ? reconcileNodes : new Set([...reconcileNodes, selected]);
+    return [...new Set([...nodes].map(nodeRuntime))].filter(id => environments.get(id) === null);
+  }
+
+  retryCatalog.addEventListener('click', () => {
+    for (const id of failedCatalogs()) {
+      environments.delete(id);
+      loadEnvironment(id);
+    }
+    renderCfg();
+  });
 
   function reconcileChoices(name: string, env: ModelEnv): void {
     const override = overrides[name];
@@ -235,6 +249,7 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh', changed: () 
       }
       renderGraph();
       if (selected !== null && nodeRuntime(selected) === id) renderCfg();
+      else retryCatalog.hidden = failedCatalogs().length === 0;
       if (updated) changed();
     });
   }
@@ -335,6 +350,7 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh', changed: () 
   }
 
   function renderCfg(): void {
+    retryCatalog.hidden = failedCatalogs().length === 0;
     const d = doc();
     if (d === null || selected === null || d.nodes[selected] === undefined) {
       cfgBox.replaceChildren();
@@ -371,9 +387,9 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh', changed: () 
     const visionWarn = el('div', { class: 'muted launchVisionWarn' });
     const updateVisionWarn = (): void => {
       const warning = visionOverrideWarning(spec, overrides[name], models);
-      const unavailable = reconcileNodes.has(name) || (models === null && loading.has(id));
+      const unavailable = reconcileNodes.has(name) || (models === null && (loading.has(id) || environments.has(id)));
       visionWarn.textContent = warning ?? (unavailable
-        ? loading.has(id) ? '正在读取模型与深度…' : '无法读取模型目录。请重新检查，或清除此节点的覆盖。'
+        ? loading.has(id) ? '正在读取模型与深度…' : '无法读取模型目录。'
         : '');
       visionWarn.hidden = visionWarn.textContent === '';
     };

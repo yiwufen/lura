@@ -1,5 +1,5 @@
 import { test, type TestContext } from 'node:test';
-import { strictEqual, ok, deepStrictEqual, match } from 'node:assert';
+import { strictEqual, ok, deepStrictEqual, match, rejects } from 'node:assert';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startWebServer } from '../src/web/server.ts';
@@ -12,7 +12,9 @@ import type { RunDetail } from '../src/web/ui/api.ts';
 import { buildLaunchFormData } from '../src/web/ui/launchUpload.ts';
 import { getRuntime } from '../src/nodespec/runtime.ts';
 import type { LaunchCheck } from '../src/web/launch-check.ts';
-import { execFileSync } from 'node:child_process';
+import { createTaskInput } from '../src/repo/task-input.ts';
+import { acquireRunLock } from '../src/scheduler/runlock.ts';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 stubDshOnPath();
 const PRESETS = join(packageRoot(), 'presets');
@@ -300,4 +302,118 @@ test('ADR-041 native image delivery uses the manifest and each effective runtime
   const codexCheck = await allCodex.json() as LaunchCheck;
   strictEqual(codexCheck.inputVision?.imageDelivery, 'native');
   deepStrictEqual(codexCheck.runtimes, ['codex']);
+});
+
+test('launch refreshes a stale model catalog before spawning or writing input', async t => {
+  const ctx = await setup(t);
+  const oldPath = process.env.PATH;
+  const oldMode = process.env.FAKE_CODEX_MODE;
+  process.env.PATH = runtimeFixturePath(join(ctx.home, 'bin'), 'codex', join(import.meta.dirname, 'fixtures', 'fake-codex.mjs'));
+  t.after(() => {
+    process.env.PATH = oldPath;
+    if (oldMode === undefined) delete process.env.FAKE_CODEX_MODE;
+    else process.env.FAKE_CODEX_MODE = oldMode;
+  });
+  const url = `${ctx.base}/api/projects/input-web/runs`;
+  const form = { graph: 'code-loop', task: 'catalog changes', nodeRuntimes: { dev: 'codex' as const }, nodeModels: { dev: 'codex/gpt-fake' } };
+  const query = 'graph=code-loop&nodeRuntimes=dev=codex&nodeModels=dev=codex/gpt-fake';
+  const statuses: number[] = [];
+  const childPids: number[] = [];
+  for (const multipart of [false, true]) {
+    delete process.env.FAKE_CODEX_MODE;
+    strictEqual((await fetch(`${ctx.base}/api/launch-check?${query}`)).status, 200);
+    process.env.FAKE_CODEX_MODE = 'no-models';
+    const res = await fetch(url, multipart ? {
+      method: 'POST', body: buildLaunchFormData({ ...form, attachments: [{ name: 'note.txt', mediaType: 'text/plain' }] }, [new Blob(['note'])]),
+    } : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form),
+    });
+    statuses.push(res.status);
+    const result = await res.json() as { pid?: number; error?: string };
+    if (result.pid !== undefined) {
+      childPids.push(result.pid);
+      // Let the unexpected child finish before resetting the fixture environment.
+      for (let i = 0; i < 100; i++) {
+        const child = await (await fetch(`${ctx.base}/api/spawns/${result.pid}`)).json() as { exited?: boolean };
+        if (child.exited) break;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+    } else {
+      match(result.error ?? '', /未知模型/);
+    }
+  }
+  deepStrictEqual(statuses, [400, 400]);
+  deepStrictEqual(childPids, []);
+  strictEqual(await inputRefs(ctx.repoDir), '');
+  strictEqual(existsSync(join(ctx.repoDir, '..', 'events')), false);
+  const temp = join(ctx.repoDir, 'input-tmp');
+  if (existsSync(temp)) deepStrictEqual(readdirSync(temp), []);
+});
+
+test('launch-check rejects malformed and duplicate override entries before assigning a node', async t => {
+  const ctx = await setup(t);
+  const start = `${ctx.base}/api/launch-check?graph=code-loop`;
+  for (const query of [
+    'nodeRuntimes=dev=bad,dev=dsh',
+    'nodeRuntimes=dev=dsh&nodeRuntimes=dev=dsh',
+    'nodeRuntimes=dev=dsh%0A',
+    'nodeModels=dev=unknown/model,dev=deepseek-official/deepseek-v4-pro',
+  ]) {
+    strictEqual((await fetch(`${start}&${query}`)).status, 400, query);
+  }
+});
+
+test('CLI rolls back only its matched input on pre-run rejection', async t => {
+  const ctx = await setup(t);
+  const create = (id: string) => createTaskInput(ctx.repoDir, id, `task ${id}`, []);
+  const cli = (id: string, commit: string, extra: string[]) =>
+    spawnSync(process.execPath, [join(packageRoot(), 'src', 'cli.ts'), 'run', '--home', ctx.home,
+      '--project', 'input-web', '--run', id, '--input', commit, '--fake', ...extra], { encoding: 'utf8' });
+  const other = await create('other');
+  await rejects(createTaskInput(ctx.repoDir, 'other', 'replacement', []));
+  const rejected = await create('rejected');
+  const bad = cli('rejected', rejected.commit, ['--graph', 'code-loop', '--node-model', 'dev=unknown/model']);
+  strictEqual(bad.status, 1, bad.stdout + bad.stderr);
+  match(bad.stdout, /未知模型/);
+  const duplicate = await create('duplicate');
+  const duplicateResult = cli('duplicate', duplicate.commit, ['--graph', 'code-loop', '--node-runtime', 'dev=dsh,dev=dsh']);
+  strictEqual(duplicateResult.status, 1);
+  match(duplicateResult.stdout, /duplicate node/);
+  strictEqual(cli('other', rejected.commit, ['--graph', 'code-single']).status, 1);
+  const activeLock = await acquireRunLock(join(ctx.repoDir, '..'), 'other');
+  try {
+    const occupied = cli('other', other.commit, ['--graph', 'code-single']);
+    strictEqual(occupied.status, 1);
+    match(occupied.stdout, /拒绝接管/);
+  } finally {
+    activeLock.release();
+  }
+  const started = await create('started');
+  const success = cli('started', started.commit, ['--graph', 'code-single']);
+  strictEqual(success.status, 0, success.stdout + success.stderr);
+  strictEqual(cli('started', started.commit, ['--graph', 'missing-graph']).status, 1);
+  const refs = (await inputRefs(ctx.repoDir)).split('\n').filter(Boolean);
+  deepStrictEqual(refs, ['refs/run/other/input', 'refs/run/started/input']);
+  strictEqual(existsSync(join(ctx.repoDir, '..', 'events', 'rejected.jsonl')), false);
+});
+
+
+test('Web rolls back its input if the CLI cannot spawn', async t => {
+  const ctx = await setup(t);
+  const executable = process.execPath;
+  process.execPath = join(ctx.home, 'missing-node');
+  try {
+    const response = await fetch(`${ctx.base}/api/projects/input-web/runs`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task: 'spawn failure', graph: 'code-single', fake: true }),
+    });
+    strictEqual(response.status, 500);
+    const result = await response.json() as { error: string; pid?: number };
+    match(result.error, /无法启动 Lura CLI/);
+    strictEqual(result.pid, undefined);
+    strictEqual(await inputRefs(ctx.repoDir), '');
+    deepStrictEqual(readdirSync(join(ctx.repoDir, 'input-tmp')), []);
+  } finally {
+    process.execPath = executable;
+  }
 });

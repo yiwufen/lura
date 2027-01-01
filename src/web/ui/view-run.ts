@@ -12,7 +12,7 @@ import {
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG, type NodeModelTags } from './graph.ts';
 import { fmtTokenCap, loadModels, loadSpecs, renderNodeInfo, specOf } from './nodeinfo.ts';
-import { runNodeModelTags, runNodeParamTags } from './graphConfig.ts';
+import { modelDisplayId, runNodeModelTags, runNodeParamTags } from './graphConfig.ts';
 import { effectiveNodeRuntime, type RuntimeId } from '../../nodespec/runtime-id.ts';
 import { fillRuntimeChoices, runtimeSelect } from './runtimeControls.ts';
 import { instParamsOf, type InstParams, type NodeParamDelta, type ParamRevisionState } from '../../events/fold.ts';
@@ -1339,13 +1339,31 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       ['route', '失败回边'],
       ['gate', '人工门禁'],
     ];
-    // 有效参数标注（ADR-038）：型号行走 run_started 初始覆盖 ∘ 运行中修订；非默认的深度/预算/时限另占一行——
-    // 点节点前就能看出哪些节点调过（旧服务端无 nodeParams 时退回 run_started.node_models）
     const params = d.nodeParams ?? d.run ?? undefined;
     const runDefault = d.summary.runtime ?? d.run?.runtime;
     const mixed = (d.summary.runtimes?.length ?? 0) > 1;
     const modelTags = runNodeModelTags(g.graph, specs, environments, params?.nodeModels, runDefault, params?.nodeRuntimes, mixed);
-    const paramTags = runNodeParamTags(g.graph, params);
+    const nextTags = runNodeModelTags(g.graph, specs, environments, params?.nodeModels, runDefault, params?.nodeRuntimes, true);
+    const paramTags = { ...runNodeParamTags(g.graph, params) };
+    const latest = new Map<string, RunDetail['insts'][number]>();
+    for (const inst of d.insts) {
+      if (inst.runtime === undefined) continue;
+      const prior = latest.get(inst.node);
+      if (!prior || (inst.dispatchOrder ?? inst.attempt) >= (prior.dispatchOrder ?? prior.attempt)) {
+        latest.set(inst.node, inst);
+      }
+    }
+    const canDispatch = d.terminal === null || d.summary.reopenable;
+    for (const name of Object.keys(g.graph.nodes)) {
+      const last = latest.get(name);
+      if (!last) continue;
+      const model = last.model === undefined ? '型号未记录' : modelDisplayId(last.model);
+      const actual = `${runtimeLabel(last.runtime)} · ${model}`;
+      const next = nextTags[name];
+      const differs = canDispatch && next !== undefined && next !== actual;
+      modelTags[name] = mixed || differs ? `最近派发 · ${actual}` : model;
+      if (differs) paramTags[name] = [`下次派发 · ${next}`, paramTags[name]].filter(Boolean).join(' · ');
+    }
     const legend = el('div', { class: 'kv glegend' }, legendItems.map(([k, label]) =>
       el('span', { class: 'lgspan' }, [el('i', { class: `lg lg-${k}` }), label]),
     ));

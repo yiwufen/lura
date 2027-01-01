@@ -182,7 +182,9 @@ function parseNodeRuntimes(spec: string): Record<string, RuntimeId> {
   for (const part of spec.split(',')) {
     const m = /^([a-z0-9-]+)=(.+)$/.exec(part.trim());
     if (!m) throw new Error(`bad --node-runtime spec '${part}' (expect node=runtime)`);
-    out[m[1]!] = parseRuntimeId(m[2]!);
+    const runtime = parseRuntimeId(m[2]!);
+    if (Object.hasOwn(out, m[1]!)) throw new Error(`--node-runtime duplicate node '${m[1]}'`);
+    out[m[1]!] = runtime;
   }
   return out;
 }
@@ -204,6 +206,7 @@ function parseNodeModels(spec: string, runtimeOf: (node: string) => RuntimeId): 
         `--node-model 未知模型 '${model}'（节点 ${m[1]}，运行时 ${runtime}，值域 = <provider>/<型号>，已知：${known.join(', ')}）`,
       );
     }
+    if (Object.hasOwn(out, m[1]!)) throw new Error(`--node-model duplicate node '${m[1]}'`);
     out[m[1]!] = model;
   }
   return out;
@@ -261,10 +264,17 @@ function parseWithClear<T extends string | number>(spec: string, parse: (s: stri
   const rest: string[] = [];
   for (const part of spec.split(',')) {
     const m = /^([a-z0-9-]+)=$/.exec(part.trim());
-    if (m) out[m[1]!] = null;
-    else rest.push(part.trim());
+    if (m) {
+      if (Object.hasOwn(out, m[1]!)) throw new Error(`duplicate node '${m[1]}'`);
+      out[m[1]!] = null;
+    } else rest.push(part.trim());
   }
-  if (rest.length > 0) Object.assign(out, parse(rest.join(',')));
+  if (rest.length > 0) {
+    for (const [node, value] of Object.entries(parse(rest.join(',')))) {
+      if (Object.hasOwn(out, node)) throw new Error(`duplicate node '${node}'`);
+      out[node] = value;
+    }
+  }
   return out;
 }
 
@@ -425,138 +435,151 @@ async function cmdRun(args: Args): Promise<number> {
     await initProject({ home, slug, source: { kind: 'local', path: source } });
   }
 
-  const eventsFile = join(root, 'events', `${requestedRun}.jsonl`);
-  if (requestedRun !== undefined && existsSync(eventsFile)) {
-    throw new Error(`run '${requestedRun}' already exists; --run only starts a new run`);
-  }
-  let registeredInput = null;
-  if (inputCommit !== undefined && requestedRun !== undefined) {
-    const registered = await revParse(repoDir, inputRef(requestedRun));
-    if (registered !== inputCommit) throw new Error('--input 与该 run 的 input ref 不一致');
-    registeredInput = await readTaskInput(repoDir, inputCommit);
-    task = registeredInput.task;
-  }
-
-  // 基线（ADR-015）：先源同步再解析——--base 的分支名来自源仓库当前状态，
-  // 缺省 = main（显式展示的缺省协议，不再是镜像 HEAD 的隐式快照）；rev-parse --verify 即校验，坏 ref 诚实拒绝
-  const baseArg = args.flags.get('base');
-  if (baseArg !== undefined && (baseArg.length === 0 || baseArg.startsWith('-'))) {
-    throw new Error(`--base ${JSON.stringify(baseArg)} 无效（不能为空、不能以 - 开头）`);
-  }
-  await syncMirror(repoDir);
-  const baseRef = baseArg ?? 'main';
-  const base = await revParse(repoDir, baseRef);
-  if (base === null) {
-    throw new Error(
-      baseArg !== undefined
-        ? `--base ${baseArg} 在镜像中解析不到 commit（分支名/commit 源自源仓库，检查拼写）`
-        : `镜像中解析不到 main（源仓无 main 分支或仓库为空）——传 --base <ref> 显式指定起点`,
-    );
-  }
-  process.stdout?.write?.(`base: ${baseRef}@${base.slice(0, 10)}\n`);
-
-  const runtime = parseRuntimeId(args.flags.get('runtime'));
-  const presetsDir = args.flags.get('presets');
-  // 注册表默认与 --home 同根（一个 home 一个布局）；显式 --presets 仍可指到任意目录
-  const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
-  // 默认路径（v5，ADR-010 决策 5）：无 --graph 时第一跳 = 内置 compose（composer 制订初始计划，
-  // 两段式换图见 scheduler）；显式 --graph = 用户已决策，composer 不介入
-  const graphArg = args.flags.get('graph');
-  const initialGraph = graphArg !== undefined
-    ? loadGraphArg(graphArg, registry, home)
-    : loadNamedGraphSource('compose', registry, home);
-  const graph = initialGraph.graph;
-  const budgetArg = args.flags.get('budget');
-  const runBudgetTokens = budgetArg !== undefined ? parseBudget(budgetArg) : undefined;
-  // 节点级覆盖（ADR-016 修订三：型号/思考深度/预算/墙钟）：键 = 节名，仅显式 --graph 的 run 可用（现场构图节点未定）；
-  // 记入 run_started，resume/confirm 从日志回放（续跑不重传）
-  const runtimeArg = args.flags.get('node-runtime');
-  const nodeModelArg = args.flags.get('node-model');
-  const nodeEffortArg = args.flags.get('node-effort');
-  const nodeBudgetArg = args.flags.get('node-budget');
-  const nodeTimeArg = args.flags.get('node-time');
-  if (
-    (runtimeArg !== undefined || nodeModelArg !== undefined || nodeEffortArg !== undefined || nodeBudgetArg !== undefined || nodeTimeArg !== undefined) &&
-    graphArg === undefined
-  ) {
-    throw new Error('--node-runtime/--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph（缺省路径由 composer 现场构图，节点在发起时未定）');
-  }
-  const nodeRuntimes = runtimeArg !== undefined ? parseNodeRuntimes(runtimeArg) : undefined;
-  const runtimeOf = (node: string) => effectiveNodeRuntime(runtime, { nodeRuntimes }, node);
-  const nodeModels = nodeModelArg !== undefined ? parseNodeModels(nodeModelArg, runtimeOf) : undefined;
-  const nodeEfforts = nodeEffortArg !== undefined ? parseNodeEfforts(nodeEffortArg, runtimeOf) : undefined;
-  const nodeBudgets = nodeBudgetArg !== undefined ? parseNodeBudgets(nodeBudgetArg) : undefined;
-  const nodeTimes = nodeTimeArg !== undefined ? parseNodeTimes(nodeTimeArg) : undefined;
-  if (nodeRuntimes || nodeModels !== undefined || nodeEfforts !== undefined || nodeBudgets !== undefined || nodeTimes !== undefined) {
-    const names = new Set(graph.nodes.map((n) => n.name));
-    for (const map of [nodeRuntimes, nodeModels, nodeEfforts, nodeBudgets, nodeTimes] as const) {
-      if (map === undefined) continue;
-      for (const name of Object.keys(map)) {
-        if (!names.has(name)) throw new Error(`节点覆盖引用了图中不存在的节点 '${name}'（graph ${graph.id}）`);
-      }
-    }
-  }
-  const fake = parseFake(args);
-  const noPlugin = args.flags.has('no-plugin');
-  if (!fake) {
-    for (const id of involvedRuntimes(graph, runtime, { nodeRuntimes })) {
-      const names = graph.nodes.filter(n => runtimeOf(n.name) === id).map(n => n.name);
-      describeRuntime(id, names.join(', '), noPlugin);
-    }
-    checkRealAssets(registry, graph);
-    const daemonErr = await checkDaemonsAlive(graph.nodes.map((n) => n.spec));
-    if (daemonErr !== null) throw new Error(daemonErr);
-  }
-
-  // run 锁（§6.11）：runId 提前生成，锁在事件日志首写（run_started）之前持有
   const runId = requestedRun ?? genRunId();
-  let snapshot = registeredInput;
-  if (snapshot === null && (taskFile !== undefined || attachPaths.length > 0)) {
-    snapshot = await createTaskInput(repoDir, runId, task, attachPaths.map((filePath) => ({
-      filePath: resolve(filePath),
-      name: basename(filePath),
-      mediaType: 'application/octet-stream',
-    })));
-  }
+  const eventsFile = join(root, 'events', `${runId}.jsonl`);
   const lock = await acquireRunLock(root, runId);
-  const rig = attachSignal();
-  let result: RunResult;
+  let ownedInput: string | undefined;
   try {
-    result = await runGraph({
-      runId,
-      root,
-      repoDir,
-      base,
-      graph,
-      ...(graphArg !== undefined ? { graphText: initialGraph.text } : {}),
-      task: snapshot?.task ?? task,
-      ...(snapshot !== null ? { input: snapshot.commit } : {}),
-      jobs: args.flags.get('jobs') ? Number(args.flags.get('jobs')) : undefined,
-      fake,
-      home,
-      presetsDir: registry.dir,
-      noPlugin,
-      runtime,
-      nodeRuntimes,
-      registry,
-      ...(runBudgetTokens !== undefined ? { runBudgetTokens } : {}),
-      ...(nodeModels !== undefined && Object.keys(nodeModels).length > 0 ? { nodeModels } : {}),
-      ...(nodeEfforts !== undefined && Object.keys(nodeEfforts).length > 0 ? { nodeEfforts } : {}),
-      ...(nodeBudgets !== undefined && Object.keys(nodeBudgets).length > 0 ? { nodeBudgets } : {}),
-      ...(nodeTimes !== undefined && Object.keys(nodeTimes).length > 0 ? { nodeTimes } : {}),
-      signal: rig.signal,
-      stopSignalName: rig.fired,
-    });
+    if (existsSync(eventsFile)) {
+      throw new Error(`run '${runId}' already exists; --run only starts a new run`);
+    }
+    if (inputCommit !== undefined) {
+      if (await revParse(repoDir, inputRef(runId)) !== inputCommit) {
+        throw new Error('--input 与该 run 的 input ref 不一致');
+      }
+      ownedInput = inputCommit;
+      task = (await readTaskInput(repoDir, inputCommit)).task;
+    }
+    if (inputCommit === undefined && requestedRun !== undefined && await revParse(repoDir, inputRef(runId)) !== null) {
+      throw new Error(`run '${runId}' already has a registered snapshot; pass --input to use it`);
+    }
+    return await launch();
   } catch (error) {
-    if (snapshot && !existsSync(join(root, 'events', `${runId}.jsonl`))) {
-      await git(['update-ref', '-d', inputRef(runId), snapshot.commit], { gitDir: repoDir });
+    if (ownedInput !== undefined && !existsSync(eventsFile)) {
+      try {
+        await git(['update-ref', '-d', inputRef(runId), ownedInput], { gitDir: repoDir });
+      } catch (cleanupError) {
+        throw new Error(`${(error as Error).message}；清理输入引用 ${inputRef(runId)} 失败：${(cleanupError as Error).message}`);
+      }
     }
     throw error;
   } finally {
-    rig.detach();
     lock.release();
   }
-  return printResult(result, rig);
+
+  async function launch(): Promise<number> {
+    // 基线（ADR-015）：先源同步再解析——--base 的分支名来自源仓库当前状态，
+    // 缺省 = main（显式展示的缺省协议，不再是镜像 HEAD 的隐式快照）；rev-parse --verify 即校验，坏 ref 诚实拒绝
+    const baseArg = args.flags.get('base');
+    if (baseArg !== undefined && (baseArg.length === 0 || baseArg.startsWith('-'))) {
+      throw new Error(`--base ${JSON.stringify(baseArg)} 无效（不能为空、不能以 - 开头）`);
+    }
+    await syncMirror(repoDir);
+    const baseRef = baseArg ?? 'main';
+    const base = await revParse(repoDir, baseRef);
+    if (base === null) {
+      throw new Error(
+        baseArg !== undefined
+          ? `--base ${baseArg} 在镜像中解析不到 commit（分支名/commit 源自源仓库，检查拼写）`
+          : `镜像中解析不到 main（源仓无 main 分支或仓库为空）——传 --base <ref> 显式指定起点`,
+      );
+    }
+    process.stdout?.write?.(`base: ${baseRef}@${base.slice(0, 10)}\n`);
+
+    const runtime = parseRuntimeId(args.flags.get('runtime'));
+    const presetsDir = args.flags.get('presets');
+    // 注册表默认与 --home 同根（一个 home 一个布局）；显式 --presets 仍可指到任意目录
+    const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
+    // 默认路径（v5，ADR-010 决策 5）：无 --graph 时第一跳 = 内置 compose（composer 制订初始计划，
+    // 两段式换图见 scheduler）；显式 --graph = 用户已决策，composer 不介入
+    const graphArg = args.flags.get('graph');
+    const initialGraph = graphArg !== undefined
+      ? loadGraphArg(graphArg, registry, home)
+      : loadNamedGraphSource('compose', registry, home);
+    const graph = initialGraph.graph;
+    const budgetArg = args.flags.get('budget');
+    const runBudgetTokens = budgetArg !== undefined ? parseBudget(budgetArg) : undefined;
+    // 节点级覆盖（ADR-016 修订三：型号/思考深度/预算/墙钟）：键 = 节名，仅显式 --graph 的 run 可用（现场构图节点未定）；
+    // 记入 run_started，resume/confirm 从日志回放（续跑不重传）
+    const runtimeArg = args.flags.get('node-runtime');
+    const nodeModelArg = args.flags.get('node-model');
+    const nodeEffortArg = args.flags.get('node-effort');
+    const nodeBudgetArg = args.flags.get('node-budget');
+    const nodeTimeArg = args.flags.get('node-time');
+    if (
+      (runtimeArg !== undefined || nodeModelArg !== undefined || nodeEffortArg !== undefined || nodeBudgetArg !== undefined || nodeTimeArg !== undefined) &&
+      graphArg === undefined
+    ) {
+      throw new Error('--node-runtime/--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph（缺省路径由 composer 现场构图，节点在发起时未定）');
+    }
+    const nodeRuntimes = runtimeArg !== undefined ? parseNodeRuntimes(runtimeArg) : undefined;
+    const runtimeOf = (node: string) => effectiveNodeRuntime(runtime, { nodeRuntimes }, node);
+    const nodeModels = nodeModelArg !== undefined ? parseNodeModels(nodeModelArg, runtimeOf) : undefined;
+    const nodeEfforts = nodeEffortArg !== undefined ? parseNodeEfforts(nodeEffortArg, runtimeOf) : undefined;
+    const nodeBudgets = nodeBudgetArg !== undefined ? parseNodeBudgets(nodeBudgetArg) : undefined;
+    const nodeTimes = nodeTimeArg !== undefined ? parseNodeTimes(nodeTimeArg) : undefined;
+    if (nodeRuntimes || nodeModels !== undefined || nodeEfforts !== undefined || nodeBudgets !== undefined || nodeTimes !== undefined) {
+      const names = new Set(graph.nodes.map((n) => n.name));
+      for (const map of [nodeRuntimes, nodeModels, nodeEfforts, nodeBudgets, nodeTimes] as const) {
+        if (map === undefined) continue;
+        for (const name of Object.keys(map)) {
+          if (!names.has(name)) throw new Error(`节点覆盖引用了图中不存在的节点 '${name}'（graph ${graph.id}）`);
+        }
+      }
+    }
+    const fake = parseFake(args);
+    const noPlugin = args.flags.has('no-plugin');
+    if (!fake) {
+      for (const id of involvedRuntimes(graph, runtime, { nodeRuntimes })) {
+        const names = graph.nodes.filter(n => runtimeOf(n.name) === id).map(n => n.name);
+        describeRuntime(id, names.join(', '), noPlugin);
+      }
+      checkRealAssets(registry, graph);
+      const daemonErr = await checkDaemonsAlive(graph.nodes.map((n) => n.spec));
+      if (daemonErr !== null) throw new Error(daemonErr);
+    }
+
+    if (ownedInput === undefined && (taskFile !== undefined || attachPaths.length > 0)) {
+      const snapshot = await createTaskInput(repoDir, runId, task, attachPaths.map((filePath) => ({
+        filePath: resolve(filePath),
+        name: basename(filePath),
+        mediaType: 'application/octet-stream',
+      })));
+      ownedInput = snapshot.commit;
+    }
+    const rig = attachSignal();
+    let result: RunResult;
+    try {
+      result = await runGraph({
+        runId,
+        root,
+        repoDir,
+        base,
+        graph,
+        ...(graphArg !== undefined ? { graphText: initialGraph.text } : {}),
+        task,
+        ...(ownedInput !== undefined ? { input: ownedInput } : {}),
+        jobs: args.flags.get('jobs') ? Number(args.flags.get('jobs')) : undefined,
+        fake,
+        home,
+        presetsDir: registry.dir,
+        noPlugin,
+        runtime,
+        nodeRuntimes,
+        registry,
+        ...(runBudgetTokens !== undefined ? { runBudgetTokens } : {}),
+        ...(nodeModels !== undefined && Object.keys(nodeModels).length > 0 ? { nodeModels } : {}),
+        ...(nodeEfforts !== undefined && Object.keys(nodeEfforts).length > 0 ? { nodeEfforts } : {}),
+        ...(nodeBudgets !== undefined && Object.keys(nodeBudgets).length > 0 ? { nodeBudgets } : {}),
+        ...(nodeTimes !== undefined && Object.keys(nodeTimes).length > 0 ? { nodeTimes } : {}),
+        signal: rig.signal,
+        stopSignalName: rig.fired,
+      });
+    } finally {
+      rig.detach();
+    }
+    return printResult(result, rig);
+  }
 }
 
 /** resume（T4.2）：重放 fold → 孤儿收敛 → 续跑；图优先按日志里的 graph id 回查内置，查不到要求 --graph 重传 */

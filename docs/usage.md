@@ -752,7 +752,7 @@ verify-single: verify(verifier) → test-report
 | `ux-dev` | 1.2.0 | 前端开发。按视觉验收报告改页面 | 无 / `page`（git） |
 | `ux-eval` | 1.1.0 | 视觉验收，要用能看图的模型。在浏览器里模拟用户操作、截图验收；`.dsh/skills/` 只由它写 | `page` / `page`（git）+ `ux-report`、`screenshot`（目录） |
 
-随包 preset 都不要求 dsh 在 PATH 里：节点跑在哪个运行时上由发起时的 `--runtime` 决定，在场性由运行时自己检查。0.8 以前复制进用户目录的旧副本已由随包版本接管（升级零命令，见[升级](#升级)）；只有你自己改过、还要求 dsh 的定制副本会保留这条要求。
+随包 preset 都不要求 dsh 在 PATH 里：`--runtime` 设置 run 默认值，`--node-runtime` 可覆盖单个节点，运行中修订从下一次派发生效。历史实例保留当次运行时与已记录的型号。在场性由运行时自己检查。0.8 以前复制进用户目录的旧副本已由随包版本接管（升级零命令，见[升级](#升级)）；只有你自己改过、还要求 dsh 的定制副本会保留这条要求。
 
 token 怎么计：没命中缓存的输入、输出、缓存写、缓存读四桶全算，不做折算（ADR-017 修订一）。`status`、`report` 和网页上显示的用量都是这个算法，分项之和等于总量。
 
@@ -855,7 +855,7 @@ retry:
 | `outputs` | ✓ | 每种产出怎么收集。`{ channel: git }`：实例分支上的提交就是制品，没有别的字段。`{ channel: file, path: <工作区相对路径> }`：路径不能有 `..`、不能是绝对路径、不能用反斜杠。file 还可以加 `multiple: true`，表示一个目录（只算顶层的普通文件，不递归）。文件名撞了，或者落进 `multiple` 目录里，都会拒绝，制品树里每个位置只能有一样东西 |
 | `completion` | ✓ 非空 | 作业指令原文，逐字进节点的任务文本，写给节点里的模型看。怎么写见[写好 completion 与人格](#写好-completion-与人格) |
 | `evidence` | — | 证据伴随：`{ <产出类型>: { requires: <outputs 键> } }`。比如 ux-eval 出报告必须连带截图 |
-| `environment` | — | `requires`：PATH 里要有的可执行文件，只写节点进程自己依赖的（如 docker）——不要写 dsh、codex 或 agy，运行时由发起时的 `--runtime` 决定、在场性由运行时自己检查；`daemons`：要先跑起来的守护进程，run 前用 `<exe> info` 探活 |
+| `environment` | — | `requires`：PATH 里要有的可执行文件，只写节点进程自己依赖的（如 docker）——不要写 dsh、codex 或 agy，每次派发使用当时的节点覆盖或 run 默认运行时，在场性由运行时自己检查；`daemons`：要先跑起来的守护进程，run 前用 `<exe> info` 探活 |
 | `budget` | — | 整体可选。`wall_clock_s`、`max_tokens`：已退役，写了也只按正整数解析、不执法（ADR-035），节点时限与 token 上限只认发起时的 `--node-time` / `--node-budget`，未指定走异常兜底。`max_attempts`：只解析，不管重试，重试次数以图的 `retry` 为准 |
 | `model` | — | 这个节点的默认型号；没写就用全局缺省 |
 | `model_requires` | — | 节点要的输入能力，现在只有 `[vision]`。发起时会检查实际用的型号有没有声明图片输入 |
@@ -877,7 +877,7 @@ completion: |-
   交付 = 把文件写进 .dsh-outputs/ 即完成，不要执行 git commit——收集与登记由运行时负责。
 ```
 
-没有 `environment`：dsh / codex / agy 不是节点的环境要求，节点跑在哪个运行时上由发起时的 `--runtime` 决定（见[核心概念](#核心概念)的「运行时」）；`requires` 只写节点进程自己依赖的可执行（如 docker）。
+没有 `environment`：dsh / codex / agy 不是节点的环境要求，每次派发按当时的 `--node-runtime` 覆盖或 run 默认的 `--runtime` 选择运行时（见[核心概念](#核心概念)的「运行时」）；`requires` 只写节点进程自己依赖的可执行（如 docker）。
 
 ```yaml
 # <源目录>/doc-writer/preset.yml——人读元数据（可选但建议）

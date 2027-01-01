@@ -134,6 +134,7 @@ export interface RunDetail {
     inst: string;
     node: string;
     attempt: number;
+    dispatchOrder?: number;
     rev?: number;
     slot?: number;
     phase: string;

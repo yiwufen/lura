@@ -27,7 +27,7 @@ import { loadRegistry } from '../nodespec/registry.ts';
 import { readPresetMeta } from '../nodespec/meta.ts';
 import { readModelEnv } from './modelenv.ts';
 import { readModelCatalog, profilePatchPath, profilePatchPathIn } from '../nodespec/dshmodels.ts';
-import { getRuntime, parseRuntimeId, type RuntimeId } from '../nodespec/runtime.ts';
+import { getRuntime, involvedRuntimes, parseRuntimeId, type RuntimeId } from '../nodespec/runtime.ts';
 import { readCodexModelCatalog, resetCodexAuthCache, resetCodexModelCatalogCache, resetCodexVersionCache } from '../nodespec/codexmodels.ts';
 import { readAgyModelCatalog, resetAgyAuthCache, resetAgyModelCatalogCache, resetAgyVersionCache } from '../nodespec/agymodels.ts';
 import { filePathOf } from '../pathenv.ts';
@@ -95,7 +95,7 @@ function attemptEvidence(events: Event[]) {
       ...(start !== undefined && stop > start ? { stopRequested: true } : {}),
     });
   }
-  return { exits, checks, retries, auth };
+  return { exits, checks, retries, auth, starts };
 }
 
 /** URL 路径分量防注入：slug/runId/制品路径不接受遍历与绝对路径 */
@@ -172,12 +172,16 @@ function nodeParamArgs(delta: NodeParamDelta): string[] {
 function queryOverrides(query: URLSearchParams): NodeParamDelta {
   const body: Record<string, unknown> = {};
   for (const key of ['nodeRuntimes', 'nodeModels'] as const) {
-    const entries = query.getAll(key).flatMap(value => value.split(',')).map(part => {
-      const match = /^([^=]+)=(.+)$/.exec(part);
-      if (!match) throw new RunHttpError(`${key} expects node=value`);
-      return [match[1], match[2]];
-    });
-    if (entries.length > 0) body[key] = Object.fromEntries(entries);
+    const entries = new Map<string, string>();
+    for (const part of query.getAll(key).flatMap(value => value.split(','))) {
+      const match = /^([a-z0-9-]+)=([^\r\n]+)$/.exec(part);
+      if (!match || match[0] !== part) throw new RunHttpError(`${key} expects node=value`);
+      const [, node, value] = match as [string, string, string];
+      if (key === 'nodeRuntimes') parseRuntimeId(value);
+      if (entries.has(node)) throw new RunHttpError(`${key} contains duplicate node '${node}'`);
+      entries.set(node, value);
+    }
+    if (entries.size > 0) body[key] = Object.fromEntries(entries);
   }
   return parseNodeOverrides(body);
 }
@@ -345,6 +349,10 @@ export function startWebServer(opts: {
     try {
       const { text, file } = launchGraphSource(options);
       const scope = loadGraph(text, loadRegistry(presetsDir ?? join(home, 'presets')), { ctx: file });
+      for (const id of involvedRuntimes(scope, runtime, params)) {
+        if (id === 'codex') resetCodexModelCatalogCache();
+        if (id === 'agy') resetAgyModelCatalogCache();
+      }
       check.modelWarnings = [...validateNodeParamDelta(scope, runtime, delta, {}, {
         ...runtimeContext, launch: true, fake: true,
       }).warnings];
@@ -638,10 +646,8 @@ export function startWebServer(opts: {
       // 重置后再探，装好 / 登录后不必重启网页服务（目录非空时后续 /api/models 仍走缓存，不反复起探测进程）
       resetCodexVersionCache();
       resetCodexAuthCache();
-      resetCodexModelCatalogCache();
       resetAgyVersionCache();
       resetAgyAuthCache();
-      resetAgyModelCatalogCache();
       const studio = url.searchParams.get('studio') === '1';
       if (studio) return jsonResponse(res, 200, checkLaunch({ ...checkOptions, studio }));
       try {
@@ -1043,7 +1049,7 @@ export function startWebServer(opts: {
         // GET /runs/:id —— 详情 JSON（fold 全量 + token 合计 + 决策记录 + 验证结论，D-14）
         if (req.method === 'GET' && parts.length === 5) {
           const ref = artifactsRef(runId);
-          const { exits, checks, retries, auth } = attemptEvidence(loaded.events);
+          const { exits, checks, retries, auth, starts } = attemptEvidence(loaded.events);
           // 决策记录（ADR-010 决策 11 读侧）：采纳 run 从采纳实例读；规划拒绝的 run 不产生 graph_adopted，
           // 记录仍随 graph 的伴随输出登记在产 graph 的实例树下——按登记 blob 定位，同一读法，坏 JSON 容忍
           const decisionInst = decisionInstOf(state);
@@ -1104,7 +1110,7 @@ export function startWebServer(opts: {
               ...((i.runtime === 'codex' || i.runtime === 'agy') && auth.has(i.inst) ? { authIssue: auth.get(i.inst) } : {}),
               ...(i.exitReason ? { exitReason: i.exitReason } : {}),
               ...(i.params ? { params: i.params } : {}),
-              ...(i.runtime !== undefined ? { runtime: i.runtime } : {}),
+              ...(i.runtime !== undefined ? { runtime: i.runtime, dispatchOrder: starts.get(i.inst) } : {}),
               ...(i.model !== undefined ? { model: i.model } : {}),
             })),
           });
