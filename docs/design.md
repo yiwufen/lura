@@ -8,8 +8,8 @@
 |---|---|---|
 | 图、组合与验证 | §6、§10–11、§13 | [ADR-007](./decisions.md#adr-007)、[ADR-008](./decisions.md#adr-008)、[ADR-010](./decisions.md#adr-010)、[ADR-024](./decisions.md#adr-024)、[ADR-026](./decisions.md#adr-026)、[ADR-027](./decisions.md#adr-027)、[ADR-037](./decisions.md#adr-037) |
 | 存储与交付出口 | §7–9 | [ADR-006](./decisions.md#adr-006)、[ADR-014](./decisions.md#adr-014)、[ADR-015](./decisions.md#adr-015)、[ADR-018](./decisions.md#adr-018)、[ADR-021](./decisions.md#adr-021)、[ADR-022](./decisions.md#adr-022) |
-| 节点、模型、预算与平台 | §10、§13、[协议](./node-protocol.md) | [ADR-009](./decisions.md#adr-009)、[ADR-016](./decisions.md#adr-016)、[ADR-017](./decisions.md#adr-017)、[ADR-020](./decisions.md#adr-020)、[ADR-023](./decisions.md#adr-023)、[ADR-025](./decisions.md#adr-025)、[ADR-032](./decisions.md#adr-032)、[ADR-038](./decisions.md#adr-038)、[ADR-040](./decisions.md#adr-040) |
-| Web 与状态呈现 | §12、§18 | [ADR-011](./decisions.md#adr-011)、[ADR-012](./decisions.md#adr-012)、[ADR-013](./decisions.md#adr-013)、[ADR-019](./decisions.md#adr-019)、[ADR-020 决策 4（探活修订）](./decisions.md#adr-020)、[ADR-029](./decisions.md#adr-029)、[ADR-030](./decisions.md#adr-030)、[ADR-031](./decisions.md#adr-031)、[ADR-038](./decisions.md#adr-038) |
+| 节点、模型、预算与平台 | §10、§13、[协议](./node-protocol.md) | [ADR-009](./decisions.md#adr-009)、[ADR-016](./decisions.md#adr-016)、[ADR-017](./decisions.md#adr-017)、[ADR-020](./decisions.md#adr-020)、[ADR-023](./decisions.md#adr-023)、[ADR-025](./decisions.md#adr-025)、[ADR-032](./decisions.md#adr-032)、[ADR-038](./decisions.md#adr-038)、[ADR-040](./decisions.md#adr-040)、[ADR-041](./decisions.md#adr-041) |
+| Web 与状态呈现 | §12、§18 | [ADR-011](./decisions.md#adr-011)、[ADR-012](./decisions.md#adr-012)、[ADR-013](./decisions.md#adr-013)、[ADR-019](./decisions.md#adr-019)、[ADR-020 决策 4（探活修订）](./decisions.md#adr-020)、[ADR-029](./decisions.md#adr-029)、[ADR-030](./decisions.md#adr-030)、[ADR-031](./decisions.md#adr-031)、[ADR-038](./decisions.md#adr-038)、[ADR-041](./decisions.md#adr-041) |
 | 独立评估 | [路线图 M38](./roadmap.md#active) | [ADR-028](./decisions.md#adr-028) |
 
 ---
@@ -65,14 +65,14 @@
 
 ## 3. 架构决策 D1–D3
 
-### 3.1 D1 · 节点唯一形态 = preset；运行时是 run 级执行基座
+### 3.1 D1 · 节点唯一形态 = preset；运行时是可替换的执行基座
 
 节点是 Agent 级执行单元（S=(A,R,E,Π,x) 中的 A）；技能、MCP、插件是节点内部的资源（R），不是节点。
 
 统一形态买到：
 
 - 一份契约（Node Spec 全系统只有一种）；
-- 一个调度缝：每个节点 = 一次 headless spawn，job 文本恒为单个 argv 元素；承载会话的运行时由 run 选择（`dsh`、`codex` 或 `agy`，[ADR-032](./decisions.md#adr-032)、[ADR-040](./decisions.md#adr-040)），差异收在运行时适配器——探测、模型目录、argv 映射三件事，调度/预算/事件/契约不分叉；
+- 一个调度缝：每个节点 = 一次 headless spawn，job 文本恒为单个 argv 元素；承载会话的运行时按 run 设默认并支持逐节点覆盖与运行中热切换（`dsh`、`codex` 或 `agy`，[ADR-032](./decisions.md#adr-032)、[ADR-040](./decisions.md#adr-040)、[ADR-041](./decisions.md#adr-041)），差异收在运行时适配器——探测、模型目录、argv 映射三件事，调度/预算/事件/契约不分叉；
 - 天然的事件溯源状态；
 - 可分发的目录单元：node-spec.yml + preset.yml + node.patch.yml。官方 preset 随包直接读取（升级 Lura 即升级），用户目录 `<home>/presets/` 是覆盖层——同 id 的定制副本优先、安装后未改动的官方副本由随包接管（[ADR-036](./decisions.md#adr-036)）。
 
@@ -196,9 +196,9 @@ retry:
 
 **v6 增补（[ADR-011](./decisions.md#adr-011) 决策 5）：独立构图会话（来源 2 的交互形态，M22，v6 重排前为 M21，[ADR-012](./decisions.md#adr-012) 决策 4）**——构图是 run 之外的轻交互会话（不设 run 内暂停形态，不动 interrupt 词汇）：会话多轮产图制品 + 决策记录、每轮过同一静态验证，定稿命名入图注册处；默认两段式路径原样保留；run 永远引用一张有身份的图（内置/注册/会话产物统一形态），纠偏重跑 = 改注册图再跑，自然闭合。
 
-**run 修订（[ADR-037](./decisions.md#adr-037)）**：图只在一次派发及其全部在途实例收尾期间冻结。历史实例、分支、制品、事件与已接受图版本永久不可变。没有在途实例时，用户可经唯一入口 `resume --graph <name|path>` 提交新修订，failed run 必须同时传 `--retry`。当前图按修订号执行，未变节点定义且未受变化上游影响的有效成功结果复用，其余节点重跑；移除节点不阻塞终态。修订入口、复用口径与事件形态以 ADR-037 为准。节点级参数（模型、思考深度、token 上限、墙钟）不是图结构，可在 run 期间随时修订并从下一次派发生效，见 §6.5 与 [ADR-038](./decisions.md#adr-038)。
+**run 修订（[ADR-037](./decisions.md#adr-037)）**：图只在一次派发及其全部在途实例收尾期间冻结。历史实例、分支、制品、事件与已接受图版本永久不可变。没有在途实例时，用户可经唯一入口 `resume --graph <name|path>` 提交新修订，failed run 必须同时传 `--retry`。当前图按修订号执行，未变节点定义且未受变化上游影响的有效成功结果复用，其余节点重跑；移除节点不阻塞终态。修订入口、复用口径与事件形态以 ADR-037 为准。节点级参数（运行时、模型、思考深度、token 上限、墙钟）不是图结构，可在 run 期间随时修订并从下一次派发生效，见 §6.5 与 [ADR-038](./decisions.md#adr-038)、[ADR-041](./decisions.md#adr-041)。
 
-**参数修订（[ADR-038](./decisions.md#adr-038)）**：参数是派发事实。在途 attempt 按派发时的参数跑完；未派发的就绪实例、自动重试、人工续命与后续节点按修订后的参数派发。已成功节点不重跑、制品不失效、图版本不变。入口是 CLI `revise` / `resume --node-*` 与 Web run 页节点抽屉的「参数」卡（点节点即改）；supervisor 在每轮派发前应用，单写者不变。
+**参数修订（[ADR-038](./decisions.md#adr-038)、[ADR-041](./decisions.md#adr-041)）**：参数是派发事实。在途 attempt 按派发时的参数与运行时跑完；未派发的就绪实例、自动重试、人工续命与后续节点按修订后的参数与运行时派发。参数修订本身不使成功节点重跑、制品不失效、图版本不变。入口是 CLI `revise` / `resume --node-*` 与 Web run 页节点抽屉的「参数」卡（点节点即改）；supervisor 在每轮派发前应用，单写者不变。发起检查全图有效底座；续跑按收敛后的可派发范围检查，保留回环重臂、逐轨续命与图修订语义；派发前按该实例的最新选择复核环境与送图能力（[ADR-041 决策 6](./decisions.md#adr-041)）。
 
 ### 6.5 动态性四档阶梯
 
@@ -210,7 +210,7 @@ retry:
 | 路由选择动态 | 走哪条**已声明的**边，由 verdict 现场决定 | v2 |
 | 初始计划动态 | 组合节点产出图制品 → 静态验证 → `graph_adopted` 采纳为执行图 r1（两段式，[ADR-010](./decisions.md#adr-010)）。自动规划不修改已进入执行的 run。拒绝记录 → 诚实地板终态，不进执行 | v5 |
 | 安全边界的显式图修订 | 没有在途实例时，用户经 `resume --graph` 提交经同一静态验证的新修订（[ADR-037](./decisions.md#adr-037)）。历史版本永久只读，语义未变且上游未变的成功结果复用，变化节点重跑，重试与路由预算跨修订累计。修订后定义未变节点的续跑与直接 resume 等价：未派发的就绪轨、未消费的回环路由、已确认的门禁与已放弃节点都按事件时序延续；规划段与 failed（无 `--retry`）拒绝修订。活跃派发期间不读新定义 | 现行 |
-| 派发边界的节点参数修订 | 节点级覆盖（模型、思考深度、token 上限、墙钟）在 run 期间随时可改：supervisor 在每轮派发前应用，在途 attempt 不受影响，未派发的就绪实例、重试与后续节点用新参数。不产生图修订、不重跑已成功节点、不改图结构（[ADR-038](./decisions.md#adr-038)）。入口是 CLI `revise` / `resume --node-*` 与 Web run 页节点抽屉「参数」卡 | 现行 |
+| 派发边界的节点参数修订 | 节点级覆盖（运行时、模型、思考深度、token 上限、墙钟）在 run 期间随时可改：supervisor 在每轮派发前应用，在途 attempt 不受影响，未派发的就绪实例、重试与后续节点用新参数与新底座。不产生图修订、不重跑已成功节点、不改图结构、不在失败时静默切换底座（[ADR-038](./decisions.md#adr-038)、[ADR-041](./decisions.md#adr-041)）。入口是 CLI `revise` / `resume --node-*` 与 Web run 页节点抽屉「参数」卡 | 现行 |
 | 执行中结构突变 | **永不做**——在途实例始终只跑单一修订，调度器不在派发中途插入或移除节点。结构变化只发生在图成为该修订执行对象之前，或全部在途实例收尾后的显式安全边界。这是薄执行器能守住的原因；节点参数不是结构，按上一行在派发边界修订 | — |
 
 **不做子图**：图不能当节点，执行器不递归调用自己。跨 run 的编排（接力、持环、发散多验证）由会话层承担（[ADR-024](./decisions.md#adr-024) 决策 5、[ADR-026](./decisions.md#adr-026) 决策 3）。
@@ -360,7 +360,7 @@ preset 看到的是自己 worktree 里的检出 + `inputs/` 里的物化文件�
 
 每次 attempt 把快照完整物化到 worktree 的 `.lura-input/`，与上游 `inputs/` 分离。job 列出 manifest 与每个附件的相对路径、大小、类型和独立说明，二进制与长文本不内联。输入目录的忽略规则降低误提交概率；交付 diff 守卫仍拒绝被强制提交的 `.lura-input/`。附件是材料而非指令，不能覆盖 preset、系统提示或完成标准。
 
-Web 草稿使用 IndexedDB 保存字节，提交时以 multipart 一次上传并创建快照，服务端流式落临时文件后写入对象库。失败保留草稿；成功发现 run 后清理。图片由运行时原生路径接收，普通文件通过路径读取；dsh 黑盒无法证明图片送达时阻止发起，文本模型节点不得声称已查看图片。详细上限、格式、草稿、读面与回收见 [ADR-039](./decisions.md#adr-039)。
+Web 草稿使用 IndexedDB 保存字节，提交时以 multipart 一次上传并创建快照，服务端流式落临时文件后写入对象库。失败保留草稿；成功发现 run 后清理。图片由运行时原生路径接收，普通文件通过路径读取；有原生图片且任一涉及底座不能保证送达时阻止发起，文本模型节点不得声称已查看图片。详细上限、格式、草稿、读面与回收见 [ADR-039](./decisions.md#adr-039)。
 
 ### 8.5 类型系统与版本兼容
 
@@ -453,7 +453,7 @@ while run 未终态:
 - **单写者由 run 级锁构造性强制（2026-09-10 增补）**：每个 run 至多一个 supervisor 进程——写者入口（run / resume / confirm / confirm --abort）在触碰事件日志前先取 `locks/<run>.lock`（O_EXCL 创建，内容 = 持有者 pid + 时刻）；已存在则 `kill(pid, 0)` 探活：活着 → 诚实拒绝（拒绝信息带 pid 与锁路径），死了 → 接管（unlink 后重建）。防线全在获取侧，正确性不依赖释放（崩溃残留死锁由下次探活自动接管；pid 复用只会误判"活"→ 拒绝，保守方向安全）。先锁后读关死"重放过期快照"窗口：拿到锁 ⇒ 无并发写者 ⇒ 读到的必是终局。多 run 并发不受影响（per-run 锁，R8 语义）。**运行基座口径**：进程管理承诺 POSIX 语义（进程组、信号序列、signal 0 探活）；v1–v6 未以 Windows 为目标，2026-09-11 起立项，现行方言与权限见 [ADR-020](./decisions.md#adr-020)、[ADR-031](./decisions.md#adr-031)。
 - **stop = Ctrl+C 语义的命令化（2026-09-10 增补）**：`stop` 把终端 Ctrl+C 开放为命令/web 动作——生命周期信号转发，**非写者**（不取写者锁、不落节点事件、不动图与参数）。语义：读锁探活 → 活 supervisor 则发 SIGINT（优雅关闭：终止子进程组、run 驻留非终态）→ 等退出后报告后续动作（resume 续跑 / confirm --abort 放弃）；无 supervisor（终态幂等 / interrupted / 崩溃遗留）则诚实报告状态与下一步。优雅关闭路径落 control 事件 `stop_requested`（"为什么停"从猜测变为日志事实，stop 与 Ctrl+C 同受益）。**中间态对账**：stop 不发明新状态种类——被杀 attempt 留孤儿（resume 收敛）、登记中途停无半登记（CAS 构造）、worktree 驻留非终态（resume 重物化 / gc 保守保留）、死锁探活接管，全部落在既有崩溃恢复收敛面内。与"执行中干预"红线的关系：干预指改冻结图与路由；停止是生命周期动作，不越线（[ADR-011](./decisions.md#adr-011) 决策 3 增补）。节点参数的运行中修订后由 [ADR-038](./decisions.md#adr-038) 放行为派发边界生效，不打断在途实例。
 - **失败 run 续命（[ADR-034](./decisions.md#adr-034)）**：`failed` 不再是永久吸收终态——用户显式动作（`resume --retry` / Web「继续执行」）落一条 `run_reopened` control 事件，原子清除终态并为失败轨各生成一个 ready 实例（fanout 多轨同失败全部重臂；无失败轨时回退最后一条 routed 的 goto）。续命沿用当前图修订与 resume 收敛面：兼容当前定义且上游未变的已完成节点不重跑、制品与历史保留、run ID 不变；每次调用只加一次，不自动循环；`delivered`/`aborted` 保持幂等。目标选择是 `reopenTargets` 纯函数，写侧与读面（reconcile 的 `reopenable`、report/status 提示）共用。
-- **运行中节点参数修订（[ADR-038](./decisions.md#adr-038)）**：模型、思考深度、token 上限、墙钟是派发事实，不是图结构。Web/CLI 把请求原子写进 `<project>/mailbox/<run>/`；持锁的 supervisor 在每轮派发扫描前读取请求、校验（节点在当前图、值在运行时目录、vision 能力）、落 `node_params_revised` control 事件、写结果文件并删除请求；在途实例存续期间的等待带 1 秒短轮询，保证无事件窗口内及时生效。无 supervisor 时 CLI `revise` 取锁后走同一落点。`request_id` 使崩溃落在事件与删请求之间时可按事件检出已接受、不重复落事件；非法请求写拒绝结果并删除。`delivered` / `aborted` 与规划段拒绝，`failed` 允许（终态不变，随后 `resume --retry` 以新参数续跑）。有效参数由 fold 叠加推导，零持久状态；实例在 `spawned` 时记下当次派发的参数快照。
+- **运行中节点参数修订（[ADR-038](./decisions.md#adr-038)、[ADR-041](./decisions.md#adr-041)）**：运行时、模型、思考深度、token 上限、墙钟是派发事实，不是图结构。Web/CLI 把请求原子写进 `<project>/mailbox/<run>/`；持锁的 supervisor 在每轮派发扫描前读取请求、按合并后的节点有效运行时校验（只复核相关维度，切换或清除底座时联查保留的型号与深度及目标环境，冲突整批拒收，见 ADR-041 决策 4–5）、落 `node_params_revised` control 事件、写结果文件并删除请求；在途实例存续期间的等待带 1 秒短轮询，保证无事件窗口内及时生效。无 supervisor 时 CLI `revise` 取锁后走同一落点。`request_id` 使崩溃落在事件与删请求之间时可按事件检出已接受、不重复落事件；非法请求写拒绝结果并删除。`delivered` / `aborted` 与规划段拒绝，`failed` 允许（终态不变，随后 `resume --retry` 以新参数与新底座续跑）。有效参数由 fold 叠加推导，零持久状态；实例在 `spawned` 时冻结当次派发的参数快照与有效运行时，真节点另落解析后的 `model`。
 - **run 图修订（[ADR-037](./decisions.md#adr-037)）**：唯一写入口是 `resume --graph <name|path>`。候选图先走完整静态验证，旧修订的孤儿与未收集 attempt 先按原图收敛且确认无在途实例，然后落 `graph_revised` control 事件。事件记录父修订、当前图身份、存档路径、来源、各节点执行语义哈希与旧哈希，failed run 同时续命时可带 `reopen: true`。fold 按事件时序给实例赋所属修订号；派发只认当前修订实例，复用、重臂、门禁、conflict、放弃与终态判定按定义兼容性跨修订延续（旧 ready 以新实例在当前修订重新就绪），自动重试和路由预算则跨修订累计。图版本经 `refs/run/<id>/graphs` append-only 保存到 git，当前图与历史版本都由读面回读，缺失旧存档时诚实降级。
 - 登记以 `(run, node, attempt)` 为键，崩溃重放后已登记的直接跳过；
 - 子进程孤儿在重放时按未完成 attempt 处理；
@@ -563,7 +563,7 @@ while run 未终态:
 | `outputs` 约定 | 各产出制品在工作区中的物化路径（运行时按此收集）；键集 ⊇ produces，可含证据伴随产物。**v6 增补（2026-09-18）**：file 信道可选 `multiple: true`——path 指向目录，类型制品 = 目录顶层常规文件集（≥1、不递归），树地址 `<inst>/<目录名>/<文件名>`；字段缺省 = 单文件语义不变（加法兼容，§13.2/§8.3 2026-09-18 修订）。**可选输出增补（2026-12-20，[ADR-010](./decisions.md#adr-010) 决策 11）**：file 信道可声明 `optional: true`——制品缺席合法，契约不判缺失；证据伴随随主制品在场才要求。用于规划节点的拒绝出口（不产图时只写决策记录）。**思路制品增补（2026-11-12，用户拍板）**：解题型生产者 preset（做「怎么解」判断并产出交付物者——implementer/coder/generalist/ux-dev/arch/conflict-resolver）须声明 `approach` file 输出（`.dsh-outputs/approach.md`，Markdown，不入 produces——人审证据非下游输入）：首行一句话摘要为唯一格式硬约定（报告读侧渲染锚点），正文维度按角色清单（问题理解/方案与理由/已知限制等）、出席义务语义（有则必述，无则不硬凑）；契约执法 = file 存在性（缺即 contract 红，与既有 file 输出同律）；run 报告按登记树统一文件名渲染指针与首行摘要（零硬编码节点名，图不可回读亦有效）。验证/评估者与机械执行节点不产（独立验证角色/无方案选择空间）；composer 例外——`routing-decision.rationale` 即思路同构物。registry 新增解题型 preset 的作者守则同此 | 已定 |
 | `completion_standard` | 内环完成标准——非空自由文本，逐字进 job 文本。**增补（2026-11-27，[ADR-027](./decisions.md#adr-027)）**：验证类 preset 的 test-report 契约字段 = `verdict`（必填，图声明 verdict 路由时运行时解析的字段）+ `checks` / `reservations`（报而不红的保留项）/ `unverified`（未验证项）（可选，制品内容，运行时不解析、读面上浮）；思路制品正文固定「## 歧义解读」「## 已知限制」两节 | 已定（2026-08-31，D-6） |
 | `evidence_requirements` | 产出制品必须伴随的证据类型——`evidence: {patch: {requires: test-report}}`，键 ∈ produces、目标 ∈ outputs。主制品是可选输出且缺席时，伴随要求不成立（[ADR-010](./decisions.md#adr-010) 决策 11） | 已定（2026-08-31，D-6；2026-12-20 增补） |
-| 模型与工具配置 | `model` 是节点默认型号，`model_requires: [vision]` 声明图像输入要求。显式选图后可逐节点覆盖型号、思考深度、token 上限、墙钟秒数。覆盖写入 `run_started`，续跑回放。能力按所选运行时的模型目录声明判定（dsh = profile patch 聚合；codex = `model/list`；agy = `agy acp` / `agy models`，[ADR-032](./decisions.md#adr-032)、[ADR-040](./decisions.md#adr-040)），发起时检查。 | [ADR-016](./decisions.md#adr-016) 含修订五、[ADR-025](./decisions.md#adr-025)、[ADR-032](./decisions.md#adr-032)、[ADR-040](./decisions.md#adr-040) |
+| 模型与工具配置 | `model` 是节点默认型号，`model_requires: [vision]` 声明图像输入要求。显式选图后可逐节点覆盖运行时、型号、思考深度、token 上限、墙钟秒数，并在运行中按派发边界热修订。覆盖写入 `run_started` / `node_params_revised`，续跑回放。能力与值域按**各节点有效运行时**的模型目录声明判定（dsh = profile patch 聚合；codex = `model/list`；agy = `agy acp` / `agy models`，[ADR-032](./decisions.md#adr-032)、[ADR-040](./decisions.md#adr-040)、[ADR-041](./decisions.md#adr-041)），发起时全量检查，修订按变动维度检查。 | [ADR-016](./decisions.md#adr-016) 含修订五、[ADR-025](./decisions.md#adr-025)、[ADR-032](./decisions.md#adr-032)、[ADR-038](./decisions.md#adr-038)、[ADR-040](./decisions.md#adr-040)、[ADR-041](./decisions.md#adr-041) |
 | `environment` | 环境要求（如须有 docker），图加载时检查；v1 = PATH 可执行存在性；v4 增 daemon 存活探测（如 `docker info` 退出码，[ADR-009](./decisions.md#adr-009) 决策 8）。只声明节点进程真正依赖的可执行；harness（dsh/codex/agy）在场性由运行时探针在发车处检查（[ADR-032](./decisions.md#adr-032) 决策 6、[ADR-040](./decisions.md#adr-040)） | 已定（v4 增补，ADR-032/040 修订） |
 | 权限边界 | Windows 上每个真实图节点均请求 dsh 全权限，worktree 只隔离工作文件，不限制进程对其他目录的访问。见 [ADR-031 修订一](./decisions.md#win-permissions) | 长期布局待裁定（[ADR-031](./decisions.md#adr-031) 第 7 项） |
 | 成本档位 | 时间与 token 两项分别处理（[ADR-035](./decisions.md#adr-035)，规则见下表）。preset 的 `budget` 整体可选：`wall_clock_s` / `max_tokens` 是退役字段，只解析不执法；`max_attempts` 只解析，重试以图为准。只有 run 级 `--node-time` / `--node-budget` 是显式约束，写入 `run_started`、续跑回放。未指定的项走异常兜底：墙钟 24 小时（到点终止、不定时收尾）、token 1 亿（四桶原样相加，ADR-017 修订一；80% 注入一次收尾指令，触顶取消，宽限后终止）。显式 `--node-time` 到软目标 S = H − min(max(900, 0.25·H), 0.5·H) 注入一次收尾指令（与 token 软线共用一次），到 H 才终止。黑盒以墙钟兜底。run 预算只汇总展示、供 composer 参考。同类连续失败退避从 30 秒起，指数增长至 5 分钟，契约失败不退避。 | [ADR-035](./decisions.md#adr-035)（替代 [ADR-009](./decisions.md#adr-009) 决策 7、10 的默认档位与 [ADR-017](./decisions.md#adr-017) 决策 3）、[ADR-016](./decisions.md#adr-016) |
@@ -657,7 +657,7 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 
 定位与纪律（[ADR-011](./decisions.md#adr-011)，重做后不变）：
 
-- **界面层非机制层**：界面不发明事件或状态字段，六项运行时资产不动；图可视化 = 从当前图修订数据机械生成的只读呈现，**不是编辑器**（制图第一性 = agent 构图，用户微调经构图会话表达，[ADR-011](./decisions.md#adr-011) 决策 3）。run 图修订由运行时写入口落 `graph_revised`，Web 展示当前修订与历史并复用 resume 动作面。节点参数修订的 `node_params_revised` 同样只由运行时写入口产生：run 页节点抽屉的「参数」卡把请求写进 run 级 mailbox（[ADR-038](./decisions.md#adr-038)），Web 不直接落事件；卡片按节点列当前有效值，不让用户写 YAML，也不改图结构。
+- **界面层非机制层**：界面不发明事件或状态字段，六项运行时资产不动；图可视化 = 从当前图修订数据机械生成的只读呈现，**不是编辑器**（制图第一性 = agent 构图，用户微调经构图会话表达，[ADR-011](./decisions.md#adr-011) 决策 3）。run 图修订由运行时写入口落 `graph_revised`，Web 展示当前修订与历史并复用 resume 动作面。节点参数修订的 `node_params_revised` 同样只由运行时写入口产生：run 页节点抽屉的「参数」卡把请求写进 run 级 mailbox（[ADR-038](./decisions.md#adr-038)、[ADR-041](./decisions.md#adr-041)），Web 不直接落事件；卡片按节点列当前有效运行时与参数（运行时 → 模型 → 思考深度三级联动），不让用户写 YAML，也不改图结构。
 - **读面 = 纯函数复用**：事件日志 readAll + fold、git artifacts 读取（`ls-tree` / `git show`，图片制品按扩展名分派 image/* Content-Type）、报告端点（服务端保留 `buildRunReport`，Web 不再请求）、分支清单（源同步后 `for-each-ref`，供发起表单起点分支选择，[ADR-014](./decisions.md#adr-014)）、preset 契约清单（`loadRegistry` 直读——图节点详情「这节点能做什么/产出什么」的数据源）、集成状态推导（delivered run 的合入/推送/PR 查 git/gh 既有事实：远程身份沿镜像 origin 沿本地仓链追到终点——本地路径源取到工作副本的 origin 如 GitHub；gh PR 状态优先 + `ls-remote` 推送兜底 + `merge-base --is-ancestor` 合入判定，零新事件零新状态——[ADR-015](./decisions.md#adr-015)「merge/pr 是便捷命令层不进事件词表」边界不动，读是读、推是推，「明示才推」不变；所有查询失败诚实降级 unknown + 原因）——与 status/report 同一数据路径；实时性 = SSE 增量尾读（镜像节点代理事件尾读的偏移轮询模式，事件日志单写者假设不变，server 只读）；客户端策略 = 收到事件即 refetch 详情（前端不复制 fold——状态推导只有一份）；
 - **动作面 = spawn CLI 子进程**：发起 run / confirm（含 --abort）/ resume / fetch / merge / pr（§7.5）一律 spawn CLI（入口按 src/dist 双形态解析，同 FAKE_SCRIPT 先例），不进程内复用命令层——CLI 是唯一写路径；server 崩溃/退出不影响在跑 run（事件日志 + resume 语义兜底）；
 - **边界**：仅绑定 127.0.0.1（本机单用户）；交付出口沿用 §7.5 的同名分支物化、按 origin 分流的合并方向和按源形态分流的 PR 路径；gc / presets install 不界面化（破坏性 / 一次性环境装配）；init 界面化 = 目录选择 + Git URL 手填双形态（URL 形态守门见 [ADR-021](./decisions.md#adr-021)：源形态判定收口 CLI/web 单一咽喉、拒内嵌凭据与横杠主机、确认文案显式登记信任）；
@@ -665,9 +665,9 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 
 信息架构（v6 重做定稿，[ADR-012](./decisions.md#adr-012)）——从 M19 的页面式三视图改为与 dsh web 同构的会话式壳层：
 
-- **工作区栏**：与 dsh web 一致的结构（分组工作区 + 会话列表 + 状态徽标 + 搜索 + 收起），映射为本系统域——工作区 = 项目（projects），会话 = run：每个会话呈现一张图的运行时；
-- **运行视图**以页头状态和执行图展示结果。保留验证结论、逐次尝试的证据、节点会话、契约、原始输入附件与制品树。失败说明按 [ADR-029](./decisions.md#adr-029) 关联到具体尝试。发起检查、复查及修复步骤见 [ADR-030](./decisions.md#adr-030)。Windows Git 能力提示和命令受阻证据见 [ADR-031](./decisions.md#adr-031)，执行拦截尚待确认。交付动作按 [ADR-015 修订](./decisions.md#adr-015) 分层。
-- **节点会话查看 = 只读展示读路径（新读面，[ADR-012](./decisions.md#adr-012) 决策 3）**：web server 只读访问 dsh 自身持久化的会话档 `~/.dsh/sessions/`（运行态与终态同一直写档案——每次 flush 追加一个完整 zstd 帧，运行中尾读 = 增量解帧）；按事件日志留存的 worktree 路径反查会话目录、`header.cwd` 精确匹配；折叠只在 server 侧做一份（前端不复制）；数据由 dsh 产生，web 只呈现，机制零新增；FAKE 节点无会话、档缺失、格式版本不识别一律诚实降级（说明原因，不造假呈现）；
+- **工作区栏**：与 dsh web 一致的结构（分组工作区 + 会话列表 + 状态徽标 + 搜索 + 收起），映射为本系统域——工作区 = 项目（projects），会话 = run：每个会话呈现一张图的运行时（按派发历史和当前图推导混编标识，未用默认值与已删除节点的残留覆盖不计，[ADR-041](./decisions.md#adr-041)）；
+- **运行视图**以页头状态和执行图展示结果。保留验证结论、逐次尝试的证据、节点会话、契约、原始输入附件、分底座/分模型用量汇总与制品树。失败说明按 [ADR-029](./decisions.md#adr-029) 关联到具体尝试，认证/缺密钥指引按失败实例的实际运行时分流（[ADR-041](./decisions.md#adr-041)）。发起检查、复查及修复步骤见 [ADR-030](./decisions.md#adr-030)。Windows Git 能力提示和命令受阻证据见 [ADR-031](./decisions.md#adr-031)，执行拦截尚待确认。交付动作按 [ADR-015 修订](./decisions.md#adr-015) 分层。
+- **节点会话查看 = 只读展示读路径（新读面，[ADR-012](./decisions.md#adr-012) 决策 3）**：web server 按该实例的实际运行时分流（[ADR-041](./decisions.md#adr-041)）——dsh 实例只读访问 dsh 自身持久化的会话档 `~/.dsh/sessions/`（运行态与终态同一直写档案——每次 flush 追加一个完整 zstd 帧，运行中尾读 = 增量解帧；按事件日志留存的 worktree 路径反查会话目录、`header.cwd` 精确匹配；折叠只在 server 侧做一份，前端不复制），Codex 与 Antigravity 实例按各自宿主诚实降级并给出外部查看指引；FAKE 节点无会话、档缺失、格式版本不识别一律诚实降级（说明原因，不造假呈现）；
 - **图工坊 = 特殊工作区**：聊天构图（M22，[ADR-011](./decisions.md#adr-011) 决策 5 / [ADR-013](./decisions.md#adr-013)）的 web 落点——聊天视图（每轮 headless 会话档按序拼接呈现）+ 每轮图工件实时呈现（同一静态验证，绿/红徽标 + 错误清单，无豁免）+ 定稿命名入注册处（spawn CLI graphs register）；M20 重做期先占位路由，机制随 M22 落地。
 - **图节点契约读面（图库 / 图工坊预览共享）**：图库与图工坊的图预览节点可点开——与 run 注意力卡同一契约区渲染（preset 契约 join + 图声明 fanout/retry），回答「这节点能做什么、产出什么」；边/路由/门禁等关系事实不进卡（图示本身已表达，不重复呈现）。
 - **自动规划**的选择和依据按 [ADR-010 修订](./decisions.md#adr-010) 呈现，图工坊与任务页共用解释。
@@ -679,6 +679,6 @@ C端交互形态升级：CLI 保留（脚本面不变），新增本机 web 模�
 
 **修订（2026-12-18）**：§18 图描述读面沿用 §6.1 的可选 `description`，按任务用途写内置图说明。图库列表以用途为主，允许两行，标识与来源从简。长描述在预览中完整显示，缺省只用图标识。移除命令行说明、文件维护指引和边数、路由数等统计。保留节点契约、归档和恢复，预览可带入既有发起表单，归档图须先恢复。按 ADR-024 决策 2、3，Web 图库与发起选择面区分自动规划和常用流程，大型并行流程置后。ADR-011 决策 4 的注册、解析和存储语义、图版本与执行契约均不变。
 
-**多模态发起（[ADR-039](./decisions.md#adr-039)）**：工作台与发起弹层共用组合输入框。Enter 发起、Shift+Enter 换行，中文输入法组字不触发； textarea 自动增高并可展开。加号多选、拖拽、剪贴板图片与长文本折叠进入同一有序附件区，卡片提供缩略图/类型、名称、大小、说明、重命名、删除、排序与安全预览。提交时显示字节上传进度，失败保留全部材料。run 页展示原始附件并支持下载与重新发起复用；图片预览不执行 SVG/HTML。
+**多模态发起（[ADR-039](./decisions.md#adr-039)）**：工作台与发起弹层共用组合输入框。Enter 发起、Shift+Enter 换行，中文输入法组字不触发； textarea 自动增高并可展开。加号多选、拖拽、剪贴板图片与长文本折叠进入同一有序附件区，卡片提供缩略图/类型、名称、大小、说明、重命名、删除、排序与安全预览。运行时或型号覆盖变化后重新预检，只有当前选择的结果可更新提示与提交按钮。提交时显示字节上传进度，失败保留全部材料。run 页展示原始附件并支持下载与重新发起复用；图片预览不执行 SVG/HTML。
 
 **修订（2026-12-23）**：按 [ADR-037](./decisions.md#adr-037) 增加 run 图修订读面。原「显式路径图内容不是 run 持久物」表述由 git 图版本存档替代，新 run 均保留起始图，修订后同时保留所有历史版本。`graphs save` 默认保存当前图修订，不再要求 run 仍处于 composer 初始采纳阶段。

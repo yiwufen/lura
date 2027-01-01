@@ -113,6 +113,28 @@
 | 离线回归与读面 | `test/agy-runtime.test.ts`、`test/agy-node-runner.test.ts`、`test/agy-e2e.test.ts`、`test/agy-only.test.ts`、`test/dist-smoke.test.ts`（bundle + pack 清单）、`test/invariants.test.ts`（含 `packages/agy-node-runner/src` 无 shell 守护）、Web 预检 / 表单 / 会话降级与 report 回归；插件测试、`skill:refs:check`、`delegate` 零漂移与官网文档渲染全通过 | — |
 | 真机冒烟（首期定点，2026-12-26，`agy 1.6.4` Linux） | `agy login --no-browser` 无头 OAuth 完成；`lura doctor`（退出 0，识别 `1.6.4 · 桥接随包就绪` 与已登录态）与 `lura models --runtime agy`（实时 `agy acp` 握手返回 23 个带 vision 声明型号、`low/medium/high/xhigh` 思考深度与单一缺省 `agy/gemini-4-neon-high`）通过；**单节点** `code-single`（`rmy3vn0bf8uek`，`agy/gemini-helium-low`）16.6 s delivered；**三节点交付环** `code-loop@1.0.0`（`rmy3vr161z036`，`requirement`/`dev`/`verify` 全部 `agy/gemini-helium-low` + `effort=low`）在未信任新 worktree + POSIX `--sandbox --add-dir <repoDir>` 下 104 s 一次 delivered（3/3 实例 `node_hello` + 单调递增实时 `node_usage` 共 357.4k tok，verify verdict green，独立 `node --test` 2/2 通过）。实测发现并当场修正四处细节：① `availableModels` 非空时不重复合并 `configOptions[id=model]` 家族别名（消除双 `isDefault`）；② 从 `usage_update._meta.antigravity.turnUsage` 实时解析回合内用量；③ 证实 ACP `inputTokens` 与 `cachedReadTokens` 互斥（本身即未命中输入），停止重复相减；④ `agyVersionInfo` / `agyLoggedIn` 透传 `pathEnv` 至 `execFileSync` | 运行中 mid-turn steering 实测、多模态图片真模型探针与 Windows 真机待后续扩测 |
 
+### 3.33 节点级多运行时混编与运行中底座热切换（ADR-041 / #207）｜当前状态：进行中
+
+将节点运行时从 run 级单底座升级为「run 默认 + 节点级覆盖与派发边界热切换」，支持同一张图内按节点混编 `dsh` / `codex` / `agy`（如 `requirement=agy` → `dev=codex` → `verify=dsh`）及运行中/失败后原 run 热切底座。决策见 [ADR-041](./decisions.md#adr-041)，实现契约见[实现指南 §6.9.3](./implementation.md)。
+
+| 关卡 | 已有证据 | 剩余工作与限制 |
+|---|---|---|
+| 文档先行（ADR / 规格定调） | ADR-041 九项决策（事件边界、旧日志兼容、合并后一致性冲突规则、目标底座可用性与送图闸门、多底座预检无误报、分底座/分模型用量分账、按实例会话分流与认证指引、Web 三级联动）；设计 §3.1/§6.4–6.5/§10.6/§13.1/§18 与实现 §1/§2.4/§5/§6.5/§6.9.3 同步 | CLI / Web 落地时同步 `docs/usage.md`、`README.md` 并执行 `npm run skill:refs`（含 `packages/delegate` 与 `plugins/dsh-delegate` 零漂移） |
+| 核心事件、调度与校验 | — | `src/nodespec/runtime.ts`（`effectiveNodeRuntime` / `involvedRuntimes`）、`src/events/types.ts`、`src/events/fold.ts`、`src/scheduler/params.ts`（合并后一致性与目标底座检查）、`src/scheduler/loop.ts`、`src/scheduler/resume.ts`、`src/cli.ts`（`run` / `resume` / `revise` `--node-runtime`、`confirm` 拒收、按发起、续跑与实际派发范围做底座检查与图片送达拦截）、`FakePlan.runtime` |
+| 读面、预检与 Web 交互 | — | `src/report/reconcile.ts`（`RunView.runtime` 收正与 `runtimes`、`InstView.runtime/model`）、`src/report/` 共享四桶分底座/分模型用量分账 + `report` / `status` 展示、`src/web/launch-check.ts`、`src/web/input-vision.ts`、`src/web/server.ts`（`POST /runs`、`POST /revise`、`GET /launch-check`、按实例 `runtime` 分流节点会话）、`src/web/ui/launchForm.ts`、`launchCheck.ts`、`api.ts`、`graphConfig.ts` 与 `src/web/ui/view-run.ts`（三级联动、混编标注、分账展示、按失败实例实际底座展示认证修复指引） |
+| 离线与浏览器验证 | — | 离线 FAKE E2E（`code-loop` `requirement=agy, dev=codex, verify=dsh` 端到端与 `resume` / `confirm` 回放）、热切与 `failed` → `revise` → `resume --retry` 回归、合并后冲突拒收 / 清除 / 旧日志兼容 / 三底座预检矩阵（无误报）、真实浏览器验证三级联动与分账、`npm test` 全绿且零模型调用 |
+
+**实现后拟测矩阵（尚未验收，见 ADR-041 决策 4–7、9）**
+
+| 场景 | 验收断言 |
+|---|---|
+| 续跑与派发 | 线性 A=agy 成功且不可重臂，B=codex 失败，卸载 agy 后将 B 切 dsh 续命，只查 dsh 并复用 A。反例覆盖条件回环重臂成功轨、fanout 部分失败与全轨重臂、换图删点/改定义/兼容旧 ready、goto 回退。仍需的底座缺失则拦截；预检后环境变化、采纳新图或 mailbox 切换，在实际派发前复核。 |
+| 参数增量 | 目录暂不可读时仅调预算/时限可接受，型号与深度单改互不重查。切换/清除底座复核两者，冲突整批拒收，兼容保留或同批调整/清除可过；型号清除回退仍查 vision。CLI、Web 与持锁消费同判。 |
+| 表单与 GET | 更改/清除节点运行时或型号、换图、换默认值、增删图片及手动复查，核对查询与提交覆盖一致；交错返回旧成功/旧失败不得误放或误拦。全覆盖时默认底座未安装不告警，撤销覆盖后重新涉及则阻断；登录未知只提示。 |
+| JSON、multipart 与 CLI | 图外键、非法覆盖、缺底座、必需 vision 却明确无 image 在 Web 建快照前拒收；未知能力或普通文本节点只提示。快照后用真实图片（含复用）验证 codex 黑盒可送、agy/dsh 无增强不可送，纯文本附件不误拦。Web 两阶段均断言 400、无 CLI、无残留输入引用或暂存；成功校对 argv 与 CLI 独立复核，CLI 拒收无 `run_started`。 |
+| 混编读面 | 全覆盖同底座、同值覆盖及未派发即删的键不误标；已派发后删点或切换仍计历史。终态有派发时只计历史，另测无实例、无图及规划首跳。 |
+| 拒收事件差量 | 无恢复工作时参数拒收零追加；构造孤儿/未收集尝试及上次重开未补齐窗口，分别在收敛后拒收不兼容参数，断言仅有原恢复事实、无本批参数/图修订/续命，重放与再次恢复不重复。 |
+
 <a id="authorization"></a>
 
 ## 5. 测试与授权
