@@ -1,7 +1,7 @@
 import type { LaunchCheck } from '../launch-check.ts';
 import type { RuntimeId } from '../../nodespec/runtime.ts';
-import { api, LaunchBlocked } from './api.ts';
-import { el } from './util.ts';
+import { api, LaunchBlocked, type PostRunBody } from './api.ts';
+import { el, runtimeLabel } from './util.ts';
 import { inputVisionSummary } from '../input-vision-summary.ts';
 
 type Step = string | { command: string };
@@ -58,6 +58,10 @@ export function launchGuide(check: LaunchCheck | null): Guide | null {
     return typeof title === 'string' ? { title, steps } : null;
   }
   switch (b.kind) {
+    case 'parameters':
+      return { title: b.message, steps: [] };
+    case 'dsh-version-unconfirmed':
+      return { title: '无法确认 dsh 版本。发起需要 dsh 0.2 或更高版本。', steps: [install, doctor] };
     case 'dsh-missing':
       return { title: '找不到 dsh，当前运行时暂时无法启动。', steps: [
         '在本机终端安装 dsh。如果已经安装，请确认启动网页服务的终端可以运行 dsh。', install,
@@ -135,13 +139,13 @@ export function setupDetails(label: string, steps: Step[], check?: LaunchCheck):
     else if (check.customHome) details.append(el('p', {}, ['编排目录：', el('code', {}, [check.customHome])]));
   }
   // DSH_HOME 提示只对 dsh 运行时有意义（codex / agy 运行时的工作目录与会话不经 dsh profile）
-  if (check?.customDshHome && check.runtime === 'dsh' && (!check.block || 'preset' in check.block)) {
+  if (check?.customDshHome && check.runtime === 'dsh' && (check.runtimes?.includes('dsh') ?? true) && (!check.block || 'preset' in check.block)) {
     details.append(el('p', {}, ['终端须使用相同的 DSH_HOME：', el('code', {}, [check.customDshHome])]));
   }
   return details;
 }
 
-export function launchNotice(opts: { update: () => void; refresh?: () => void; studio?: boolean; runtime?: () => RuntimeId; images?: () => boolean }) {
+export function launchNotice(opts: { update: () => void; refresh?: () => void; studio?: boolean; runtime?: () => RuntimeId; images?: () => boolean; overrides?: () => Pick<PostRunBody, 'nodeRuntimes' | 'nodeModels'> }) {
   const node = el('div', { class: 'launchNotice', 'aria-live': 'polite' });
   let generation = 0;
   let graph = '';
@@ -159,20 +163,42 @@ export function launchNotice(opts: { update: () => void; refresh?: () => void; s
       const summary = inputVisionSummary(check.inputVision);
       if (summary !== '') node.append(el('div', { class: 'setupLine inputVisionNote' }, [summary]));
     }
-    const guide = launchGuide(check);
-    if (!guide) {
-      return;
+    const checks = Object.entries(check?.runtimeChecks ?? {}).map(([id, result]) => ({
+      ...check!, runtime: id as RuntimeId, block: result.block, warnings: result.warnings, nodes: result.nodes,
+    }));
+    const primary = checks.some(scoped => scoped.block !== undefined && scoped.block.kind === check?.block?.kind);
+    const guides = checks.length === 0
+      ? [{ check, guide: launchGuide(check), label: '' }]
+      : [
+        ...(!primary && check?.block ? [{ check, guide: launchGuide(check), label: '' }] : []),
+        ...checks.map(scoped => ({
+          check: scoped,
+          guide: launchGuide(scoped),
+          label: checks.length > 1 || scoped.runtime !== check?.runtime
+            ? `${runtimeLabel(scoped.runtime)}${scoped.nodes.length ? `（${scoped.nodes.join('、')}）` : ''} · `
+            : '',
+        })),
+      ];
+    for (const modelWarning of check?.modelWarnings ?? []) {
+      node.append(el('div', { class: 'setupLine inputVisionNote' }, [modelWarning]));
     }
+    for (const [index, item] of guides.filter(item => item.guide !== null).entries()) {
+      const { guide } = item;
+      if (!guide) continue;
+      node.append(el('div', { class: 'setupLine' }, [item.label + guide.title, ...(index === 0 ? [retryButton()] : [])]));
+      if (item.check && guide.steps.length > 0) {
+        const details = setupDetails(item.check.block ? '如何解决' : '查看配置方法', guide.steps, item.check);
+        details.open = manual && item.check.block !== undefined;
+        node.append(details);
+      }
+    }
+    if (node.childElementCount > 0 && !node.querySelector('.setupRetry')) node.append(retryButton());
+  }
+
+  function retryButton(): HTMLButtonElement {
     const retry = el('button', { type: 'button', class: 'setupRetry' }, ['重新检查']);
-    retry.addEventListener('click', () => { images = opts.images?.() === true; void inspect(graph, true); });
-    node.append(el('div', { class: 'setupLine' }, [
-      el('span', {}, [guide.title]), retry,
-    ]));
-    if (check) {
-      const details = setupDetails(blocked ? '如何解决' : '查看配置方法', guide.steps, check);
-      details.open = manual && blocked;
-      node.append(details);
-    }
+    retry.addEventListener('click', () => void inspect(graph, true));
+    return retry;
   }
 
   async function inspect(id: string, manual = false): Promise<void> {
@@ -187,9 +213,9 @@ export function launchNotice(opts: { update: () => void; refresh?: () => void; s
     }, 500);
     let check: LaunchCheck | null;
     try {
-      check = await api.launchCheck(id, opts.studio, opts.runtime?.(), images);
-    } catch {
-      check = null;
+      check = await api.launchCheck(id, opts.studio, opts.runtime?.(), images, opts.overrides?.());
+    } catch (error) {
+      check = error instanceof LaunchBlocked ? error.check : null;
     } finally {
       clearTimeout(slow);
     }

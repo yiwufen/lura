@@ -29,6 +29,7 @@ export interface RunSummary {
   runtime?: RuntimeId;
   /** 最近事件时间（epoch ms）——侧栏相对时间用；旧日志缺失时缺省 */
   updatedAt?: number;
+  runtimes?: RuntimeId[];
 }
 
 export interface ProjectsResp {
@@ -91,6 +92,7 @@ export interface RunDetail {
     task?: string;
     fake?: boolean;
     /** run 发起的节点级覆盖（ADR-016 修订二，run_started 推导）：run 会话图示/注意力卡的覆盖事实源 */
+    nodeRuntimes?: Record<string, RuntimeId>;
     nodeModels?: Record<string, string>;
     nodeEfforts?: Record<string, string>;
     nodeBudgets?: Record<string, number>;
@@ -123,11 +125,16 @@ export interface RunDetail {
   paramRevisions?: ParamRevisionState[];
   terminal: { status: string; mainline?: string; why: string } | null;
   durationS: number;
-  tokens: { total: string; covered: number; of: number };
+  tokens: {
+    total: string; totalTokens?: number; covered: number; of: number;
+    byRuntime?: { runtime: RuntimeId; total: string; totalTokens: number; covered: number; of: number }[];
+    byModel?: { runtime: RuntimeId; model: string | null; total: string; totalTokens: number; covered: number; of: number }[];
+  };
   insts: {
     inst: string;
     node: string;
     attempt: number;
+    dispatchOrder?: number;
     rev?: number;
     slot?: number;
     phase: string;
@@ -140,15 +147,19 @@ export interface RunDetail {
     /** 失败尝试的退出记录。-1 也用于恢复记账，不能当作实测退出码。 */
     exit?: { code: number; wallS: number; stopRequested?: boolean };
     exitReason?: string;
+    authIssue?: 'missing-credential' | 'authentication';
     /** worktree 绝对路径（worktree_added 事件留存；FAKE/未物化实例缺省）——节点会话定位用 */
     worktree?: string;
     /** 本次尝试派发时实际使用的节点参数覆盖（ADR-038，spawned 推导）；无覆盖 = 缺席 */
     params?: InstParams;
+    runtime?: RuntimeId;
+    model?: string;
   }[];
 }
 
 /** 节点参数修订请求（ADR-038）：只带改动的项；值 null = 清除该节点该项覆盖（回到节点默认 / 全局基线） */
 export interface ReviseBody {
+  nodeRuntimes?: Record<string, RuntimeId | null>;
   nodeModels?: Record<string, string | null>;
   nodeEfforts?: Record<string, string | null>;
   nodeBudgets?: Record<string, number | null>;
@@ -193,7 +204,7 @@ export interface PostRunBody {
   task: string;
   /** 有序附件计划。上传项只含元数据，字节由 multipart 的 files 部分按同序携带。 */
   attachments?: PostAttachment[];
-  /** 节点运行时（ADR-032）：dsh | codex；缺省 dsh */
+  /** Run 默认运行时，缺省 dsh。 */
   runtime?: RuntimeId;
   graph?: string;
   /** 起点分支（ADR-015 --base；省略时 CLI 使用 main） */
@@ -202,7 +213,9 @@ export interface PostRunBody {
   budget?: number;
   inject?: string;
   jobs?: number;
-  /** run 级节点级模型覆盖（ADR-016 修订二）：节点名 → <provider>/<型号> 复合 id；仅显式 graph 可带 */
+  /** 显式图节点的运行时覆盖。 */
+  nodeRuntimes?: Record<string, RuntimeId>;
+  /** 节点名 → <provider>/<型号> 复合 id；仅显式 graph 可带。 */
   nodeModels?: Record<string, string>;
   /** run 级节点级思考深度覆盖（ADR-016 修订）：节点名 → off|high|max */
   nodeEfforts?: Record<string, string>;
@@ -385,11 +398,18 @@ function postRunMultipart(
 
 export const api = {
   /** 运行时预检（ADR-032）：studio 恒 dsh，不带 runtime 参数 */
-  launchCheck: (graph: string, studio = false, runtime?: RuntimeId, images = false) => {
-    const params = studio ? ['studio=1'] : [`graph=${encodeURIComponent(graph)}`, `runtime=${runtime ?? 'dsh'}`, ...(images ? ['images=1'] : [])];
-    return request<LaunchCheck>(`/api/launch-check?${params.join('&')}`, {
-      cache: 'no-store', signal: AbortSignal.timeout(5000),
-    });
+  launchCheck: (
+    graph: string, studio = false, runtime?: RuntimeId, images = false,
+    overrides?: Pick<PostRunBody, 'nodeRuntimes' | 'nodeModels'>,
+  ) => {
+    const params = new URLSearchParams(studio ? { studio: '1' } : { graph, runtime: runtime ?? 'dsh' });
+    if (!studio && images) params.set('images', '1');
+    if (!studio) {
+      for (const key of ['nodeRuntimes', 'nodeModels'] as const) {
+        for (const [node, value] of Object.entries(overrides?.[key] ?? {})) params.append(key, `${node}=${value}`);
+      }
+    }
+    return request<LaunchCheck>(`/api/launch-check?${params}`, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
   },
   projects: () => request<ProjectsResp>('/api/projects'),
   graphs: () => request<GraphsResp>('/api/graphs'),

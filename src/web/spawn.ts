@@ -32,21 +32,29 @@ export function cliEntry(): string {
     : join(packageRoot(), 'dist', 'cli.js');
 }
 
-export function spawnCli(args: readonly string[]): number {
+export function spawnCli(args: readonly string[], dshHome?: string): number {
   const child = spawn(process.execPath, [cliEntry(), ...args], {
     // win32 detached:false：DETACHED_PROCESS 令进程无 console，CLI 再 spawn 的节点/dsh 孙辈
     // 会各自新分配 console → WT handoff 窗口；继承隐藏 console 则整链零窗口（同 launchNode）
     detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
+    ...(dshHome !== undefined ? { env: { ...process.env, DSH_HOME: dshHome } } : {}),
   });
+  const pid = child.pid;
+  if (pid === undefined) {
+    // Node emits the spawn error asynchronously, even when it never assigned a pid.
+    child.once('error', () => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    });
+    throw new Error('无法启动 Lura CLI');
+  }
   const rec: SpawnRecord = { exited: false, code: null, signal: null, output: '' };
-  if (child.pid !== undefined) {
-    records.set(child.pid, rec);
-    if (records.size > MAX_RECORDS) {
-      const oldest = records.keys().next().value;
-      if (oldest !== undefined) records.delete(oldest);
-    }
+  records.set(pid, rec);
+  if (records.size > MAX_RECORDS) {
+    const oldest = records.keys().next().value;
+    if (oldest !== undefined) records.delete(oldest);
   }
   const drain = (chunk: Buffer): void => {
     if (rec.output.length < MAX_OUTPUT) rec.output += chunk.toString();
@@ -64,5 +72,5 @@ export function spawnCli(args: readonly string[]): number {
     child.stderr?.destroy();
   });
   child.unref();
-  return child.pid ?? -1;
+  return pid;
 }

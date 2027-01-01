@@ -1,5 +1,5 @@
 import { api, artifactUrl, eventsUrl, type RunDetail, type GraphResp, type ArtifactsResp, type GraphsResp, type PresetSpecView, type ModelEnv, type ReviseBody } from './api.ts';
-import { el, errorBar, keepDetailsOpen, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel, instsStatLabel, runtimeLabel } from './util.ts';
+import { el, errorBar, keepDetailsOpen, phaseClass, splitUsage, fmtDuration, truncate, shortRef, statusLabel, instsStatLabel, runtimeLabel, runtimeTag } from './util.ts';
 import { planningNote, renderPlanning } from './planning.ts';
 import { iconElement } from './icon.ts';
 import { buildLaunchForm, DEFAULT_BASE } from './launchForm.ts';
@@ -12,8 +12,9 @@ import {
 import { RunEvents } from './sse.ts';
 import { aggregateInsts, graphSVG, type NodeModelTags } from './graph.ts';
 import { fmtTokenCap, loadModels, loadSpecs, renderNodeInfo, specOf } from './nodeinfo.ts';
-import { runNodeModelTags, runNodeParamTags } from './graphConfig.ts';
-import type { RuntimeId } from '../../nodespec/runtime.ts';
+import { modelDisplayId, runNodeModelTags, runNodeParamTags } from './graphConfig.ts';
+import { effectiveNodeRuntime, type RuntimeId } from '../../nodespec/runtime-id.ts';
+import { fillRuntimeChoices, runtimeSelect } from './runtimeControls.ts';
 import { instParamsOf, type InstParams, type NodeParamDelta, type ParamRevisionState } from '../../events/fold.ts';
 import { timeLimitField, tokenBudgetField, type ParamField } from './paramControls.ts';
 import { hrefGraphsId, hrefSession } from './router.ts';
@@ -48,6 +49,7 @@ function artifactBody(path: string, text: string): HTMLElement {
 /** 节点参数覆盖的人读行（节点卡「本次参数」/ 抽屉「当前覆盖」共用）：只列有值的项 */
 function paramsLine(p: InstParams): string {
   const bits: string[] = [];
+  if (p.runtime !== undefined) bits.push(`运行时 ${runtimeLabel(p.runtime)}`);
   if (p.model !== undefined) bits.push(`模型 ${p.model}`);
   if (p.effort !== undefined) bits.push(`深度 ${p.effort}`);
   if (p.budget !== undefined) bits.push(`token ≤${fmtTokenCap(p.budget)}`);
@@ -58,6 +60,7 @@ function paramsLine(p: InstParams): string {
 /** 参数增量 → 人话（ADR-038）：null 写成「→ 默认」（清除覆盖）；token / 时长用缩写——修订历史行与提交成功提示同一行文 */
 function paramDeltaLine(d: NodeParamDelta): string {
   const bits: string[] = [];
+  for (const [n, id] of Object.entries(d.nodeRuntimes ?? {})) bits.push(`${n} 运行时 ${id === null ? '→ 默认' : runtimeLabel(id)}`);
   for (const [n, m] of Object.entries(d.nodeModels ?? {})) bits.push(`${n} 模型 ${m ?? '→ 默认'}`);
   for (const [n, e] of Object.entries(d.nodeEfforts ?? {})) bits.push(`${n} 深度 ${e ?? '→ 默认'}`);
   for (const [n, b] of Object.entries(d.nodeBudgets ?? {})) bits.push(`${n} token ${b === null ? '→ 默认' : `≤${fmtTokenCap(b)}`}`);
@@ -83,9 +86,21 @@ function alignBreathe(root: HTMLElement): void {
   }
 }
 
+export function runtimeAuthSteps(runtime: RuntimeId): (string | { command: string })[] {
+  if (runtime === 'codex') return [
+    '在启动网页服务的终端登录并检查 Codex 的登录状态。',
+    { command: 'codex login' }, { command: 'codex login status' },
+  ];
+  if (runtime === 'agy') return [
+    '在启动网页服务的环境中登录 Antigravity，或配置 GEMINI_API_KEY / AGY_ADC_AUTH，再检查登录状态。',
+    { command: 'agy login' }, { command: 'agy login --status' },
+  ];
+  return ['如果启动网页服务时指定了 DSH_HOME，请在同一环境下操作。', ...credentialSteps, ...syncSteps];
+}
+
 /**
  * `#/p/:slug/r/:id` run 会话（M20 T20.3 起寄宿于壳层内容区）：fold 全量 JSON 的呈现面 +
- * SSE 通知驱动的防抖 refetch（+5s 保险轮询兜底）；终态即停订阅。
+ * SSE 通知驱动的防抖 refetch（+5s 保险轮询兜底）；终态且不可续跑时停订阅。
  * 布局（D-14 图为中心）：图对全部运行状态打头（正文不按终态特化重排）；节点可点开——
  * 节点注意力卡四区（结论/制品/过程/会话），验证结论（verdict+summary）在卡内上浮；
  * 自动选图、门禁、路由与诊断只在执行记录中呈现。
@@ -110,16 +125,27 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   // 节点契约卡数据源（preset 契约清单 + 本 home 模型档，会话级缓存）；到达后补绘一次——
   // 图可能已先画过（当时数据未到、无模型标注），统一补一次带标注的幂等重绘（renderGraph innerHTML 幂等）
   let specs: PresetSpecView[] | null = null;
-  let models: ModelEnv | null = null;
-  let modelsRuntime: RuntimeId = 'dsh';
-  void Promise.all([loadSpecs(), loadModels(modelsRuntime)]).then(([s, m]) => {
+  const environments = new Map<RuntimeId, ModelEnv | null>();
+  const loading = new Set<RuntimeId>();
+  void loadSpecs().then(s => {
+    if (!alive) return;
     specs = s;
-    models = m;
-    if (lastD !== null && lastG !== null) {
+    if (lastD && lastG) {
       renderGraph(lastD, lastG);
       if (selectedNode !== null) renderDrawer(lastD, lastG);
     }
   });
+
+  function loadGraphEnvironment(id: RuntimeId): void {
+    if (environments.has(id) || loading.has(id)) return;
+    loading.add(id);
+    void loadModels(id).then(env => {
+      if (!alive) return;
+      loading.delete(id);
+      environments.set(id, env);
+      if (lastD && lastG) renderGraph(lastD, lastG);
+    });
+  }
 
   const metaBox = el('div', { class: 'runMeta' });
   const fullTask = el('details', { class: 'taskBlock' });
@@ -517,6 +543,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
   }
 
   interface ParamInputs {
+    runtime: HTMLSelectElement;
     model: HTMLSelectElement;
     effort: HTMLSelectElement;
     budget: ParamField;
@@ -563,55 +590,27 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     }
     const decl = lastG !== null && lastG.available === true ? lastG.graph?.nodes[node] : undefined;
     const spec = decl !== undefined && specs !== null ? specOf(decl, specs).spec : null;
-    // 模型：默认项标出跟随对象（节点声明型号 / 全局缺省）；目录按 provider 分组；
-    // 当前型号不在目录内（目录具建议性）补一个选项保住它，否则下拉落回「默认」会在提交时误判为清除
-    const modelSel = el('select', { 'aria-label': `${node} 模型` }) as HTMLSelectElement;
-    const followModel = spec?.model ?? models?.default;
-    const modelFollow = el('option', {}, [followModel !== undefined ? `默认 · ${followModel}` : '默认']);
-    modelFollow.value = '';
-    modelSel.append(modelFollow);
-    const modelIds = new Set<string>();
-    for (const g of models?.groups ?? []) {
-      const og = el('optgroup', { label: g.provider });
-      for (const m of g.models) {
-        const o = el('option', {}, [m.inputModalities?.includes('image') ? `${m.id} · vision` : m.id]);
-        o.value = `${g.provider}/${m.id}`;
-        modelIds.add(o.value);
-        og.append(o);
-      }
-      modelSel.append(og);
-    }
-    if (cur.model !== undefined && !modelIds.has(cur.model)) {
-      const keep = el('option', {}, [`${cur.model} · 当前`]);
-      keep.value = cur.model;
-      modelSel.append(keep);
-    }
-    modelSel.value = cur.model ?? '';
-
-    const effortSel = el('select', { 'aria-label': `${node} 思考深度` }) as HTMLSelectElement;
-    const defaultEffort = models?.reasoningEffort ?? ((d.run?.runtime ?? 'dsh') !== 'dsh' ? '运行时缺省' : 'high');
-    const effortFollow = el('option', {}, [`默认 · ${defaultEffort}`]);
-    effortFollow.value = '';
-    effortSel.append(effortFollow);
-    const effortIds = models?.efforts ?? ['off', 'high', 'max'];
-    for (const e of effortIds) {
-      const o = el('option', {}, [e]);
-      o.value = e;
-      effortSel.append(o);
-    }
-    if (cur.effort !== undefined && !effortIds.includes(cur.effort)) {
-      const keep = el('option', {}, [`${cur.effort} · 当前`]);
-      keep.value = cur.effort;
-      effortSel.append(keep);
-    }
-    effortSel.value = cur.effort ?? '';
+    const defaultRuntime = d.summary.runtime ?? d.run?.runtime ?? 'dsh';
+    const runtimeSel = runtimeSelect(node, defaultRuntime, cur.runtime);
+    const modelSel = el('select', { 'aria-label': `${node} 模型` });
+    const effortSel = el('select', { 'aria-label': `${node} 思考深度` });
+    const choices = { model: modelSel, effort: effortSel };
+    const currentRuntime = (): RuntimeId => (runtimeSel.value || defaultRuntime) as RuntimeId;
+    const retryCatalog = el('button', { type: 'button', hidden: true }, ['重读模型目录']);
+    let catalogRequest = 0;
+    let catalogPending = false;
+    let needsCompatibility = false;
+    let pickedRuntime = currentRuntime();
+    const initialEnv = environments.get(pickedRuntime) ?? null;
+    fillRuntimeChoices(choices, pickedRuntime, initialEnv, spec?.model, cur, true);
+    modelSel.disabled = effortSel.disabled = initialEnv === null;
 
     // token 上限走档位（用户不必先懂 token 计量口径）、时限走数字 + 单位：与发起面板节点配置卡同一控件（paramControls）
     const budget = tokenBudgetField(`${node} token 上限`, cur.budget);
     const time = timeLimitField(`${node} 时限`, cur.time);
 
     // 设置行：左标签右控件，与契约卡 kv 行同一节奏；有覆盖的控件转信息色——和图上 .gparam 标注、「已调整」徽标同一语言
-    const selects = [modelSel, effortSel];
+    const selects = [runtimeSel, modelSel, effortSel];
     const fields = [budget, time];
     const row = (label: string, control: HTMLElement, title?: string): HTMLElement =>
       el('label', { class: 'npRow', title: title ?? '' }, [el('span', { class: 'npLabel' }, [label]), control]); // label 包整行：点标签即聚焦控件
@@ -620,14 +619,14 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       : '不影响在途尝试，下一次派发生效。';
     // 「应用」只在有改动时可点且转为主按钮：一眼看出有没有未应用的修改（非法输入也可点——点下去给校验提示）
     const apply = el('button', {}, ['应用']);
-    const inputs: ParamInputs = { model: modelSel, effort: effortSel, budget, time };
+    const inputs: ParamInputs = { runtime: runtimeSel, model: modelSel, effort: effortSel, budget, time };
     apply.addEventListener('click', () => void submitNodeParams(node, inputs, cur));
     paramNote = el('span', { class: 'npNote', role: 'status' });
     const syncApply = (): void => {
       const { delta, error } = paramDeltaOf(node, inputs, cur);
       const changed = error !== null || Object.keys(delta).length > 0;
       apply.classList.toggle('primary', changed);
-      apply.disabled = paramBusy || !changed;
+      apply.disabled = paramBusy || catalogPending || needsCompatibility || !changed;
       for (const c of selects) {
         c.classList.toggle('npOver', c.value.length > 0);
         c.classList.toggle('npDefault', c.value.length === 0); // 「默认」项与数字框占位符同灰
@@ -640,29 +639,68 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       renderParamNote(hint);
       syncApply();
     };
-    for (const c of selects) c.addEventListener('input', edited);
+    async function updateCatalog(recheck: boolean): Promise<void> {
+      const request = ++catalogRequest;
+      const id = currentRuntime();
+      const retained = { model: modelSel.value || undefined, effort: effortSel.value || undefined };
+      const env = environments.get(id);
+      retryCatalog.hidden = true;
+      catalogPending = recheck && env == null;
+      if (env == null) modelSel.disabled = effortSel.disabled = true;
+      edited();
+      const next = env ?? await loadModels(id);
+      if (!alive || paramCard !== card || request !== catalogRequest) return;
+      catalogPending = false;
+      if (next !== null) {
+        environments.set(id, next);
+        fillRuntimeChoices(choices, id, next, spec?.model, retained, !needsCompatibility);
+        needsCompatibility = false;
+        modelSel.disabled = effortSel.disabled = false;
+        edited();
+      } else {
+        retryCatalog.hidden = false;
+        setParamNote('bad', '无法读取该运行时的模型目录。');
+        syncApply();
+      }
+    }
+
+    runtimeSel.addEventListener('change', () => {
+      const id = currentRuntime();
+      if (id !== pickedRuntime) {
+        pickedRuntime = id;
+        needsCompatibility = id !== (cur.runtime ?? defaultRuntime);
+        void updateCatalog(true);
+      } else {
+        edited();
+      }
+    });
+    retryCatalog.addEventListener('click', () => void updateCatalog(needsCompatibility));
+    for (const c of [modelSel, effortSel]) c.addEventListener('input', edited);
     for (const x of fields) {
       x.root.addEventListener('input', edited);
       x.root.addEventListener('change', edited); // 单位切换 / 档位进自定义在 change 里换算，之后再对账
     }
     card.append(
       el('div', { class: 'npRows' }, [
+        row('运行时', runtimeSel),
         row('模型', modelSel),
         row('思考深度', effortSel),
         row('token 上限', budget.root, '本次尝试的累计 token 用量上限（输入 + 输出 + 缓存读写）：到 80% 提醒收尾，到上限取消该实例'),
         row('时限', time.root, '本次尝试的墙钟时限：到点先注入收尾指令，宽限后终止'),
       ]),
-      el('div', { class: 'npFoot' }, [paramNote, apply]),
+      el('div', { class: 'npFoot' }, [paramNote, retryCatalog, apply]),
     );
     syncApply();
     renderParamNote(hint);
     paramCard = card;
+    if (initialEnv === null) void updateCatalog(false);
     return card;
   }
 
   /** 表单 → 本节点增量（只带与当前有效值不同的项；「默认」在有覆盖时 = null 清除）。输入非法 → delta 空 + error 文案 */
   function paramDeltaOf(node: string, i: ParamInputs, cur: InstParams): { delta: ReviseBody; error: string | null } {
     const delta: ReviseBody = {};
+    if (i.runtime.value !== (cur.runtime ?? '')) (delta.nodeRuntimes ??= {})[node] = (i.runtime.value || null) as RuntimeId | null;
     if (i.model.value !== (cur.model ?? '')) (delta.nodeModels ??= {})[node] = i.model.value === '' ? null : i.model.value;
     if (i.effort.value !== (cur.effort ?? '')) (delta.nodeEfforts ??= {})[node] = i.effort.value === '' ? null : i.effort.value;
     for (const [f, key, current] of [
@@ -907,7 +945,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     headGraph.textContent = `${d.summary.graph} · r${d.summary.graphRev ?? 1}`;
     headGraph.title = d.summary.graph;
     // 这次 run 用的节点运行时：事实在 run_started（旧日志缺席 = dsh），头行如实呈现，不靠发起草稿猜
-    headRuntime.textContent = `运行时 ${runtimeLabel(d.run?.runtime)}`;
+    headRuntime.textContent = `运行时 ${runtimeTag(d.summary.runtime, d.summary.runtimes) ?? runtimeLabel(d.summary.runtimes?.[0] ?? d.run?.runtime)}`;
     // 一颗状态 pill 说清：等门禁时「等待确认」就是状态本身（interrupted 是内部枚举，不与它并列）
     headStatus.replaceChildren(
       el('span', {
@@ -1213,14 +1251,15 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
     const summary = failureSummary(d);
     const inst = summary.instance;
     const session = inst && nodeErrs.get(inst.inst);
-    const message = failureHint(summary, session && 'errors' in session ? session.last : undefined);
-    if (shownHint !== message) {
-      shownHint = message;
+    const message = failureHint(summary, session && 'errors' in session ? session.last : undefined, d.run?.runtime);
+    const failedRuntime = inst?.runtime ?? d.run?.runtime ?? 'dsh';
+    const hintKey = `${failedRuntime}:${message}`;
+    if (shownHint !== hintKey) {
+      shownHint = hintKey;
       hint.replaceChildren(message);
       if (message && canCheckAuth(summary)) {
         hint.append(setupDetails('如何配置', [
-          '如果启动网页服务时指定了 DSH_HOME，请在同一环境下操作。',
-          ...credentialSteps, ...syncSteps,
+          ...runtimeAuthSteps(failedRuntime),
           d.run?.task?.trim() ? '配置完成后回到这里，点「重新发起」核对任务。原任务不会自动重跑。'
             : '配置完成后，请回到工作台发起新任务。',
         ]));
@@ -1300,11 +1339,31 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       ['route', '失败回边'],
       ['gate', '人工门禁'],
     ];
-    // 有效参数标注（ADR-038）：型号行走 run_started 初始覆盖 ∘ 运行中修订；非默认的深度/预算/时限另占一行——
-    // 点节点前就能看出哪些节点调过（旧服务端无 nodeParams 时退回 run_started.node_models）
-    const params = d.nodeParams ?? (d.run?.nodeModels !== undefined ? { nodeModels: d.run.nodeModels } : undefined);
-    const modelTags = runNodeModelTags(g.graph, specs, models, params?.nodeModels);
-    const paramTags = runNodeParamTags(g.graph, params);
+    const params = d.nodeParams ?? d.run ?? undefined;
+    const runDefault = d.summary.runtime ?? d.run?.runtime;
+    const mixed = (d.summary.runtimes?.length ?? 0) > 1;
+    const modelTags = runNodeModelTags(g.graph, specs, environments, params?.nodeModels, runDefault, params?.nodeRuntimes, mixed);
+    const nextTags = runNodeModelTags(g.graph, specs, environments, params?.nodeModels, runDefault, params?.nodeRuntimes, true);
+    const paramTags = { ...runNodeParamTags(g.graph, params) };
+    const latest = new Map<string, RunDetail['insts'][number]>();
+    for (const inst of d.insts) {
+      if (inst.runtime === undefined) continue;
+      const prior = latest.get(inst.node);
+      if (!prior || (inst.dispatchOrder ?? inst.attempt) >= (prior.dispatchOrder ?? prior.attempt)) {
+        latest.set(inst.node, inst);
+      }
+    }
+    const canDispatch = d.terminal === null || d.summary.reopenable;
+    for (const name of Object.keys(g.graph.nodes)) {
+      const last = latest.get(name);
+      if (!last) continue;
+      const model = last.model === undefined ? '型号未记录' : modelDisplayId(last.model);
+      const actual = `${runtimeLabel(last.runtime)} · ${model}`;
+      const next = nextTags[name];
+      const differs = canDispatch && next !== undefined && next !== actual;
+      modelTags[name] = mixed || differs ? `最近派发 · ${actual}` : model;
+      if (differs) paramTags[name] = [`下次派发 · ${next}`, paramTags[name]].filter(Boolean).join(' · ');
+    }
     const legend = el('div', { class: 'kv glegend' }, legendItems.map(([k, label]) =>
       el('span', { class: 'lgspan' }, [el('i', { class: `lg lg-${k}` }), label]),
     ));
@@ -1472,6 +1531,9 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
           ...(i.branch !== undefined ? [el('div', { class: 'kv mono muted' }, [i.branch])] : []),
           ...(i.usage !== undefined ? [el('div', { class: 'kv' }, [`token ${i.usage}`])] : []),
           // 本次尝试实际使用的参数（ADR-038，spawned 推导）：修订不打断在途实例，这里回答「这次用的什么」
+          ...(i.runtime !== undefined
+            ? [el('div', { class: 'kv muted' }, [`本次派发 · ${runtimeLabel(i.runtime)} · ${i.model ?? '默认模型 / 未记录'}`])]
+            : []),
           ...(i.params !== undefined && paramsLine(i.params).length > 0
             ? [el('div', { class: 'kv muted', title: '本次尝试派发时使用的参数覆盖' }, [`本次参数 · ${paramsLine(i.params)}`])]
             : []),
@@ -1544,11 +1606,29 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       );
     }
     const usage = splitUsage(d.tokens.total);
+    const usageWasOpen = historyStats.querySelector<HTMLDetailsElement>('.usageBreakdown')?.open === true;
     historyStats.replaceChildren(
       el('span', {}, [instsStatLabel(d.insts)]),
       el('span', {}, [fmtDuration(d.durationS)]),
-      el('span', { title: `${d.tokens.covered}/${d.tokens.of} 实例上报用量 · ${usage.parts.map((p) => `${p.label} ${p.value}`).join(' · ') || '无细分'}` }, [`${usage.total} token`]),
+      el('span', { title: `${d.tokens.covered}/${d.tokens.of} 实例上报用量 · ${usage.parts.map((p) => `${p.label} ${p.value}`).join(' · ') || '无细分'}` }, [d.tokens.covered > 0 ? `${usage.total} token` : '未报告用量']),
     );
+    const byRuntime = d.tokens.byRuntime ?? [];
+    const byModel = d.tokens.byModel ?? [];
+    if (byRuntime.length > 1 || byModel.length > 1) {
+      const rows = (label: string, list: typeof byRuntime | typeof byModel) => el('div', {}, [
+        el('div', { class: 'muted' }, [label]),
+        ...list.map(bucket => el('div', { class: 'kv' }, [
+          runtimeLabel(bucket.runtime),
+          ...('model' in bucket ? [` · ${bucket.model ?? '默认模型 / 未记录'}`] : []),
+          ` · ${bucket.covered > 0 ? bucket.total : '未报告用量'} · ${bucket.covered}/${bucket.of} 实例`,
+        ])),
+      ]);
+      historyStats.append(el('details', { class: 'usageBreakdown', open: usageWasOpen }, [
+        el('summary', {}, ['分项用量']),
+        ...(byRuntime.length > 1 ? [rows('按运行时', byRuntime)] : []),
+        ...(byModel.length > 1 ? [rows('按运行时与模型', byModel)] : []),
+      ]));
+    }
     if (!d.insts.length) {
       instsBox.replaceChildren();
       return;
@@ -1773,18 +1853,11 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       lastD = d;
       lastG = g;
       lastLib = lib;
-      // ADR-032：run 的运行时决定型号目录（codex 型号在 dsh 目录下不存在，用错目录 = 全图标注缺席）
-      const runRuntime = d.run?.runtime ?? 'dsh';
-      if (runRuntime !== modelsRuntime) {
-        modelsRuntime = runRuntime;
-        void loadModels(runRuntime).then((m) => {
-          if (!alive || modelsRuntime !== runRuntime) return;
-          models = m;
-          if (lastD !== null && lastG !== null) {
-            renderGraph(lastD, lastG);
-            if (selectedNode !== null) renderDrawer(lastD, lastG);
-          }
-        });
+      if (g?.graph) {
+        const defaults = d.summary.runtime ?? d.run?.runtime;
+        for (const node of Object.keys(g.graph.nodes)) {
+          loadGraphEnvironment(effectiveNodeRuntime(defaults, d.nodeParams ?? d.run ?? undefined, node));
+        }
       }
       ensureNodeErrors(d); // 失败实例的节点自报错误（懒拉一次，缓存）
       renderHead(d);
@@ -1795,7 +1868,7 @@ export function renderRun(main: HTMLElement, slug: string, runId: string): () =>
       renderDrawer(d, g);
       renderInsts(d);
       renderDetails(d, g);
-      if (d.terminal !== null) {
+      if (d.terminal !== null && !d.summary.reopenable) {
         events.close();
         clearInterval(guard);
       }

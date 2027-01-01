@@ -22,7 +22,9 @@ export function runtimeLabel(runtime: RuntimeId | undefined): string {
 }
 
 /** run 列表行的运行时标记：缺省 dsh 不标（与发起表单缺省一致），非 dsh 标出；旧日志缺席按 dsh */
-export function runtimeTag(runtime: RuntimeId | undefined): string | null {
+export function runtimeTag(runtime: RuntimeId | undefined, runtimes?: readonly RuntimeId[]): string | null {
+  if (runtimes && runtimes.length > 1) return runtimes.map(id => id === 'agy' ? 'AGY' : runtimeLabel(id)).join(' · ');
+  runtime = runtimes?.[0] ?? runtime;
   if (runtime === 'codex') return 'Codex';
   if (runtime === 'agy') return 'Antigravity';
   return null;

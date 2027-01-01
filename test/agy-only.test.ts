@@ -90,7 +90,7 @@ async function getJson<T>(url: string): Promise<T> {
 type Guide = ReturnType<typeof launchGuide>;
 const texts = (g: Guide): string[] => (g === null ? [] : g.steps.map((s) => (typeof s === 'string' ? s : s.command)));
 
-test('run（缺省 dsh 运行时）: dsh 缺席、agy 在场 = 发车前拦住并指路 --runtime agy，不落 run 事件', async (t) => {
+test('run（缺省 dsh 运行时）: dsh 缺席、agy 在场 = 只报涉及节点的 dsh 缺失，不落 run 事件', async (t) => {
   const { root, home, dshHome, env } = isolated(t);
   const src = join(root, 'src');
   await makeSrcRepo(src, { 'README.md': '# agy-only\n' });
@@ -102,7 +102,7 @@ test('run（缺省 dsh 运行时）: dsh 缺席、agy 在场 = 发车前拦住�
   assert.equal(r.code, 1, r.stdout + r.stderr);
   assert.match(
     r.stdout,
-    /^error: dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到 agy（0\.0\.0-fake）：加 --runtime agy 发起，或安装 dsh（≥0\.2）$/m,
+    /^error: 节点 .+（dsh）：dsh 环境检查未过：未定位到 dsh 命令$/m,
   );
   const events = join(home, 'projects', 'ao', 'events');
   assert.deepEqual(existsSync(events) ? readdirSync(events).filter((f) => f.endsWith('.jsonl')) : [], []);

@@ -25,8 +25,8 @@
 | `environment requires 'dsh' not found on PATH（随包 preset 已不要求 dsh 在 PATH；报错来自用户目录里的定制副本时，改该副本或删掉它）` | 要求 dsh 的是 `<home>/presets/<id>` 里你自己改过的定制副本（随包 preset 不要求 dsh）。改该副本的 `environment`，或删掉它改用随包版本；确实要用 dsh 运行时而没装 dsh，再去[环境与安装](#环境与安装)装，或者发起时带 `--runtime codex` / `--runtime agy` |
 | `! preset '<id>' 本地副本优先于随包版本（…）——要回到随包版本重跑 lura presets install --reset-official`（doctor） | `<home>/presets/<id>` 是你改过的副本，它优先于随包版本。属预期就忽略；要回到随包版本跑 `presets install --reset-official`，副本先备份到唯一的 `.retired/` 目录并打印实际路径，可原样找回 |
 | `node '<节点>' 需要 vision（model_requires），有效型号 '…' 无 image 输入声明…--node-model <节点>=<provider>/<型号>` | 这个节点要能看图，它的型号却只声明了文本输入。用 `--node-model` 换成 `models` 里标 `· vision` 的型号，或者改用不带 `model_requires: [vision]` 的 preset |
-| `codex 环境检查未过：未定位到 codex 命令…` / `agy 环境检查未过：未定位到 agy 命令…` | 带了 `--runtime codex` 或 `--runtime agy` 但对应 CLI 不在 PATH。按[装 Codex](#装-codex可选第二运行时)或[装 Antigravity](#装-antigravity可选第三运行时)装好；本机装有其他运行时也可以换用 |
-| `dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到…` | 本机未装 dsh、发起时没带 `--runtime`。按提示加上 `--runtime codex` 或 `--runtime agy`（网页上切换运行时），或者按[装 dsh 与配模型凭据](#装-dsh-与配模型凭据)装 dsh；提示全都不在 PATH 则是至少装一个 |
+| `codex 环境检查未过：未定位到 codex 命令…` / `agy 环境检查未过：未定位到 agy 命令…` | 报错节点使用的 CLI 不在 PATH。按[装 Codex](#装-codex可选第二运行时)或[装 Antigravity](#装-antigravity可选第三运行时)装好；本机装有其他运行时也可以换用 |
+| `dsh 环境检查未过：未定位到 dsh 命令` | 报错节点需要 dsh。按[装 dsh 与配模型凭据](#装-dsh-与配模型凭据)安装，或用 `--node-runtime` 指定已安装的运行时。新任务也可用 `--runtime codex` 或 `--runtime agy` 设置默认值。 |
 | `unknown runtime '<值>'（已知：dsh, codex, agy）` | `--runtime` 只认 `dsh`、`codex` 和 `agy`，检查拼写。不会静默回落到 dsh |
 | `codex 运行时不提供 provider '<provider>'（型号 '…'）…` / `agy 运行时不提供 provider '<provider>'（型号 '…'）…` | 这个节点的型号属于别的运行时（preset 写死的 dsh 型号，或 `--node-model` 没带前缀）。用 `--node-model <节点>=<codex|agy>/<型号>` 换成当前运行时的型号 |
 | `environment daemons '<exe>' not alive ('<exe> info' failed) — 启动守护进程后重试` | 图里要求的守护进程没在跑 |

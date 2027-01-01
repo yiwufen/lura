@@ -18,26 +18,27 @@ import type { Event } from '../events/types.ts';
 import { fold, type FoldState } from '../events/fold.ts';
 import { groupPidsOf, localLiveness, reconcile, runView, type RunView } from '../report/reconcile.ts';
 import { buildRunReport } from '../report/run.ts';
+import { summarizeUsage } from '../report/usage.ts';
 import { readIntegration } from '../repo/integration.ts';
-import { collectRunVerdicts, runGraphText } from '../report/verdicts.ts';
+import { collectRunVerdicts, runGraphNodeNames, runGraphText } from '../report/verdicts.ts';
 import { parseGraph } from '../graph/schema.ts';
 import { builtinGraphDir, registeredGraphDir, resolveGraphFile, loadNamedGraph } from '../graph/resolve.ts';
 import { loadRegistry } from '../nodespec/registry.ts';
 import { readPresetMeta } from '../nodespec/meta.ts';
 import { readModelEnv } from './modelenv.ts';
-import { catalogIds, checkVisionRequirement, readModelCatalog, splitComposite, profilePatchPath, profilePatchPathIn } from '../nodespec/dshmodels.ts';
-import { getRuntime, parseRuntimeId, runtimeSupportsBlackboxImages, type RuntimeId } from '../nodespec/runtime.ts';
+import { readModelCatalog, profilePatchPath, profilePatchPathIn } from '../nodespec/dshmodels.ts';
+import { getRuntime, involvedRuntimes, parseRuntimeId, type RuntimeId } from '../nodespec/runtime.ts';
 import { readCodexModelCatalog, resetCodexAuthCache, resetCodexModelCatalogCache, resetCodexVersionCache } from '../nodespec/codexmodels.ts';
 import { readAgyModelCatalog, resetAgyAuthCache, resetAgyModelCatalogCache, resetAgyVersionCache } from '../nodespec/agymodels.ts';
 import { filePathOf } from '../pathenv.ts';
-import { loadGraph } from '../graph/loader.ts';
+import { loadGraph, type FrozenGraph } from '../graph/loader.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { fmtTokens } from '../scheduler/nodeevents.ts';
 import { spawnCli, spawnRecord } from './spawn.ts';
-import { checkLaunch } from './launch-check.ts';
+import { checkLaunch, launchGraphSource } from './launch-check.ts';
 import { graphNodePermissionMode } from '../scheduler/process.ts';
-import { readParamResult, writeParamRequest } from '../scheduler/params.ts';
-import type { NodeParamDelta } from '../events/fold.ts';
+import { checkRuntimeScope, hasAnyParam, readParamResult, validateNodeParamDelta, writeParamRequest } from '../scheduler/params.ts';
+import { mergeNodeParams, type NodeParamDelta, type NodeParamSet } from '../events/fold.ts';
 import { EventTail } from './tail.ts';
 import { decodeSessionLine, foldChatRows, KNOWN_SESSION_FORMAT_VERSIONS } from './dshsessions.ts';
 import { ArchiveTail, dshSessionsDir, findSessionArchive, listSessionArchives, readSessionSnapshot } from './dshsessions-io.ts';
@@ -65,9 +66,18 @@ function encodeRfc5987(value: string): string {
 }
 
 /** stop_requested 属于整次运行，只有启动与退出之间的请求才与这次尝试有关。 */
+function authIssue(message: string | undefined): 'missing-credential' | 'authentication' | undefined {
+  if (!message) return undefined;
+  if (/\bMISSING_CREDENTIAL\b|\b(?:missing|no) (?:API key|credentials)\b/i.test(message)) return 'missing-credential';
+  if (/\b(?:401 Unauthorized|HTTP 401|status(?: code)?[: =]+401|unauthori[sz]ed|authentication required|not authenticated|invalid (?:API key|token)|token (?:has )?expired|AUTHENTICATION_ERROR|INVALID_API_KEY)\b/i.test(message)) {
+    return 'authentication';
+  }
+}
+
 function attemptEvidence(events: Event[]) {
   const starts = new Map<string, number>();
   const exits = new Map<string, { code: number; wallS: number; stopRequested?: boolean }>();
+  const auth = new Map<string, NonNullable<ReturnType<typeof authIssue>>>();
   const checks = new Map<string, string[]>();
   const retries = new Map<string, boolean>();
   let stop = -1;
@@ -78,12 +88,14 @@ function attemptEvidence(events: Event[]) {
     if (event.type === 'contract_checked') checks.set(event.inst, event.ok ? [] : event.missing);
     if (event.type !== 'exited') continue;
     const start = starts.get(event.inst);
+    const issue = event.code > 0 && event.detail?.reason === 'error' ? authIssue(event.detail.message) : undefined;
+    if (issue !== undefined) auth.set(event.inst, issue);
     exits.set(event.inst, {
       code: event.code, wallS: event.wall_s,
       ...(start !== undefined && stop > start ? { stopRequested: true } : {}),
     });
   }
-  return { exits, checks, retries };
+  return { exits, checks, retries, auth, starts };
 }
 
 /** URL 路径分量防注入：slug/runId/制品路径不接受遍历与绝对路径 */
@@ -113,105 +125,65 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-type NodeOverrideParse =
-  | {
-      ok: true;
-      models: Map<string, string | null>;
-      efforts: Map<string, string | null>;
-      budgets: Map<string, number | null>;
-      times: Map<string, number | null>;
-    }
-  | { ok: false; error: string };
+const nodeParamFlags = {
+  nodeRuntimes: '--node-runtime',
+  nodeModels: '--node-model',
+  nodeEfforts: '--node-effort',
+  nodeBudgets: '--node-budget',
+  nodeTimes: '--node-time',
+} as const;
 
-/** POST runs 的节点级覆盖校验（ADR-016 修订二/三）：模型 = <provider>/<型号> ∈ dsh 环境聚合目录、
- * 深度 ∈ REASONING_EFFORTS、预算为正整数 tokens、时限为正整数秒；键合法性（节点名 ∈ 图）由 CLI 在图解析后判。
- * allowClear（ADR-038 revise）：值为 null = 清除该节点该项覆盖——发起期不开此口。 */
-function parseNodeOverrides(
-  b: Record<string, unknown>,
-  runtime: RuntimeId,
-  profilePatch: string,
-): { ok: true; models: Map<string, string>; efforts: Map<string, string>; budgets: Map<string, number>; times: Map<string, number> } | { ok: false; error: string };
-function parseNodeOverrides(
-  b: Record<string, unknown>,
-  runtime: RuntimeId,
-  profilePatch: string,
-  allowClear: true,
-): NodeOverrideParse;
-function parseNodeOverrides(b: Record<string, unknown>, runtime: RuntimeId, profilePatch: string, allowClear = false): NodeOverrideParse {
-  const models = new Map<string, string | null>();
-  const efforts = new Map<string, string | null>();
-  const budgets = new Map<string, number | null>();
-  const times = new Map<string, number | null>();
-  const catalog = runtime === 'codex'
-    ? readCodexModelCatalog()
-    : runtime === 'agy'
-      ? readAgyModelCatalog()
-      : readModelCatalog({ profilePatch });
-  const known = catalogIds(catalog);
-  const knownEfforts = getRuntime(runtime).efforts();
-  if (b.nodeModels !== undefined) {
-    if (typeof b.nodeModels !== 'object' || b.nodeModels === null || Array.isArray(b.nodeModels)) {
-      return { ok: false, error: 'nodeModels must be an object of node → model' };
+function parseNodeOverrides(body: Record<string, unknown>, allowClear = false): NodeParamDelta {
+  const delta: NodeParamDelta = {};
+  for (const key of Object.keys(nodeParamFlags) as (keyof NodeParamDelta)[]) {
+    const raw = body[key];
+    if (raw === undefined) continue;
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new RunHttpError(`${key} must be an object of node → value`);
     }
-    for (const [node, model] of Object.entries(b.nodeModels as Record<string, unknown>)) {
-      if (model === null && allowClear) {
-        models.set(node, null);
-        continue;
+    for (const [node, value] of Object.entries(raw)) {
+      if (value === null && allowClear) continue;
+      const numeric = key === 'nodeBudgets' || key === 'nodeTimes';
+      if (typeof value !== (numeric ? 'number' : 'string')) {
+        throw new RunHttpError(`${key}.${node} must be a ${numeric ? 'number' : 'string'}`);
       }
-      if (typeof model !== 'string') return { ok: false, error: `nodeModels.${node} must be a provider/model string` };
-      if (splitComposite(model) === null || !known.includes(model)) {
-        return { ok: false, error: `nodeModels.${node} 未知模型 '${model}'（值域 = <provider>/<型号>，已知：${known.join(', ')}）` };
+      if (key === 'nodeRuntimes') parseRuntimeId(value as string);
+      // CLI accepts a comma-separated flag value. Reject values that change its field boundaries.
+      if (typeof value === 'string' && (value.length === 0 || value.includes(','))) {
+        throw new RunHttpError(`invalid ${key}.${node}`);
       }
-      models.set(node, model);
+    }
+    Object.assign(delta, { [key]: raw });
+  }
+  return delta;
+}
+
+function nodeParamArgs(delta: NodeParamDelta): string[] {
+  const args: string[] = [];
+  for (const key of Object.keys(nodeParamFlags) as (keyof NodeParamDelta)[]) {
+    const entries = Object.entries(delta[key] ?? {});
+    if (entries.length > 0) {
+      args.push(nodeParamFlags[key], entries.map(([node, value]) => `${node}=${value ?? ''}`).join(','));
     }
   }
-  if (b.nodeEfforts !== undefined) {
-    if (typeof b.nodeEfforts !== 'object' || b.nodeEfforts === null || Array.isArray(b.nodeEfforts)) {
-      return { ok: false, error: 'nodeEfforts must be an object of node → effort' };
+  return args;
+}
+
+function queryOverrides(query: URLSearchParams): NodeParamDelta {
+  const body: Record<string, unknown> = {};
+  for (const key of ['nodeRuntimes', 'nodeModels'] as const) {
+    const entries = new Map<string, string>();
+    for (const part of query.getAll(key).flatMap(value => value.split(','))) {
+      const match = /^([a-z0-9-]+)=([^\r\n]+)$/.exec(part);
+      if (!match || match[0] !== part) throw new RunHttpError(`${key} expects node=value`);
+      const [, node, value] = match as [string, string, string];
+      if (key === 'nodeRuntimes') parseRuntimeId(value);
+      if (entries.has(node)) throw new RunHttpError(`${key} contains duplicate node '${node}'`);
+      entries.set(node, value);
     }
-    for (const [node, effort] of Object.entries(b.nodeEfforts as Record<string, unknown>)) {
-      if (effort === null && allowClear) {
-        efforts.set(node, null);
-        continue;
-      }
-      if (typeof effort !== 'string') return { ok: false, error: `nodeEfforts.${node} must be an effort string` };
-      if (!knownEfforts.includes(effort)) {
-        return { ok: false, error: `nodeEfforts.${node} 未知思考深度 '${effort}'（运行时 ${runtime}，已知：${knownEfforts.join(', ')}）` };
-      }
-      efforts.set(node, effort);
-    }
+    if (entries.size > 0) body[key] = Object.fromEntries(entries);
   }
-  if (b.nodeBudgets !== undefined) {
-    if (typeof b.nodeBudgets !== 'object' || b.nodeBudgets === null || Array.isArray(b.nodeBudgets)) {
-      return { ok: false, error: 'nodeBudgets must be an object of node → tokens' };
-    }
-    for (const [node, tokens] of Object.entries(b.nodeBudgets as Record<string, unknown>)) {
-      if (tokens === null && allowClear) {
-        budgets.set(node, null);
-        continue;
-      }
-      if (typeof tokens !== 'number' || !Number.isInteger(tokens) || tokens <= 0) {
-        return { ok: false, error: `nodeBudgets.${node} must be a positive integer (tokens)` };
-      }
-      budgets.set(node, tokens);
-    }
-  }
-  if (b.nodeTimes !== undefined) {
-    if (typeof b.nodeTimes !== 'object' || b.nodeTimes === null || Array.isArray(b.nodeTimes)) {
-      return { ok: false, error: 'nodeTimes must be an object of node → seconds' };
-    }
-    for (const [node, seconds] of Object.entries(b.nodeTimes as Record<string, unknown>)) {
-      if (seconds === null && allowClear) {
-        times.set(node, null);
-        continue;
-      }
-      if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds <= 0) {
-        return { ok: false, error: `nodeTimes.${node} must be a positive integer (seconds)` };
-      }
-      times.set(node, seconds);
-    }
-  }
-  return { ok: true, models, efforts, budgets, times };
+  return parseNodeOverrides(body);
 }
 
 /** run 摘要（对齐 cmdStatus 列表行语义：状态/完成数/门禁/孤儿/任务截断） */
@@ -234,7 +206,8 @@ interface RunSummary {
   orphans: number;
   task: string | null;
   /** run 级运行时（ADR-032）：新日志必有；旧日志缺席 = dsh，不造假补值 */
-  runtime?: RuntimeId;
+  runtime: RuntimeId;
+  runtimes: RuntimeId[];
   updatedAt?: number;
 }
 
@@ -251,7 +224,8 @@ function summarize(runId: string, view: RunView): RunSummary {
     reopenable: view.reopenable,
     orphans: view.orphans.length,
     task: view.task ?? null,
-    ...(view.runtime !== undefined ? { runtime: view.runtime } : {}),
+    runtime: view.runtime,
+    runtimes: view.runtimes,
     ...(view.updatedAt !== undefined ? { updatedAt: view.updatedAt } : {}),
   };
 }
@@ -304,13 +278,13 @@ function listVolumes(): { name: string; path: string }[] {
   return out;
 }
 
-function listRuns(home: string, slug: string, limit: number): RunSummary[] {
+async function listRuns(home: string, slug: string, limit: number): Promise<RunSummary[]> {
   const dir = eventsDirOf(home, slug);
   if (!existsSync(dir)) return [];
   const out: RunSummary[] = [];
   for (const f of readdirSync(dir).filter((f) => f.endsWith('.jsonl')).sort().reverse()) {
     const id = f.slice(0, -'.jsonl'.length);
-    out.push(summarize(id, runView({ eventsFile: join(dir, f), root: projectRoot(home, slug) })));
+    out.push(summarize(id, await runView({ eventsFile: join(dir, f), root: projectRoot(home, slug), home })));
     if (out.length >= limit) break;
   }
   return out;
@@ -361,6 +335,33 @@ export function startWebServer(opts: {
   const presetsDir = opts.presetsDir;
   const checkOptions = { home, presetsDir, dshHome: opts.dshHome };
   const sessionsDir = dshSessionsDir(opts.dshHome);
+  const runtimeContext = { dshHome: opts.dshHome };
+
+  function inspectLaunch(graph: string, runtime: RuntimeId, delta: NodeParamDelta, fake = false, allowFile = false) {
+    if (!graph && hasAnyParam(delta)) throw new RunHttpError('节点参数覆盖需要显式 graph（缺省路径由 composer 现场构图）');
+    const params = mergeNodeParams({}, delta);
+    const options = { ...checkOptions, graph, runtime, allowFile, params, enforceRuntimeVersion: true };
+    const check = fake ? { runtime, warnings: [] } as ReturnType<typeof checkLaunch> : checkLaunch(options);
+    // Template failures carry guidance even when the graph cannot be frozen.
+    if (check.block && (!graph || ['registry-unreadable', 'graph-unavailable', 'preset-missing', 'preset-version', 'patch-missing'].includes(check.block.kind))) {
+      return { check, scope: { nodes: [] }, params };
+    }
+    try {
+      const { text, file } = launchGraphSource(options);
+      const scope = loadGraph(text, loadRegistry(presetsDir ?? join(home, 'presets')), { ctx: file });
+      for (const id of involvedRuntimes(scope, runtime, params)) {
+        if (id === 'codex') resetCodexModelCatalogCache();
+        if (id === 'agy') resetAgyModelCatalogCache();
+      }
+      check.modelWarnings = [...validateNodeParamDelta(scope, runtime, delta, {}, {
+        ...runtimeContext, launch: true, fake: true,
+      }).warnings];
+      return { check, scope, params };
+    } catch (error) {
+      const message = (error as Error).message;
+      throw new RunHttpError(message, 400, { ...check, block: { kind: 'parameters', message } });
+    }
+  }
   const sseTimers = new Set<ReturnType<typeof setInterval>>();
   // 构图会话表（M22 ADR-013）：id → 受管会话（内存态 = 真/假身份与可继续对话的唯一载体，
   // 磁盘零状态文件——server 重启后历史会话只读呈现，继续对话 = 开新会话）；轮进程短命且
@@ -536,6 +537,8 @@ export function startWebServer(opts: {
         runtime: RuntimeId;
         fake: boolean;
         tail: string[];
+        scope: Pick<FrozenGraph, 'nodes'>;
+        params: NodeParamSet;
       } {
         if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new RunHttpError('body must be JSON');
         const b = value as Record<string, unknown>;
@@ -546,9 +549,13 @@ export function startWebServer(opts: {
           throw new RunHttpError((error as Error).message);
         }
         if (task.length === 0 && attachments.order.length === 0) throw new RunHttpError('task required（仅附件发起可省略）');
+        if (b.graph !== undefined && typeof b.graph !== 'string') throw new RunHttpError('graph must be a string');
+        if (b.runtime !== undefined && typeof b.runtime !== 'string') throw new RunHttpError('runtime must be a string');
         let runtime: RuntimeId;
+        let delta: NodeParamDelta;
         try {
-          runtime = parseRuntimeId(typeof b.runtime === 'string' ? b.runtime : undefined);
+          runtime = parseRuntimeId(b.runtime as string | undefined);
+          delta = parseNodeOverrides(b);
         } catch (error) {
           throw new RunHttpError((error as Error).message);
         }
@@ -560,59 +567,15 @@ export function startWebServer(opts: {
         if (typeof b.budget === 'number' && Number.isInteger(b.budget) && b.budget > 0) tail.push('--budget', String(b.budget));
         if (typeof b.inject === 'string' && b.inject.length > 0) tail.push('--inject', b.inject);
         if (typeof b.jobs === 'number' && Number.isInteger(b.jobs) && b.jobs > 0) tail.push('--jobs', String(b.jobs));
-        const overrides = parseNodeOverrides(
-          b,
-          runtime,
-          opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
-        );
-        if (!overrides.ok) throw new RunHttpError(overrides.error);
-        if (
-          (overrides.models.size > 0 || overrides.efforts.size > 0 || overrides.budgets.size > 0 || overrides.times.size > 0) &&
-          (typeof b.graph !== 'string' || b.graph.length === 0)
-        ) {
-          throw new RunHttpError('nodeModels/nodeEfforts/nodeBudgets/nodeTimes 需要显式 graph（缺省路径由 composer 现场构图）');
-        }
-        if (b.fake !== true) {
-          const graph = typeof b.graph === 'string' ? b.graph : undefined;
-          const check = checkLaunch({ ...checkOptions, graph, runtime, allowFile: true });
-          if (check.block) throw new RunHttpError('任务尚未发起，请检查运行环境。', 400, check);
-        }
-        if (typeof b.graph === 'string' && b.graph.length > 0) {
-          try {
-            const registry = loadRegistry(presetsDir ?? join(home, 'presets'));
-            const frozen = existsSync(b.graph)
-              ? loadGraph(readFileSync(b.graph, 'utf8'), registry, { ctx: b.graph })
-              : loadNamedGraph(b.graph, registry, home);
-            const vision = checkVisionRequirement(
-              frozen.nodes.map((n) => ({ name: n.name, spec: n.spec })),
-              Object.fromEntries(overrides.models),
-              runtime === 'codex'
-                ? readCodexModelCatalog()
-                : runtime === 'agy'
-                  ? readAgyModelCatalog()
-                  : readModelCatalog({
-                      profilePatch: opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
-                    }),
-              getRuntime(runtime).baseModel(),
-            );
-            if (vision.errors.length > 0) {
-              throw new RunHttpError(`模型能力拦截（model_requires）：${vision.errors.join('；')}`);
-            }
-          } catch (error) {
-            if (error instanceof RunHttpError) throw error;
-            // 预检尽力而为：图/注册表解析异常交 CLI
-          }
-        }
-        if (overrides.models.size > 0) tail.push('--node-model', [...overrides.models].map(([n, t]) => `${n}=${t}`).join(','));
-        if (overrides.efforts.size > 0) tail.push('--node-effort', [...overrides.efforts].map(([n, t]) => `${n}=${t}`).join(','));
-        if (overrides.budgets.size > 0) tail.push('--node-budget', [...overrides.budgets].map(([n, t]) => `${n}=${t}`).join(','));
-        if (overrides.times.size > 0) tail.push('--node-time', [...overrides.times].map(([n, s]) => `${n}=${s}`).join(','));
+        const { check, scope, params } = inspectLaunch(typeof b.graph === 'string' ? b.graph : '', runtime, delta, fake, true);
+        if (check.block) throw new RunHttpError('任务尚未发起，请检查运行环境。', 400, check);
+        tail.push(...nodeParamArgs(delta));
         if (presetsDir !== undefined) tail.push('--presets', presetsDir);
-        return { task, runtime, fake, tail };
+        return { task, runtime, fake, tail, scope, params };
       }
 
       async function finishLaunch(
-        launch: { task: string; runtime: RuntimeId; fake: boolean; tail: string[] },
+        launch: ReturnType<typeof prepareLaunch>,
         attachments: ReturnType<typeof parseAttachmentPlan>,
         files: readonly string[],
       ): Promise<void> {
@@ -621,25 +584,30 @@ export function startWebServer(opts: {
           throw new RunHttpError('run id 冲突，请重试', 409);
         }
         snapshot = await snapshotFromPlan(repoDir, home, slug, runId, launch.task, attachments, files);
-        if (!launch.fake && !runtimeSupportsBlackboxImages(launch.runtime) &&
-            snapshot.manifest.files.some((file) => isNativeImage(file.mediaType)) && !getRuntime(launch.runtime).probe().enhanced) {
-          throw new RunHttpError(
-            launch.runtime === 'agy'
-              ? 'agy 黑盒模式无法确认图片已送达模型；请确认 agy 桥接可用，或移除图片附件'
-              : 'dsh 黑盒模式无法确认图片已送达模型；请安装 orchestra-node 增强件，或移除图片附件',
-          );
+        if (!launch.fake && snapshot.manifest.files.some(file => isNativeImage(file.mediaType))) {
+          try {
+            checkRuntimeScope(launch.scope, launch.runtime, launch.params, { ...runtimeContext, hasNativeImages: true });
+          } catch (error) {
+            throw new RunHttpError((error as Error).message);
+          }
         }
         const args = [
           'run', '--project', slug, '--run', runId, '--input', snapshot.commit,
           '--home', home, '--runtime', launch.runtime, ...launch.tail,
         ];
-        const pid = spawnCli(args);
+        const pid = spawnCli(args, opts.dshHome);
         spawned = true;
         jsonResponse(res, 202, { ok: true, pid, runId });
       }
     } catch (error) {
       if (snapshot !== null && !spawned && runId !== '') {
-        await git(['update-ref', '-d', inputRef(runId)], { gitDir: repoDir }).catch(() => undefined);
+        try {
+          await git(['update-ref', '-d', inputRef(runId), snapshot.commit], { gitDir: repoDir });
+        } catch (cleanupError) {
+          return jsonResponse(res, 500, {
+            error: `${(error as Error).message}；清理输入引用 ${inputRef(runId)} 失败：${(cleanupError as Error).message}`,
+          });
+        }
       }
       const status = error instanceof RunHttpError || error instanceof MultipartError ? error.status : 500;
       const check = error instanceof RunHttpError ? error.check : undefined;
@@ -678,16 +646,23 @@ export function startWebServer(opts: {
       // 重置后再探，装好 / 登录后不必重启网页服务（目录非空时后续 /api/models 仍走缓存，不反复起探测进程）
       resetCodexVersionCache();
       resetCodexAuthCache();
-      resetCodexModelCatalogCache();
       resetAgyVersionCache();
       resetAgyAuthCache();
-      resetAgyModelCatalogCache();
       const studio = url.searchParams.get('studio') === '1';
-      const check = checkLaunch({ ...checkOptions, graph, runtime, studio });
-      if (!studio && url.searchParams.get('images') === '1') {
-        check.inputVision = checkInputVision({ graph, runtime, home, presetsDir });
+      if (studio) return jsonResponse(res, 200, checkLaunch({ ...checkOptions, studio }));
+      try {
+        const { check, scope, params } = inspectLaunch(graph, runtime, queryOverrides(url.searchParams));
+        if (url.searchParams.get('images') === '1' && scope.nodes.length > 0) {
+          check.inputVision = checkInputVision(scope, runtime, params, { dshHome: opts.dshHome, automatic: !graph });
+        }
+        return jsonResponse(res, 200, check);
+      } catch (error) {
+        const message = (error as Error).message;
+        const check = error instanceof RunHttpError && error.check
+          ? error.check
+          : { runtime, warnings: [], block: { kind: 'parameters', message } };
+        return jsonResponse(res, 400, { error: message, check });
       }
-      return jsonResponse(res, 200, check);
     }
 
     // /api/projects —— GET = 项目清单；POST = 添加项目（目录选择或 Git URL → spawn CLI init，动作面纪律）
@@ -731,7 +706,7 @@ export function startWebServer(opts: {
         for (const slug of readdirSync(projectsDir).sort()) {
           if (!safeSegment(slug)) continue;
           if (!existsSync(join(projectsDir, slug, 'repo.git'))) continue;
-          projects.push({ slug, runs: listRuns(home, slug, 50) });
+          projects.push({ slug, runs: await listRuns(home, slug, 50) });
         }
       }
       return jsonResponse(res, 200, { home, projects });
@@ -932,7 +907,7 @@ export function startWebServer(opts: {
           if (snap.busy) return jsonResponse(res, 409, { error: '本轮进行中，回合完成后定稿' });
           const args = ['graphs', 'register', join(studioDir(home), id, STUDIO_ARTIFACT), '--home', home];
           if (presetsDir !== undefined) args.push('--presets', presetsDir);
-          const pid = spawnCli(args);
+          const pid = spawnCli(args, opts.dshHome);
           return jsonResponse(res, 202, { ok: true, pid, graphId: snap.artifact.graphId });
         }
       }
@@ -1009,7 +984,7 @@ export function startWebServer(opts: {
 
       // GET /api/projects/:slug/runs
       if (req.method === 'GET' && parts[3] === 'runs' && parts.length === 4) {
-        return jsonResponse(res, 200, { slug, runs: listRuns(home, slug, 200) });
+        return jsonResponse(res, 200, { slug, runs: await listRuns(home, slug, 200) });
       }
 
       // GET /api/projects/:slug/branches —— 起点分支清单（发起表单 --base，ADR-014）。
@@ -1060,10 +1035,11 @@ export function startWebServer(opts: {
           return jsonResponse(res, 404, { error: `no event log for run '${runId}'` });
         }
         const state = fold(loaded.events);
-        const view = reconcile(state, {
-          supervisor,
-          groups: localLiveness.groupsAlive(groupPidsOf(state)),
-        });
+        const facts = { supervisor, groups: localLiveness.groupsAlive(groupPidsOf(state)) };
+        const nodes = req.method === 'GET' && parts.length === 5
+          ? await runGraphNodeNames({ repoDir, runId, events: loaded.events, home }, state)
+          : undefined;
+        const view = reconcile(state, facts, loaded.events, nodes);
         const lastT = loaded.events.at(-1)?.t;
         if (lastT !== undefined) {
           const t = new Date(lastT).getTime();
@@ -1073,7 +1049,7 @@ export function startWebServer(opts: {
         // GET /runs/:id —— 详情 JSON（fold 全量 + token 合计 + 决策记录 + 验证结论，D-14）
         if (req.method === 'GET' && parts.length === 5) {
           const ref = artifactsRef(runId);
-          const { exits, checks, retries } = attemptEvidence(loaded.events);
+          const { exits, checks, retries, auth, starts } = attemptEvidence(loaded.events);
           // 决策记录（ADR-010 决策 11 读侧）：采纳 run 从采纳实例读；规划拒绝的 run 不产生 graph_adopted，
           // 记录仍随 graph 的伴随输出登记在产 graph 的实例树下——按登记 blob 定位，同一读法，坏 JSON 容忍
           const decisionInst = decisionInstOf(state);
@@ -1097,11 +1073,6 @@ export function startWebServer(opts: {
             loaded.events.length > 0
               ? new Date(loaded.events[loaded.events.length - 1]!.t).getTime()
               : 0;
-          const usageInsts = [...state.insts.values()].filter((s) => s.usage);
-          const sum: Record<string, number> = {};
-          for (const s of usageInsts) {
-            for (const [k, v] of Object.entries(s.usage!.tokens)) sum[k] = (sum[k] ?? 0) + v;
-          }
           return jsonResponse(res, 200, {
             summary: summarize(runId, view),
             resumePermissionMode: state.run && !state.run.fake && !state.terminal ? graphNodePermissionMode() : undefined,
@@ -1118,7 +1089,7 @@ export function startWebServer(opts: {
             paramRevisions: view.paramRevisions,
             terminal: state.terminal,
             durationS: t1 - t0 > 0 ? Math.round((t1 - t0) / 1000) : 0,
-            tokens: { total: fmtTokens(sum), covered: usageInsts.length, of: state.insts.size },
+            tokens: summarizeUsage(view.insts, view.runtime),
             // 实例相位呈现对账（ADR-019，reconcile 统一推导）：fold 对 spawned-无-exited 恒推导
             // running（事件视角正确——真孤儿与在跑实例在事件流上不可区分），但物理上进程组确死的
             // 实例呈现 orphan；吸收态不受探活改写；无 pid 旧日志按存活，不误标。
@@ -1136,8 +1107,11 @@ export function startWebServer(opts: {
               ...(i.failedKind && retries.has(i.inst) ? { retry: retries.get(i.inst) } : {}),
               ...(i.failedKind && exits.has(i.inst) ? { exit: exits.get(i.inst) } : {}),
               ...(i.failedKind === 'contract' && checks.has(i.inst) ? { contractProblems: checks.get(i.inst) } : {}),
+              ...((i.runtime === 'codex' || i.runtime === 'agy') && auth.has(i.inst) ? { authIssue: auth.get(i.inst) } : {}),
               ...(i.exitReason ? { exitReason: i.exitReason } : {}),
               ...(i.params ? { params: i.params } : {}),
+              ...(i.runtime !== undefined ? { runtime: i.runtime, dispatchOrder: starts.get(i.inst) } : {}),
+              ...(i.model !== undefined ? { model: i.model } : {}),
             })),
           });
         }
@@ -1251,7 +1225,7 @@ export function startWebServer(opts: {
             home,
             presetsDir: presetsDir ?? join(home, 'presets'),
           });
-          const report = await buildRunReport({ repoDir, runId, events: loaded.events, slug, verdicts });
+          const report = await buildRunReport({ repoDir, runId, events: loaded.events, slug, verdicts, home });
           return jsonResponse(res, 200, { report });
         }
 
@@ -1317,11 +1291,12 @@ export function startWebServer(opts: {
           const wt = s.worktree?.path;
           if (wt === undefined) return degrade('no-worktree：实例未物化或事件日志无 worktree 记录');
           // ADR-032 决策 7 / 修订四：Codex 节点会话由 Codex 落盘，Lura 读面不解析 Codex 会话档——诚实降级并指路 Codex 侧
-          if (state.run?.runtime === 'codex') {
+          const runtime = s.runtime ?? state.run?.runtime ?? 'dsh';
+          if (runtime === 'codex') {
             return degrade('unsupported-runtime：Lura 读面不解析 Codex 会话档；节点会话由 Codex 自行落盘（早期运行的一次性会话未保存），用 codex resume 或 Codex 桌面端按实例 worktree 目录查看；节点工具与用量见运行时事件');
           }
           // ADR-040：Antigravity 节点会话由 Antigravity CLI 自行落盘，Lura 读面不解析
-          if (state.run?.runtime === 'agy') {
+          if (runtime === 'agy') {
             return degrade('unsupported-runtime：Lura 读面不解析 Antigravity 会话档；节点会话由 Antigravity CLI 自行落盘，用 agy conversations list 或 agy --conversation <id> 查看；节点工具与用量见运行时事件');
           }
           const found = findSessionArchive(sessionsDir, wt);
@@ -1463,7 +1438,7 @@ export function startWebServer(opts: {
             return jsonResponse(res, 400, { error: 'confirm 不接受 graph；调整 run 图只能用 resume' });
           }
           if (presetsDir !== undefined) args.push('--presets', presetsDir);
-          const pid = spawnCli(args);
+          const pid = spawnCli(args, opts.dshHome);
           return jsonResponse(res, 202, { ok: true, pid });
         }
 
@@ -1476,12 +1451,12 @@ export function startWebServer(opts: {
             });
           }
           const args = ['stop', '--project', slug, '--run', runId, '--home', home];
-          const pid = spawnCli(args);
+          const pid = spawnCli(args, opts.dshHome);
           return jsonResponse(res, 202, { ok: true, pid });
         }
 
         // POST /runs/:id/revise —— 运行中调整节点参数（ADR-038）：值域即时 400（与发起期同一校验），
-        // 节点名按当前图校验（图不可回读交 CLI 权威拒绝）；delivered/aborted 拒绝，failed 允许。
+        // 按当前图与已生效参数校验；delivered/aborted 拒绝，failed 允许。
         // supervisor 活着 = 它持锁消费 mailbox → 返回 requestId 供 GET 回读；否则 spawn CLI revise
         // （CLI 自己取锁消费，CLI 是唯一写路径）。
         if (req.method === 'POST' && parts.length === 6 && parts[5] === 'revise') {
@@ -1495,49 +1470,32 @@ export function startWebServer(opts: {
             return jsonResponse(res, 400, { error: 'body must be a JSON object' });
           }
           const runtime = state.run?.runtime ?? 'dsh';
-          // 值为 null = 清除该项覆盖（ADR-038）：面板「默认」在有覆盖时提交 null
-          const overrides = parseNodeOverrides(
-            body as Record<string, unknown>,
-            runtime,
-            opts.dshHome !== undefined ? profilePatchPathIn(opts.dshHome) : profilePatchPath(),
-            true,
-          );
-          if (!overrides.ok) return jsonResponse(res, 400, { error: overrides.error });
-          const delta: NodeParamDelta = {
-            ...(overrides.models.size > 0 ? { nodeModels: Object.fromEntries(overrides.models) } : {}),
-            ...(overrides.efforts.size > 0 ? { nodeEfforts: Object.fromEntries(overrides.efforts) } : {}),
-            ...(overrides.budgets.size > 0 ? { nodeBudgets: Object.fromEntries(overrides.budgets) } : {}),
-            ...(overrides.times.size > 0 ? { nodeTimes: Object.fromEntries(overrides.times) } : {}),
-          };
-          const touched = new Set([
-            ...overrides.models.keys(), ...overrides.efforts.keys(), ...overrides.budgets.keys(), ...overrides.times.keys(),
-          ]);
-          if (touched.size === 0) return jsonResponse(res, 400, { error: 'nodeModels/nodeEfforts/nodeBudgets/nodeTimes 至少一项' });
-          // 节点名 ∈ 当前图：预检尽力而为（图不可回读时不拦，CLI/消费侧权威拒绝并回写原因）
+          let delta: NodeParamDelta;
           try {
+            delta = parseNodeOverrides(body as Record<string, unknown>, true);
+            if (!hasAnyParam(delta)) throw new RunHttpError('至少提供一项节点参数修订');
             const hit = await runGraphText({ repoDir, runId, events: loaded.events, home });
-            if (hit !== null) {
-              const names = new Set(Object.keys(parseGraph(hit.text).nodes));
-              const unknown = [...touched].filter((n) => !names.has(n));
-              if (unknown.length > 0) {
-                return jsonResponse(res, 400, { error: `节点参数修订引用了当前图 '${state.run?.graph ?? '?'}' 中不存在的节点 '${unknown.join("', '")}'` });
-              }
+            if (hit === null || (view.graphRev > 1 && hit.rev !== view.graphRev)) {
+              throw new RunHttpError('无法读取当前执行图，不能修订节点参数');
             }
-          } catch {
-            // 图不可解析：交 CLI 诚实拒绝
+            const graph = loadGraph(hit.text, studioRegistry());
+            if (state.adopted === null && graph.nodes.some(n => n.spec.produces.includes('graph'))) {
+              throw new RunHttpError('仍在规划段（执行图尚未采纳），不能修订节点参数');
+            }
+            const fake = state.run?.fake === true;
+            const hasNativeImages = !fake && Object.keys(delta.nodeRuntimes ?? {}).length > 0 && state.run?.input !== undefined
+              && (await readTaskInput(repoDir, state.run.input)).manifest.files.some(f => isNativeImage(f.mediaType));
+            validateNodeParamDelta(graph, runtime, delta, state.nodeParams, { ...runtimeContext, fake, hasNativeImages });
+          } catch (error) {
+            return jsonResponse(res, 400, { error: (error as Error).message });
           }
           if (supervisor === 'alive') {
             const req = writeParamRequest(projectRoot(home, slug), runId, delta, 'web');
             return jsonResponse(res, 202, { ok: true, mode: 'mailbox', requestId: req.requestId });
           }
-          const args = ['revise', '--project', slug, '--run', runId, '--home', home];
-          // null → `node=`（CLI 修订语义：空值 = 清除）
-          for (const [n, m] of overrides.models) args.push('--node-model', `${n}=${m ?? ''}`);
-          for (const [n, e] of overrides.efforts) args.push('--node-effort', `${n}=${e ?? ''}`);
-          for (const [n, b] of overrides.budgets) args.push('--node-budget', `${n}=${b ?? ''}`);
-          for (const [n, s] of overrides.times) args.push('--node-time', `${n}=${s ?? ''}`);
+          const args = ['revise', '--project', slug, '--run', runId, '--home', home, ...nodeParamArgs(delta)];
           if (presetsDir !== undefined) args.push('--presets', presetsDir);
-          const pid = spawnCli(args);
+          const pid = spawnCli(args, opts.dshHome);
           return jsonResponse(res, 202, { ok: true, mode: 'cli', pid });
         }
 
@@ -1553,7 +1511,7 @@ export function startWebServer(opts: {
         if (req.method === 'POST' && parts.length === 6 && parts[5] === 'save-graph') {
           const args = ['graphs', 'save', '--project', slug, '--run', runId, '--home', home];
           if (presetsDir !== undefined) args.push('--presets', presetsDir);
-          const pid = spawnCli(args);
+          const pid = spawnCli(args, opts.dshHome);
           return jsonResponse(res, 202, { ok: true, pid });
         }
 
@@ -1573,7 +1531,7 @@ export function startWebServer(opts: {
             return jsonResponse(res, 400, { error: 'into required（本地工作副本路径）' });
           }
           const args = ['fetch', '--project', slug, '--run', runId, '--into', rawInto.trim(), '--home', home];
-          const pid = spawnCli(args);
+          const pid = spawnCli(args, opts.dshHome);
           return jsonResponse(res, 202, { ok: true, pid });
         }
 
@@ -1598,7 +1556,7 @@ export function startWebServer(opts: {
           if (typeof rawBranch === 'string' && rawBranch.trim().length > 0) {
             args.push('--branch', rawBranch.trim());
           }
-          const pid = spawnCli(args);
+          const pid = spawnCli(args, opts.dshHome);
           return jsonResponse(res, 202, { ok: true, pid });
         }
 
@@ -1632,7 +1590,7 @@ export function startWebServer(opts: {
           if (typeof rawBase === 'string' && rawBase.trim().length > 0) {
             args.push('--base', rawBase.trim());
           }
-          const pid = spawnCli(args);
+          const pid = spawnCli(args, opts.dshHome);
           return jsonResponse(res, 202, { ok: true, pid });
         }
       }

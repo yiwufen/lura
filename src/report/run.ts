@@ -1,3 +1,6 @@
+import { summarizeUsage, unrecordedModel, usageBreakdownLines } from './usage.ts';
+import { runRuntimes } from './reconcile.ts';
+import { runGraphNodeNames } from './verdicts.ts';
 /**
  * T4.3 交付报告 / 失败归因可读化（design §7.5、§10.5）：
  * 纯读侧——事件明细 + fold 汇总 + 制品树 ls-tree，零新机制、零状态写入。
@@ -69,11 +72,14 @@ export async function buildRunReport(opts: {
   events: Envelope[];
   /** 重跑建议命令里的项目名（cmdReport 传入；缺省时建议省略 --project 段） */
   slug?: string;
+  home?: string;
   /** 验证结论（D-14 裁决依据面）：调用方经 collectRunVerdicts 纯读收集后传入，报告只渲染；null = 图不可回读诚实缺席 */
   verdicts?: InstVerdict[] | null;
 }): Promise<string> {
   const { repoDir, runId, events } = opts;
   const state = fold(events);
+  const nodes = opts.home === undefined ? undefined : await runGraphNodeNames({ repoDir, runId, events, home: opts.home }, state);
+  const runtimes = runRuntimes(state, events, nodes);
   const out: string[] = [];
   const ref = artifactsRef(runId);
 
@@ -96,7 +102,7 @@ export async function buildRunReport(opts: {
   out.push(`交付报告 · run ${runId}`);
   out.push(`任务：${state.run?.task ?? '(未记录)'}`);
   out.push(
-    `图：${state.run?.graph ?? '?'}    修订：r${currentRevision(state)}    运行时：${state.run?.runtime ?? 'dsh'}    状态：${status}    总时长：${wall}`,
+    `图：${state.run?.graph ?? '?'}    修订：r${currentRevision(state)}    运行时：${runtimes.join('+')}    状态：${status}    总时长：${wall}`,
   );
   for (const revision of state.graphRevisions ?? []) {
     out.push(
@@ -219,23 +225,24 @@ export async function buildRunReport(opts: {
     for (const [inst, s] of insts) {
       const rec = byInst.get(inst) ?? {};
       const track = s.slot !== undefined ? `${inst} ` : '';
+      const dispatch = s.runtime ? ` [${s.runtime} · ${s.model ?? unrecordedModel}]` : '';
       if (s.phase === 'succeeded' && rec.registered) {
         const files = rec.registered.blobs.map((b) => b.p).join('、');
         const secs = rec.exited ? `${rec.exited.wall_s}s` : '-';
         const usage = s.usage ? `  用量 ${fmtTokens(s.usage.tokens)}` : '';
-        out.push(`  ${revTag(instanceRevision(s))}${track}#${s.attempt} ✓ 交付 ${secs}${usage}  制品：${files || '(git 信道，分支上)'}`);
+        out.push(`  ${revTag(instanceRevision(s))}${track}#${s.attempt} ✓ 交付 ${secs}${usage}  制品：${files || '(git 信道，分支上)'}${dispatch}`);
       } else if (rec.failed) {
         const missing = rec.contract && !rec.contract.ok ? `缺失：${rec.contract.missing.join('；')}` : '';
         const plugin =
           rec.exited?.detail?.reason !== undefined
             ? `；插件 reason=${rec.exited.detail.reason}${rec.exited.detail.message !== undefined ? `：${rec.exited.detail.message}` : ''}`
             : '';
-        out.push(`  ${revTag(instanceRevision(s))}${track}#${s.attempt} ✗ ${rec.failed.kind}${missing ? `（${missing}）` : ''}${plugin}${rec.failed.retry ? '（已安排重试）' : ''}`);
+        out.push(`  ${revTag(instanceRevision(s))}${track}#${s.attempt} ✗ ${rec.failed.kind}${missing ? `（${missing}）` : ''}${plugin}${rec.failed.retry ? '（已安排重试）' : ''}${dispatch}`);
       } else if (s.phase === 'running') {
         const usage = s.usage ? `（实时用量 ${fmtTokens(s.usage.tokens)}）` : '';
-        out.push(`  ${revTag(instanceRevision(s))}${track}#${s.attempt} … 在跑${usage}（supervisor 中断后未收敛，resume 可续跑）`);
+        out.push(`  ${revTag(instanceRevision(s))}${track}#${s.attempt} … 在跑${usage}（supervisor 中断后未收敛，resume 可续跑）${dispatch}`);
       } else {
-        out.push(`  ${revTag(instanceRevision(s))}${track}#${s.attempt} ${s.phase}`);
+        out.push(`  ${revTag(instanceRevision(s))}${track}#${s.attempt} ${s.phase}${dispatch}`);
       }
     }
   }
@@ -257,15 +264,11 @@ export async function buildRunReport(opts: {
   }
 
   // ── token 成本汇总（增强模式，v1.5）：node_usage 推导的累计口径
-  const usageInsts = [...state.insts.values()].filter((s) => s.usage);
-  if (usageInsts.length > 0) {
-    const sum: Record<string, number> = {};
-    for (const s of usageInsts) {
-      for (const [k, v] of Object.entries(s.usage!.tokens)) sum[k] = (sum[k] ?? 0) + v;
-    }
+  const usage = summarizeUsage(state.insts.values(), state.run?.runtime ?? 'dsh');
+  if (usage.covered > 0) {
     out.push('── token 成本（节点代理协议上报）──');
-    out.push(`  合计 ${fmtTokens(sum)}  覆盖 ${usageInsts.length}/${state.insts.size} 实例`);
-    out.push('');
+    out.push(`  合计 ${usage.total}  覆盖 ${usage.covered}/${usage.of} 实例`);
+    out.push(...usageBreakdownLines(usage), '');
   }
 
   // ── 验证与路由：verdict 红 = 路由事实不是失败（design §10.4）

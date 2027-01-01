@@ -8,7 +8,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { makeSrcRepo, tmpRoot } from './helpers.ts';
+import { makeSrcRepo, runtimeFixturePath, tmpRoot } from './helpers.ts';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadGraph } from '../src/graph/loader.ts';
@@ -113,7 +113,11 @@ async function setup(t: TestContext, env: Record<string, string> = {}): Promise<
   await makeSrcRepo(src, { 'README.md': '# codex-e2e\n' });
   const proj = await initProject({ home: join(root, 'home'), source: { kind: 'local', path: src } });
   const record = join(root, 'codex-record.jsonl');
-  withFakeCodex(t, { FAKE_CODEX_RECORD: record, ...env });
+  withFakeCodex(t, {
+    PATH: runtimeFixturePath(join(root, 'bin'), 'codex', FAKE),
+    FAKE_CODEX_RECORD: record,
+    ...env,
+  });
   return { proj, record };
 }
 
@@ -201,14 +205,14 @@ test('codex 运行时 e2e：他域型号在发起期拒绝（不静默换底座�
       root: proj.root, repoDir: proj.repoDir, base: proj.base, graph: loadGraph(GRAPH, registry), presetsDir: FIXTURES,
       task: 't', jobs: 1, runtime: 'codex', nodeModels: { requirement: 'deepseek-official/deepseek-v4-pro' },
     }),
-    /未知模型 'deepseek-official\/deepseek-v4-pro'（运行时 codex/,
+    /节点 requirement（运行时 codex）：未知模型 'deepseek-official\/deepseek-v4-pro'.*--node-model requirement=/,
   );
   await assert.rejects(
     runGraph({
       root: proj.root, repoDir: proj.repoDir, base: proj.base, graph: loadGraph(GRAPH, registry), presetsDir: FIXTURES,
       task: 't', jobs: 1, runtime: 'codex', nodeEfforts: { requirement: 'max' },
     }),
-    /未知思考深度 'max'（运行时 codex，已知：.*xhigh/,
+    /节点 requirement（运行时 codex）：未知思考深度 'max'.*--node-effort requirement=/,
   );
 });
 

@@ -161,7 +161,7 @@ export async function createTaskInput(
       [...identityArgs(), 'commit-tree', tree, '-m', `${run}/input: ${files.length} attachment(s)`],
       { gitDir: repoDir },
     );
-    await git(['update-ref', inputRef(run), commit], { gitDir: repoDir });
+    await git(['update-ref', inputRef(run), commit, ''], { gitDir: repoDir });
     return { commit, task, manifest };
   } finally {
     rmSync(staging, { recursive: true, force: true });

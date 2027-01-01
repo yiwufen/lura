@@ -1,6 +1,6 @@
 import type { RunDetail } from './api.ts';
 import type { ChatRow, ToolRow } from '../dshsessions.ts';
-import { failureKindLabel } from './util.ts';
+import { failureKindLabel, runtimeLabel } from './util.ts';
 
 type FailureData = Pick<RunDetail, 'terminal' | 'insts' | 'verdicts'>;
 type Attempt = RunDetail['insts'][number];
@@ -175,15 +175,16 @@ export function canCheckAuth(summary: Summary): boolean {
   return i.exitReason === 'error';
 }
 
-function sessionIssue(last: NodeError): { message: string; action?: string } | undefined {
+function sessionIssue(last: Pick<NodeError, 'code'>, runtime?: Attempt['runtime']): { message: string; action?: string } | undefined {
+  const label = runtimeLabel(runtime);
   switch (last.code?.toUpperCase()) {
     case 'MISSING_CREDENTIAL':
-      return { message: '这次运行缺少模型密钥。', action: '请在 dsh 中配置后重新发起。' };
+      return { message: '这次运行缺少模型密钥。', action: `请在 ${label} 中配置后重新发起。` };
     case 'AUTH':
     case '401':
     case 'INVALID_API_KEY':
     case 'AUTHENTICATION_ERROR':
-      return { message: '这次运行的模型服务认证失败。', action: '请检查 dsh 的登录状态或密钥，再重新发起。' };
+      return { message: '这次运行的模型服务认证失败。', action: `请检查 ${label} 的登录状态或密钥，再重新发起。` };
     case 'TRANSPORT': return { message: '与模型服务的连接失败，详情见「执行记录」中的「诊断原文」。' };
     case 'INVALID_REQUEST': return { message: '模型服务未接受这次请求，详情见「执行记录」中的「诊断原文」。' };
   }
@@ -218,11 +219,14 @@ export function attemptExplanation(i: Attempt, summary: Summary, fake: boolean, 
     return exitReasonLabel(i.exitReason);
   }
   if (fake) return '模拟运行没有会话，未记录具体原因。';
+  if (i.authIssue && i.runtime !== 'dsh') {
+    return sessionIssue({ code: i.authIssue === 'missing-credential' ? 'MISSING_CREDENTIAL' : 'AUTH' }, i.runtime)?.message ?? '';
+  }
   if (session === null) return '正在读取会话记录…';
   if (session && 'reason' in session) return unavailableSession(session.reason);
   const last = session?.last;
   if (last && (i.exitReason === undefined || i.exitReason === 'error')) {
-    const issue = sessionIssue(last);
+    const issue = sessionIssue(last, i.runtime);
     if (!issue) return '会话报错，错误详情见「执行记录」中的「诊断原文」。';
     return i.exitReason === 'error' && i.exit?.code !== -1 ? issue.message : '会话记录显示：' + issue.message;
   }
@@ -232,9 +236,14 @@ export function attemptExplanation(i: Attempt, summary: Summary, fake: boolean, 
   return '这一步结束时，没有留下具体的失败原因。';
 }
 
-export function failureHint(summary: Summary, last?: NodeError): string {
+export function failureHint(summary: Summary, last?: NodeError, defaultRuntime?: Attempt['runtime']): string {
   if (summary.kind === 'timeout') return `「${summary.node}」超时了。重新发起时，可以缩小任务范围，或选图后延长这一步的时限。`;
   if (summary.kind === 'budget-exhausted') return `「${summary.node}」已达到用量上限。重新发起时，可以缩小任务范围，或选图后调高这一步的 token 上限。`;
-  const issue = last && canCheckAuth(summary) ? sessionIssue(last) : undefined;
+  if (!canCheckAuth(summary)) return '';
+  const instance = summary.instance;
+  const runtime = instance?.runtime ?? defaultRuntime;
+  const auth = instance?.authIssue;
+  const error = last ?? (auth ? { code: auth === 'missing-credential' ? 'MISSING_CREDENTIAL' : 'AUTH' } : undefined);
+  const issue = error ? sessionIssue(error, runtime) : undefined;
   return issue?.action ? issue.message + issue.action : '';
 }

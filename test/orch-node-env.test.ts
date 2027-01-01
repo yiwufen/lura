@@ -38,7 +38,9 @@ interface SpawnRecord {
 
 /** 假 dsh：记录 argv + ORCH_NODE 后落约定输出退出（零模型调用）；返回应前插 PATH 的目录 */
 function installFakeDsh(t: TestContext, dump: string): string {
-  const bin = join(tmpRoot(t), 'bin');
+  const root = tmpRoot(t);
+  const bin = join(root, 'bin');
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0' }));
   makeFakeBin(bin, 'dsh', `
     const fs = require('node:fs');
     fs.appendFileSync(${JSON.stringify(dump)}, JSON.stringify({

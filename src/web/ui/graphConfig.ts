@@ -9,17 +9,19 @@
  * 型号解析/标注/body 组装为纯函数，node:test 直测（零 DOM）。
  */
 import type { GraphDoc, GraphNodeDecl } from '../../graph/schema.ts';
-import type { RuntimeId } from '../../nodespec/runtime.ts';
+import type { RuntimeId } from '../../nodespec/runtime-id.ts';
+import { compatibleModel, fillRuntimeChoices, runtimeEfforts, runtimeSelect } from './runtimeControls.ts';
 import { timeLimitField, tokenBudgetField } from './paramControls.ts';
 import type { NodeParamSet } from '../../events/fold.ts';
 import type { ModelEnv, PostRunBody, PresetSpecView } from './api.ts';
 import { api, type GraphResp } from './api.ts';
 import { graphSVG, type NodeModelTags } from './graph.ts';
-import { el, fmtDuration } from './util.ts';
+import { el, fmtDuration, runtimeLabel } from './util.ts';
 import { fmtTokenCap, loadModels, loadSpecs, resetModelAndPresetCache, specOf } from './nodeinfo.ts';
 
 /** 节点覆盖状态：只存显式设置项（model/effort/budget/time 缺席 = 跟随节点默认或全局基线） */
 export interface NodeOverride {
+  runtime?: RuntimeId;
   /** <provider>/<型号> 复合 id（值域 = dsh 环境聚合目录） */
   model?: string;
   /** 思考深度：off | high | max（dsh reasoningEffort） */
@@ -67,16 +69,21 @@ export function modelDisplayId(composite: string): string {
 export function launchModelTags(
   doc: GraphDoc,
   specs: PresetSpecView[] | null,
-  models: ModelEnv | null,
+  models: ModelEnv | null | ReadonlyMap<RuntimeId, ModelEnv | null>,
   overrides: NodeOverrides,
+  runtime: RuntimeId = 'dsh',
+  showRuntime = false,
 ): NodeModelTags {
   const out: Record<string, string> = {};
-  if (specs === null || models === null) return out;
+  if ((specs === null || models === null) && !showRuntime) return out;
   for (const [name, decl] of Object.entries(doc.nodes)) {
-    const spec = specOf(decl, specs).spec;
+    const spec = specs === null ? null : specOf(decl, specs).spec;
     const m = effectiveModel(decl, spec, overrides[name]);
-    const full = m ?? models.default ?? '';
-    if (full.length > 0) out[name] = modelDisplayId(full);
+    const id = overrides[name]?.runtime ?? runtime;
+    const env = models === null ? null : 'groups' in models ? models : models.get(id);
+    const full = m ?? env?.default ?? '';
+    const bits = [showRuntime ? runtimeLabel(id) : '', full ? modelDisplayId(full) : ''].filter(Boolean);
+    if (bits.length > 0) out[name] = bits.join(' · ');
   }
   return out;
 }
@@ -86,12 +93,16 @@ export function launchModelTags(
 export function runNodeModelTags(
   doc: GraphDoc,
   specs: PresetSpecView[] | null,
-  models: ModelEnv | null,
+  models: ModelEnv | null | ReadonlyMap<RuntimeId, ModelEnv | null>,
   nodeModels?: Record<string, string>,
+  runtime?: RuntimeId,
+  nodeRuntimes?: Record<string, RuntimeId>,
+  showRuntime = false,
 ): NodeModelTags {
   const overrides: NodeOverrides = {};
   for (const [n, m] of Object.entries(nodeModels ?? {})) overrides[n] = { model: m };
-  return launchModelTags(doc, specs, models, overrides);
+  for (const [n, id] of Object.entries(nodeRuntimes ?? {})) (overrides[n] ??= {}).runtime = id;
+  return launchModelTags(doc, specs, models, overrides, runtime, showRuntime);
 }
 
 /** run 读面节点卡的参数覆盖标注（ADR-038）：只有非默认的深度/预算/时限覆盖的节点才有行
@@ -127,7 +138,7 @@ export function visionOverrideWarning(
     .find((g) => g.provider === ov.model!.slice(0, i))
     ?.models.find((m) => m.id === ov.model!.slice(i + 1));
   if (entry === undefined) {
-    return `所选型号不在目录内——发起时无能力声明事实，将放行并由 dsh 请求期兜底`;
+    return `所选覆盖型号不在目录内。请选择该运行时目录中的型号，或恢复默认。`;
   }
   if (!entry.inputModalities?.includes('image')) {
     return `该节点需要 vision（model_requires），所选型号无 image 输入声明——发起将被拒绝（CLI 硬拦截）`;
@@ -138,18 +149,21 @@ export function visionOverrideWarning(
 /** 覆盖状态 → PostRunBody 增量（纯函数）：只带显式项；全跟随 = 字段都不带 */
 export function overrideBodyFields(
   overrides: NodeOverrides,
-): Pick<PostRunBody, 'nodeModels' | 'nodeEfforts' | 'nodeBudgets' | 'nodeTimes'> {
+): Pick<PostRunBody, 'nodeRuntimes' | 'nodeModels' | 'nodeEfforts' | 'nodeBudgets' | 'nodeTimes'> {
+  const nodeRuntimes: Record<string, RuntimeId> = {};
   const nodeModels: Record<string, string> = {};
   const nodeEfforts: Record<string, string> = {};
   const nodeBudgets: Record<string, number> = {};
   const nodeTimes: Record<string, number> = {};
   for (const [node, ov] of Object.entries(overrides)) {
+    if (ov.runtime !== undefined) nodeRuntimes[node] = ov.runtime;
     if (ov.model !== undefined) nodeModels[node] = ov.model;
     if (ov.effort !== undefined) nodeEfforts[node] = ov.effort;
     if (ov.budget !== undefined) nodeBudgets[node] = ov.budget;
     if (ov.time !== undefined) nodeTimes[node] = ov.time;
   }
   return {
+    ...(Object.keys(nodeRuntimes).length > 0 ? { nodeRuntimes } : {}),
     ...(Object.keys(nodeModels).length > 0 ? { nodeModels } : {}),
     ...(Object.keys(nodeEfforts).length > 0 ? { nodeEfforts } : {}),
     ...(Object.keys(nodeBudgets).length > 0 ? { nodeBudgets } : {}),
@@ -161,43 +175,111 @@ export interface GraphConfigHandle {
   node: HTMLElement;
   /** 图选择变化：null/'' = 现场构图（面板隐藏、覆盖清空）；换图 = 覆盖清空重选 */
   setGraph(graphId: string | null): void;
-  /** 运行时切换（ADR-032）：型号目录与深度词表随运行时重载；型号覆盖绑定目录，换运行时即清空 */
+  /** 切换默认运行时只重校验跟随默认的节点。 */
   setRuntime(runtime: RuntimeId): void;
   refreshAssets(): void;
+  pending(): boolean;
   /** 提交时读取覆盖快照 */
   overrides(): NodeOverrides;
   dispose(): void;
 }
 
-export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfigHandle {
+export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh', changed: () => void = () => {}): GraphConfigHandle {
   const root = el('div', { class: 'launchGraphPanel', 'aria-label': '图与节点配置' });
   const svgHolder = el('div', { class: 'gsvg-wrap launchGraphSvg' });
   const cfgBox = el('div', { class: 'launchNodeCfg' });
   const chipsBox = el('div', { class: 'launchOvChips' });
   const title = el('div', { class: 'launchGraphTitle muted' }, [
-    '点击节点配置模型、思考深度、token 上限与时限（不改动 = 跟随节点默认 / 全局基线）',
+    '点击节点配置运行时、模型、思考深度、token 上限与时限（不改动 = 跟随节点默认 / 全局基线）',
   ]);
-  root.append(title, svgHolder, cfgBox, chipsBox);
+  const retryCatalog = el('button', { type: 'button', hidden: true }, ['重试读取模型目录']);
+  root.append(title, svgHolder, cfgBox, chipsBox, retryCatalog);
   root.style.display = 'none';
 
   let graphId: string | null = null;
   let resp: GraphResp | null = null;
   let specs: PresetSpecView[] | null = null;
-  let models: ModelEnv | null = null;
+  const environments = new Map<RuntimeId, ModelEnv | null>();
+  const loading = new Set<RuntimeId>();
+  const reconcileNodes = new Set<string>();
   let selected: string | null = null;
   let overrides: NodeOverrides = {};
   let runtime: RuntimeId = initialRuntime;
 
   let assetsRequest = 0;
-  async function loadAssets(): Promise<void> {
-    const request = ++assetsRequest;
-    const values = await Promise.all([loadSpecs(), loadModels(runtime)]);
-    if (request !== assetsRequest) return;
-    [specs, models] = values;
-    renderGraph();
-    renderCfg();
+  let graphRequest = 0;
+  const nodeRuntime = (name: string): RuntimeId => overrides[name]?.runtime ?? runtime;
+
+  function failedCatalogs(): RuntimeId[] {
+    const nodes = selected === null ? reconcileNodes : new Set([...reconcileNodes, selected]);
+    return [...new Set([...nodes].map(nodeRuntime))].filter(id => environments.get(id) === null);
   }
-  void loadAssets();
+
+  retryCatalog.addEventListener('click', () => {
+    for (const id of failedCatalogs()) {
+      environments.delete(id);
+      loadEnvironment(id);
+    }
+    renderCfg();
+  });
+
+  function reconcileChoices(name: string, env: ModelEnv): void {
+    const override = overrides[name];
+    if (override?.model && !compatibleModel(env, override.model)) delete override.model;
+    if (override?.effort && !runtimeEfforts(nodeRuntime(name), env).includes(override.effort)) delete override.effort;
+    if (override && Object.keys(override).length === 0) delete overrides[name];
+    reconcileNodes.delete(name);
+  }
+
+  function loadEnvironment(id: RuntimeId): void {
+    if (environments.has(id) || loading.has(id)) return;
+    loading.add(id);
+    const generation = assetsRequest;
+    void loadModels(id).then(env => {
+      if (generation !== assetsRequest) return;
+      loading.delete(id);
+      environments.set(id, env);
+      let updated = false;
+      if (env !== null) {
+        for (const name of reconcileNodes) {
+          if (nodeRuntime(name) !== id) continue;
+          reconcileChoices(name, env);
+          updated = true;
+        }
+      }
+      renderGraph();
+      if (selected !== null && nodeRuntime(selected) === id) renderCfg();
+      else retryCatalog.hidden = failedCatalogs().length === 0;
+      if (updated) changed();
+    });
+  }
+
+  function loadAssets(): void {
+    const generation = assetsRequest;
+    void loadSpecs().then(value => {
+      if (generation !== assetsRequest) return;
+      specs = value;
+      renderGraph();
+      renderCfg();
+    });
+    loadEnvironment(runtime);
+    for (const name of Object.keys(overrides)) loadEnvironment(nodeRuntime(name));
+    if (selected !== null) loadEnvironment(nodeRuntime(selected));
+  }
+
+  function switched(name: string): void {
+    const id = nodeRuntime(name);
+    const ov = overrides[name];
+    if (ov?.model || ov?.effort) {
+      reconcileNodes.add(name);
+      const env = environments.get(id);
+      if (env) reconcileChoices(name, env);
+    } else {
+      reconcileNodes.delete(name);
+    }
+    loadEnvironment(id);
+  }
+  loadAssets();
 
   // SVG 点击（事件委托，与 run 视图同一 data-node 锚点）：选中节点 → 配置卡
   svgHolder.addEventListener('click', (ev) => {
@@ -205,6 +287,7 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
     const name = hit?.getAttribute('data-node') ?? null;
     if (name !== null && name !== selected) {
       selected = name;
+      loadEnvironment(nodeRuntime(name));
       renderGraph();
       renderCfg();
     }
@@ -232,7 +315,7 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
       overlay,
       { gates: [], routes: [] },
       selected,
-      launchModelTags(d, specs, models, overrides),
+      launchModelTags(d, specs, environments, overrides, runtime, new Set(Object.keys(d.nodes).map(nodeRuntime)).size > 1),
     );
     renderChips();
   }
@@ -248,6 +331,7 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
     const chip = (name: string): HTMLElement => {
       const ov = overrides[name]!;
       const bits: string[] = [];
+      if (ov.runtime !== undefined) bits.push(runtimeLabel(ov.runtime));
       if (ov.model !== undefined) bits.push(shortModel(ov.model));
       if (ov.effort !== undefined) bits.push(`深度 ${ov.effort}`);
       if (ov.budget !== undefined) bits.push(`≤${fmtTokenCap(ov.budget)}`);
@@ -255,8 +339,10 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
       const x = el('button', { class: 'launchOvX', title: '清除该节点覆盖' }, ['×']);
       x.addEventListener('click', () => {
         delete overrides[name];
+        reconcileNodes.delete(name);
         renderGraph();
         renderCfg();
+        changed();
       });
       return el('span', { class: 'launchOvChip' }, [el('span', { class: 'mono' }, [name]), ` ${bits.join(' · ')}`, x]);
     };
@@ -264,6 +350,7 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
   }
 
   function renderCfg(): void {
+    retryCatalog.hidden = failedCatalogs().length === 0;
     const d = doc();
     if (d === null || selected === null || d.nodes[selected] === undefined) {
       cfgBox.replaceChildren();
@@ -276,63 +363,49 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
     const spec = specs !== null ? specOf(decl, specs).spec : null;
     const ov = overrides[name];
 
-    // 模型下拉：default（有效缺省）/ dsh 环境聚合目录按 provider 分组（值 = <provider>/<型号> 复合）；
-    // image 声明型号带 · vision 后缀（ADR-016 修订四：能力 = 声明）
-    const modelSel = el('select') as HTMLSelectElement;
-    const followModel = spec?.model ?? models?.default;
-    const modelFollow = el('option', {}, [followModel !== undefined ? `default (${followModel})` : 'default']);
-    modelFollow.value = '';
-    modelSel.append(modelFollow);
-    for (const g of models?.groups ?? []) {
-      const og = el('optgroup', { label: g.provider });
-      for (const m of g.models) {
-        const label = m.inputModalities?.includes('image') ? `${m.id} · vision` : m.id;
-        const o = el('option', {}, [label]);
-        o.value = `${g.provider}/${m.id}`;
-        og.append(o);
-      }
-      modelSel.append(og);
-    }
-    modelSel.value = ov?.model ?? '';
-    // needs-vision 节点的即时警示（CLI 为权威拦截，此处只提示）
+    const id = nodeRuntime(name);
+    const models = environments.get(id) ?? null;
+    const runtimeSel = runtimeSelect(name, runtime, ov?.runtime);
+    runtimeSel.addEventListener('change', () => {
+      const previous = nodeRuntime(name);
+      const cur = overrides[name] ?? {};
+      if (runtimeSel.value === '') delete cur.runtime;
+      else cur.runtime = runtimeSel.value as RuntimeId;
+      if (Object.keys(cur).length === 0) delete overrides[name];
+      else overrides[name] = cur;
+      if (nodeRuntime(name) !== previous) switched(name);
+      renderGraph();
+      renderCfg();
+      changed();
+    });
+
+    const modelSel = el('select', { 'aria-label': `${name} 模型` });
+    const effortSel = el('select', { 'aria-label': `${name} 思考深度` });
+    fillRuntimeChoices({ model: modelSel, effort: effortSel }, id, models, spec?.model, ov ?? {}, true);
+    modelSel.disabled = models === null;
+    effortSel.disabled = models === null;
     const visionWarn = el('div', { class: 'muted launchVisionWarn' });
     const updateVisionWarn = (): void => {
-      const w = visionOverrideWarning(spec, overrides[name], models);
-      visionWarn.textContent = w ?? '';
-      visionWarn.style.display = w !== null ? '' : 'none';
+      const warning = visionOverrideWarning(spec, overrides[name], models);
+      const unavailable = reconcileNodes.has(name) || (models === null && (loading.has(id) || environments.has(id)));
+      visionWarn.textContent = warning ?? (unavailable
+        ? loading.has(id) ? '正在读取模型与深度…' : '无法读取模型目录。'
+        : '');
+      visionWarn.hidden = visionWarn.textContent === '';
     };
-    modelSel.addEventListener('change', () => {
-      const cur = overrides[name] ?? {};
-      if (modelSel.value === '') delete cur.model;
-      else cur.model = modelSel.value;
-      if (Object.keys(cur).length === 0) delete overrides[name];
-      else overrides[name] = cur;
-      updateVisionWarn();
-      renderGraph();
-      renderChips();
-    });
-    updateVisionWarn();
-
-    // 思考深度下拉：default（全局基线；codex / agy 无全局基线 = 运行时缺省）/ 运行时词表（服务端给出；旧服务端缺席 = dsh 基线）
-    const effortSel = el('select') as HTMLSelectElement;
-    const followEffort = models?.reasoningEffort ?? (runtime !== 'dsh' ? '运行时缺省' : 'high');
-    const effortFollow = el('option', {}, [`default (${followEffort})`]);
-    effortFollow.value = '';
-    effortSel.append(effortFollow);
-    for (const e of models?.efforts ?? ['off', 'high', 'max']) {
-      const o = el('option', {}, [e]);
-      o.value = e;
-      effortSel.append(o);
+    for (const [control, key] of [[modelSel, 'model'], [effortSel, 'effort']] as const) {
+      control.addEventListener('change', () => {
+        const cur = overrides[name] ?? {};
+        if (control.value === '') delete cur[key];
+        else cur[key] = control.value;
+        if (Object.keys(cur).length === 0) delete overrides[name];
+        else overrides[name] = cur;
+        updateVisionWarn();
+        renderGraph();
+        if (key === 'model') changed();
+      });
     }
-    effortSel.value = ov?.effort ?? '';
-    effortSel.addEventListener('change', () => {
-      const cur = overrides[name] ?? {};
-      if (effortSel.value === '') delete cur.effort;
-      else cur.effort = effortSel.value;
-      if (Object.keys(cur).length === 0) delete overrides[name];
-      else overrides[name] = cur;
-      renderChips();
-    });
+    updateVisionWarn();
 
     // token 上限：档位 + 自定义（paramControls，与 run 页参数卡同一控件）；空 = 默认策略（增强模式仅异常兜底，ADR-035），
     // preset 的 max_tokens 已退役，不作契约呈现。非法输入（自定义空 / 非正数）按「未设」处理，不写覆盖
@@ -362,6 +435,7 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
         el('span', { class: 'muted mono' }, [decl.preset.raw]),
       ]),
       el('div', { class: 'launchNodeCfgRow' }, [
+        el('div', { class: 'cell' }, [el('label', {}, ['运行时']), runtimeSel]),
         el('div', { class: 'cell' }, [el('label', {}, ['模型']), modelSel]),
         el('div', { class: 'cell' }, [el('label', {}, ['思考深度']), effortSel]),
         el('div', { class: 'cell' }, [el('label', { title: '本次尝试的累计 token 用量上限：到 80% 提醒收尾，到上限取消该实例' }, ['token 上限']), budget.root]),
@@ -375,15 +449,22 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
     node: root,
     refreshAssets() {
       resetModelAndPresetCache();
-      void loadAssets();
+      ++assetsRequest;
+      environments.clear();
+      loading.clear();
+      loadAssets();
     },
     setGraph(id: string | null): void {
       const next = id !== null && id.length > 0 ? id : null;
       if (next === graphId) return;
       graphId = next;
+      const generation = ++graphRequest;
       resp = null;
       selected = null;
       overrides = {};
+      reconcileNodes.clear();
+      renderCfg();
+      renderChips();
       if (next === null) {
         root.style.display = 'none';
         renderGraph();
@@ -395,13 +476,13 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
       void api
         .graphById(next)
         .then((r) => {
-          if (graphId !== next) return; // 过期响应（用户已换图）丢弃
+          if (generation !== graphRequest) return; // 过期响应（用户已换图）丢弃
           resp = r;
           renderGraph();
           renderCfg();
         })
         .catch((e: Error) => {
-          if (graphId !== next) return;
+          if (generation !== graphRequest) return;
           resp = { available: false, graphId: next, reason: e.message };
           renderGraph();
         });
@@ -409,13 +490,18 @@ export function buildGraphConfig(initialRuntime: RuntimeId = 'dsh'): GraphConfig
     setRuntime(next: RuntimeId): void {
       if (next === runtime) return;
       runtime = next;
-      overrides = {}; // 型号覆盖绑定运行时目录（dsh 的 <provider>/<型号> 在 codex 目录下不存在）
-      resetModelAndPresetCache();
-      void loadAssets();
+      for (const [name, override] of Object.entries(overrides)) {
+        if (override.runtime === undefined) switched(name);
+      }
+      loadEnvironment(next);
+      renderGraph();
+      renderCfg();
     },
+    pending: () => reconcileNodes.size > 0,
     overrides: (): NodeOverrides => overrides,
     dispose(): void {
       ++assetsRequest;
+      ++graphRequest;
     },
   };
 }

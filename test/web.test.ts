@@ -6,7 +6,7 @@ import { platform } from 'node:os';
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
 import type { TestContext } from 'node:test';
-import { tmpRoot, makeSrcRepo, makeFakeBin, stubDshOnPath } from './helpers.ts';
+import { tmpRoot, makeSrcRepo, makeFakeBin, runtimeFixturePath, stubDshOnPath } from './helpers.ts';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { readPresetMeta } from '../src/nodespec/meta.ts';
@@ -540,7 +540,7 @@ test('web 动作面：POST run = spawn CLI 全链路（fake 默认 compose 两�
   const bad = await j(`${ctx.api}/api/projects/demo/runs`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ task: 'spawn 必败任务', fake: true, graph: 'no-such-graph@9.9.9' }),
+    body: JSON.stringify({ task: 'spawn 必败任务', fake: true, base: 'no-such-branch' }),
   });
   assert.equal(bad.status, 202);
   const badPid = ((await bad.json()) as { pid: number }).pid;
@@ -549,7 +549,7 @@ test('web 动作面：POST run = spawn CLI 全链路（fake 默认 compose 两�
     return r.exited === true;
   }, 20_000);
   const badRec = (await (await j(`${ctx.api}/api/spawns/${badPid}`)).json()) as { code: number | null; output: string };
-  assert.notEqual(badRec.code, 0, '未知图参数子进程非零退出');
+  assert.notEqual(badRec.code, 0, '未知起点分支子进程非零退出');
   assert.ok(badRec.output.includes('error:'), `死因已捕获：${badRec.output.slice(0, 200)}`);
 });
 
@@ -2111,4 +2111,103 @@ test('web ADR-038：POST revise 值域 400（节点/型号/空请求/已交付�
   const late = await post(doneRun.runId, { nodeTimes: { second: 600 } });
   assert.equal(late.status, 400);
   assert.ok(((await late.json()) as { error: string }).error.includes('delivered'));
+});
+
+test('ADR-041 Web revise applies a multi-node batch and status, report and Web attribute usage to dispatched instances', async t => {
+  const ctx = await setup(t);
+  const path = process.env.PATH;
+  const bin = join(ctx.tmp, 'runtime-bin');
+  const fakeCodex = join(import.meta.dirname, 'fixtures', 'fake-codex.mjs');
+  process.env.PATH = runtimeFixturePath(bin, 'codex', fakeCodex);
+  t.after(() => { process.env.PATH = path; });
+  const text = readFileSync(join(packageRoot(), 'graphs', 'code-loop@1.0.0.yml'), 'utf8');
+  const graph = loadGraph(text, ctx.registry);
+  const tokens = { uncachedInputTokens: 10, outputTokens: 4, cacheReadTokens: 3, cacheWriteTokens: 2, ignored: 999 };
+  const run = await runGraph({
+    root: ctx.root, repoDir: ctx.repoDir, base: ctx.base, graph, graphText: text,
+    task: 'mixed offline attempts', jobs: 1, runtime: 'dsh',
+    nodeRuntimes: { requirement: 'agy', dev: 'codex' },
+    nodeModels: { dev: 'codex/gpt-fake' },
+    nodeEfforts: { dev: 'low' },
+    fake: {
+      behaviors: { dev: 'crash' },
+      plugins: {
+        requirement: { reasons: ['completed'], usage: [tokens] },
+        dev: { reasons: ['error'], usage: [tokens] },
+      },
+    },
+    registry: ctx.registry, home: ctx.home, presetsDir: PRESETS,
+  });
+  assert.equal(run.status, 'failed');
+  const endpoint = `${ctx.api}/api/projects/demo/runs/${run.runId}`;
+  const post = (path: string, payload: unknown) => j(endpoint + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  const detail = async (): Promise<import('../src/web/ui/api.ts').RunDetail> => (await j(endpoint)).json();
+  assert.deepEqual((await detail()).summary.runtimes, ['agy', 'codex']);
+  const modelOnly = await post('/revise', { nodeModels: { dev: 'codex/gpt-fake-mini' } });
+  assert.equal(modelOnly.status, 202, await modelOnly.clone().text());
+  await until(async () => (await detail()).nodeParams?.nodeModels?.dev === 'codex/gpt-fake-mini', 10_000);
+
+  const rejected = await post('/revise', { nodeRuntimes: { dev: 'dsh', verify: 'dsh' } });
+  assert.equal(rejected.status, 400);
+  assert.match(await rejected.text(), /--node-model dev=/);
+  assert.equal((await detail()).paramRevisions?.length, 1);
+  const adjusted = await post('/revise', {
+    nodeRuntimes: { dev: 'dsh', verify: 'dsh' },
+    nodeModels: { dev: null, verify: 'deepseek-official/deepseek-v4-pro' },
+    nodeEfforts: { dev: null, verify: 'max' },
+    nodeBudgets: { dev: 500000, verify: 600000 },
+    nodeTimes: { dev: 120, verify: 180 },
+  });
+  assert.equal(adjusted.status, 202, await adjusted.clone().text());
+  await until(async () => (await detail()).paramRevisions?.length === 2, 10_000);
+  assert.deepEqual((await detail()).nodeParams, {
+    nodeRuntimes: { requirement: 'agy', dev: 'dsh', verify: 'dsh' },
+    nodeModels: { verify: 'deepseek-official/deepseek-v4-pro' },
+    nodeEfforts: { verify: 'max' },
+    nodeBudgets: { dev: 500000, verify: 600000 },
+    nodeTimes: { dev: 120, verify: 180 },
+  });
+  const resume = await post('/resume', { retry: true });
+  assert.equal(resume.status, 202, await resume.clone().text());
+  await until(async () => (await detail()).terminal?.status === 'delivered', 15_000);
+  const after = await detail();
+  assert.deepEqual(after.summary.runtimes, ['agy', 'codex', 'dsh']);
+  assert.deepEqual(after.insts.map(i => [i.node, i.runtime, i.model]), [
+    ['requirement', 'agy', undefined], ['dev', 'codex', 'codex/gpt-fake'], ['dev', 'codex', 'codex/gpt-fake'],
+    ['dev', 'dsh', undefined], ['verify', 'dsh', 'deepseek-official/deepseek-v4-pro'],
+  ]);
+  assert.deepEqual(after.tokens.byRuntime?.map(i => [i.runtime, i.totalTokens, i.covered, i.of]), [
+    ['agy', 19, 1, 1], ['codex', 38, 2, 2], ['dsh', 0, 0, 2],
+  ]);
+  assert.equal(after.tokens.totalTokens, 57);
+  assert.equal(after.tokens.covered, 3);
+  assert.equal(after.tokens.of, 5);
+  assert.ok(after.tokens.byModel?.some(i => i.model === null && i.runtime === 'agy'));
+  const cli = (command: string) => new Promise<string>((resolve, reject) => {
+    execFile(process.execPath, [join(packageRoot(), 'src', 'cli.ts'), command, '--home', ctx.home, '--project', 'demo', '--run', run.runId],
+      (error, stdout) => error ? reject(error) : resolve(stdout));
+  });
+  for (const report of [await cli('status'), await cli('report'), await (await j(endpoint + '/report')).text()]) {
+    assert.match(report, /agy\+codex\+dsh/);
+    assert.ok(report.includes(after.tokens.total));
+    assert.match(report, /codex · codex\/gpt-fake.*覆盖 2\/2/);
+  }
+  for (const [runtime, reason] of [['agy', /agy conversations list/], ['codex', /codex resume/], ['dsh', /dsh transcript/]] as const) {
+    const inst = after.insts.find(i => i.runtime === runtime)!;
+    if (runtime === 'dsh') {
+      await plantSession(join(ctx.tmp, 'dshhome'), inst.worktree!, SESSION_LINES.map(line =>
+        line.replace('PLACEHOLDER', JSON.stringify(inst.worktree).slice(1, -1)).replace('交付摘要', 'dsh transcript')),
+      );
+    }
+    const session = await (await j(`${endpoint}/insts/${inst.inst}/session`)).json() as import('../src/web/ui/api.ts').SessionResp;
+    if (runtime === 'dsh') {
+      assert.equal(session.available, true);
+      assert.match(JSON.stringify(session), reason);
+    } else {
+      assert.equal(session.available, false);
+      assert.match(session.reason, reason);
+    }
+  }
 });

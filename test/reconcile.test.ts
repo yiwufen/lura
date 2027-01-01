@@ -197,11 +197,11 @@ function stubLive(onProbe: () => void): Liveness {
   };
 }
 
-test('顺序契约：探活后 run 恰好交付（终结族 t0<tx<t1）→ 终态覆盖探活，无结局性误报', (t) => {
+test('顺序契约：探活后 run 恰好交付（终结族 t0<tx<t1）→ 终态覆盖探活，无结局性误报', async (t) => {
   const dir = tmpRoot(t);
   const eventsFile = join(dir, 'rord.jsonl');
   writeFileSync(eventsFile, BASE.slice(0, 2).map((e) => JSON.stringify(env(e))).join('\n') + '\n');
-  const view = runView({
+  const view = await runView({
     eventsFile,
     root: dir,
     live: stubLive(() => {
@@ -211,11 +211,11 @@ test('顺序契约：探活后 run 恰好交付（终结族 t0<tx<t1）→ 终�
   strictEqual(view.status, 'delivered', '日志读到终态 ⇒ delivered，探活的 dead 被覆盖');
 });
 
-test('顺序契约：探活后 resume 续写但无终态（复活族残余）→ stopped 对探活时刻为真', (t) => {
+test('顺序契约：探活后 resume 续写但无终态（复活族残余）→ stopped 对探活时刻为真', async (t) => {
   const dir = tmpRoot(t);
   const eventsFile = join(dir, 'rrev.jsonl');
   writeFileSync(eventsFile, BASE.slice(0, 2).map((e) => JSON.stringify(env(e))).join('\n') + '\n');
-  const view = runView({
+  const view = await runView({
     eventsFile,
     root: dir,
     live: stubLive(() => {
@@ -357,4 +357,29 @@ test('reconcile（ADR-037）：旧修订 running、门禁与探活不污染当�
   strictEqual(current.rev, 2);
   strictEqual(old.phase, 'running');
   strictEqual(current.phase, 'running');
+});
+
+test('ADR-041 runtime read model follows dispatch order, current graph and historical terminal facts', () => {
+  const events = ([
+    { type: 'run_started', run: 'mixed', graph: 'known', base: 'b', runtime: 'codex',
+      node_runtimes: { first: 'agy', second: 'dsh', removed: 'codex' } },
+    { type: 'node_ready', node: 'first', inst: 'i1', attempt: 1 },
+    { type: 'node_ready', node: 'second', inst: 'i2', attempt: 1 },
+    { type: 'spawned', inst: 'i2', pid: 111, job_sha: 'job' },
+    { type: 'spawned', inst: 'i1', pid: 112, job_sha: 'job', model: 'agy/test' },
+    { type: 'node_params_revised', node_runtimes: { first: 'codex', second: null } },
+  ] satisfies Event[]).map(env);
+  const facts = { supervisor: 'dead', groups: {} } as const;
+  const unnamed = reconcile(fold(events), facts, events);
+  deepStrictEqual(unnamed.runtimes, ['dsh', 'agy']);
+  const current = reconcile(fold(events), facts, events, ['first', 'second']);
+  deepStrictEqual(current.runtimes, ['dsh', 'agy', 'codex']);
+  deepStrictEqual(current.insts.map(i => [i.runtime, i.model]), [['agy', 'agy/test'], ['dsh', undefined]]);
+  const terminal = [...events, env({ type: 'run_terminal', status: 'failed', why: 'stopped' })];
+  deepStrictEqual(reconcile(fold(terminal), facts, terminal, ['first', 'second']).runtimes, ['dsh', 'agy']);
+
+  const beforeDispatch = events.slice(0, 3);
+  deepStrictEqual(reconcile(fold(beforeDispatch), facts, beforeDispatch, ['first']).runtimes, ['agy']);
+  deepStrictEqual(reconcile(fold(beforeDispatch), facts, beforeDispatch).runtimes, ['codex']);
+  deepStrictEqual(reconcile(fold([env(BASE[0]!)]), facts).runtimes, ['dsh']);
 });

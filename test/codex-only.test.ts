@@ -1,6 +1,6 @@
 /**
  * Codex-only 路径（Codex 运行时审计 A1/A2/B3–B6/B12/B13）：本机只装 Codex、没有 dsh 的用户，从
- * 缺省 run / presets install / doctor / web 预检一路走得通——缺省 run 发车前拦住并指路 --runtime codex，
+ * 缺省 run / presets install / doctor / web 预检一路走得通——缺省 run 只报涉及节点的 dsh 缺失，
  * presets install 不往 DSH_HOME 装用不上的 dsh profile，doctor 把 dsh 侧体检整段跳过而不是逐条报「缺席」，
  * web 预检每次重新探测（装好 / 登录后不必重启网页服务），codex --version 只认形如版本号的输出。
  * 断言落在「给人看的那一句及其方向」这一契约层；退出码只在「缺省 run 拦截 = 1」「doctor = 0」两处钉。
@@ -99,7 +99,7 @@ const texts = (g: Guide): string[] => (g === null ? [] : g.steps.map((s) => (typ
 
 // ---------- run：缺省运行时（dsh）缺席 ----------
 
-test('run（缺省 dsh 运行时）: dsh 缺席、codex 在场 = 发车前拦住并指路 --runtime codex，不落 run 事件', async (t) => {
+test('run（缺省 dsh 运行时）: dsh 缺席、codex 在场 = 只报涉及节点的 dsh 缺失，不落 run 事件', async (t) => {
   const { root, home, dshHome, env } = isolated(t);
   const src = join(root, 'src');
   await makeSrcRepo(src, { 'README.md': '# codex-only\n' });
@@ -109,7 +109,7 @@ test('run（缺省 dsh 运行时）: dsh 缺席、codex 在场 = 发车前拦住
   assert.equal(r.code, 1, r.stdout + r.stderr);
   assert.match(
     r.stdout,
-    /^error: dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到 codex（0\.0\.0-fake）：加 --runtime codex 发起，或安装 dsh（≥0\.2）$/m,
+    /^error: 节点 .+（dsh）：dsh 环境检查未过：未定位到 dsh 命令$/m,
   );
   const events = join(home, 'projects', 'co', 'events');
   assert.deepEqual(existsSync(events) ? readdirSync(events).filter((f) => f.endsWith('.jsonl')) : [], [], '拦在 run_started 之前');
@@ -127,7 +127,7 @@ test('run --runtime dsh 显式: 均未安装 = 至少装一个，不误指 --run
     PATH: [emptyBin, pathWithout(['dsh', 'codex', 'agy'])].join(PATH_SEP),
   });
   assert.equal(r.code, 1, r.stdout + r.stderr);
-  assert.match(r.stdout, /^error: dsh 环境检查未过：未定位到 dsh 命令，codex 与 agy 也不在 PATH——节点运行时至少装一个（dsh ≥0\.2、Codex CLI 或 Antigravity CLI）$/m);
+  assert.match(r.stdout, /^error: 节点 .+（dsh）：dsh 环境检查未过：未定位到 dsh 命令$/m);
   assert.ok(!r.stdout.includes('加 --runtime codex'), r.stdout);
 });
 

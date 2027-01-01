@@ -308,10 +308,53 @@ test('web API（ADR-032）：launch-check/models 带 runtime；未知运行时 4
   old.append({ type: 'worktree_added', inst: 'requirement-1', path: join(project, 'worktrees', 'old'), branch: 'run/r-old/requirement' });
   const oldDetail = await getJson<RunDetail>(url + '/projects/demo/runs/r-old');
   assert.equal(oldDetail.run?.runtime, undefined, '旧日志不造假');
-  // run 列表读面同样带 runtime（设计 §7.5）：新日志原样、旧日志缺席
+  // run 列表读面推导旧日志的默认底座，run_started 原文仍缺席
   const list = await getJson<{ runs: { run: string; runtime?: string }[] }>(url + '/projects/demo/runs');
   assert.equal(list.runs.find((r) => r.run === 'r-codex')?.runtime, 'codex');
-  assert.equal(list.runs.find((r) => r.run === 'r-old')?.runtime, undefined, '列表读面旧日志同样不造假');
+  assert.equal(list.runs.find((r) => r.run === 'r-old')?.runtime, 'dsh', '旧日志按默认底座呈现');
   const oldSession = await getJson<{ available: boolean; reason?: string }>(url + '/projects/demo/runs/r-old/insts/requirement-1/session');
   assert.match(oldSession.reason ?? '', /^session-not-found：/);
+});
+
+test('ADR-041 GET/POST share explicit node overrides and skip an unused default runtime', async t => {
+  const { opts } = fixture(t);
+  const path = process.env.PATH;
+  process.env.PATH = opts.pathEnv;
+  t.after(() => { process.env.PATH = path; });
+  const project = join(opts.home, 'projects', 'demo');
+  mkdirSync(join(project, 'repo.git'), { recursive: true });
+  const { port, close } = await startWebServer({ home: opts.home, dshHome: opts.dshHome, port: 0 });
+  t.after(() => close());
+  const url = `http://127.0.0.1:${port}/api`;
+  const graph = 'code-loop';
+  const nodeRuntimes = { requirement: 'dsh', dev: 'dsh', verify: 'dsh' };
+  const nodeModels = { dev: 'deepseek-official/deepseek-v4-pro' };
+  const query = `runtime=agy&graph=${graph}&nodeRuntimes=requirement=dsh,dev=dsh,verify=dsh&nodeModels=dev=${nodeModels.dev}`;
+  const checked = await getJson<LaunchCheck>(`${url}/launch-check?${query}`);
+  assert.deepEqual(checked.runtimes, ['dsh']);
+  assert.equal(checked.block, undefined);
+  assert.equal(checked.runtimeChecks?.agy, undefined);
+  assert.deepEqual(checked.runtimeChecks?.dsh?.nodes, ['requirement', 'dev', 'verify']);
+  const restored = await getJson<LaunchCheck>(`${url}/launch-check?runtime=agy&graph=${graph}&nodeRuntimes=requirement=dsh,dev=dsh`);
+  assert.deepEqual(restored.runtimeChecks?.agy?.nodes, ['verify']);
+  assert.deepEqual(restored.block, { kind: 'runtime-missing', runtime: 'agy' });
+
+  for (const [params, body, pattern] of [
+    [`graph=${graph}&nodeRuntimes=dev=other`, { graph, nodeRuntimes: { dev: 'other' } }, /unknown runtime/],
+    [`graph=${graph}&nodeRuntimes=missing=dsh`, { graph, nodeRuntimes: { missing: 'dsh' } }, /不存在的节点/],
+    ['nodeRuntimes=dev=dsh', { nodeRuntimes }, /显式 graph/],
+    [`graph=${graph}&nodeModels=dev=other/model`, { graph, nodeModels: { dev: 'other/model' } }, /未知模型/],
+  ] as const) {
+    const get = await fetch(`${url}/launch-check?${params}`);
+    const post = await fetch(`${url}/projects/demo/runs`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task: 'fixture', ...body }),
+    });
+    for (const res of [get, post]) {
+      assert.equal(res.status, 400);
+      const error = await res.json() as { error: string; pid?: number };
+      assert.match(error.error, pattern);
+      assert.equal(error.pid, undefined);
+    }
+    assert.equal(existsSync(join(project, 'events')), false);
+  }
 });

@@ -108,6 +108,7 @@ test('codex CLI：run --runtime codex 真跑前置检查经假 codex 通过 → 
   assert.equal(ts.approvalPolicy, 'never');
   assert.ok(typeof ts.developerInstructions === 'string' && ts.developerInstructions.length > 0, '真实 preset 的人格注入 developerInstructions');
   assert.equal(ts.model, 'gpt-fake', '真实 CLI 路径：无 --node-model 的节点钉目录缺省档（经 models 目录 → 适配器 → runner → thread/start）');
+  assert.equal(events.find(e => e.type === 'spawned')?.model, 'codex/' + ts.model);
 });
 
 test('codex CLI：模型目录不可读 = 发起处一句警告、缺省档钉不住（thread/start 无 model，交宿主自身配置）、run 照常交付', async (t) => {

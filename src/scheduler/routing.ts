@@ -82,9 +82,12 @@ export function exitHolds(
   from: readonly string[],
   when: string,
   currentHashes?: Readonly<Record<string, string>>,
+  mayProduceVerdict?: (node: string) => boolean,
 ): boolean {
   const want = when === 'verdict:green' ? 'green' : 'red';
   const verdicts = from.map((p) => {
+    // 预检只允许可再次产出 verdict 的成员改变结论，固定成员仍须满足谓词。
+    if (mayProduceVerdict?.(p)) return want;
     const candidates = [...state.insts.values()]
       .filter(
         (s) =>

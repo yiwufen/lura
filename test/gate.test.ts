@@ -285,6 +285,7 @@ test('cli v5: confirm 不带 --fake 缺省跟随 run_started 身份（T18.5 回�
 
   const runRes = await sh(process.execPath, [
     CLI, 'run', '--project', 'gate-follow', '--task', '身份跟随门禁', '--source', src,
+    '--node-runtime', 'requirement=agy,coding=codex,testing=dsh',
     '--graph', graphFile, '--home', home, '--presets', FIXTURES, '--fake',
   ]);
   strictEqual(runRes.code, 0, runRes.stderr + runRes.stdout);
@@ -300,6 +301,11 @@ test('cli v5: confirm 不带 --fake 缺省跟随 run_started 身份（T18.5 回�
   ]);
   strictEqual(confirmRes.code, 0, confirmRes.stderr + confirmRes.stdout);
   ok(confirmRes.stdout.includes('fake 身份跟随'), confirmRes.stdout);
+  const events = new EventLog(join(home, 'projects', 'gate-follow', 'events', `${runId}.jsonl`)).readAll();
+  const state = fold(events);
+  strictEqual(state.insts.get('requirement-1')?.runtime, 'agy');
+  strictEqual(state.insts.get('coding-1')?.runtime, 'codex');
+  strictEqual(state.insts.get('testing-1')?.runtime, 'dsh');
   ok(confirmRes.stdout.includes('delivered'), confirmRes.stdout);
 });
 

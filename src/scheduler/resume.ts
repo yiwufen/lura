@@ -12,14 +12,16 @@ import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import type { FrozenGraph } from '../graph/loader.ts';
 import type { Registry } from '../nodespec/registry.ts';
-import { fold, type FoldState, type InstState, type NodeParamDelta } from '../events/fold.ts';
+import { readTaskInput } from '../repo/task-input.ts';
+import { isNativeImage } from '../task-input/contract.ts';
+import { mergeNodeParams, fold, type FoldState, type InstState, type NodeParamDelta } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import type { Envelope, GraphRevisedEvent } from '../events/types.ts';
-import { eventFieldsOf, hasAnyParam, paramDeltaOf, validateNodeParamDelta } from './params.ts';
+import { drainParamRequests, checkRuntimeScope, eventFieldsOf, hasAnyParam, paramDeltaOf, validateNodeParamDelta } from './params.ts';
 import { removeWorktree } from '../repo/worktree.ts';
 import { archiveGraphVersion, discardUnacceptedGraphVersion, listGraphVersions, readGraphVersionText } from '../repo/graphs.ts';
 import { graphNodeHashes, graphPlanHash } from '../graph/revision.ts';
-import { runGraph, failAttemptNow, type RunCtx, type RunResult } from './loop.ts';
+import { dispatchableNodes, runGraph, failAttemptNow, type RunCtx, type RunResult } from './loop.ts';
 import { reopenTargets, type ReopenTarget } from './reopen.ts';
 import { ensureGroupDead } from './process.ts';
 import { NodeEventTail, pluginTurnText, refineFailureKind } from './nodeevents.ts';
@@ -142,7 +144,25 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
 
   // ADR-038：resume --node-* 的参数修订——有效图 = 修订图 ?? 当前图；delivered/aborted 与规划段拒绝，failed 允许
   const wantsParams = opts.nodeParams !== undefined && hasAnyParam(opts.nodeParams);
-  const applyParams = (effective: FrozenGraph): void => {
+  const context = { fake: opts.fake != null, noPlugin: opts.noPlugin === true, hasNativeImages: false };
+  const readImages = async () => {
+    if (!context.fake && state.run?.input) {
+      const snapshot = await readTaskInput(opts.repoDir, state.run.input);
+      context.hasNativeImages = snapshot.manifest.files.some(f => isNativeImage(f.mediaType));
+    }
+  };
+  // 上一任持锁者退出时可能留下未答复请求。先按原图逐条结算，再用最新参数校验本次续跑。
+  const drainPending = async () => {
+    const events = log.readAll();
+    state = fold(events);
+    const results = await drainParamRequests({
+      root: opts.root, run: opts.runId, graph: opts.graph, runtime: state.run!.runtime ?? 'dsh',
+      log, events, state, context,
+      readNativeImages: async () => { await readImages(); return context.hasNativeImages; },
+    });
+    if (results.length) state = fold(log.readAll());
+  };
+  const validateParams = (effective: FrozenGraph) => {
     if (state.terminal?.status === 'delivered' || state.terminal?.status === 'aborted') {
       throw new Error(
         `resume --node-*：run '${opts.runId}' 已 ${state.terminal.status}，节点参数修订被拒绝（ADR-038）`,
@@ -154,8 +174,11 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
       );
     }
     const delta = paramDeltaOf(opts.nodeParams!);
-    const { warnings } = validateNodeParamDelta(effective, state.run!.runtime ?? 'dsh', delta);
+    const { warnings } = validateNodeParamDelta(effective, state.run!.runtime ?? 'dsh', delta, state.nodeParams, context);
     for (const w of warnings) process.stdout.write(`提示: ${w}\n`);
+    return delta;
+  };
+  const applyParams = (delta: NodeParamDelta) => {
     log.append({ type: 'node_params_revised', by: 'user', source: 'resume', ...eventFieldsOf(delta) });
     state = fold(log.readAll());
   };
@@ -195,7 +218,11 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     // 已终态：幂等返回既有结果（runGraph 的终态防御同款语义）。
     // ADR-034：只有 failed 可续；delivered/aborted 带 --retry 也幂等、零事件。
     // ADR-038：--node-* 在 failed 上照常落修订事件（终态不变，随后 resume --retry 用新参数）；delivered/aborted 拒绝
-    if (wantsParams) applyParams(opts.graph);
+    await drainPending();
+    if (wantsParams) {
+      if (opts.nodeParams?.nodeRuntimes) await readImages();
+      applyParams(validateParams(opts.graph));
+    }
     return {
       runId: opts.runId,
       status: state.terminal.status,
@@ -273,7 +300,10 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     if (s.worktree) {
       await removeWorktree(opts.repoDir, s.worktree.path, { force: true }).catch(() => undefined);
     }
-    if (failed && stopOnFail) return failed;
+    if (failed && stopOnFail) {
+      await drainPending();
+      return failed;
+    }
   }
 
   // 未收集 attempt（v4 硬化）：进程已退出但收集/登记未落——无需杀进程，
@@ -292,10 +322,13 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
         (facts.sawHello ? `；插件残留 ${pluginTurnText(facts)}` : ''),
     );
     if (s.worktree) await removeWorktree(opts.repoDir, s.worktree.path, { force: true }).catch(() => undefined);
-    if (failed && stopOnFail) return failed;
+    if (failed && stopOnFail) {
+      await drainPending();
+      return failed;
+    }
   }
 
-  state = fold(log.readAll());
+  await drainPending();
 
   // 修订前收敛把 run 判成 failed（在途实例按 crash 判死且无重试与路由可走）：failed 的修订必须显式 --retry。
   // 收敛事件本身是事实、保留；本次不接受修订（零修订事件、零存档）。
@@ -306,20 +339,33 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
   }
 
   // ADR-038：非终态续跑的 --node-* 在收敛后、图修订与 runGraph 之前落事件；与 --graph 同时提交时按修订图校验节点名
-  if (wantsParams) applyParams(revising ? opts.revision!.graph : opts.graph);
-
-  // ADR-037 图修订：候选图已过同一静态验证；此处归档并落 graph_revised。同语义候选已按普通 resume 走下方路径。
-  if (revising) {
+  const effective = revising ? opts.revision!.graph : opts.graph;
+  await readImages();
+  const delta = wantsParams ? validateParams(effective) : undefined;
+  const parentRev = currentRevision(state);
+  const nextRev = parentRev + 1;
+  const reopen = state.terminal?.status === 'failed';
+  const candidate: GraphRevisedEvent | undefined = revising ? {
+    type: 'graph_revised', rev: nextRev, parent: parentRev, graph: effective.id,
+    path: `r${nextRev}/graph.yml`, by: 'user', source: opts.revision!.source,
+    node_hashes: graphNodeHashes(effective),
+    prev_node_hashes: opts.currentGraphUnavailable ? revisionHashes(state, parentRev) ?? {} : graphNodeHashes(opts.graph),
+    ...(reopen ? { reopen: true as const } : {}),
+  } : undefined;
+  // 用拟接受的同一事件投影修订兼容性，不提前写图、续命或就绪。
+  const history = log.readAll();
+  const projected = candidate ? fold([...history, { ...candidate, seq: history.at(-1)!.seq + 1, t: '' }]) : state;
+  const targets = reopen && (candidate || reopenEligible) ? reopenTargets(projected, effective) : [];
+  if (reopenEligible && !candidate && !targets.length) {
+    throw new Error(`resume --retry：run '${opts.runId}' 没有可续的失败节点尝试（规划拒绝执行、fanout goto 或未派发过 goto 等）——按原因修任务或图后重新发起`);
+  }
+  if (!context.fake && (!reopen || candidate || reopenEligible)) {
+    const nodes = dispatchableNodes(projected, effective, targets);
+    checkRuntimeScope({ nodes }, state.run!.runtime ?? 'dsh', mergeNodeParams(state.nodeParams, delta ?? {}), context);
+  }
+  if (delta) applyParams(delta);
+  if (candidate) {
     const revision = opts.revision!;
-    const parentRev = currentRevision(state);
-    const nextRev = parentRev + 1;
-    const prevHashes =
-      opts.currentGraphUnavailable === true
-        ? (revisionHashes(state, parentRev) ?? {})
-        : graphNodeHashes(opts.graph);
-    const nextHashes = graphNodeHashes(revision.graph);
-    const path = `r${nextRev}/graph.yml`;
-
     const versions = await listGraphVersions(opts.repoDir, opts.runId);
     // 上次崩溃可能已写 r<next> 但未落 graph_revised；未接受版本不占号，也不得挡住新候选。
     if (versions.some((v) => v.rev === nextRev)) {
@@ -340,75 +386,16 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
 
     // failed 的修订已在上方强制要求 --retry（进入时已 failed，或收敛中判失败）：修订事件带 reopen 清除终态，
     // 随后按新图计算续命目标（设计 §6.9.1）。
-    const reopen = state.terminal?.status === 'failed';
-    log.append({
-      type: 'graph_revised',
-      rev: nextRev,
-      parent: parentRev,
-      graph: revision.graph.id,
-      path,
-      by: 'user',
-      source: revision.source,
-      node_hashes: nextHashes,
-      prev_node_hashes: prevHashes,
-      ...(reopen ? { reopen: true as const } : {}),
-    });
-    state = fold(log.readAll());
-
-    if (reopen) {
-      const targets = reopenTargets(state, revision.graph);
-      for (const target of targets) {
-        if (!state.insts.has(target.inst)) log.append({ type: 'run_reopened', by: 'user', ...target });
-      }
-      // 旧失败节点被移除或定义已变时目标可为空：graph_revised 已清终态，新图自行重新就绪。
-    }
-    return runGraph({
-      root: opts.root,
-      repoDir: opts.repoDir,
-      base: state.run!.base,
-      graph: revision.graph,
-      task,
-      jobs: opts.jobs,
-      runId: opts.runId,
-      fake: opts.fake,
-      home: opts.home,
-      presetsDir: opts.presetsDir,
-      noPlugin: opts.noPlugin,
-      registry: opts.registry,
-      backoffBaseMs: opts.backoffBaseMs,
-      signal: opts.signal,
-      stopSignalName: opts.stopSignalName,
-      runtime: state.run!.runtime ?? 'dsh',
-    });
+    log.append(candidate);
   }
-
-  // ADR-034 续命：目标以收敛后的事件日志为准——每条失败轨各追加一次尝试（目标选择见 reopen.ts）。
-  // 只对进入时已 failed 的 run 生效；非终态 run 带 --retry 等价普通 resume。
-  if (reopenEligible) {
-    state = fold(log.readAll());
-    if (state.terminal?.status === 'failed') {
-      const targets = reopenTargets(state, opts.graph);
-      if (targets.length === 0) {
-        throw new Error(
-          `resume --retry：run '${opts.runId}' 没有可续的失败节点尝试（规划拒绝执行、fanout goto 或未派发过 goto 等）——按原因修任务或图后重新发起`,
-        );
-      }
-      for (const target of targets) {
-        if (state.insts.has(target.inst)) {
-          throw new Error(
-            `resume --retry：目标实例 '${target.inst}' 已存在——事件日志与 attempt 编号不一致，拒绝续命`,
-          );
-        }
-        log.append({ type: 'run_reopened', by: 'user', ...target });
-      }
-    }
+  for (const target of targets) {
+    if (!state.insts.has(target.inst)) log.append({ type: 'run_reopened', by: 'user', ...target });
   }
-
   return runGraph({
     root: opts.root,
     repoDir: opts.repoDir,
     base: state.run!.base,
-    graph: opts.graph,
+    graph: effective,
     task,
     jobs: opts.jobs,
     runId: opts.runId,

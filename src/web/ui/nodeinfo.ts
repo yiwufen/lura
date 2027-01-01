@@ -84,7 +84,10 @@ export function resetModelAndPresetCache(): void {
 export function loadModels(runtime: RuntimeId = 'dsh'): Promise<ModelEnv | null> {
   let p = modelsPromises.get(runtime);
   if (p === undefined) {
-    p = api.models(runtime).catch(() => null);
+    p = api.models(runtime).catch(() => {
+      if (modelsPromises.get(runtime) === p) modelsPromises.delete(runtime);
+      return null;
+    });
     modelsPromises.set(runtime, p);
   }
   return p;

@@ -1,7 +1,8 @@
-import { loadNamedGraph } from '../graph/resolve.ts';
-import { loadRegistry } from '../nodespec/registry.ts';
-import { catalogEntryOf } from '../nodespec/dshmodels.ts';
-import { getRuntime, resolveRuntimeModel, runtimeSupportsBlackboxImages, type RuntimeId } from '../nodespec/runtime.ts';
+import type { FrozenGraph } from '../graph/loader.ts';
+import type { NodeParamSet } from '../events/fold.ts';
+import { agentBaseModel } from '../nodespec/install.ts';
+import { catalogEntryOf, profilePatchPathIn, readModelCatalog, resolveModelComposite } from '../nodespec/dshmodels.ts';
+import { effectiveNodeRuntime, getRuntime, involvedRuntimes, runtimeSupportsBlackboxImages, type RuntimeId } from '../nodespec/runtime.ts';
 
 export interface InputVisionCheck {
   imageDelivery: 'native' | 'blocked';
@@ -11,34 +12,49 @@ export interface InputVisionCheck {
   unknown?: number;
   withoutVisionNames?: string[];
   unknownNames?: string[];
+  blockedRuntimes?: RuntimeId[];
+  blockedNodes?: string[];
   reason?: string;
 }
 
-/** 只统计默认模型；节点覆盖后的权威拦截仍在发起入口与调度器。 */
-export function checkInputVision(opts: { graph: string; runtime: RuntimeId; home: string; presetsDir?: string }): InputVisionCheck {
-  const imageDelivery = runtimeSupportsBlackboxImages(opts.runtime) || getRuntime(opts.runtime).probe().enhanced ? 'native' : 'blocked';
-  if (opts.graph === '') return { imageDelivery, mode: 'automatic' };
-  try {
-    const registry = loadRegistry(opts.presetsDir ?? `${opts.home}/presets`);
-    const graph = loadNamedGraph(opts.graph, registry, opts.home);
-    const adapter = getRuntime(opts.runtime);
-    const catalog = adapter.modelCatalog();
-    const withoutVisionNames: string[] = [];
-    const unknownNames: string[] = [];
-    for (const node of graph.nodes) {
-      const raw = node.spec.model ?? adapter.baseModel().model;
-      const entry = catalogEntryOf(catalog, resolveRuntimeModel(opts.runtime, raw));
+export function checkInputVision(
+  graph: Pick<FrozenGraph, 'nodes'>,
+  runtime: RuntimeId,
+  params: NodeParamSet,
+  opts: { dshHome?: string; automatic?: boolean } = {},
+): InputVisionCheck {
+  const blockedRuntimes = involvedRuntimes(graph, runtime, params).filter(id =>
+    !runtimeSupportsBlackboxImages(id) && !getRuntime(id).probe({ dshHome: opts.dshHome }).enhanced,
+  );
+  const blockedNodes = graph.nodes
+    .filter(node => blockedRuntimes.includes(effectiveNodeRuntime(runtime, params, node.name)))
+    .map(node => node.name);
+  const delivery = {
+    imageDelivery: blockedRuntimes.length > 0 ? 'blocked' as const : 'native' as const,
+    blockedRuntimes,
+    blockedNodes,
+  };
+  if (opts.automatic) return { ...delivery, mode: 'automatic' };
+
+  const withoutVisionNames: string[] = [];
+  const unknownNames: string[] = [];
+  for (const id of involvedRuntimes(graph, runtime, params)) {
+    const adapter = getRuntime(id);
+    const paths = id === 'dsh' && opts.dshHome ? { profilePatch: profilePatchPathIn(opts.dshHome) } : undefined;
+    const catalog = paths ? readModelCatalog(paths) : adapter.modelCatalog();
+    const base = paths ? agentBaseModel(paths) : adapter.baseModel();
+    for (const node of graph.nodes.filter(n => effectiveNodeRuntime(runtime, params, n.name) === id)) {
+      const raw = params.nodeModels?.[node.name] ?? node.spec.model ?? base.model;
+      const entry = catalogEntryOf(catalog, resolveModelComposite(raw, catalog, base.provider));
       if (entry === undefined) unknownNames.push(node.name);
       else if (!entry.inputModalities.includes('image')) withoutVisionNames.push(node.name);
     }
-    return {
-      imageDelivery, mode: 'explicit', total: graph.nodes.length,
-      withoutVision: withoutVisionNames.length, unknown: unknownNames.length,
-      withoutVisionNames, unknownNames,
-    };
-  } catch (error) {
-    return { imageDelivery, mode: 'unavailable', reason: (error as Error).message };
   }
+  return {
+    ...delivery, mode: 'explicit', total: graph.nodes.length,
+    withoutVision: withoutVisionNames.length, unknown: unknownNames.length,
+    withoutVisionNames, unknownNames,
+  };
 }
 
 export { inputVisionSummary } from './input-vision-summary.ts';
