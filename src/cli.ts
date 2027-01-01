@@ -82,6 +82,9 @@ function parseArgs(argv: readonly string[]): Args {
     const a = argv[i]!;
     if (a.startsWith('--')) {
       const key = a.slice(2);
+      if (key.startsWith('node-runtime=') || (key === 'node-runtime' && flags.has(key))) {
+        throw new Error('请使用一次 --node-runtime <node>=<runtime>[,...]，多个节点用逗号分隔');
+      }
       const next = argv[i + 1];
       if (next !== undefined && !next.startsWith('--')) {
         if (key === 'attach') repeated.set(key, [...(repeated.get(key) ?? []), next]);

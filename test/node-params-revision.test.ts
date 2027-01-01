@@ -1,9 +1,11 @@
 import { join, basename } from 'node:path';
-import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { test, type TestContext } from 'node:test';
 import { deepStrictEqual, ok, rejects, strictEqual, throws } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
+import { repoPresetsDir } from '../src/nodespec/install.ts';
+import { createTaskInput } from '../src/repo/task-input.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { loadGraph, type FrozenGraph } from '../src/graph/loader.ts';
 import { loadBuiltinGraph } from '../src/graph/builtin.ts';
@@ -13,7 +15,7 @@ import type { Envelope } from '../src/events/types.ts';
 import { artifactsRef } from '../src/repo/refs.ts';
 import { git } from '../src/repo/git.ts';
 import { getRuntime, involvedRuntimes, RUNTIME_IDS, type RuntimeId, type RuntimeAdapter } from '../src/nodespec/runtime.ts';
-import { runGraph } from '../src/scheduler/loop.ts';
+import { dispatchableNodes, runGraph } from '../src/scheduler/loop.ts';
 import { resumeRun } from '../src/scheduler/resume.ts';
 import {
   describeParamDelta,
@@ -423,6 +425,7 @@ test('ADR-041 CLI: code-loop 三底座、重放与非法覆盖', async (t) => {
   strictEqual((await sh(['confirm', ...common, '--run', id, '--node-runtime', mixed])).code, 1);
   strictEqual((await sh([...run, '--node-runtime', mixed])).code, 1);
   strictEqual((await sh([...run, '--graph', 'code-loop', '--node-runtime', 'dev=unknown'])).code, 1);
+  strictEqual((await sh([...run, '--graph', 'code-loop', '--node-runtime', 'dev=bad', '--node-runtime', mixed])).code, 1);
 });
 
 function stubRuntime(t: TestContext, id: RuntimeId, methods: Partial<RuntimeAdapter>): void {
@@ -661,4 +664,110 @@ test('ADR-041：mailbox 同批按已接受增量校验，非法底座与冲突�
   ok(results[2]!.error!.includes('unknown runtime'));
   deepStrictEqual(fold(log.readAll()).nodeParams, { nodeRuntimes: { first: 'codex' } });
   strictEqual(log.readAll().length, 3);
+});
+
+test('ADR-041：并发派发拒绝先收尾在途子进程，续跑复用成功实例', async t => {
+  const p = await setup(t);
+  const runId = 'dispatch-drain';
+  const graphText = `graph: parallel@1.0.0
+nodes:
+  first: { preset: req-analyst@1.x, produces: [spec] }
+  second: { preset: req-analyst@1.x, produces: [spec] }
+  third: { preset: req-analyst@1.x, produces: [spec] }
+edges: []
+`;
+  let available = true;
+  stubRuntime(t, 'codex', {
+    probe: () => ({ id: 'codex', installed: available, supported: true, version: null, enhanced: false }),
+    executable: () => { throw new Error('不应装配 codex'); },
+  });
+  stubRuntime(t, 'dsh', {
+    executable: () => ({
+      exe: { file: process.execPath, args: ['-e', `setTimeout(() => {
+        const fs = require('node:fs');
+        fs.mkdirSync('.dsh-outputs', { recursive: true });
+        fs.writeFileSync('.dsh-outputs/spec.md', 'done');
+      }, 350)`] }, env: {},
+    }),
+  });
+  await rejects(() => runGraph({ ...p, runId, graphText, registry, graph: graphOf(graphText), task: '并发', jobs: 2,
+    nodeRuntimes: { second: 'codex' }, onSpawned: () => { available = false; },
+  }), /second.*codex.*未定位/);
+  const events = eventsOf(p.root, runId);
+  const started = events.filter(e => e.type === 'spawned');
+  deepStrictEqual(started.map(e => e.inst), ['first-1']);
+  throws(() => process.kill(started[0]!.pid, 0), { code: 'ESRCH' });
+  const state = fold(events);
+  strictEqual(state.insts.get('first-1')?.phase, 'succeeded');
+  strictEqual(state.insts.get('second-1')?.phase, 'ready');
+  const resumed = await sh(['resume', '--project', p.slug, '--home', p.home, '--run', runId, '--presets', FIXTURES, '--fake']);
+  strictEqual(resumed.code, 0, resumed.stdout);
+  deepStrictEqual(eventsOf(p.root, runId).filter(e => e.type === 'spawned').map(e => e.inst), ['first-1', 'second-1', 'third-1']);
+});
+
+for (const images of [false, true]) test(`ADR-041：工作树准备后复核${images ? '图片送达' : '版本'}，拒绝不落 spawned`, async t => {
+  const p = await setup(t);
+  const runId = 'late-probe';
+  const filePath = join(p.home, 'a.png');
+  writeFileSync(filePath, Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
+  const input = images ? (await createTaskInput(p.repoDir, runId, '附件', [{ filePath, name: 'a.png', mediaType: 'image/png' }])).commit : undefined;
+  stubRuntime(t, 'dsh', {
+    probe: () => {
+      const prepared = existsSync(join(p.root, 'worktrees', runId + '-first-1'));
+      const supported = images || !prepared;
+      return { id: 'dsh', installed: true, supported, enhanced: !prepared, version: supported ? '0.3.0' : '0.1.9' };
+    },
+    executable: () => { throw new Error('不应装配执行器'); },
+  });
+  await rejects(() => runGraph({ ...p, runId, registry, graph: graphOf(BASE), task: '附件', input }),
+    images ? /first.*dsh.*图片/ : /first.*dsh.*0\.1\.9/);
+  const events = eventsOf(p.root, runId);
+  ok(events.some(e => e.type === 'worktree_added'));
+  ok(!events.some(e => e.type === 'spawned'));
+  strictEqual(fold(events).insts.get('first-1')?.phase, 'ready');
+});
+
+for (const n of [1, 2]) test(`ADR-041：dev-flow 已物化 ${n} 轨，按实际合并可能性预检 resolve`, async t => {
+  const p = await setup(t);
+  const runId = 'resolver-retry';
+  const presets = loadRegistry(repoPresetsDir());
+  const graph = loadBuiltinGraph('dev-flow@1.3.0', presets);
+  const run = { ...p, runId, graph, registry: presets, backoffBaseMs: 0 };
+  const failed = await runGraph({ ...run, task: '冲突预检', nodeRuntimes: { testing: 'codex', resolve: 'agy' },
+    fake: { behaviors: { architecture: 'arch-plan@' + n, coding: 'fanout-clean', testing: 'crash' } } });
+  strictEqual(failed.status, 'failed', failed.why);
+  const before = eventsOf(p.root, runId);
+  const unmaterialized = fold(before.slice(0, before.findIndex(e => e.type === 'node_ready' && e.inst === 'coding-i1a1')));
+  ok(dispatchableNodes(unmaterialized, graph, []).some(x => x.name === 'resolve'), '未物化的 fanout 可能多轨');
+  const seen = new Set<RuntimeId>();
+  for (const id of RUNTIME_IDS) stubRuntime(t, id, { probe: () => {
+    seen.add(id);
+    return { id, installed: id === 'dsh', supported: true, enhanced: false, version: null };
+  } });
+  const tester = graph.nodes.find(x => x.name === 'testing')!;
+  stubRuntime(t, 'dsh', { executable: () => ({
+    exe: { file: process.execPath, args: [join(import.meta.dirname, '..', 'src', 'fake', 'node.ts')] },
+    env: { FAKE_NODE_PLAN: JSON.stringify({ preset: tester.spec.id, node: 'testing', attempt: 3,
+      outputs: tester.spec.outputs, verdictOutput: 'test-report', mode: 'ok' }) },
+  }) });
+  const retry = () => resumeRun({ ...run, retry: true, nodeParams: { nodeRuntimes: { testing: 'dsh' } } });
+  if (n === 2) {
+    await rejects(retry, /resolve.*agy/);
+    deepStrictEqual(eventsOf(p.root, runId), before);
+  } else {
+    const result = await retry();
+    ok(result.awaitingConfirm, result.why);
+    deepStrictEqual([...seen], ['dsh']);
+  }
+});
+
+for (const cmd of ['run', 'confirm']) test(`ADR-041 CLI：${cmd} 拒绝等号形式的节点底座参数`, async t => {
+  const p = await setup(t);
+  const common = ['--project', p.slug, '--home', p.home, '--fake'];
+  const run = ['run', ...common, '--task', '混编', '--graph', 'code-loop'];
+  const args = cmd === 'run' ? [...run, '--node-runtime=dev=bad'] :
+    ['confirm', ...common, '--run', /run: (\S+)/.exec((await sh(run)).stdout)![1]!, '--node-runtime=dev=codex'];
+  const result = await sh(args);
+  strictEqual(result.code, 1, result.stdout);
+  ok(result.stdout.includes('--node-runtime'), result.stdout);
 });

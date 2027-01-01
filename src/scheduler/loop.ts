@@ -298,6 +298,27 @@ function inputsReady(
   });
 }
 
+/** 预检与派发共用冲突回注：合并集的 git 输入改取解决节点同一条分支，file 输入不变。 */
+function dispatchInputs(state: FoldState, g: FrozenGraph, node: string, hashes: Record<string, string>) {
+  const inputs = resolveInputs(g, node);
+  const override = conflictOverride(state, g, node, hashes);
+  if (!override) return inputs;
+  const scope = conflictRouteFor(g, node)?.scope;
+  if (scope?.kind !== 'edge') throw new Error(`conflict override without edge for '${node}'`);
+  const mergeSet = g.edges.find(e => e.to === node && e.from.includes(scope.from))?.from ?? [];
+  return Object.fromEntries(Object.entries(inputs).map(([type, input]) => [
+    type, input.channel === 'git' && mergeSet.includes(input.producer) ? { ...input, producer: override } : input,
+  ]));
+}
+
+function canMergeBranches(state: FoldState, g: FrozenGraph, node: string, hashes: Record<string, string>): boolean {
+  const inputs = Object.values(dispatchInputs(state, g, node, hashes));
+  const producers = new Set(inputs.filter(i => i.channel === 'git').map(i => i.producer));
+  if (producers.size > 1) return true;
+  // 同一生产者的多个类型共用分支。fanout 未物化时轨数未知；已物化的重试、重臂不改变轨数。
+  return g.nodes.some(n => producers.has(n.name) && n.fanout && fanoutSlots(state, n.name, hashes).length !== 1);
+}
+
 /** 从实际待办和逐轨续命出发，沿数据边和仍有额度的路由求闭包。已物化 fanout 只按轨重臂。 */
 export function dispatchableNodes(state: FoldState, g: FrozenGraph, reopen: readonly { node: string }[]): FrozenGraphNode[] {
   const hashes = graphNodeHashes(g);
@@ -327,7 +348,7 @@ export function dispatchableNodes(state: FoldState, g: FrozenGraph, reopen: read
     for (const route of g.failureRoutes) {
       const scope = route.scope;
       if (!possible.has(scope.kind === 'node' ? scope.node : scope.to)) continue;
-      if (route.on.kind === 'conflict' && scope.kind === 'edge' && conflictOverride(state, g, scope.to, hashes)) continue;
+      if (route.on.kind === 'conflict' && scope.kind === 'edge' && !canMergeBranches(state, g, scope.to, hashes)) continue;
       const trigger = scope.kind === 'node' ? scope.node : route.on.kind === 'conflict' ? scope.from : scope.to;
       const target = availableRoute(state, g, trigger, route);
       if (target) armed.add(target.goto);
@@ -809,7 +830,6 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     const node = g.nodes.find((n) => n.name === s.node)!;
     const hashes = graphNodeHashes(g);
     const nodeRuntime = effectiveNodeRuntime(runtime, state.nodeParams, node.name);
-    const enhanced = !opts.fake && checkRuntimeTarget(nodeRuntime, node.name, context).enhanced;
     const wtPath = join(opts.root, 'worktrees', `${run}-${instName}`);
     const branch = instBranch(run, instName);
 
@@ -843,17 +863,10 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       }
     } else {
       // 普通节点：边 consumes 解析 + conflict 回注（解决节点已交付时，冲突类型改指其合并分支）
-      const inputs = resolveInputs(g, node.name);
-      const ownRoute = conflictRouteFor(g, node.name);
-      const override = conflictOverride(state, g, node.name, hashes);
-      const cMergeSet =
-        ownRoute !== null
-          ? (g.edges.find((e) => e.to === ownRoute.scope.to && e.from.includes(ownRoute.scope.from))?.from ?? [])
-          : [];
+      const inputs = dispatchInputs(state, g, node.name, hashes);
       for (const [type, input] of Object.entries(inputs)) {
         if (input.channel === 'git') {
-          const redirected = override !== null && cMergeSet.includes(input.producer);
-          gitSources.push({ type, producer: redirected ? override : input.producer });
+          gitSources.push({ type, producer: input.producer });
         } else {
           const p = latestSucceededInst(state, input.producer, hashes);
           if (!p) {
@@ -1116,7 +1129,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         presetDir: registry.presetDir(node.spec.id),
         jobText: job.text,
         cwd: wtPath,
-        enhanced,
+        // 工作树、试合并与附件物化都可能耗时，装配前重新探测实际版本与图片通道。
+        enhanced: checkRuntimeTarget(nodeRuntime, node.name, context).enhanced,
         ...(model !== undefined ? { model } : {}),
         ...(ovEffort !== undefined ? { effort: ovEffort } : {}),
         agentDir,
@@ -1494,8 +1508,17 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       }
       // conflict 路由已触发而解决节点未交付：推迟消费者派发（否则重复合并 → 重复路由 → 预算虚耗）
       if (conflictBlocked(state, g, s0.node, hashes)) continue;
-      const out = await dispatch(state, instName);
-      if (out) return out;
+      try {
+        const out = await dispatch(state, instName);
+        if (out) return out;
+      } catch (error) {
+        // 派发拒绝不消耗 attempt。停止派发，仍在锁内按正常退出/关闭规则收尾，才把错误交给调用方。
+        while (inflight.size > 0) {
+          const result = await waitForExit();
+          if (result) throw new Error(`${(error as Error).message}；${result.why}`, { cause: error });
+        }
+        throw error;
+      }
     }
 
     // 本轮触发过 conflict 路由：回到扫描让解决节点物化（此刻可能无在跑进程，不得落入 deadlock 判定）
@@ -1569,6 +1592,11 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       throw new Error(`scheduler deadlock in run ${run}: no inflight, no ready, nodes without terminal outcome`);
     }
 
+    const result = await waitForExit();
+    if (result) return result;
+  }
+
+  async function waitForExit(): Promise<RunResult | null> {
     // ③ 等最早退出的进程，处理后再评估（失败终态由处理器经 failRun 直接返回）；
     // 关闭信号唤醒时只终止进程组、不落节点事件——attempt 留作孤儿由 resume 收敛
     // ADR-038：在途等待带短轮询——无实例退出时也回到循环顶部消费参数修订请求（缺省 1s）
@@ -1579,7 +1607,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     if (opts.signal) {
       const woke = await Promise.race([anyExit(), signalFired(opts.signal).then(() => WOKE_SIGNAL), poll]);
       // 轮询唤醒时信号已到：不再绕一圈（否则多派发一轮），直接走关闭路径
-      if (woke === WOKE_POLL && !opts.signal.aborted) continue;
+      if (woke === WOKE_POLL && !opts.signal.aborted) return null;
       if (opts.signal.aborted) {
         // stop_requested（§6.12）："为什么停"落日志——stop 命令与 Ctrl+C 同路径同受益
         log.append({
@@ -1612,12 +1640,11 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       }),
       poll,
     ]);
-    if (woke === WOKE_POLL) continue;
+    if (woke === WOKE_POLL) return null;
     const doneInst = woke as string;
     const f = inflight.get(doneInst)!;
     inflight.delete(doneInst);
-    const result = await handleExit(f, await f.launched.done);
-    if (result) return result;
+    return handleExit(f, await f.launched.done);
   }
 }
 
