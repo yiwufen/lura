@@ -62,7 +62,8 @@ import { fmtTokens } from './scheduler/nodeevents.ts';
 import { EventLog } from './events/log.ts';
 import { fold, type FoldState } from './events/fold.ts';
 import { buildRunReport } from './report/run.ts';
-import { collectRunVerdicts } from './report/verdicts.ts';
+import { summarizeUsage, unrecordedModel, usageBreakdownLines } from './report/usage.ts';
+import { collectRunVerdicts, runGraphNodeNames } from './report/verdicts.ts';
 import { createTaskInput, readTaskInput } from './repo/task-input.ts';
 import { isNativeImage, MAX_TASK_CHARS, validateTaskText } from './task-input/contract.ts';
 
@@ -946,7 +947,7 @@ async function cmdProjects(args: Args): Promise<number> {
       ? readdirSync(eventsDir).filter((f) => f.endsWith('.jsonl')).sort().reverse()
       : [];
     const latestStatus =
-      runs.length > 0 ? runView({ eventsFile: join(eventsDir, runs[0]!), root }).status : '';
+      runs.length > 0 ? (await runView({ eventsFile: join(eventsDir, runs[0]!), root })).status : '';
     rows.push({ slug, source, runs, latestStatus });
   }
   rows.sort((a, b) => {
@@ -962,7 +963,7 @@ async function cmdProjects(args: Args): Promise<number> {
   return 0;
 }
 
-function cmdStatus(args: Args): number {
+async function cmdStatus(args: Args): Promise<number> {
   const slug = args.flags.get('project');
   if (!slug) {
     process.stdout?.write?.('usage: status --project <slug> [--run <id>] [--home <dir>]\n');
@@ -985,7 +986,7 @@ function cmdStatus(args: Args): number {
     }
     for (const f of readdirSync(eventsDir).filter((f) => f.endsWith('.jsonl')).sort().reverse()) {
       const id = f.slice(0, -'.jsonl'.length);
-      const view = runView({ eventsFile: join(eventsDir, f), root: join(home, 'projects', slug) });
+      const view = await runView({ eventsFile: join(eventsDir, f), root: join(home, 'projects', slug), home });
       // v4（§8.12 观察）：任务文本 + 门禁/孤儿标记让多 run 可定位（run id 的 base36 时间序仅可排序）
       const task = view.task ? `  「${view.task.length > 24 ? `${view.task.slice(0, 24)}…` : view.task}」` : '';
       // ⏸ 只在「确实停在人工门禁待确认」时提示（非终态且无在跑实例）；delivered/aborted 终态后不再指使动作；
@@ -994,7 +995,7 @@ function cmdStatus(args: Args): number {
         `${view.awaitingGate ? '  ⏸门禁待确认' : ''}${view.orphans.length > 0 ? `  ⚠${view.orphans.length} 孤儿待收敛` : ''}` +
         `${view.reopenable ? '  ↻可继续执行' : ''}`;
       process.stdout?.write?.(
-        `${id}  ${view.graph}  ${view.runtime ?? 'dsh'}  ${view.status}  ${view.done}/${view.total} inst${marks}${task}\n`,
+        `${id}  ${view.graph}  ${view.runtimes.join('+')}  ${view.status}  ${view.done}/${view.total} inst${marks}${task}\n`,
       );
     }
     return 0;
@@ -1005,27 +1006,25 @@ function cmdStatus(args: Args): number {
   }
   // 顺序契约（ADR-019 §5.3）：supervisor 探活先于日志读取——终态在合并侧覆盖探活
   const supervisor = localLiveness.supervisorAlive(join(home, 'projects', slug), run);
-  const state = fold(new EventLog(file).readAll());
-  const view = reconcile(state, {
-    supervisor,
-    groups: localLiveness.groupsAlive(groupPidsOf(state)),
-  });
+  const events = new EventLog(file).readAll();
+  const state = fold(events);
+  const facts = { supervisor, groups: localLiveness.groupsAlive(groupPidsOf(state)) };
+  const nodes = await runGraphNodeNames({ repoDir: join(home, 'projects', slug, 'repo.git'), runId: run, events, home }, state);
+  const view = reconcile(state, facts, events, nodes);
   const out: string[] = [];
-  out.push(`run ${state.run?.id ?? '?'} graph ${state.run?.graph ?? '?'} runtime ${view.runtime ?? 'dsh'} — ${view.status}`);
+  out.push(`run ${state.run?.id ?? '?'} graph ${state.run?.graph ?? '?'} runtime ${view.runtimes.join('+')} — ${view.status}`);
   for (const i of view.insts) {
     const wt = i.worktree ? ` [${i.worktree.branch}]` : '';
     const usage = i.usage ? ` 用量 ${fmtTokens(i.usage.tokens)}` : '';
     const enhanced = i.enhancedBy ? ' ⚡' : '';
-    out.push(`  ${i.inst}: ${i.phase} (attempt ${i.attempt})${wt}${enhanced}${usage}`);
+    const dispatch = i.runtime ? ` [${i.runtime} · ${i.model ?? unrecordedModel}]` : '';
+    out.push(`  ${i.inst}: ${i.phase} (attempt ${i.attempt})${dispatch}${wt}${enhanced}${usage}`);
   }
   // v4 run 级 token 汇总（node_usage 推导，只展示不执法——ADR-009 决策 7）
-  const usageInsts = view.insts.filter((i) => i.usage);
-  if (usageInsts.length > 0) {
-    const sum: Record<string, number> = {};
-    for (const i of usageInsts) {
-      for (const [k, v] of Object.entries(i.usage!.tokens)) sum[k] = (sum[k] ?? 0) + v;
-    }
-    out.push(`  用量合计 ${fmtTokens(sum)}（覆盖 ${usageInsts.length}/${view.total} 实例）`);
+  const usage = summarizeUsage(view.insts, view.runtime);
+  if (usage.covered > 0) {
+    out.push(`  用量合计 ${usage.total}（覆盖 ${usage.covered}/${usage.of} 实例）`);
+    out.push(...usageBreakdownLines(usage));
   }
   for (const r of state.routes) {
     out.push(`  routed ${r.from} -> ${r.to} on ${r.on} with [${r.with.join(', ')}]`);
@@ -1117,7 +1116,7 @@ async function cmdReport(args: Args): Promise<number> {
     home,
     presetsDir: args.flags.get('presets') ?? join(home, 'presets'),
   });
-  const text = await buildRunReport({ repoDir, runId: run, events, slug, verdicts });
+  const text = await buildRunReport({ repoDir, runId: run, events, slug, verdicts, home });
   process.stdout?.write?.(`${text}\n`);
   return 0;
 }
@@ -2164,7 +2163,7 @@ async function main(): Promise<void> {
   else if (cmd === 'confirm') code = await cmdConfirm(args);
   else if (cmd === 'revise') code = await cmdRevise(args);
   else if (cmd === 'stop') code = await cmdStop(args);
-  else if (cmd === 'status') code = cmdStatus(args);
+  else if (cmd === 'status') code = await cmdStatus(args);
   else if (cmd === 'report') code = await cmdReport(args);
   else if (cmd === 'fetch') code = await cmdFetch(args);
   else if (cmd === 'merge') code = await cmdMerge(args);

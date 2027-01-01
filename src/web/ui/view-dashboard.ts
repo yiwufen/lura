@@ -108,9 +108,9 @@ export function renderDashboard(main: HTMLElement): () => void {
     abort.addEventListener('click', () => fire(true, [pass, abort]));
     row.append(
       el('span', { class: 'slot' }, [el('i', { class: `dot ${dotClass(run.status, true)}` })]),
-      el('a', { class: 'dashRowMain', href: hrefRun(slug, run.run), title: `${slug} · ${run.run} · ${run.graph} · 运行时 ${runtimeLabel(run.runtime)}` }, [
+      el('a', { class: 'dashRowMain', href: hrefRun(slug, run.run), title: `${slug} · ${run.run} · ${run.graph} · 运行时 ${(runtimeTag(run.runtime, run.runtimes) ?? runtimeLabel(run.runtimes?.[0] ?? run.runtime))}` }, [
         el('span', { class: 'title' }, [runTitle(run)]),
-        el('span', { class: 'meta muted' }, [slug, ...(runtimeTag(run.runtime) !== null ? [` · ${runtimeTag(run.runtime)}`] : [])]),
+        el('span', { class: 'meta muted' }, [slug, ...(runtimeTag(run.runtime, run.runtimes) !== null ? [` · ${runtimeTag(run.runtime, run.runtimes)}`] : [])]),
       ]),
       el('span', { class: 'dashRowActions' }, [pass, abort]),
     );
@@ -126,9 +126,9 @@ export function renderDashboard(main: HTMLElement): () => void {
     else if (run.status !== 'delivered') badges.push(el('span', { class: `badge ${run.status === 'aborted' ? 'b-red' : ''}` }, [run.status]));
     row.append(
       el('span', { class: 'slot' }, [el('i', { class: `dot ${dotClass(run.status, run.awaitingGate)}` })]),
-      el('a', { class: 'dashRowMain', href: hrefRun(slug, run.run), title: `${slug} · ${run.run} · ${run.graph} · 运行时 ${runtimeLabel(run.runtime)}` }, [
+      el('a', { class: 'dashRowMain', href: hrefRun(slug, run.run), title: `${slug} · ${run.run} · ${run.graph} · 运行时 ${(runtimeTag(run.runtime, run.runtimes) ?? runtimeLabel(run.runtimes?.[0] ?? run.runtime))}` }, [
         el('span', { class: 'title' }, [runTitle(run)]),
-        el('span', { class: 'meta muted' }, [slug, ...(runtimeTag(run.runtime) !== null ? [` · ${runtimeTag(run.runtime)}`] : [])]),
+        el('span', { class: 'meta muted' }, [slug, ...(runtimeTag(run.runtime, run.runtimes) !== null ? [` · ${runtimeTag(run.runtime, run.runtimes)}`] : [])]),
       ]),
       ...badges,
       el('span', { class: 'time muted' }, [run.updatedAt !== undefined ? relativeTimeLabel(run.updatedAt) : '']),

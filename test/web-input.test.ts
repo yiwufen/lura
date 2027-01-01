@@ -1,15 +1,18 @@
 import { test, type TestContext } from 'node:test';
 import { strictEqual, ok, deepStrictEqual, match } from 'node:assert';
-import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startWebServer } from '../src/web/server.ts';
 import { initProject } from '../src/repo/project.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
 import { packageRoot } from '../src/pkgroot.ts';
 import { git } from '../src/repo/git.ts';
-import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
+import { makeSrcRepo, runtimeFixturePath, stubDshOnPath, tmpRoot } from './helpers.ts';
 import type { RunDetail } from '../src/web/ui/api.ts';
 import { buildLaunchFormData } from '../src/web/ui/launchUpload.ts';
+import { getRuntime } from '../src/nodespec/runtime.ts';
+import type { LaunchCheck } from '../src/web/launch-check.ts';
+import { execFileSync } from 'node:child_process';
 
 stubDshOnPath();
 const PRESETS = join(packageRoot(), 'presets');
@@ -199,4 +202,102 @@ test('Web 纯文本长任务也走快照；重新发起只复用清单 blob，�
     const rejected = await post(ctx.base, upload({ task: '', runtime: 'dsh', graph: 'code-single@1.0.0', fake: true, attachments }));
     strictEqual(rejected.status, 400, await rejected.clone().text());
   }
+});
+
+test('ADR-041 native image delivery uses the manifest and each effective runtime, including reused files', async t => {
+  const ctx = await setup(t);
+  const oldPath = process.env.PATH;
+  const bin = join(ctx.home, 'bin');
+  const codexFixture = join(import.meta.dirname, 'fixtures', 'fake-codex.mjs');
+  runtimeFixturePath(bin, 'agy', join(import.meta.dirname, 'fixtures', 'fake-agy.mjs'));
+  process.env.PATH = runtimeFixturePath(bin, 'codex', codexFixture);
+  t.after(() => { process.env.PATH = oldPath; });
+
+  const url = `${ctx.base}/api/projects/input-web/runs`;
+  const graph = 'code-loop';
+  const mixed = { graph, runtime: 'codex' as const, nodeRuntimes: { verify: 'dsh' as const } };
+  const file = { name: 'camera.png', mediaType: 'image/png' };
+  const bytes = new Blob([PNG], { type: file.mediaType });
+  const from = await fetch(url, {
+    method: 'POST',
+    body: buildLaunchFormData({ task: 'seed image', ...mixed, fake: true, attachments: [file] }, [bytes]),
+  });
+  strictEqual(from.status, 202, await from.clone().text());
+  const seed = await from.json() as { runId: string; pid: number };
+  await delivered(ctx.base, seed.runId, seed.pid);
+  const reuse = { run: seed.runId, index: 0 };
+  const refs = await inputRefs(ctx.repoDir);
+  const preflight = await fetch(`${ctx.base}/api/launch-check?graph=${graph}&runtime=codex&nodeRuntimes=verify=dsh&images=1`);
+  const check = await preflight.json() as LaunchCheck;
+  deepStrictEqual(check.inputVision?.blockedRuntimes, ['dsh']);
+  deepStrictEqual(check.inputVision?.blockedNodes, ['verify']);
+  for (const body of [
+    buildLaunchFormData({ task: 'upload', ...mixed, attachments: [file] }, [bytes]),
+    buildLaunchFormData({ task: 'reuse', ...mixed, attachments: [reuse] }, []),
+    buildLaunchFormData({ task: 'invalid override', ...mixed, nodeRuntimes: { missing: 'dsh' }, attachments: [file] }, [bytes]),
+  ]) {
+    const response = await fetch(url, { method: 'POST', body });
+    strictEqual(response.status, 400, await response.clone().text());
+    const rejection = await response.json() as { error: string; pid?: number };
+    match(rejection.error, /verify.*dsh.*图片|不存在的节点/);
+    strictEqual(rejection.pid, undefined);
+    strictEqual(await inputRefs(ctx.repoDir), refs);
+    const temp = join(ctx.repoDir, 'input-tmp');
+    if (existsSync(temp)) deepStrictEqual(readdirSync(temp), []);
+  }
+  const cli = join(packageRoot(), 'src', 'cli.ts');
+  const eventsDir = join(ctx.repoDir, '..', 'events');
+  const prior = readdirSync(eventsDir);
+  writeFileSync(join(ctx.home, file.name), PNG);
+  let cliError: unknown;
+  try {
+    execFileSync(process.execPath, [cli, 'run', '--home', ctx.home, '--project', 'input-web', '--graph', graph,
+      '--runtime', 'codex', '--node-runtime', 'verify=dsh', '--task', 'CLI image', '--attach', join(ctx.home, file.name),
+    ], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, DSH_HOME: join(ctx.home, 'dsh') } });
+  } catch (error) {
+    cliError = error;
+  }
+  match(String((cliError as { stdout?: string } | undefined)?.stdout ?? ''), /verify.*dsh.*图片/);
+  deepStrictEqual(readdirSync(eventsDir), prior);
+
+  const refsAfterCli = await inputRefs(ctx.repoDir);
+  const agy = getRuntime('agy');
+  const agyProbe = agy.probe;
+  agy.probe = options => ({ ...agyProbe(options), enhanced: false });
+  t.after(() => { agy.probe = agyProbe; });
+  const agyScope = { ...mixed, nodeRuntimes: { verify: 'agy' as const } };
+  const agyCheck = await fetch(`${ctx.base}/api/launch-check?graph=${graph}&runtime=codex&nodeRuntimes=verify=agy&images=1`);
+  deepStrictEqual((await agyCheck.json() as LaunchCheck).inputVision?.blockedRuntimes, ['agy']);
+  const agyRejected = await fetch(url, {
+    method: 'POST', body: buildLaunchFormData({ task: 'reuse on agy', ...agyScope, attachments: [reuse] }, []),
+  });
+  strictEqual(agyRejected.status, 400);
+  match(await agyRejected.text(), /verify.*agy.*图片/);
+  strictEqual(await inputRefs(ctx.repoDir), refsAfterCli);
+
+  const visionGraph = 'ux-loop';
+  const textOnly = 'codex/gpt-fake-mini';
+  const visionCheck = await fetch(`${ctx.base}/api/launch-check?graph=${visionGraph}&nodeRuntimes=ux=codex&nodeModels=ux=${textOnly}`);
+  strictEqual(visionCheck.status, 400);
+  match(await visionCheck.text(), /ux.*codex.*model_requires/);
+  const unknown = await fetch(`${ctx.base}/api/launch-check?graph=${visionGraph}&nodeRuntimes=ux=codex`);
+  strictEqual(unknown.status, 200);
+  ok((await unknown.json() as LaunchCheck).modelWarnings?.some(warning => warning.includes('vision')));
+  const visionPost = await fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: 'requires vision', graph: visionGraph, nodeRuntimes: { ux: 'codex' }, nodeModels: { ux: textOnly } }),
+  });
+  strictEqual(visionPost.status, 400);
+  match(await visionPost.text(), /ux.*codex.*model_requires/);
+  deepStrictEqual(readdirSync(eventsDir), prior);
+
+  // Codex can deliver natively without the enhanced bridge. A controlled host probe isolates the Web assertion.
+  const adapter = getRuntime('codex');
+  const probe = adapter.probe;
+  adapter.probe = options => ({ ...probe(options), enhanced: false });
+  t.after(() => { adapter.probe = probe; });
+  const allCodex = await fetch(`${ctx.base}/api/launch-check?graph=${graph}&runtime=dsh&nodeRuntimes=requirement=codex,dev=codex,verify=codex&images=1`);
+  const codexCheck = await allCodex.json() as LaunchCheck;
+  strictEqual(codexCheck.inputVision?.imageDelivery, 'native');
+  deepStrictEqual(codexCheck.runtimes, ['codex']);
 });

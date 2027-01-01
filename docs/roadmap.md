@@ -119,12 +119,14 @@
 
 | 关卡 | 已有证据 | 剩余工作与限制 |
 |---|---|---|
-| 文档先行（ADR / 规格定调） | ADR-041 九项决策（事件边界、旧日志兼容、合并后一致性冲突规则、目标底座可用性与送图闸门、多底座预检无误报、分底座/分模型用量分账、按实例会话分流与认证指引、Web 三级联动）；设计 §3.1/§6.4–6.5/§10.6/§13.1/§18 与实现 §1/§2.4/§5/§6.5/§6.9.3 同步 | CLI / Web 落地时同步 `docs/usage.md`、`README.md` 并执行 `npm run skill:refs`（含 `packages/delegate` 与 `plugins/dsh-delegate` 零漂移） |
-| 核心事件、调度与校验 | Phase A 已实现 CLI 的节点运行时覆盖、原子修订、按派发冻结实例事实及发起、续跑和派发时的分范围检查。构建后的 CLI 以 FAKE_NODE 跑 `code-loop`，requirement 用 agy，dev 在 codex 上失败两次，切到 dsh 后 `resume --retry` 交付，复用 requirement，五次派发重放一致。结构守护 5/5，事件仍为 21 类，运行时依赖为零 | 仅离线验证。Web 与报告暂未按实例呈现运行时，剩余工作见下行 |
-| 读面、预检与 Web 交互 | — | `src/report/reconcile.ts`（`RunView.runtime` 收正与 `runtimes`、`InstView.runtime/model`）、`src/report/` 共享四桶分底座/分模型用量分账 + `report` / `status` 展示、`src/web/launch-check.ts`、`src/web/input-vision.ts`、`src/web/server.ts`（`POST /runs`、`POST /revise`、`GET /launch-check`、按实例 `runtime` 分流节点会话）、`src/web/ui/launchForm.ts`、`launchCheck.ts`、`api.ts`、`graphConfig.ts` 与 `src/web/ui/view-run.ts`（三级联动、混编标注、分账展示、按失败实例实际底座展示认证修复指引） |
-| 离线与浏览器验证 | 核心与 CLI 回归见 `test/node-params-revision.test.ts`、`test/revision-parity.test.ts`、`test/events.test.ts` 与 `test/gate.test.ts`，覆盖三底座混编、切换与清除、拒收事件差量、旧日志、送图、失败续命、换图与回环重臂 | Phase B 补 Web 请求、读面与真实浏览器验证，最终执行完整离线 CI |
+| 文档先行（ADR / 规格定调） | ADR-041 九项决策（事件边界、旧日志兼容、合并后一致性冲突规则、目标底座可用性与送图闸门、多底座预检无误报、分底座/分模型用量分账、按实例会话分流与认证指引、Web 三级联动）；设计 §3.1/§6.4–6.5/§10.6/§13.1/§18 与实现 §1/§2.4/§5/§6.5/§6.9.3 同步 | `docs/usage.md`、`README.md` 与技能 references 已同步。delegate 重建后产物零漂移。 |
+| 核心事件、调度与校验 | Phase A 已实现 CLI 的节点运行时覆盖、原子修订、按派发冻结实例事实及发起、续跑和派发时的分范围检查。构建后的 CLI 以 FAKE_NODE 跑 `code-loop`，requirement 用 agy，dev 在 codex 上失败两次，切到 dsh 后 `resume --retry` 交付，复用 requirement，五次派发重放一致。结构守护 5/5，事件仍为 21 类，运行时依赖为零 | 仅离线验证；Web 与报告的派发读面证据见下行 |
+| 读面、预检与 Web 交互 | GET 与 JSON/multipart 共用节点覆盖校验；上传与复用图片的拒收用例断言无 CLI、无输入引用与暂存残留。Web 修订后续跑复用 requirement，dev 历史保留 Codex 两次派发，下一次由 dsh 执行。CLI `status`、`report` 与 Web 同算 57 token，3/5 实例上报；会话回读按实例分流。 | Web 预检按 CLI 阻断无法确认的 dsh 版本；图工坊仍沿用原提示。仅宿主桩与 FAKE_NODE 验证。 |
+| 离线与浏览器验证 | 核心与 CLI 回归见 `test/node-params-revision.test.ts`、`test/revision-parity.test.ts`、`test/events.test.ts` 与 `test/gate.test.ts`，覆盖三底座混编、切换与清除、拒收事件差量、旧日志、送图、失败续命、换图与回环重臂。Lura Dev 使用 Node 24.22.3、pnpm 11.25.0，主套件 813 通过、1 项 Windows 宿主测试跳过，节点插件 14/14、委托插件 6/6，构建与技能 references 检查均通过。 | Chromium 156 无头验证三级联动、保留其他节点覆盖、过期成功/失败预检、修订同批清除、续跑后刷新、混编标注、分项用量、按失败实例给出的 Codex/Antigravity 认证指引与旧日志单底座外观。浏览器发起经过真实 Web/CLI 路径并注入 `fake: true`。 |
 
-**验收矩阵（含 Phase B 待验项，见 ADR-041 决策 4–7、9）**
+Orca 的派发模型将每次尝试作为独立会话定位，适用于区分 Lura 当前节点配置与已派发实例。Lura 继续以事件和实例工作树为依据。参见 [Orca Orchestration](https://orca.dev/docs/cli/orchestration#core-model)、[Agents & sessions](https://orca.dev/docs/model/agents-sessions#session-lifecycle)。
+
+**验收矩阵（见 ADR-041 决策 4–7、9）**
 
 | 场景 | 验收断言 |
 |---|---|

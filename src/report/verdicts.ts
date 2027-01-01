@@ -5,13 +5,13 @@
  * 载体定位 = 图数据反查（verdictOutputOf 查表 + 冻结图 spec，零硬编码节点名）；
  * 图不可回读（显式路径图 / preset 缺失）→ null 诚实缺席，不猜测。
  */
-import { fold } from '../events/fold.ts';
+import { fold, type FoldState } from '../events/fold.ts';
 import { loadGraph } from '../graph/loader.ts';
 import { parseGraph } from '../graph/schema.ts';
 import { resolveGraphFile, registeredGraphDir, builtinGraphDir } from '../graph/resolve.ts';
 import { verdictCarrierOf, verdictOutputOf } from '../scheduler/routing.ts';
 import { graphNodeHashes } from '../graph/revision.ts';
-import { currentRevision, graphAdoptionPending, instanceCompatible } from '../scheduler/revision.ts';
+import { currentRevision, graphAdoptionPending, instanceCompatible, revisionHashes } from '../scheduler/revision.ts';
 import { artifactsRef } from '../repo/refs.ts';
 import { readGraphVersionText } from '../repo/graphs.ts';
 import { gitBuffer } from '../repo/git.ts';
@@ -74,6 +74,21 @@ export async function runGraphText(opts: {
     return { text: readFileSync(hit.file, 'utf8'), source: hit.source };
   } catch {
     return null;
+  }
+}
+
+export async function runGraphNodeNames(
+  opts: Parameters<typeof runGraphText>[0], state: FoldState,
+): Promise<string[] | undefined> {
+  if (state.terminal && [...state.insts.values()].some(inst => inst.runtime !== undefined)) return undefined;
+  const hashes = revisionHashes(state, currentRevision(state));
+  if (hashes !== undefined) return Object.keys(hashes);
+  const hit = await runGraphText(opts);
+  if (hit === null) return undefined;
+  try {
+    return Object.keys(parseGraph(hit.text).nodes);
+  } catch {
+    return undefined;
   }
 }
 

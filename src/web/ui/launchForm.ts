@@ -158,13 +158,14 @@ export function buildLaunchForm(opts: {
 
   // 图配置面板（M26）：选图后可视化 + 节点覆盖；紧凑形态折叠为 details（首屏高度），选图自动展开。
   // 未选图（缺省 = 自动）时整块隐藏——「节点配置」入口只在显式选图后有意义
-  const graphCfg = buildGraphConfig(runtimeSel.value as RuntimeId);
+  const graphCfg = buildGraphConfig(runtimeSel.value as RuntimeId, () => void env.inspect(graphSel.value));
   let submitting = false;
   const env = launchNotice({
     update: syncSubmit,
     refresh: graphCfg.refreshAssets,
     runtime: () => runtimeSel.value as RuntimeId,
     images: () => attachments.hasImages(),
+    overrides: () => overrideBodyFields(graphCfg.overrides()),
   });
   // 运行时切换：目录/深度词表随运行时重载，预检按新运行时重做
   runtimeSel.addEventListener('change', () => {
@@ -173,7 +174,7 @@ export function buildLaunchForm(opts: {
   });
   function syncSubmit(): void {
     slugSel.disabled = submitting || reuseLocked;
-    submit.disabled = submitting || env.disabled() || baseSel.disabled || !!baseSel.selectedOptions[0]?.disabled || (task.value.trim().length === 0 && attachments.items().length === 0);
+    submit.disabled = submitting || graphCfg.pending() || env.disabled() || baseSel.disabled || !!baseSel.selectedOptions[0]?.disabled || (task.value.trim().length === 0 && attachments.items().length === 0);
     cancel.disabled = submitting;
     budget.disabled = submitting;
     task.disabled = submitting;
@@ -192,8 +193,8 @@ export function buildLaunchForm(opts: {
   };
   syncGraphFold();
   graphSel.addEventListener('change', () => {
-    void env.inspect(graphSel.value);
     graphCfg.setGraph(graphSel.value);
+    void env.inspect(graphSel.value);
     syncGraphFold();
     if (graphSel.value !== '') openGraphFold();
   });

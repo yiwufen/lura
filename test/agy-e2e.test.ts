@@ -10,7 +10,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { makeSrcRepo, tmpRoot } from './helpers.ts';
+import { makeSrcRepo, runtimeFixturePath, tmpRoot } from './helpers.ts';
 import { initProject } from '../src/repo/project.ts';
 import { createTaskInput } from '../src/repo/task-input.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
@@ -111,7 +111,11 @@ async function setup(t: TestContext, env: Record<string, string> = {}) {
   await makeSrcRepo(src, { 'README.md': '# agy-e2e\n' });
   const proj = await initProject({ home: join(root, 'home'), source: { kind: 'local', path: src } });
   const record = join(root, 'agy-record.jsonl');
-  withFakeAgy(t, { FAKE_AGY_RECORD: record, ...env });
+  withFakeAgy(t, {
+    PATH: runtimeFixturePath(join(root, 'bin'), 'agy', FAKE),
+    FAKE_AGY_RECORD: record,
+    ...env,
+  });
   return { root, proj, record };
 }
 
@@ -183,7 +187,7 @@ test('agy 运行时 e2e：nodeModels / nodeEfforts 覆盖链与他域型号/词�
       runtime: 'agy',
       nodeModels: { requirement: 'codex/gpt-5' },
     }),
-    /未知模型 'codex\/gpt-5'（运行时 agy/,
+    /节点 requirement（运行时 agy）：未知模型 'codex\/gpt-5'.*--node-model requirement=/,
   );
   await assert.rejects(
     runGraph({
@@ -197,7 +201,7 @@ test('agy 运行时 e2e：nodeModels / nodeEfforts 覆盖链与他域型号/词�
       runtime: 'agy',
       nodeEfforts: { requirement: 'off' },
     }),
-    /未知思考深度 'off'（运行时 agy/,
+    /节点 requirement（运行时 agy）：未知思考深度 'off'.*--node-effort requirement=/,
   );
 });
 

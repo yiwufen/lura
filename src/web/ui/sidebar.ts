@@ -262,13 +262,13 @@ export function renderSidebar(): SidebarHandle {
         return sessionRow(rowKey, {
           selected,
           href: hrefRun(p.slug, r.run),
-          titleAttr: `${r.task ?? ''} · ${r.run} · ${r.graph} · 运行时 ${runtimeLabel(r.runtime)}`,
+          titleAttr: `${r.task ?? ''} · ${r.run} · ${r.graph} · 运行时 ${(runtimeTag(r.runtime, r.runtimes) ?? runtimeLabel(r.runtimes?.[0] ?? r.runtime))}`,
           status: r.status,
           awaitingGate: r.awaitingGate,
           titleText: title(r),
           match: projectHit ? searchExcerpt(r.task ?? '', q) : hits.get(r) ?? null,
           timeText: r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '',
-          runtimeText: runtimeTag(r.runtime),
+          runtimeText: runtimeTag(r.runtime, r.runtimes),
           actLabel: archivedView ? '恢复' : iconElement('archive', 'icon icon-sm'),
           actTip: archivedView
             ? `恢复 ${p.slug} · ${r.run}（重新显示在任务列表）`
@@ -352,13 +352,13 @@ export function renderSidebar(): SidebarHandle {
             sessionRow(key, {
               selected,
               href: hrefRun(slug, r.run),
-              titleAttr: `${slug} · ${r.task ?? ''} · ${r.run} · ${r.graph} · 运行时 ${runtimeLabel(r.runtime)}`,
+              titleAttr: `${slug} · ${r.task ?? ''} · ${r.run} · ${r.graph} · 运行时 ${(runtimeTag(r.runtime, r.runtimes) ?? runtimeLabel(r.runtimes?.[0] ?? r.runtime))}`,
               status: r.status,
               awaitingGate: r.awaitingGate,
               titleText: title(r),
               match: hits.get(r) ?? null,
               timeText: r.updatedAt !== undefined ? relativeTimeLabel(r.updatedAt) : '',
-              runtimeText: runtimeTag(r.runtime),
+              runtimeText: runtimeTag(r.runtime, r.runtimes),
               actLabel: iconElement('archive', 'icon icon-sm'),
               actTip: `归档 ${slug} · ${r.run}（从任务列表隐藏，可在该项目「已归档任务」恢复）`,
               onAct: () => setRunArchived(slug, r.run, true),

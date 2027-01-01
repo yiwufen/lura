@@ -129,7 +129,7 @@ lura resume --project demo --run RUN_ID --retry --node-runtime dev=dsh --node-mo
 
 run 跑着的时候想换模型、改思考深度、放宽或收紧 token 上限和时限，不用停下来重发。参数不是流程结构：改它不换图版本，已经完成的节点不重跑，正在跑的那次尝试也按原来的参数跑完；**新参数从下一次派发开始用**——还没轮到的节点、失败后的自动重试、点「继续执行」补的那次尝试。
 
-网页上，run 页点执行图里的节点，右侧抽屉顶部的「参数」卡就是这个节点的模型、思考深度、token 上限和时限，改哪项就提交哪项；token 上限是档位下拉——默认、低（1M）、中（5M）、高（20M）或自定义（按 token 填，旁边即时显示缩写），不必先弄清 token 的计量单位；时限填数字再选小时、分钟或秒。选回「默认」或清空数字框，就是撤销那项覆盖，回到节点默认值。有改动时「应用」才亮起，点下去后卡片里会显示等待生效、已生效，或者被拒绝的原因。命令行：
+网页上，run 页点执行图里的节点，右侧抽屉顶部的「参数」卡包括运行时、模型、思考深度、token 上限和时限。换运行时时，表单会把不兼容的旧型号和深度重置为「默认」，点击「应用」时一并撤销这些覆盖；token 上限是档位下拉——默认、低（1M）、中（5M）、高（20M）或自定义（按 token 填，旁边即时显示缩写），不必先弄清 token 的计量单位；时限填数字再选小时、分钟或秒。选回「默认」或清空数字框，就是撤销那项覆盖，回到节点默认值。有改动时「应用」才亮起，点下去后卡片里会显示等待生效、已生效，或者被拒绝的原因。命令行：
 
 ```bash
 # supervisor 还在跑：写进这个 run 的请求箱，它在下一轮派发前应用
@@ -179,14 +179,14 @@ usage: status --project <slug> [--run <id>] [--home <dir>]
 <run-id>  <图>  <运行时>  <状态>  <完成>/<总数> inst  [⏸门禁待确认][⚠N 孤儿待收敛]  「任务截断24字」
 ```
 
-`<运行时>` 是这个 run 发起时选的节点执行基座（`dsh`、`codex` 或 `agy`）；旧日志里没记运行时的 run 按 `dsh` 显示。
+`<运行时>` 显示该 run 涉及的运行时。混编时用 `+` 连接，例如 `agy+codex+dsh`；已结束且有派发记录时只列实际派发过的运行时。旧日志缺省使用 `dsh`。
 
-带 `--run`：每个实例一行（状态、第几次尝试、分支、用量），后面是 token 合计、路由记录、门禁记录和终态。例：
+带 `--run`：每个实例一行（状态、第几次尝试、当次运行时和型号、分支、用量），后面是 token 合计与分账、路由记录、门禁记录和终态。例：
 
 ```
 run rmtmgg0ou1kyp graph single@1.0.0 runtime dsh — delivered
-  compose-1: succeeded (attempt 1) [run/rmtmgg0ou1kyp/compose-1]
-  deliver-1: succeeded (attempt 1) [run/rmtmgg0ou1kyp/deliver-1]
+  compose-1: succeeded (attempt 1) [dsh · 默认模型 / 未记录] [run/rmtmgg0ou1kyp/compose-1]
+  deliver-1: succeeded (attempt 1) [dsh · 默认模型 / 未记录] [run/rmtmgg0ou1kyp/deliver-1]
 terminal: delivered — 图 single@1.0.0 全部 1 个节点成功交付
 mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
 ```
@@ -197,7 +197,7 @@ mainline: refs/heads/run/rmtmgg0ou1kyp/mainline@ba16ec0f8b…
 usage: report --project <slug> --run <id> [--home <dir>]
 ```
 
-打印一次 run 的报告，只读，不改任何状态。里面有：任务、图、运行时、状态、总时长；composer 选结构的记录；规格对账（需求节点把任务原文逐条对了一遍，列出它做的假设，需求节点一跑完就能看，发现理解偏了可以及时停）；解决思路（实现节点写了它怎么想的，还有它标出来的歧义解读和已知限制）；验证结论（每个验证节点的结论和原话，逐条验收的计数、失败明细、保留项和未验证项；带着保留项的 green 不等于全绿）；每个节点每次尝试的结果和制品；token 花费；失败的话还有归因和重跑建议，如果是 composer 选了单节点图之后失败的，会建议用 `--graph code-loop` 重跑。单独发的 `verify-single`，结论也在这里。run 没结束时提示可以 `resume`。
+打印一次 run 的报告，只读，不改任何状态。里面有：任务、图、运行时、状态、总时长；composer 选结构的记录；规格对账（需求节点把任务原文逐条对了一遍，列出它做的假设，需求节点一跑完就能看，发现理解偏了可以及时停）；解决思路（实现节点写了它怎么想的，还有它标出来的歧义解读和已知限制）；验证结论（每个验证节点的结论和原话，逐条验收的计数、失败明细、保留项和未验证项；带着保留项的 green 不等于全绿）；每个节点每次尝试的结果和制品；token 花费；失败的话还有归因和重跑建议，如果是 composer 选了单节点图之后失败的，会建议用 `--graph code-loop` 重跑。单独发的 `verify-single`，结论也在这里。run 没结束时提示可以 `resume`。报告、`status --run` 与网页按同一口径汇总已上报的四桶 token，显示上报覆盖率，并按实际运行时和型号分项。旧日志或宿主自决且未记录的型号显示为「默认模型 / 未记录」。
 
 ### fetch
 

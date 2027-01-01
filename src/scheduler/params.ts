@@ -71,7 +71,7 @@ export interface RuntimeContext {
 }
 
 export function checkRuntimeTarget(runtime: RuntimeId, nodes: string, ctx: RuntimeContext) {
-  const probe = getRuntime(runtime).probe();
+  const probe = getRuntime(runtime).probe({ dshHome: ctx.dshHome });
   const label = `节点 ${nodes}（${runtime}）`;
   if (!probe.installed) throw new Error(`${label}：${runtime} 环境检查未过：未定位到 ${runtime} 命令`);
   if (runtime === 'dsh' && probe.supported !== true) {

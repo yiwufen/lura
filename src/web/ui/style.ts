@@ -912,7 +912,7 @@ pre {
 .launchNodeCfgHead { display: flex; gap: 10px; align-items: baseline; font-size: 13px; margin-bottom: 8px; }
 /* 节点配置格：token 档位 + 自定义、时限数字 + 单位都是双控件，窄容器（弹窗 / 工作台内嵌）一行放不下四格 → 2×2，控件保持单行 */
 .launchNodeCfgRow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
-@container (min-width: 640px) { .launchNodeCfgRow { grid-template-columns: minmax(0, 1fr) 110px 170px 150px; } }
+@container (min-width: 640px) { .launchNodeCfgRow { grid-template-columns: 130px minmax(0, 1fr) 110px 150px 130px; } }
 .launchVisionWarn { margin-top: 6px; font-size: 12px; color: var(--dsw-alias-state-error-primary); }
 .launchOvChips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .launchOvChips:empty { display: none; }

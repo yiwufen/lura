@@ -76,6 +76,16 @@ export function makeFakeBin(dir: string, name: string, body: string): string {
   return shim;
 }
 
+/** Prefix PATH with a controlled host executable for runtime discovery and dispatch. */
+export function runtimeFixturePath(dir: string, runtime: 'codex' | 'agy', fixture: string): string {
+  makeFakeBin(dir, runtime, `
+    const { spawnSync } = require('node:child_process');
+    const result = spawnSync(process.execPath, [${JSON.stringify(fixture)}, ...process.argv.slice(2)], { stdio: 'inherit' });
+    process.exit(result.status ?? 1);
+  `);
+  return [dir, process.env.PATH].join(process.platform === 'win32' ? ';' : ':');
+}
+
 export interface SrcRepo {
   path: string;
   head: string;

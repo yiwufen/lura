@@ -47,9 +47,9 @@ export function repoNodePluginDir(): string {
 }
 
 /** 探测：协议实现已在 profile 装配（bundles 由 dsh 启动时叠加） */
-export function enhancedProfileReady(): boolean {
+export function enhancedProfileReady(home = dshHome()): boolean {
   return existsSync(
-    join(orchestraProfileDir(), 'node_modules', '@lura', 'node-runner', 'dist', 'index.js'),
+    join(home, 'profiles', ORCHESTRA_PROFILE, 'node_modules', '@lura', 'node-runner', 'dist', 'index.js'),
   );
 }
 

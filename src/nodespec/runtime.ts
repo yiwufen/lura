@@ -81,7 +81,7 @@ export interface RuntimeExecutable {
 
 export interface RuntimeAdapter {
   readonly id: RuntimeId;
-  probe(opts?: { pathEnv?: string }): RuntimeProbe;
+  probe(opts?: { pathEnv?: string; dshHome?: string }): RuntimeProbe;
   /** 思考深度值域（`--node-effort` 校验源） */
   efforts(): readonly string[];
   modelCatalog(): ModelCatalog;
@@ -92,7 +92,7 @@ export interface RuntimeAdapter {
 
 const dshRuntime: RuntimeAdapter = {
   id: 'dsh',
-  probe: ({ pathEnv } = {}) => {
+  probe: ({ pathEnv, dshHome } = {}) => {
     const installed = resolveExecutable('dsh', { pathEnv }) !== null;
     const ver = dshVersionInfo(pathEnv);
     return {
@@ -100,7 +100,7 @@ const dshRuntime: RuntimeAdapter = {
       installed,
       version: ver?.version ?? null,
       supported: ver?.supported ?? null,
-      enhanced: enhancedProfileReady(),
+      enhanced: enhancedProfileReady(dshHome),
     };
   },
   efforts: () => REASONING_EFFORTS,

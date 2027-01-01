@@ -1,3 +1,4 @@
+import { runtimeAuthSteps } from '../src/web/ui/view-run.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHash, hrefGraphsId } from '../src/web/ui/router.ts';
@@ -794,8 +795,8 @@ test('web-ui 图配置面板（ADR-016 修订四）：visionOverrideWarning—�
   assert.equal(visionOverrideWarning(spec, { model: 'deepseek-official/deepseek-v4-flash-vision-exp' }, models), null, 'image 声明型号 = 无警示');
   assert.match(
     String(visionOverrideWarning(spec, { model: 'zai-coding-cn/glm-9-unlisted' }, models)),
-    /不在目录内——发起时无能力声明事实/,
-    '目录外 = 无事实提示（fail-open 同口径）',
+    /不在目录内.*请选择该运行时目录中的型号/,
+    '显式覆盖必须存在于该运行时目录',
   );
   assert.equal(visionOverrideWarning(spec, undefined, models), null, '未选覆盖 = 无警示（默认路径由 CLI 判定）');
   assert.equal(visionOverrideWarning(plain, { model: 'deepseek-official/deepseek-v4-flash' }, models), null, '无 vision 需求节点 = 自由选择不警示');
@@ -1933,4 +1934,21 @@ test('web-ui 附件命名：拖自网页的 GUID 名还原为 image 并补扩展
   assert.ok(long.endsWith('.webp'), long);
   const planned = planAttachmentAdditions([], [{ name: '26263378-f4be-45ef-a803-7c1ffc61b51b', size: 10, type: 'image/png' }]);
   assert.equal(planned[0]!.addition?.name, 'image.png', '加入计划走同一命名');
+});
+
+
+test('ADR-041 auth repair uses the failure attempt runtime, keeping dsh setup on dsh only', () => {
+  for (const [runtime, command] of [['codex', 'codex login status'], ['agy', 'agy login --status']] as const) {
+    const instance = {
+      inst: 'dev-2', node: 'dev', attempt: 2, phase: 'failed', failedKind: 'crash', runtime,
+      exitReason: 'error', exit: { code: 1, wallS: 2 }, authIssue: 'authentication' as const,
+    };
+    const summary = { instance, node: 'dev', kind: 'crash', detail: '' } as const;
+    assert.match(failureHint(summary, undefined, 'dsh'), runtime === 'codex' ? /Codex/ : /Antigravity/);
+    assert.doesNotMatch(failureHint(summary, undefined, 'dsh'), /dsh/);
+    assert.ok(runtimeAuthSteps(runtime).some(step => typeof step !== 'string' && step.command === command));
+    assert.doesNotMatch(JSON.stringify(runtimeAuthSteps(runtime)), /DSH_HOME|dsh web/);
+    assert.equal(failureHint({ ...summary, instance: { ...instance, exit: { ...instance.exit, stopRequested: true } } }), '');
+  }
+  assert.match(JSON.stringify(runtimeAuthSteps('dsh')), /DSH_HOME.*dsh web/);
 });
