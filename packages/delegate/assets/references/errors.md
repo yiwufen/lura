@@ -17,7 +17,7 @@
 
 | 报错 | 怎么办 |
 |---|---|
-| `dsh <版本> < 0.2：Lura 仅支持 dsh ≥0.2…` | dsh 太旧。升级 dsh（`npm install -g @deepseek-ai/dsh@latest`），或者降级 Lura |
+| `dsh … 未通过宿主或 Zod 依赖检查` | 用 `npm install -g @deepseek-ai/dsh@0.4.0-rc.2` 安装已核验版本，运行 `dsh --version` 和 `lura doctor` 检查 PATH，重启网页服务 |
 | `检测到 llm-pi-ai 配置在别处…` / `检测到 dsh 0.1.x 时代的 ~/.dsh/settings.yaml` | dsh 0.2 以后模型配置按 profile 存。跑 `presets install` 或 `doctor --fix`，它会把 dsh web 那边的模型配置抄过来，再跑 `doctor` 确认 |
 | `preset '<id>' missing node.patch.yml at …` | 这个副本不完整，多半是 `<home>/presets/<id>` 里的定制副本：补齐 `node.patch.yml`，或删掉该副本目录改用随包版本 |
 | `preset '<id>' not installed (looked in <用户目录> + 随包)` | 图引用的 preset 既不在随包也不在用户目录：自定义 preset 放进 `<home>/presets/`，或用 `--presets` 指到正确目录 |

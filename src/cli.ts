@@ -18,6 +18,7 @@ import { installPresets, missingNodePatch, agentBaseModel, renderAgentDefaultMod
 import {
   catalogIds,
   readModelCatalog,
+  dshLaunch,
   dshVersionInfo,
   dshEnvIssues,
   describeDshEnvIssues,
@@ -29,6 +30,7 @@ import {
 import { getRuntime, parseRuntimeId, involvedRuntimes, effectiveNodeRuntime, type RuntimeId } from './nodespec/runtime.ts';
 import { codexLoggedIn } from './nodespec/codexmodels.ts';
 import { agyLoggedIn } from './nodespec/agymodels.ts';
+import { dshUpgrade } from './nodespec/dsh-policy.ts';
 import { setupOrchestraProfile, credentialFile, orchestraProfileDir } from './nodespec/profile.ts';
 import { gcWorktrees, gcRefs, gcCache, gcImages } from './gc.ts';
 import { loadGraph, type FrozenGraph } from './graph/loader.ts';
@@ -1080,16 +1082,18 @@ function cmdPresetsInstall(args: Args): number {
     }
     return 2;
   }
+  const host = getRuntime('dsh').probe();
   const r = installPresets({
+    skipDsh: host.supported !== true,
     home: args.flags.get('home') ?? undefined,
     presetsDir: args.flags.get('presets') ?? undefined,
     resetOfficial,
   });
   // v1.5：顺带装配 orchestra-node profile（协议实现插件）；失败仅警告，保持黑盒模式。
   // dsh 不在场（Codex/Antigravity-only）就没有 dsh profile 可装配：跳过，不往 ~/.dsh 写一份用不上的目录、不跑 pnpm
-  const profile = resolveExecutable('dsh')
+  const profile = host.supported
     ? setupOrchestraProfile()
-    : { ok: false, dir: orchestraProfileDir(), message: '已跳过（dsh 不在场；codex / agy 运行时不依赖 dsh profile）' };
+    : { message: host.installed ? `已跳过：${dshUpgrade(host.version)}` : '已跳过（dsh 不在场；codex / agy 运行时不依赖 dsh profile）' };
   const codex = getRuntime('codex').probe();
   const agy = getRuntime('agy').probe();
   // 用户数按注册表来源标签数（定制副本 + 自定义 preset）；随包数即 install 自检通过的那份。
@@ -1798,7 +1802,7 @@ function cmdDoctor(args: Args): number {
   const agy = getRuntime('agy').probe();
   if (ver === null) {
     if (resolveExecutable('dsh')) {
-      say('✗ 已找到 dsh 命令，但无法核实版本。');
+      say(`✗ 已找到 dsh 命令，但无法核实版本。${dshUpgrade(null)}`);
       bad += 1;
     } else if (codex.installed || agy.installed) {
       // 桥接是增强件不是可用前提（ADR-032 / ADR-040）：缺席即无头黑盒回退，这里不拿 enhanced 判可用
@@ -1817,7 +1821,7 @@ function cmdDoctor(args: Args): number {
       say(`✗ ${describeDshEnvIssues([{ kind: 'version-unsupported', version: ver.version }])}`);
       bad += 1;
     } else {
-      say('✓ 版本窗口内（≥0.2）');
+      say('✓ dsh 版本与核心 Zod 依赖检查通过');
     }
   }
 
@@ -1827,7 +1831,7 @@ function cmdDoctor(args: Args): number {
 
   // codex 运行时体检（ADR-032）：在场/版本/桥接/登录态——与 dsh 并列，不替代 dsh 段
   if (!codex.installed) {
-    say(`codex: 未定位到 codex 命令（可选运行时${ver !== null ? '；dsh 运行时不受影响' : ''}）`);
+    say(`codex: 未定位到 codex 命令（可选运行时${ver?.supported ? '；dsh 运行时不受影响' : ''}）`);
   } else {
     say(`codex: ${codex.version ?? '已安装（版本未知）'}${codex.enhanced ? ' · 桥接随包就绪' : ''}`);
     if (!codex.enhanced) say('! codex 桥接未构建——codex 运行时将回退 codex exec 黑盒');
@@ -1839,7 +1843,7 @@ function cmdDoctor(args: Args): number {
 
   // agy 运行时体检（ADR-040）：在场/版本/桥接/登录态——与 dsh / codex 并列
   if (!agy.installed) {
-    say(`agy: 未定位到 agy 命令（可选运行时${ver !== null ? '；dsh 运行时不受影响' : ''}）`);
+    say(`agy: 未定位到 agy 命令（可选运行时${ver?.supported ? '；dsh 运行时不受影响' : ''}）`);
   } else {
     say(`agy: ${agy.version ?? '已安装（版本未知）'}${agy.enhanced ? ' · 桥接随包就绪' : ''}`);
     if (!agy.enhanced) say('! agy 桥接未构建——agy 运行时将回退 agy -p 黑盒');
@@ -1873,7 +1877,8 @@ function cmdDoctor(args: Args): number {
 
   // 以下全是 dsh 侧体检（profile patch / 全局档 / 递归闸 / 模型目录 / 凭据 / pi-ai / --fix 同步 / --verify 核验）：
   // dsh 不在场时逐条报「缺席 / 未定位」是噪声，还会把 Codex/Antigravity-only 用户带去修一个用不上的 dsh
-  if (ver === null && !resolveExecutable('dsh')) {
+  if (ver?.supported === false || (ver === null && resolveExecutable('dsh'))) return 1;
+  if (ver === null) {
     say(`- dsh 侧检查已跳过（profile patch / 全局档 / 模型目录 / 凭据 / pi-ai 数据源${args.flags.has('fix') ? ' / --fix 同步' : ''}${args.flags.has('verify') ? ' / --verify 核验' : ''}）：dsh 不在场；codex / agy 运行时不依赖这些`);
     return bad > 0 ? 1 : 0;
   }
@@ -1955,19 +1960,19 @@ function cmdDoctor(args: Args): number {
       : `✓ pi-ai 数据目录: ${dataDir}`,
   );
 
-  if (args.flags.has('verify') && ver !== null && ver.supported) {
+  if (args.flags.has('verify')) {
     // 探针含 credentials 启用行：dump-config 同时核验换档与凭据插件翻启用（ADR-025 决策 3）
     const probe = renderAgentDefaultModelPatch({ provider: 'doctor-probe', model: 'probe-model' })
       + "- id: credentials\n  name: '@deepseek-ai/dsh-credentials-local'\n  disabled: false\n";
     const tmp = join(args.flags.get('home') ?? defaultHome(), 'doctor-probe.patch.yml');
     writeFileSync(tmp, probe);
     try {
-      const plan = spawnPlan('dsh', ['--profile', 'orchestra-node', '--patch', tmp, '--dump-config']);
+      const plan = dshLaunch(['--profile', 'orchestra-node', '--patch', tmp, '--dump-config'], process.env);
       const out = execFileSync(plan.file, plan.args, {
         encoding: 'utf8',
         timeout: 60_000,
         windowsHide: true,
-        ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+        env: plan.env,
       });
       const section = out.split('- id: agent-default-model')[1] ?? '';
       const credSection = out.split('- id: credentials')[1] ?? '';

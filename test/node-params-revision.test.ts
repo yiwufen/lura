@@ -486,7 +486,7 @@ test('ADR-041：只探测图内有效底座，安装、版本和原生图片传�
     throws(() => change(id, true), /图片/);
   }
   supported = false;
-  throws(() => change('dsh'), /≥0.2/);
+  throws(() => change('dsh'), /npm install -g @deepseek-ai\/dsh/);
   installed = false;
   for (const id of RUNTIME_IDS) throws(() => change(id), /未定位/);
 });

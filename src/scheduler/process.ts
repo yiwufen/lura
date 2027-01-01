@@ -1,4 +1,5 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import { dshLaunch } from '../nodespec/dshmodels.ts';
 import { spawnPlan } from '../pathenv.ts';
 import { sendCommand } from './budget.ts';
 
@@ -12,6 +13,11 @@ import { sendCommand } from './budget.ts';
 export interface NodeExecutable {
   file: string;
   args: readonly string[];
+}
+
+export function nodeLaunchPlan(exe: NodeExecutable, env: Record<string, string | undefined>) {
+  if (exe.file === 'dsh') return { windowsVerbatimArguments: false, ...dshLaunch(exe.args, env) };
+  return { ...spawnPlan(exe.file, exe.args, { pathEnv: env.PATH }), env };
 }
 
 export interface SpawnResult {
@@ -120,10 +126,10 @@ export function launchNode(
   },
 ): Launched {
   // 解析用子进程视角的 PATH（opts.env 覆盖优先，缺省继承当前进程）——与 spawn 的 env 合并语义一致
-  const plan = spawnPlan(exe.file, [...exe.args], { pathEnv: opts.env?.PATH ?? process.env.PATH });
+  const plan = nodeLaunchPlan(exe, { ...process.env, ...opts.env });
   const child = spawn(plan.file, plan.args, {
     cwd: opts.cwd,
-    env: { ...process.env, ...opts.env },
+    env: plan.env,
     // win32 不用 detached：libuv detached = DETACHED_PROCESS（进程无 console）——下游 dsh
     // 平铺 spawn 的控制台孙辈继承不到 console，各自新分配 → Windows Terminal handoff 闪窗/
     // 常驻窗（20:05 实测抓到 WT 诞生）。detached:false + windowsHide = 子代继承隐藏 console，
