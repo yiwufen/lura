@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { deepStrictEqual, ok, strictEqual } from 'node:assert';
-import { commandEntryCandidates, resolveExecutable, spawnPlan } from '../src/pathenv.ts';
+import { selectedNodeEntry, resolveExecutable, spawnPlan } from '../src/pathenv.ts';
 import { launchNode } from '../src/scheduler/process.ts';
 import { tmpRoot } from './helpers.ts';
 
@@ -130,7 +130,7 @@ test('spawnPlan npm shim 直启：.cmd 文本抽出 bin.js → node 直启（零
   strictEqual(fallback.windowsVerbatimArguments, true);
 });
 
-test('commandEntryCandidates：候选列表契约——真身优先 + 脚本本体回落 + 逐目录不短路（platform 注入）', (t: TestContext) => {
+test('selectedNodeEntry：只解析首项 npm shim，不跳过未知命令（platform 注入）', (t: TestContext) => {
   const root = tmpRoot(t);
   const d1 = join(root, 'd1');
   const d2 = join(root, 'd2');
@@ -144,16 +144,12 @@ test('commandEntryCandidates：候选列表契约——真身优先 + 脚本本�
   // npm 同构 shim：%dp0% 变量形态 + 反斜杠目标（与实机 C:\Program Files\nodejs\dsh.cmd 同款）
   writeFileSync(join(d2, 'pkgshim.CMD'), `@ECHO off\r\nSET dp0=%~dp0\r\n"%dp0%\\node.exe"  "%dp0%\\lib\\bin.js" %*\r\n`);
   const pathEnv = [d1, d2].join(';');
-  const ci = (s: string): string => s.toLowerCase();
-  const got = commandEntryCandidates('pkgshim', { platform: 'win32', pathEnv, pathExt: '.CMD' });
-  // 真身抽取与非 npm 回落本身由上文 spawnPlan 用例锚；此处锚候选列表契约（顺序 + 逐目录不短路）
-  strictEqual(got.length, 3, '两个目录各贡献候选——短路实现只给 1 个（后续目录须能补命中包根）');
-  strictEqual(ci(got[0]!), ci(realpathSync(join(d1, 'pkgshim.CMD'))), '非 npm 形态：仅脚本本体回落');
-  strictEqual(got[1], join(d2, 'lib', 'bin.js'), 'npm shim 真身排在同目录本体之前（本体是全局 bin 里的副本，上溯不到所属包）');
-  strictEqual(ci(got[2]!), ci(realpathSync(join(d2, 'pkgshim.CMD'))), '本体 realpath 回落在后（win32 realpath 不归一大小写）');
-  deepStrictEqual(
-    commandEntryCandidates('nope', { platform: 'win32', pathEnv, pathExt: '.CMD' }),
-    [],
-    '全 PATH 未命中 = 空数组（诚实面，不造假候选）',
-  );
+  const opts = { platform: 'win32', pathEnv, pathExt: '.CMD' } as const;
+  strictEqual(selectedNodeEntry('pkgshim', opts), null);
+  const target = realpathSync(join(d2, 'lib', 'bin.js'));
+  strictEqual(selectedNodeEntry('pkgshim', { ...opts, pathEnv: d2 }), target);
+  writeFileSync(join(d2, 'pkgshim.CMD'), 'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%" "%dp0%\\lib\\bin.js" %*\r\n');
+  strictEqual(selectedNodeEntry('pkgshim', { ...opts, pathEnv: d2 }), target);
+  writeFileSync(join(d2, 'pkgshim.CMD'), 'echo "%dp0%\\lib\\bin.js"\r\n');
+  strictEqual(selectedNodeEntry('pkgshim', { ...opts, pathEnv: d2 }), null);
 });

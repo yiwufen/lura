@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, symlinkSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { git } from '../src/repo/git.ts';
@@ -23,16 +23,22 @@ export function tmpRoot(t: TestContext): string {
 }
 
 export function writeDshHost(root: string, version = '0.2.2-rc.2', zod = '4.6.6'): void {
-  const manifest = (dir: string, name: string, v: string) => {
+  const prefix = '@deepseek-ai/dsh-';
+  const manifest = (name: string, deps: string[], extra = {}) => {
+    const dir = name === '@deepseek-ai/dsh' ? root : join(root, 'node_modules', name);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version: v }));
+    const dependencies = Object.fromEntries(deps.map(dep => [dep === 'zod' ? dep : prefix + dep, dep === 'zod' ? zod : version]));
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version, dependencies, ...extra }));
+    writeFileSync(join(dir, 'index.js'), '');
   };
-  manifest(root, '@deepseek-ai/dsh', version);
-  for (const part of ['base', 'agent', 'llm', 'token-meter', 'session-projection', 'user-approval']) {
-    const name = '@deepseek-ai/dsh-' + part;
-    manifest(join(root, 'node_modules', name), name, version);
-  }
-  manifest(join(root, 'node_modules', 'zod'), 'zod', zod);
+  manifest('@deepseek-ai/dsh', ['base', 'headless', 'session-projection', 'token-meter'], { bin: { dsh: 'lib/bin.js' } });
+  manifest(prefix + 'headless', []);
+  const components = ['agent', 'agent-loop', 'tool-todo', 'llm', 'token-meter', 'session-projection', 'user-approval'];
+  manifest(prefix + 'base', components);
+  for (const part of components) manifest(prefix + part, ['zod']);
+  manifest('zod', [], { version: zod, exports: { '.': { import: './index.js', require: './index.cjs' } } });
+  writeFileSync(join(root, 'node_modules', 'zod', 'index.cjs'), '');
+  if (!existsSync(join(root, 'lib', 'bin.js'))) makeFakeBin(join(root, 'bin'), 'dsh', '');
 }
 
 /**
@@ -48,11 +54,6 @@ export function stubDshOnPath(): void {
   const dir = join(pkg, 'bin');
   mkdirSync(dir, { recursive: true });
   writeDshHost(pkg);
-  if (process.platform === 'win32') {
-    writeFileSync(join(dir, 'dsh.cmd'), '@echo off\r\nexit /b 0\r\n');
-  } else {
-    writeFileSync(join(dir, 'dsh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  }
   process.env.PATH = `${dir}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? ''}`;
 }
 
@@ -76,6 +77,19 @@ export function stubDshHome(name: string, patchYaml: string): string {
  */
 export function makeFakeBin(dir: string, name: string, body: string): string {
   mkdirSync(dir, { recursive: true });
+  if (name === 'dsh') {
+    const lib = join(dir, '..', 'lib');
+    mkdirSync(lib, { recursive: true });
+    writeFileSync(join(lib, 'bin.js'), '#!/usr/bin/env node\n' + body, { mode: 0o755 });
+    if (process.platform === 'win32') {
+      const shim = join(dir, 'dsh.cmd');
+      writeFileSync(shim, '@echo off\r\nnode "%~dp0\\..\\lib\\bin.js" %*\r\n');
+      return shim;
+    }
+    const link = join(dir, 'dsh');
+    if (!existsSync(link)) symlinkSync('../lib/bin.js', link);
+    return link;
+  }
   const script = join(dir, `${name}.cjs`);
   writeFileSync(script, body);
   if (process.platform === 'win32') {

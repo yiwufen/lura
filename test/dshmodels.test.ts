@@ -9,6 +9,7 @@ import {
   checkVisionRequirement,
   describeDshEnvIssues,
   dshEnvIssues,
+  dshLaunch,
   dshVersionInfo,
   findDshPackageRoot,
   findPiAiDataDir,
@@ -183,12 +184,24 @@ test('dshmodels: profile patch 读取矩阵——缺席/非数组/坏条目跳�
   deepStrictEqual(readProfilePatch(tmp), [], '非数组文档 = 空数组');
 });
 
+test('dsh launch pins the selected bin and isolates Node resolution settings', t => {
+  const root = tmpRoot(t);
+  writeDshHost(root);
+  const env = { PATH: join(root, 'bin'), NODE_PATH: 'unused', NODE_OPTIONS: '--preserve-symlinks', ORCH_NODE: '1' };
+  const plan = dshLaunch(['--version'], env);
+  strictEqual(plan.file, process.execPath);
+  deepStrictEqual(plan.args, [realpathSync(join(root, 'lib', 'bin.js')), '--version']);
+  deepStrictEqual(plan.env, { PATH: env.PATH, ORCH_NODE: '1' });
+  strictEqual(env.NODE_PATH, 'unused');
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', bin: { dsh: 'other.js' } }));
+  strictEqual(findDshPackageRoot(env.PATH), null);
+});
+
 test('dshmodels: dshVersionInfo——包根 package.json version 窗口判定（核实已安装的宿主和依赖）', async (t: TestContext) => {
   const root = tmpRoot(t);
   const mk = (version: string): string => {
     const pkg = join(root, `dsh-${version.replace(/[^0-9]/g, '_')}`, 'bin');
     mkdirSync(pkg, { recursive: true });
-    writeFileSync(join(pkg, 'dsh'), '#!/bin/sh\n');
     writeDshHost(join(pkg, '..'), version);
     return pkg;
   };
@@ -212,15 +225,40 @@ test('dshmodels: dshVersionInfo——包根 package.json version 窗口判定（
   const nested = mk('0.2.2-rc.3');
   const local = join(nested, '..', 'node_modules', '@deepseek-ai', 'dsh-agent', 'node_modules', 'zod');
   mkdirSync(local, { recursive: true });
+  writeFileSync(join(local, 'index.js'), '');
+  writeFileSync(join(local, 'index.cjs'), '');
   for (const version of ['4.6.5', '4.6.6-rc.1', 'unknown']) {
     writeFileSync(join(local, 'package.json'), JSON.stringify({ name: 'zod', version }));
     strictEqual(dshVersionInfo(nested)?.supported, false, version);
   }
-  writeFileSync(join(local, 'package.json'), JSON.stringify({ name: 'zod', version: '4.6.7' }));
+  writeFileSync(join(local, 'package.json'), JSON.stringify({ name: 'zod', version: '4.6.7', exports: { '.': { import: './index.js', require: './index.cjs' } } }));
   strictEqual(dshVersionInfo(nested)?.supported, true);
   writeFileSync(join(local, 'package.json'), '{}');
-  strictEqual(dshVersionInfo(nested), null);
+  strictEqual(dshVersionInfo(nested)?.supported, false);
 
+  for (const part of ['agent-loop', 'tool-todo']) {
+    const bin = mk('0.2.2-rc.4');
+    const dir = join(bin, '..', 'node_modules', '@deepseek-ai', 'dsh-' + part, 'node_modules', 'zod');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'index.js'), '');
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'zod', version: '4.4.3' }));
+    strictEqual(dshVersionInfo(bin)?.supported, false, part);
+    rmSync(dir, { recursive: true });
+  }
+  const bin = mk('0.2.2-rc.5');
+  const parent = join(bin, '..', 'node_modules', '@deepseek-ai', 'dsh-agent-loop');
+  const helper = join(parent, 'node_modules', 'helper');
+  const zod = join(helper, 'node_modules', 'zod');
+  mkdirSync(zod, { recursive: true });
+  const manifest = (dir: string, pkg: object) => writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg));
+  manifest(parent, { name: '@deepseek-ai/dsh-agent-loop', version: '0.2.2-rc.5', dependencies: { zod: '4.6.6', helper: '1' } });
+  manifest(helper, { name: 'helper', version: '1', peerDependencies: { zod: '*' }, devDependencies: { absent: '*' } });
+  manifest(zod, { name: 'zod', version: '4.4.3' });
+  strictEqual(dshVersionInfo(bin)?.supported, false);
+  rmSync(zod, { recursive: true });
+  strictEqual(dshVersionInfo(bin)?.supported, true);
+  rmSync(helper, { recursive: true });
+  strictEqual(dshVersionInfo(bin), null);
   const badPkg = mk('0.2.0');
   writeFileSync(join(badPkg, '..', 'package.json'), '{ not json');
   strictEqual(dshVersionInfo(badPkg), null, '坏 package.json = null');
@@ -284,19 +322,18 @@ test('dshmodels: findDshPackageRoot——PATH 入口在包树内上溯命中包�
   const root = tmpRoot(t);
   const pkg = join(root, 'pkg');
   mkdirSync(join(pkg, 'bin'), { recursive: true });
-  writeFileSync(join(pkg, 'bin', 'dsh'), '#!/bin/sh\n');
-  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh' }));
+  writeDshHost(pkg);
   strictEqual(
     findDshPackageRoot(join(pkg, 'bin')),
     realpathSync(pkg),
-    'win32 靠裸名兜底、POSIX 靠单名解析，realpath 归一后命中包根',
+    'win32 靠 npm shim、POSIX 靠单名解析，realpath 归一后命中包根',
   );
 });
 
 test('dshmodels: win32 npm shim 环境——shim 副本抽真身后定位包根，目录聚合恢复（win32 宿主实锚）', async (t: TestContext) => {
   if (process.platform !== 'win32') {
     // win32 方言实形态（.cmd shim 副本 + 宿主 realpath/PATHEXT）；跨宿主 shim 语义由
-    // pathenv.commandEntryCandidates 参数化用例锚。以 skip 如实呈现——早退的绿勾是零验证。
+    // pathenv.selectedNodeEntry 参数化用例锚。以 skip 如实呈现——早退的绿勾是零验证。
     t.skip('win32 宿主实锚');
     return;
   }
@@ -309,7 +346,7 @@ test('dshmodels: win32 npm shim 环境——shim 副本抽真身后定位包根�
   writeFileSync(join(dataDir, 'zai-coding-cn.json'), JSON.stringify({
     'openai-completions': { 'glm-5.3': { id: 'glm-5.3', name: 'GLM-5.3', input: ['text'] } },
   }));
-  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh' }));
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', bin: { dsh: 'lib/bin.js' } }));
   writeFileSync(join(pkg, 'lib', 'bin.js'), '// entry\n');
   // npm 全局装形态：shim 副本在 bin 目录，%dp0% 变量引用包内真身（与实机 dsh.cmd 同款）
   writeFileSync(join(bin, 'dsh.cmd'), `@ECHO off\r\nSET dp0=%~dp0\r\n"%dp0%\\node.exe"  "%dp0%\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js" %*\r\n`);
@@ -332,7 +369,6 @@ function fakeDsh(t: TestContext, moduleSource?: string): { bin: string; profileP
   const pkg = join(root, 'pkg');
   const bin = join(pkg, 'bin');
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, 'dsh'), '#!/bin/sh\n');
   writeDshHost(pkg);
   if (moduleSource !== undefined) {
     const mod = join(pkg, 'node_modules', '@deepseek-ai', 'dsh-llm-deepseek');

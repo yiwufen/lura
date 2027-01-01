@@ -10,7 +10,7 @@
 
 ### 2.1 dsh 运行时
 
-dsh 运行前按 ADR-025 核验宿主、dsh-base、agent、llm、session-projection、token-meter、user-approval 和各组件实际解析的 Zod 4.6.6 及以上 4.x 正式版。增强路径使用 `orchestra-node`，黑盒路径使用 `headless`。插件缺席或指定 `--no-plugin` 时仍按退出事实、文件和分支收集。stdout 只供诊断。版本检查、配置和凭据规则见 [ADR-025](./decisions.md#adr-025)，节点协议见 §6.10。
+dsh 运行前按 ADR-025 从 PATH 首项命令核验宿主 bin、生产依赖图和各消费方实际解析的 Zod 4.6.6 及以上 4.x 正式版。增强路径使用 `orchestra-node`，黑盒路径使用 `headless`。插件缺席或指定 `--no-plugin` 时仍按退出事实、文件和分支收集。stdout 只供诊断。版本检查、配置和凭据规则见 [ADR-025](./decisions.md#adr-025)，节点协议见 §6.10。
 
 ### 2.2 模板、配置与换档
 

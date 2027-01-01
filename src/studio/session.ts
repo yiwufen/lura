@@ -15,7 +15,7 @@ import { graphCatalogLines, rosterEntries, rosterLines, type GraphCatalogEntry, 
 import { checkRuntimeTarget } from '../scheduler/params.ts';
 import { realNodeExecutable } from '../scheduler/exec.ts';
 import { escalateKill } from '../scheduler/process.ts';
-import { spawnPlan } from '../pathenv.ts';
+import { nodeLaunchPlan } from '../scheduler/process.ts';
 import { missingNodePatch } from '../nodespec/install.ts';
 import { packageRoot } from '../pkgroot.ts';
 import type { Registry } from '../nodespec/registry.ts';
@@ -199,10 +199,10 @@ export class StudioSession {
         return { file: e.file, args: e.args, env: baseEnv };
       })();
     return new Promise((resolve) => {
-      const plan = spawnPlan(exe.file, exe.args);
+      const plan = nodeLaunchPlan(exe, exe.env);
       const child: ChildProcess = spawn(plan.file, plan.args, {
         cwd: this.dir,
-        env: exe.env as NodeJS.ProcessEnv,
+        env: plan.env,
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
         ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),

@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { tmpRoot, writeDshHost } from './helpers.ts';
 import { EventLog } from '../src/events/log.ts';
 import type { RunDetail } from '../src/web/ui/api.ts';
@@ -30,7 +30,6 @@ function fixture(t: TestContext) {
   const pathEnv = join(root, 'bin');
   mkdirSync(pathEnv);
   mkdirSync(dshHome);
-  writeFileSync(join(pathEnv, 'dsh'), '');
   const version = (v: string) => writeDshHost(root, v);
   version('0.2.2-rc.2');
   const composer = join(home, 'presets', 'composer');
@@ -46,6 +45,12 @@ test('web 预检：命令缺席、旧版本、未知版本与凭据文件缺席�
   const { opts, version, install } = fixture(t);
   install();
   assert.equal(checkLaunch({ ...opts, pathEnv: '' }).block?.kind, 'dsh-missing');
+  const first = tmpRoot(t);
+  writeFileSync(join(first, process.platform === 'win32' ? 'dsh.cmd' : 'dsh'), '', { mode: 0o755 });
+  for (const studio of [false, true]) {
+    const pathEnv = [first, opts.pathEnv].join(delimiter);
+    assert.equal(checkLaunch({ ...opts, studio, pathEnv }).block?.kind, 'dsh-version-unconfirmed');
+  }
   version('0.1.8');
   assert.deepEqual(checkLaunch(opts).block, { kind: 'version-unsupported', version: '0.1.8' });
   version('unknown');

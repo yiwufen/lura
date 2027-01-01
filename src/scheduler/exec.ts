@@ -28,6 +28,7 @@ export function realNodeExecutable(opts: {
 }): NodeExecutable {
   const workspace = graphNodePermissionMode() ? undefined : opts.workspace;
   return {
+    // 逻辑命令名。nodeLaunchPlan 在 spawn 前按最终环境核验并绑定绝对入口。
     file: 'dsh',
     args: [
       '--profile',

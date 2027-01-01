@@ -62,7 +62,7 @@ dsh --version
 lura doctor
 ```
 
-dsh 0.2.2-rc.1 的核心组件依赖受影响的 Zod 4.4.3。Lura 检查实际宿主和核心组件解析的 Zod（4.6.6 及以上 4.x 正式版）。版本未知、未经核验或依赖不符时，dsh 节点、图工坊和 dsh profile 装配会被阻止。升级后重启网页服务，运行 `lura presets install` 再续跑原任务。只用 Codex 或 Antigravity 的图无需 dsh。
+dsh 0.2.2-rc.1 的核心组件依赖受影响的 Zod 4.4.3。Lura 只检查 PATH 首个 dsh 命令对应的官方 npm 入口及其生产依赖图中各消费方解析的 Zod（4.6.6 及以上 4.x 正式版）。派发时用 Lura 当前的 Node 直启该入口，不传递 NODE_OPTIONS 或 NODE_PATH。版本未知、未经核验或依赖不符时，dsh 节点、图工坊和 dsh profile 装配会被阻止。升级后重启网页服务，运行 `lura presets install` 再续跑原任务。只用 Codex 或 Antigravity 的图无需 dsh。
 
 API key 也归 dsh 管，怎么配见[模型与凭据](#模型与凭据)。
 

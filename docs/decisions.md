@@ -419,7 +419,7 @@
 ### ADR-025 · dsh ≥0.2 配置面迁移：profile patch 为事实源、版本窗口拒载（2026-11-06，M34；修订同日）
 
 **决策**
-1. **#221 修订（取代 ≥0.2.x）**：只接纳已核对的官方 dsh 0.2.2-rc.2 至 rc.5、0.3.0-rc.1 至 rc.5、0.4.0-rc.1 至 rc.2。0.2.2-rc.1 的核心组件固定 Zod 4.4.3，rc.2 改为 4.6.6（[GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)）。从 PATH 入口定位包根，核对 dsh-base 和五个核心组件版本及各自解析的 Zod。旧版、未知版或无法核验时拒绝 dsh 派发、图工坊与 profile 装配，提示安装已核验版本。新增版本需核对上游依赖后再纳入。其他运行时独立检查。
+1. **#221 修订（取代 ≥0.2.x）**：只接纳已核对的官方 dsh 0.2.2-rc.2 至 rc.5、0.3.0-rc.1 至 rc.5、0.4.0-rc.1 至 rc.2。0.2.2-rc.1 的核心组件固定 Zod 4.4.3，rc.2 改为 4.6.6（[GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)）。只信任 PATH 首个命令指向的官方包 bin。每次启动前复核并用当前 Node 直接执行该绝对入口。沿宿主生产依赖图核对 dsh 组件版本和各消费方实际解析的 Zod，包含嵌套安装、peer 和已安装的可选依赖。旧版、未知版或无法核验时拒绝 dsh 派发、图工坊与 profile 装配，提示安装已核验版本。新增版本需核对上游依赖后再纳入。其他运行时独立检查。
 2. 读侧主事实源 = profile patch：`<DSH_HOME>/profiles/orchestra-node/cordis.patch.yml` 的 llm-pi-ai `config.providers` 与 llm-deepseek 系 entry 的 `models` 覆盖。pi-ai 内置数据目录降级为 inputModalities 的补充源。llm-deepseek 无 patch `models` 覆盖时，模型目录从已安装 dsh 的 `@deepseek-ai/dsh-llm-deepseek` 公开配置导出读取默认型号、显示名与 `inputModalities`（优先配置字段元数据的默认值，其次 `plainOptions(Config({})).models`），只保留 id、名称与输入模态；模块缺失或结构不可读时诚实回退为纯文本缺省目录，不凭空声明视觉能力。settings 迁移发生在首次 boot 的 active profile，多 profile 分裂时聚合以 orchestra-node patch 为主并做跨 profile 矛盾检测，不代迁。
 3. 写侧换档 = `agent-default-model` 单 entry patch（`config: {provider, model, reasoningEffort?}`），在 spawn 期生成。"实例 settings 文档全量透传 + settings entry path"机制废弃，换档从"集成"变"组合"。
 4. 矛盾红灯：诚实降级为 deepseek 缺省目录只保留给无任何第三方配置痕迹的机器。检测到迁移痕迹（`settings.yaml.imported`）或任一 profile patch 有 llm-pi-ai entry 而聚合目录缺该组，则显式拒绝或警告。

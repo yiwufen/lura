@@ -87,8 +87,8 @@ test('dsh preflight blocks old and unknown hosts before dispatch, profile setup 
   await makeSrcRepo(src, { 'README.md': 'base' });
   makeFakeBin(bin, 'dsh', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'called')`);
   const env = { DSH_HOME: join(root, 'profile'), PATH: [bin, process.env.PATH].join(process.platform === 'win32' ? ';' : ':') };
-  for (const version of ['0.2.2-rc.1', 'unknown']) {
-    writeDshHost(root, version);
+  for (const version of [null, '0.2.2-rc.1', 'unknown']) {
+    if (version !== null) writeDshHost(root, version);
     for (const args of [
       ['run', '--graph', 'code-single', '--project', 'blocked', '--source', src, '--task', 'test', '--no-plugin'],
       ['doctor', '--verify', '--fix'],

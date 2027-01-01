@@ -18,6 +18,7 @@ import { installPresets, missingNodePatch, agentBaseModel, renderAgentDefaultMod
 import {
   catalogIds,
   readModelCatalog,
+  dshLaunch,
   dshVersionInfo,
   dshEnvIssues,
   describeDshEnvIssues,
@@ -1966,12 +1967,12 @@ function cmdDoctor(args: Args): number {
     const tmp = join(args.flags.get('home') ?? defaultHome(), 'doctor-probe.patch.yml');
     writeFileSync(tmp, probe);
     try {
-      const plan = spawnPlan('dsh', ['--profile', 'orchestra-node', '--patch', tmp, '--dump-config']);
+      const plan = dshLaunch(['--profile', 'orchestra-node', '--patch', tmp, '--dump-config'], process.env);
       const out = execFileSync(plan.file, plan.args, {
         encoding: 'utf8',
         timeout: 60_000,
         windowsHide: true,
-        ...(plan.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+        env: plan.env,
       });
       const section = out.split('- id: agent-default-model')[1] ?? '';
       const credSection = out.split('- id: credentials')[1] ?? '';
