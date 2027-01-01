@@ -1,3 +1,4 @@
+import { DSH_INSTALL } from '../../nodespec/dsh-policy.ts';
 import type { LaunchCheck } from '../launch-check.ts';
 import type { RuntimeId } from '../../nodespec/runtime.ts';
 import { api, LaunchBlocked, type PostRunBody } from './api.ts';
@@ -7,7 +8,7 @@ import { inputVisionSummary } from '../input-vision-summary.ts';
 type Step = string | { command: string };
 type Guide = { title: string; steps: Step[] };
 
-const install = { command: 'npm install -g @deepseek-ai/dsh@latest' };
+const install = { command: DSH_INSTALL };
 const installCodex = { command: 'npm install -g @openai/codex' };
 const loginCodex = { command: 'codex login' };
 const installAgy = { command: 'curl -fsSL https://antigravity.google/install.sh | bash' };
@@ -50,7 +51,7 @@ export function launchGuide(check: LaunchCheck | null): Guide | null {
     if (w.includes('version-unknown')) {
       if (check.runtime === 'codex') steps.push('找到了 Codex 命令行工具，但无法确认版本。Codex 没有钉死的版本窗口，可以继续发起；若发起失败，请升级 Codex CLI 后重启网页服务。');
       else if (check.runtime === 'agy') steps.push('找到了 Antigravity 命令行工具，但无法确认版本。Antigravity 没有钉死的版本窗口，可以继续发起；若发起失败，请升级 Antigravity CLI 后重启网页服务。');
-      else steps.push('找到了 dsh，但无法确认版本。', '需要 dsh 0.2 或更高版本。若不确定，可在终端更新：', install);
+      else steps.push('找到了 dsh，但无法确认版本。', '请在终端安装已核验的版本：', install);
     }
     if (codexAuth) steps.push('未确认 Codex 登录状态。已用 ChatGPT 或 API 密钥登录的话可以直接发起；尚未登录请在本机终端运行：', loginCodex);
     if (agyAuth) steps.push('未确认 Antigravity 登录状态。已完成 Google 账号登录的话可以直接发起；尚未登录请在本机终端运行：', loginAgy);
@@ -61,7 +62,7 @@ export function launchGuide(check: LaunchCheck | null): Guide | null {
     case 'parameters':
       return { title: b.message, steps: [] };
     case 'dsh-version-unconfirmed':
-      return { title: '无法确认 dsh 版本。发起需要 dsh 0.2 或更高版本。', steps: [install, doctor] };
+      return { title: '无法核实 dsh 版本或依赖。请安装已核验的版本。', steps: [install, doctor] };
     case 'dsh-missing':
       return { title: '找不到 dsh，当前运行时暂时无法启动。', steps: [
         '在本机终端安装 dsh。如果已经安装，请确认启动网页服务的终端可以运行 dsh。', install,
@@ -69,7 +70,7 @@ export function launchGuide(check: LaunchCheck | null): Guide | null {
         '如果本机已安装 Codex CLI，也可以把运行时切到 Codex 继续发起（或切到 Antigravity；图工坊只支持 dsh）。',
       ] };
     case 'version-unsupported':
-      return { title: `dsh ${b.version} 版本过低，需要 0.2 或更高版本。`, steps: [
+      return { title: `dsh ${b.version} 未通过宿主或 Zod 依赖检查。`, steps: [
         '在本机终端升级 dsh：', install, '如果版本没有变化，在终端查看实际使用的安装位置：', doctor,
       ] };
     case 'runtime-missing':

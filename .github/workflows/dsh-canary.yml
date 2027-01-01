@@ -1,6 +1,6 @@
 name: dsh-canary
 
-# dsh ≥0.2 集成契约 canary（ADR-025 决策 6）：对 npm 最新 dsh 跑零 token 冒烟——
+# dsh 集成契约 canary（ADR-025 决策 6）：对 npm 最新 dsh 跑零 token 冒烟——
 # 断裂先于用户发现。四断言：版本窗口 / 模型目录聚合（第三方组在场）/ doctor 体检 /
 # 换档 patch 生效（dump-config 文本级）。全程不调模型（boot 至凭据报错即停）。
 # 失败语义：dsh 新版破坏集成面 → 本 workflow 红 → 修复节奏由维护者定（不阻塞发布链）。
@@ -64,17 +64,17 @@ jobs:
           test -f "$DSH_HOME/profiles/orchestra-node/package.json"
           test -f "$DSH_HOME/profiles/orchestra-node/pnpm-workspace.yaml"
 
-      - name: 断言 1：dsh 版本窗口（≥0.2）
+      - name: 断言 1：dsh 入口与宿主依赖
         env:
           DSH_HOME: ${{ runner.temp }}/dsh-canary-home
         run: |
           VER="$(dsh --version)"
           echo "dsh: $VER"
-          node -e "
-            const v = process.argv[1];
-            const m = /^(\d+)\.(\d+)/.exec(v);
-            if (!m || !(Number(m[1]) > 0 || Number(m[2]) >= 2)) {
-              console.error('dsh ' + v + ' 落到窗口外（Lura 仅支持 >=0.2，ADR-025）');
+          node --input-type=module -e "
+            import { dshVersionInfo } from './src/nodespec/dshmodels.ts';
+            const host = dshVersionInfo();
+            if (!host?.supported || host.version !== process.argv[1].trim()) {
+              console.error('dsh 版本或核心依赖未通过 ADR-025 检查', host);
               process.exit(1);
             }
           " "$VER"

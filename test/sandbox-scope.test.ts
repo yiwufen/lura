@@ -1,7 +1,7 @@
 import { delimiter, dirname, join } from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { deepStrictEqual, ok, strictEqual } from 'node:assert';
+import { deepStrictEqual, ok, rejects, strictEqual, throws } from 'node:assert';
 import { initProject } from '../src/repo/project.ts';
 import type { NodeSpec } from '../src/nodespec/schema.ts';
 import { loadRegistry } from '../src/nodespec/registry.ts';
@@ -17,7 +17,7 @@ import { artifactsRef, revParse } from '../src/repo/refs.ts';
 import { git } from '../src/repo/git.ts';
 import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
-import { makeFakeBin, makeSrcRepo, tmpRoot } from './helpers.ts';
+import { makeFakeBin, makeSrcRepo, tmpRoot, writeDshHost } from './helpers.ts';
 import type { TestContext } from 'node:test';
 
 /**
@@ -50,7 +50,7 @@ interface SpawnRecord {
 function installFakeDsh(t: TestContext, dump: string): string {
   const root = tmpRoot(t);
   const bin = join(root, 'bin');
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0' }));
+  writeDshHost(root);
   makeFakeBin(bin, 'dsh', `
     const fs = require('node:fs');
     fs.appendFileSync(${JSON.stringify(dump)}, JSON.stringify({
@@ -181,6 +181,16 @@ test('sandbox: 独立图工坊真实 spawn——无 workspace 不提权（继承
   strictEqual(record.args.indexOf('--permission-mode'), -1, '不使用 --permission-mode 旗标');
   strictEqual(record.args.indexOf('--add-dir'), -1, '独立图工坊不请求额外可写根');
   strictEqual(record.args[record.args.indexOf('--profile') + 1], 'headless');
+
+  const before = session.turns();
+  const first = tmpRoot(t);
+  writeFileSync(join(first, process.platform === 'win32' ? 'dsh.cmd' : 'dsh'), '', { mode: 0o755 });
+  const PATH = [first, bin, oldPath].join(delimiter);
+  const exe = realNodeExecutable({ presetDir: homes.home, jobText: 'blocked' });
+  throws(() => launchNode(exe, { cwd: homes.home, env: { PATH }, wallClockS: 10 }), /lura doctor/);
+  process.env.PATH = PATH;
+  await rejects(session.send('blocked'), /lura doctor/);
+  strictEqual(session.turns(), before);
 });
 
 test('sandbox: 登记时刻即信任边界——registered 落盘后外部改写生产者分支，物化与登记 SHA 不漂移', async (t: TestContext) => {

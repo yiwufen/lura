@@ -7,11 +7,12 @@
  * 值表示 = `<provider>/<型号>` 复合 id（agent-default-model 需要 provider+model 两元）。
  * dsh 包定位失败（未装/桩环境）= 诚实降级为 deepseek 缺省目录，不造假数据。
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, statSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { commandEntryCandidates } from '../pathenv.ts';
+import { verifiedDsh, dshUpgrade } from './dsh-policy.ts';
+import { selectedNodeEntry } from '../pathenv.ts';
 import { dshHome, ORCHESTRA_PROFILE } from './profile.ts';
 
 /** deepseek-official 兜底目录：已安装 dsh 的公开配置导出不可读时使用（ADR-025 决策 2）。
@@ -103,31 +104,18 @@ export function agentDefaultModelEntry(
   };
 }
 
-/**
- * 沿 PATH 定位 dsh 包根（真实执行体的包，即 Lura spawn 的同一信任链）：
- * PATH 入口候选（pathenv.commandEntryCandidates：win32 npm shim 真身优先 / realpath
- * 回落——shim 脚本副本上溯不到包，须先抽真身）逐级上溯找 name === '@deepseek-ai/dsh'
- * 的 package.json。找不到（未安装/桩脚本）= null。
- */
-export function findDshPackageRoot(pathEnv?: string): string | null {
-  for (const entry of commandEntryCandidates('dsh', { pathEnv })) {
-    let cur = dirname(entry);
-    for (let guard = 0; guard < 12 && cur.length > 1; guard += 1) {
-      const pkgFile = join(cur, 'package.json');
-      if (existsSync(pkgFile)) {
-        try {
-          const pkg = JSON.parse(readFileSync(pkgFile, 'utf8')) as { name?: string };
-          if (pkg.name === '@deepseek-ai/dsh') return cur;
-        } catch {
-          // 坏 package.json 继续上溯
-        }
-      }
-      const next = dirname(cur);
-      if (next === cur) break;
-      cur = next;
-    }
+/** 官方 npm 安装的首个命令必须指向包声明的真实 bin，不能仅凭上级目录名放行。 */
+export function findDshPackageRoot(pathEnv?: string, pathExt?: string): string | null {
+  const entry = selectedNodeEntry('dsh', { pathEnv, pathExt });
+  if (!entry) return null;
+  try {
+    const root = dirname(dirname(entry));
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    if (pkg.name !== '@deepseek-ai/dsh' || pkg.bin?.dsh !== 'lib/bin.js') return null;
+    return entry === join(root, pkg.bin.dsh) && statSync(entry).isFile() ? root : null;
+  } catch {
+    return null;
   }
-  return null;
 }
 
 /** 模态清单读取（坏形 = null 诚实忽略——dsh 在 settings 校验层拒坏形，聚合不重复报错） */
@@ -140,8 +128,9 @@ function modalityList(v: unknown): string[] | null {
  *  优先 deepSeekConfigFields.models.meta.default，其次 plainOptions(Config({})).models。
  *  模块缺失或结构不可读 = null（调用方诚实回退纯文本缺省目录）。 */
 function declaredDeepseekModels(pathEnv?: string): { id: string; name?: string; inputModalities: string[] }[] | null {
-  const root = findDshPackageRoot(pathEnv);
-  if (root === null) return null;
+  const host = dshVersionInfo(pathEnv);
+  if (!host?.supported) return null;
+  const root = host.root;
   try {
     const require = createRequire(join(root, 'package.json'));
     const mod = require('@deepseek-ai/dsh-llm-deepseek') as Record<string, unknown>;
@@ -396,25 +385,79 @@ export function checkVisionRequirement(
   return { errors, warnings };
 }
 
-/** dsh 版本事实（ADR-025 决策 1：窗口 ≥0.2；探测 = 包根 package.json，零 spawn） */
 export interface DshVersionInfo {
   root: string;
   version: string;
-  /** 窗口内（≥0.2；0.x 看 minor，≥1 视为窗口内——1.x 碎没碎由 canary 发现） */
   supported: boolean;
 }
 
-/** dsh 版本探测（未装/包根不可读 = null；prerelease 后缀忽略） */
-export function dshVersionInfo(pathEnv?: string): DshVersionInfo | null {
-  const root = findDshPackageRoot(pathEnv);
+// Node 按消费方查找最近的安装。每轮重新读清单，按真实目录去重，避免缓存旧版或漏掉嵌套副本。
+function verifiedDependencies(root: string, version: string): boolean {
+  const seen = new Set<string>();
+  const prefix = '@deepseek-ai/dsh-';
+  const consumers = ['agent', 'agent-loop', 'llm', 'session-projection', 'token-meter', 'tool-todo', 'user-approval'];
+  const required = new Map<string, string[]>([
+    ['@deepseek-ai/dsh', ['base', 'headless', 'session-projection', 'token-meter']],
+    [prefix + 'base', consumers],
+  ]);
+  const visit = (dir: string, name: string): boolean => {
+    const key = dir + '\0' + name;
+    if (seen.has(key)) return true;
+    seen.add(key);
+    const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    if (pkg.name !== name || typeof pkg.version !== 'string') return false;
+    if (name.startsWith(prefix) && pkg.version !== version) return false;
+    if (name === 'zod') {
+      const match = /^4\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(pkg.version);
+      if (!match || Number(match[1]) < 6 || (match[1] === '6' && Number(match[2]) < 6)) return false;
+      // 直接检查官方包的 ESM/CJS 入口，避免 require.resolve 缓存上次派发时的路径。
+      const entry = pkg.exports?.['.'];
+      return entry?.import === './index.js' && entry?.require === './index.cjs' &&
+        ['index.js', 'index.cjs'].every(file => statSync(join(dir, file)).isFile() &&
+          realpathSync(join(dir, file)) === join(dir, file));
+    }
+    const deps = { ...pkg.dependencies, ...pkg.peerDependencies, ...pkg.optionalDependencies };
+    for (const part of required.get(name) ?? []) {
+      if (!pkg.dependencies?.[prefix + part]) return false;
+    }
+    if (name.startsWith(prefix) && consumers.includes(name.slice(prefix.length)) && !pkg.dependencies?.zod) return false;
+    // 普通包名的搜索路径只取当前包的祖先，排除 NODE_PATH 和全局补齐。
+    const paths: string[] = createRequire(join(dir, 'package.json')).resolve.paths('zod') ?? [];
+    for (const dep of Object.keys(deps)) {
+      const optional = pkg.optionalDependencies?.[dep] !== undefined ||
+        (!pkg.dependencies?.[dep] && pkg.peerDependenciesMeta?.[dep]?.optional === true);
+      const parent = paths.find(p => basename(p) === 'node_modules' &&
+        (dir === dirname(p) || dir.startsWith(join(dirname(p), '/'))) && existsSync(join(p, dep)));
+      if (!parent) {
+        if (optional) continue;
+        throw new Error(dep);
+      }
+      const child = realpathSync(join(parent, dep));
+      if (!visit(child, dep)) return false;
+    }
+    return true;
+  };
+  return visit(root, '@deepseek-ai/dsh');
+}
+
+/** 每次派发按子进程环境重新核验，直接运行已核验的绝对入口，不再由 shell / PATH 二次选择。 */
+export function dshLaunch(args: readonly string[], env: Record<string, string | undefined>) {
+  const host = dshVersionInfo(env.PATH ?? env.Path ?? '', env.PATHEXT ?? env.PathExt);
+  if (!host?.supported) throw new Error(dshUpgrade(host?.version ?? null));
+  const clean = { ...env };
+  for (const key of Object.keys(clean)) {
+    if (/^(NODE_OPTIONS|NODE_PATH)$/i.test(key)) delete clean[key];
+  }
+  return { file: process.execPath, args: [join(host.root, 'lib', 'bin.js'), ...args], env: clean };
+}
+
+export function dshVersionInfo(pathEnv?: string, pathExt?: string): DshVersionInfo | null {
+  const root = findDshPackageRoot(pathEnv, pathExt);
   if (root === null) return null;
   try {
-    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version?: string };
-    const m = /^(\d+)\.(\d+)/.exec(pkg.version ?? '');
-    if (m === null) return null;
-    const major = Number(m[1]);
-    const minor = Number(m[2]);
-    return { root, version: pkg.version!, supported: major > 0 || minor >= 2 };
+    const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-(?:rc|alpha|beta)\.(?:0|[1-9]\d*))?$/.test(version)) return null;
+    return { root, version, supported: verifiedDsh.test(version) && verifiedDependencies(root, version) };
   } catch {
     return null;
   }
@@ -429,7 +472,7 @@ export type DshEnvIssue =
   | { kind: 'config-elsewhere'; found: string[]; profilePatch: string };
 
 /** 矛盾检测（纯读）。legacy-settings = `~/.dsh/settings.yaml` 在场（0.1.x 世界残留，dsh ≥0.2
- *  不再消费）；version-unsupported = 装了 dsh 但 <0.2（Lura 不支持，ADR-025 决策 1） */
+ *  不再消费）；version-unsupported = 宿主检查未通过（Lura 不支持，ADR-025 决策 1） */
 export function dshEnvIssues(
   paths: { profilePatch?: string; dshHomeDir?: string; pathEnv?: string } = {},
   ver = dshVersionInfo(paths.pathEnv),
@@ -469,9 +512,7 @@ export function describeDshEnvIssues(issues: readonly DshEnvIssue[]): string {
   const lines: string[] = [];
   for (const it of issues) {
     if (it.kind === 'version-unsupported') {
-      lines.push(
-        `dsh ${it.version} < 0.2：Lura 仅支持 dsh ≥0.2（0.2 起废弃 settings.yaml，配置改 profile patch）——请升级 dsh（npm install -g @deepseek-ai/dsh@latest）或降级 lura`,
-      );
+      lines.push(dshUpgrade(it.version));
     } else if (it.kind === 'legacy-settings') {
       lines.push(
         `检测到 dsh 0.1.x 时代的 ${it.file}：dsh ≥0.2 不再读取该文件（首次启动会单向迁移走）。Lura 的模型配置在 ${profilePatchPath()}`,
