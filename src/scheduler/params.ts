@@ -2,7 +2,7 @@
  * 运行中节点参数修订（ADR-038）：校验、run 级 mailbox 传输与消费的唯一咽喉。
  * 参数是派发事实不是图结构——不进节点哈希、不触发重跑、不打断在途实例；有效值由 fold 叠加推导。
  * 增量里的 null = 清除该节点该项覆盖（回到节点默认 / 全局基线）：预算与时限一旦设过仍能回退，不是单向门。
- * 写侧只有持锁者：drainParamRequests 由 runGraph（每轮派发循环顶部）与无 supervisor 时的 CLI revise 调用。
+ * 写侧只有持锁者：drainParamRequests 由 runGraph、resumeRun 与无 supervisor 时的 CLI revise 调用。
  * mailbox 只是请求传输，不是状态：不进事件词表、不参与 fold；零新依赖、零 shell。
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -212,7 +212,9 @@ function writeAtomic(path: string, text: string): void {
 export function writeParamRequest(root: string, run: string, delta: NodeParamDelta, source: ParamSource): ParamRequest {
   const dir = paramMailboxDir(root, run);
   mkdirSync(dir, { recursive: true });
-  const requestId = randomUUID();
+  // 文件名即消费顺序。旧 UUID 排在 z 前；微秒时间前缀区分同毫秒提交，UUID 保留幂等键唯一性。
+  const submitted = Math.floor((performance.timeOrigin + performance.now()) * 1000);
+  const requestId = `z${submitted}-${randomUUID()}`;
   const req: ParamRequest = { requestId, source, delta: paramDeltaOf(delta) };
   writeAtomic(requestPathOf(root, run, requestId), `${JSON.stringify(req)}\n`);
   return req;

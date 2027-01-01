@@ -50,7 +50,7 @@ import {
   writeParamRequest,
   type ParamRevisionResult,
 } from './scheduler/params.ts';
-import { mergeNodeParams, type NodeParamSet, type NodeParamDelta } from './events/fold.ts';
+import type { NodeParamDelta } from './events/fold.ts';
 import { reopenTargets } from './scheduler/reopen.ts';
 import { currentRevision, graphAdoptionPending } from './scheduler/revision.ts';
 import { acquireRunLock, readRunLock } from './scheduler/runlock.ts';
@@ -191,40 +191,44 @@ function parseNodeRuntimes(spec: string): Record<string, RuntimeId> {
 
 /** --node-model coder=zai-coding-cn/glm-4.7 → { coder: 'zai-coding-cn/glm-4.7', ... }
  *  （ADR-016 修订二：值 = <provider>/<型号> 复合，值域 = dsh 环境聚合目录；仅显式 --graph 可用） */
-function parseNodeModels(spec: string, runtimeOf: (node: string) => RuntimeId): Record<string, string> {
+function parseNodeModels(spec: string, runtimeOf?: (node: string) => RuntimeId): Record<string, string> {
   const out: Record<string, string> = {};
   const cache = new Map<RuntimeId, readonly string[]>();
   for (const part of spec.split(',')) {
     const m = /^([a-z0-9-]+)=(.+)$/.exec(part.trim());
     if (!m) throw new Error(`bad --node-model spec '${part}' (expect node=provider/model)`);
-    const runtime = runtimeOf(m[1]!);
-    const known = cache.get(runtime) ?? catalogIds(getRuntime(runtime).modelCatalog());
-    cache.set(runtime, known);
-    const model = m[2]!;
-    if (!known.includes(model)) {
-      throw new Error(
-        `--node-model 未知模型 '${model}'（节点 ${m[1]}，运行时 ${runtime}，值域 = <provider>/<型号>，已知：${known.join(', ')}）`,
-      );
-    }
     if (Object.hasOwn(out, m[1]!)) throw new Error(`--node-model duplicate node '${m[1]}'`);
+    const model = m[2]!;
+    if (runtimeOf) {
+      const runtime = runtimeOf(m[1]!);
+      const known = cache.get(runtime) ?? catalogIds(getRuntime(runtime).modelCatalog());
+      cache.set(runtime, known);
+      if (!known.includes(model)) {
+        throw new Error(
+          `--node-model 未知模型 '${model}'（节点 ${m[1]}，运行时 ${runtime}，值域 = <provider>/<型号>，已知：${known.join(', ')}）`,
+        );
+      }
+    }
     out[m[1]!] = model;
   }
   return out;
 }
 
 /** --node-effort coder=off,testing=max → { coder: 'off', ... }（ADR-016 修订：思考深度，dsh reasoningEffort 词汇） */
-function parseNodeEfforts(spec: string, runtimeOf: (node: string) => RuntimeId): Record<string, string> {
+function parseNodeEfforts(spec: string, runtimeOf?: (node: string) => RuntimeId): Record<string, string> {
   const out: Record<string, string> = {};
   const cache = new Map<RuntimeId, readonly string[]>();
   for (const part of spec.split(',')) {
     const m = /^([a-z0-9-]+)=([a-z0-9-]+)$/.exec(part.trim());
     if (!m) throw new Error(`bad --node-effort spec '${part}' (expect node=effort)`);
-    const runtime = runtimeOf(m[1]!);
-    const efforts = cache.get(runtime) ?? getRuntime(runtime).efforts();
-    cache.set(runtime, efforts);
     const effort = m[2]!;
-    if (!efforts.includes(effort)) {
-      throw new Error(`--node-effort 未知思考深度 '${effort}'（节点 ${m[1]}，运行时 ${runtime}，已知：${efforts.join(', ')}）`);
+    if (runtimeOf) {
+      const runtime = runtimeOf(m[1]!);
+      const efforts = cache.get(runtime) ?? getRuntime(runtime).efforts();
+      cache.set(runtime, efforts);
+      if (!efforts.includes(effort)) {
+        throw new Error(`--node-effort 未知思考深度 '${effort}'（节点 ${m[1]}，运行时 ${runtime}，已知：${efforts.join(', ')}）`);
+      }
     }
     out[m[1]!] = effort;
   }
@@ -280,19 +284,18 @@ function parseWithClear<T extends string | number>(spec: string, parse: (s: stri
 
 /** `--node-runtime/--node-model/--node-effort/--node-budget/--node-time` → 修订增量（ADR-038：revise 与 resume --node-* 共用；
  *  `node=` = 清除；值域按运行时目录校验，节点名由消费侧按当前图校验） */
-function parseNodeParams(args: Args, runtime: RuntimeId, current: NodeParamSet): NodeParamDelta {
+function parseNodeParams(args: Args): NodeParamDelta {
   const raw = args.flags.get('node-runtime');
   const nodeRuntimes = raw === undefined ? undefined : parseWithClear(raw, parseNodeRuntimes);
-  const next = mergeNodeParams(current, { nodeRuntimes });
-  const runtimeOf = (node: string) => effectiveNodeRuntime(runtime, next, node);
+  // 修订只解析语法。型号与深度由持锁写者按前序 mailbox 修订合并后的底座校验。
   const modelArg = args.flags.get('node-model');
   const effortArg = args.flags.get('node-effort');
   const budgetArg = args.flags.get('node-budget');
   const timeArg = args.flags.get('node-time');
   return {
     ...(nodeRuntimes && { nodeRuntimes }),
-    ...(modelArg !== undefined ? { nodeModels: parseWithClear(modelArg, (s) => parseNodeModels(s, runtimeOf)) } : {}),
-    ...(effortArg !== undefined ? { nodeEfforts: parseWithClear(effortArg, (s) => parseNodeEfforts(s, runtimeOf)) } : {}),
+    ...(modelArg !== undefined ? { nodeModels: parseWithClear(modelArg, parseNodeModels) } : {}),
+    ...(effortArg !== undefined ? { nodeEfforts: parseWithClear(effortArg, parseNodeEfforts) } : {}),
     ...(budgetArg !== undefined ? { nodeBudgets: parseWithClear(budgetArg, parseNodeBudgets) } : {}),
     ...(timeArg !== undefined ? { nodeTimes: parseWithClear(timeArg, parseNodeTimes) } : {}),
   };
@@ -652,9 +655,8 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
     const graph = revision?.graph ?? currentGraph.graph;
     const fake = resolveRunFake(args, state.run.fake);
     const noPlugin = args.flags.has('no-plugin');
-    const runRuntime = state.run.runtime ?? 'dsh';
     // ADR-038：--node-* 与续跑同提交——resumeRun 在收敛后落 node_params_revised（effective 图 = 修订图 ?? 当前图）
-    const nodeParams = parseNodeParams(args, runRuntime, state.nodeParams);
+    const nodeParams = parseNodeParams(args);
     const wantsParams = hasAnyParam(nodeParams);
     if (!fake && (!state.terminal || (state.terminal.status === 'failed' && args.flags.has('retry')))) {
       checkRealAssets(registry, graph);
@@ -810,7 +812,7 @@ async function cmdRevise(args: Args): Promise<number> {
   const state = fold(log.readAll());
   if (!state.run) throw new Error(`event log for run '${runId}' lacks run_started; cannot revise`);
   const runtime = state.run.runtime ?? 'dsh';
-  const params = parseNodeParams(args, runtime, state.nodeParams);
+  const params = parseNodeParams(args);
   if (!hasAnyParam(params)) {
     throw new Error('revise 需要至少一个 --node-runtime / --node-model / --node-effort / --node-budget / --node-time');
   }

@@ -771,3 +771,90 @@ for (const cmd of ['run', 'confirm']) test(`ADR-041 CLI：${cmd} 拒绝等号形
   strictEqual(result.code, 1, result.stdout);
   ok(result.stdout.includes('--node-runtime'), result.stdout);
 });
+
+for (const mode of ['settling', 'plain', 'override', 'invalid'] as const) {
+  test(`ADR-041：拒派收尾与续跑按提交序消费 mailbox（${mode}）`, async t => {
+    const p = await setup(t);
+    const runId = 'mailbox-' + mode;
+    const graphText = `graph: parallel@1.0.0
+nodes:
+  first: { preset: req-analyst@1.x, produces: [spec] }
+  second: { preset: req-analyst@1.x, produces: [spec] }
+edges: []
+`;
+    const run = { ...p, runId, graphText, registry, graph: graphOf(graphText), jobs: 2, paramPollMs: 25 };
+    const executed: RuntimeId[] = [];
+    let available = true;
+    let requestId = '';
+    const submit = () => {
+      requestId = writeParamRequest(p.root, runId, {
+        nodeRuntimes: { second: 'dsh' }, ...(mode === 'invalid' && { nodeBudgets: { first: -1 } }),
+      }, 'revise').requestId;
+    };
+    for (const id of RUNTIME_IDS) stubRuntime(t, id, {
+      probe: () => ({ id, installed: id !== 'codex' || available, supported: true, version: null, enhanced: false }),
+      baseModel: () => ({ provider: id, model: 'fake' }),
+      executable: () => {
+        executed.push(id);
+        return { exe: { file: process.execPath, args: ['-e', `setTimeout(() => {
+          const fs = require('node:fs');
+          fs.mkdirSync('.dsh-outputs', { recursive: true });
+          fs.writeFileSync('.dsh-outputs/spec.md', 'done');
+        }, ${mode === 'settling' ? 500 : 10})`] }, env: {} };
+      },
+    });
+    await rejects(() => runGraph({ ...run, task: '拒派', nodeRuntimes: { second: 'codex' },
+      onSpawned: () => {
+        available = false;
+        if (mode === 'settling') setTimeout(submit, 100);
+      },
+    }), /second.*codex.*未定位/);
+    const before = eventsOf(p.root, runId);
+    strictEqual(fold(before).insts.get('first-1')?.phase, 'succeeded');
+    strictEqual(fold(before).insts.get('second-1')?.phase, 'ready');
+    if (mode === 'settling') {
+      strictEqual(readParamResult(p.root, runId, requestId)?.ok, true);
+      ok(seqOf(before, 'node_params_revised') < seqOf(before, 'exited'));
+      deepStrictEqual(listParamRequests(p.root, runId), []);
+    } else submit(); // 模拟 supervisor 释放锁前后遗留的请求
+    const override = mode === 'override' || mode === 'invalid';
+    const done = await resumeRun({ ...run, nodeParams: override ? { nodeRuntimes: { second: 'agy' } } : undefined });
+    strictEqual(done.status, 'delivered', done.why);
+    strictEqual(readParamResult(p.root, runId, requestId)?.ok, mode !== 'invalid');
+    deepStrictEqual(listParamRequests(p.root, runId), []);
+    const events = eventsOf(p.root, runId);
+    const changes = events.filter(e => e.type === 'node_params_revised').map(e => e.node_runtimes?.second);
+    deepStrictEqual(changes, [...(mode === 'invalid' ? [] : ['dsh']), ...(override ? ['agy'] : [])]);
+    const expected = override ? 'agy' : 'dsh';
+    deepStrictEqual(executed, ['dsh', expected]);
+    const second = fold(events).insts.get('second-1')!;
+    strictEqual(second.runtime, expected);
+    strictEqual(second.model, expected + '/fake');
+  });
+}
+
+test('ADR-041 CLI：遗留切换先于续跑型号校验，失败终态不带 retry 也按提交序处理', async t => {
+  const p = await setup(t);
+  const runId = 'mailbox-model';
+  await runGraph({ ...p, runId, graph: graphOf(BASE), graphText: BASE, task: '遗留切换',
+    fake: { behaviors: { second: 'crash' } }, nodeRuntimes: { second: 'codex' } });
+  const req = writeParamRequest(p.root, runId, { nodeRuntimes: { second: 'dsh' } }, 'revise');
+  const common = ['resume', '--project', p.slug, '--home', p.home, '--run', runId, '--presets', FIXTURES, '--fake'];
+  const result = await sh([...common, '--node-model', 'second=' + MODEL_PRO]);
+  ok(result.stdout.includes('节点参数已修订'), result.stdout);
+  strictEqual(readParamResult(p.root, runId, req.requestId)?.ok, true);
+  const state = fold(eventsOf(p.root, runId));
+  strictEqual(state.terminal?.status, 'failed');
+  strictEqual(state.nodeParams.nodeModels?.second, MODEL_PRO);
+  const resumed = await sh([...common, '--retry']);
+  strictEqual(resumed.code, 0, resumed.stdout);
+  strictEqual(fold(eventsOf(p.root, runId)).insts.get('second-2')?.runtime, 'dsh');
+});
+
+test('ADR-041：同一轮积压多条请求按提交序消费', async t => {
+  const p = await setup(t);
+  const run = 'ordered';
+  const ids = Array.from({ length: 12 }, (_, i) =>
+    writeParamRequest(p.root, run, { nodeTimes: { first: i + 1 } }, 'web').requestId);
+  deepStrictEqual(listParamRequests(p.root, run).map(r => r.requestId), ids);
+});

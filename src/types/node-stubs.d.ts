@@ -1,5 +1,6 @@
 // 手写最小 Node API 声明：仓库纪律是零 npm 依赖（roadmap §2「dev 依赖零」），
 // 不引 @types/node。只声明本项目实际用到的 API；用到新 API 时在此补签签名。
+declare const performance: { readonly timeOrigin: number; now(): number };
 declare const process: {
   env: Record<string, string | undefined>;
   execPath: string;
@@ -110,6 +111,7 @@ declare module 'node:os' {
 }
 
 declare module 'node:crypto' {
+  export function randomUUID(): string;
   export interface Hash {
     update(data: string | Uint8Array): Hash;
     digest(encoding: 'hex'): string;

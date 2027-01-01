@@ -17,7 +17,7 @@ import { isNativeImage } from '../task-input/contract.ts';
 import { mergeNodeParams, fold, type FoldState, type InstState, type NodeParamDelta } from '../events/fold.ts';
 import { EventLog } from '../events/log.ts';
 import type { Envelope, GraphRevisedEvent } from '../events/types.ts';
-import { checkRuntimeScope, eventFieldsOf, hasAnyParam, paramDeltaOf, validateNodeParamDelta } from './params.ts';
+import { drainParamRequests, checkRuntimeScope, eventFieldsOf, hasAnyParam, paramDeltaOf, validateNodeParamDelta } from './params.ts';
 import { removeWorktree } from '../repo/worktree.ts';
 import { archiveGraphVersion, discardUnacceptedGraphVersion, listGraphVersions, readGraphVersionText } from '../repo/graphs.ts';
 import { graphNodeHashes, graphPlanHash } from '../graph/revision.ts';
@@ -151,6 +151,17 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
       context.hasNativeImages = snapshot.manifest.files.some(f => isNativeImage(f.mediaType));
     }
   };
+  // 上一任持锁者退出时可能留下未答复请求。先按原图逐条结算，再用最新参数校验本次续跑。
+  const drainPending = async () => {
+    const events = log.readAll();
+    state = fold(events);
+    const results = await drainParamRequests({
+      root: opts.root, run: opts.runId, graph: opts.graph, runtime: state.run!.runtime ?? 'dsh',
+      log, events, state, context,
+      readNativeImages: async () => { await readImages(); return context.hasNativeImages; },
+    });
+    if (results.length) state = fold(log.readAll());
+  };
   const validateParams = (effective: FrozenGraph) => {
     if (state.terminal?.status === 'delivered' || state.terminal?.status === 'aborted') {
       throw new Error(
@@ -207,6 +218,7 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     // 已终态：幂等返回既有结果（runGraph 的终态防御同款语义）。
     // ADR-034：只有 failed 可续；delivered/aborted 带 --retry 也幂等、零事件。
     // ADR-038：--node-* 在 failed 上照常落修订事件（终态不变，随后 resume --retry 用新参数）；delivered/aborted 拒绝
+    await drainPending();
     if (wantsParams) {
       if (opts.nodeParams?.nodeRuntimes) await readImages();
       applyParams(validateParams(opts.graph));
@@ -288,7 +300,10 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
     if (s.worktree) {
       await removeWorktree(opts.repoDir, s.worktree.path, { force: true }).catch(() => undefined);
     }
-    if (failed && stopOnFail) return failed;
+    if (failed && stopOnFail) {
+      await drainPending();
+      return failed;
+    }
   }
 
   // 未收集 attempt（v4 硬化）：进程已退出但收集/登记未落——无需杀进程，
@@ -307,10 +322,13 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunResult> {
         (facts.sawHello ? `；插件残留 ${pluginTurnText(facts)}` : ''),
     );
     if (s.worktree) await removeWorktree(opts.repoDir, s.worktree.path, { force: true }).catch(() => undefined);
-    if (failed && stopOnFail) return failed;
+    if (failed && stopOnFail) {
+      await drainPending();
+      return failed;
+    }
   }
 
-  state = fold(log.readAll());
+  await drainPending();
 
   // 修订前收敛把 run 判成 failed（在途实例按 crash 判死且无重试与路由可走）：failed 的修订必须显式 --retry。
   // 收敛事件本身是事实、保留；本次不接受修订（零修订事件、零存档）。

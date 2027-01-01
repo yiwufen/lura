@@ -1236,7 +1236,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     return null;
   };
 
-  while (true) {
+  const drainMailbox = async (): Promise<FoldState> => {
     const eventsNow = log.readAll();
     let state = fold(eventsNow);
     // ADR-038：每轮派发前消费 run 级 mailbox——参数修订只在派发边界生效；终态与规划段在此拒绝并回写结果。
@@ -1252,6 +1252,11 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       }
       state = fold(log.readAll());
     }
+    return state;
+  };
+
+  while (true) {
+    let state = await drainMailbox();
     if (state.terminal?.status) {
       // 已终态（resume 场景防御）：直接按既有终态返回
       return {
@@ -1513,11 +1518,19 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         if (out) return out;
       } catch (error) {
         // 派发拒绝不消耗 attempt。停止派发，仍在锁内按正常退出/关闭规则收尾，才把错误交给调用方。
-        while (inflight.size > 0) {
-          const result = await waitForExit();
-          if (result) throw new Error(`${(error as Error).message}；${result.why}`, { cause: error });
+        // 进入收尾、短轮询与最后一次退出都答复 mailbox。写结果失败也不能丢下在途子进程。
+        let result: RunResult | null = null;
+        let failure = error;
+        for (;;) {
+          try {
+            await drainMailbox();
+          } catch (mailError) {
+            failure = new Error(`${(error as Error).message}；mailbox: ${(mailError as Error).message}`, { cause: error });
+          }
+          if (result) throw new Error(`${(failure as Error).message}；${result.why}`, { cause: failure });
+          if (!inflight.size) throw failure;
+          result = await waitForExit();
         }
-        throw error;
       }
     }
 
