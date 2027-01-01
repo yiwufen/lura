@@ -54,7 +54,7 @@ usage: presets install [--home <dir>] [--presets <src-dir>] [--reset-official]
 ### run
 
 ```
-usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex|agy>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
+usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex|agy>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-runtime <node>=<dsh|codex|agy>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]
 ```
 
 | 选项 | 说明 |
@@ -66,8 +66,9 @@ usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --i
 | `--run <id>` / `--input <sha>` | 网页服务内部使用：`lura web` 先建好快照，再用这两个参数让 CLI 以指定的 run id 发起；`--input` 必须等于该 run 的 `refs/run/<id>/input`，不能与 `--task`、`--task-file`、`--attach` 同用。手工发起不需要它们。 |
 | `--graph` | 用哪张图，见下。不填就是现场构图（内置的 `compose`）：先确认任务成立，再看结构够不够，最后比成本；需求不成立时不产图，run 直接失败并说明原因，不重试（见[失败之后怎么办](#失败之后怎么办)）。 |
 | `--base` | 起点分支或 commit，默认 main，也可以写 `run/<id>/mainline`。解析结果会打在启动行里（`base: <ref>@<sha10>`）；镜像里没有 main 又没指定时报错。每次 run 启动前会先从源同步镜像，所以本地路径源直接写你当前的分支名，就能拿到最新的提交。基线 commit 记在 `run_started` 事件里，之后分支再动，不影响 resume 和 confirm。 |
-| `--runtime` | 节点运行时：`dsh`（缺省）、`codex` 或 `agy`。整个 run 的所有节点都在它上面跑，记进 `run_started`，resume 和 confirm 自动沿用，不切换。图工坊（聊天构图，`#/studio`）恒为 dsh。Codex 或 Antigravity 要先装好并登录，见[装 Codex](#装-codex可选第二运行时)与[装 Antigravity](#装-antigravity可选第三运行时)；不认识的值直接报错，不会静默回落到 dsh。 |
+| `--runtime` | 节点运行时：`dsh`（缺省）、`codex` 或 `agy`。作为 run 默认值，未单独指定运行时的节点使用它。图工坊（聊天构图，`#/studio`）恒为 dsh。Codex 或 Antigravity 要先装好并登录，见[装 Codex](#装-codex可选第二运行时)与[装 Antigravity](#装-antigravity可选第三运行时)；不认识的值直接报错，不会静默回落到 dsh。 |
 | `--budget` | 正整数，单位 token。只是 composer 决定结构时的一个参考，运行时不会拿它卡任何节点。节点默认只有异常兜底，想真正卡住某个节点用 `--node-budget` 或 `--node-time`，见[花费与预算](#花费与预算)。 |
+| `--node-runtime` | 显式选图时按节点覆盖运行时，例如 `--graph code-loop --node-runtime requirement=agy,dev=codex,verify=dsh`。每个节点按自己的运行时校验型号、思考深度和图像要求。失败不会自动换运行时。 |
 | `--node-model` | 给单个节点换模型：`<节点>=<provider>/<型号>[,...]`，比如 `zai-coding-cn/glm-4.7`。型号必须在所选运行时的 `models` 目录里（`models --runtime <运行时>`；Codex 形如 `codex/<型号>`，Antigravity 形如 `agy/<型号>`），不在会报「未知模型」并列出你能选的。没写的节点用它 preset 里的默认型号，preset 也没写就用全局缺省。还有一个限制：preset 声明了 `model_requires: [vision]` 的节点（比如 ux-eval），选的型号没有声明支持图片输入时，发起时就会拒绝。要用它，发起时得用 `--graph` 选定一张图；节点名不在图里会报错。覆盖会记进 `run_started`，resume 和 confirm 时自动沿用。 |
 | `--node-effort` | 单个节点的思考深度：`<节点>=<深度>[,...]`。值域随运行时：dsh 是 `off\|high\|max`，默认 high；Codex 是 `none\|minimal\|low\|medium\|high\|xhigh`；Antigravity 是 `low\|medium\|high\|xhigh\|max`（型号目录里声明了别的档位也认），不写就用运行时缺省。其余和 `--node-model` 一样。 |
 | `--node-budget` | 单个节点的 token 上限：`<节点>=<正整数>[,...]`，这是唯一的节点 token 约束（preset 里的 `budget.max_tokens` 已不生效）。用到 80% 时提醒收尾，到上限取消这个实例；不填就只有 1 亿的异常兜底。重试次数不归它管。其余和 `--node-model` 一样。 |
@@ -83,14 +84,14 @@ usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --i
 ### resume
 
 ```
-usage: resume --project <slug> --run <id> [--graph <name|path>] [--retry] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]
+usage: resume --project <slug> --run <id> [--graph <name|path>] [--retry] [--node-runtime <node>=<dsh|codex|agy>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]
 ```
 
 接着跑一个没结束的 run（中断、崩溃、断电之后）。不传 `--graph` 时，当前执行图按这个顺序找：当前修订存档；现场构图那次采纳的图；run 日志里记的图 id，去注册图和内置图里找。新 run 会在发起或采纳时把起始执行图存进 git，所以通常不用重传。旧日志里按临时路径加载、没注册且没有存档的图，需要重传 `--graph` 并将其作为新修订接受，或者先 `graphs register`。
 
 中断时还在跑的那些实例按崩溃处理：节点有崩溃重试额度就重试，没有就判失败。对已经 `delivered` 或 `aborted` 的 run，`resume` 不做任何修改，直接返回原来的终态。run 所在进程仍持有写锁时，不能从另一边改图。
 
-`--graph <name|path>` 是提交图修订的唯一入口，见[调整流程后继续](#调整流程后继续)。`--retry` 对已失败的 run 追加一次尝试，已完成且仍适配当前图的节点不重跑。`--node-model` 等四个 `--node-*` 旗标在续跑的同时修订节点参数（见[运行中调整节点参数](#运行中调整节点参数)），可以和 `--graph` 一起提交；run 已 `delivered` 或 `aborted` 时和 `--graph` 一样被拒绝。
+`--graph <name|path>` 是提交图修订的唯一入口，见[调整流程后继续](#调整流程后继续)。`--retry` 对已失败的 run 追加一次尝试，已完成且仍适配当前图的节点不重跑。`--node-runtime` 等五个 `--node-*` 旗标在续跑的同时修订节点参数（见[运行中调整节点参数](#运行中调整节点参数)），可以和 `--graph` 一起提交；run 已 `delivered` 或 `aborted` 时和 `--graph` 一样被拒绝。
 
 ### confirm
 
@@ -118,6 +119,14 @@ lura resume --project demo --run <run-id> --graph ./my-flow.yml --retry
 
 ### 运行中调整节点参数
 
+CLI 可以在同一个 run 里换运行时。以 `code-loop` 为例，若 dev 节点失败，要改用 dsh 重试并撤销旧型号和思考深度覆盖，可以执行
+
+```bash
+lura resume --project demo --run RUN_ID --retry --node-runtime dev=dsh --node-model dev= --node-effort dev=
+```
+
+用 `revise --node-runtime dev=` 可恢复 run 默认运行时。切换时未指定的型号与深度覆盖会保留，若与目标运行时不兼容，整批修改都会被拒绝，请在同一条命令里改选或清除。带原生图片时，dsh 和 agy 需要增强模式，Codex 黑盒也能送图。分轨节点的切换适用于全部轨的后续尝试。规划图尚未采纳、已交付或已放弃时不能修改。`confirm` 不接受节点参数。
+
 run 跑着的时候想换模型、改思考深度、放宽或收紧 token 上限和时限，不用停下来重发。参数不是流程结构：改它不换图版本，已经完成的节点不重跑，正在跑的那次尝试也按原来的参数跑完；**新参数从下一次派发开始用**——还没轮到的节点、失败后的自动重试、点「继续执行」补的那次尝试。
 
 网页上，run 页点执行图里的节点，右侧抽屉顶部的「参数」卡就是这个节点的模型、思考深度、token 上限和时限，改哪项就提交哪项；token 上限是档位下拉——默认、低（1M）、中（5M）、高（20M）或自定义（按 token 填，旁边即时显示缩写），不必先弄清 token 的计量单位；时限填数字再选小时、分钟或秒。选回「默认」或清空数字框，就是撤销那项覆盖，回到节点默认值。有改动时「应用」才亮起，点下去后卡片里会显示等待生效、已生效，或者被拒绝的原因。命令行：
@@ -131,10 +140,10 @@ lura revise --project demo --run <run-id> --node-budget coder=
 ```
 
 ```
-usage: revise --project <slug> --run <id> --node-model <node>=<model>[,...] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--wait <ms>] [--home <dir>] [--presets <dir>]
+usage: revise --project <slug> --run <id> [--node-runtime <node>=<dsh|codex|agy>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--wait <ms>] [--home <dir>] [--presets <dir>]
 ```
 
-`revise` 只改参数，不启动也不续跑 run。supervisor 不在时（已停止、等门禁、崩溃之后），它直接写入，之后 `resume` 或「继续执行」按新参数派发；supervisor 在时，它把请求交给 run，缺省最多等 10 秒看结果（`--wait 0` 不等）。退出码 0 表示已生效或仍在等待生效，1 表示被拒绝，原因照原样打印。四个 `--node-*` 的值留空（如 `--node-budget coder=`）就是清除那项覆盖。
+`revise` 只改参数，不启动也不续跑 run。supervisor 不在时（已停止、等门禁、崩溃之后），它直接写入，之后 `resume` 或「继续执行」按新参数派发；supervisor 在时，它把请求交给 run，缺省最多等 10 秒看结果（`--wait 0` 不等）。退出码 0 表示已生效或仍在等待生效，1 表示被拒绝，原因照原样打印。五个 `--node-*` 的值留空（如 `--node-budget coder=`）就是清除那项覆盖。
 
 停着的 run 也可以在续跑时一步改好：
 

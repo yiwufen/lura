@@ -123,7 +123,7 @@ function contentFor(plan: FakePlan, name: string): string {
   const params = plan.params === undefined
     ? ''
     : `\nparams: ${Object.entries(plan.params).map(([k, v]) => `${k}=${v}`).join(' ')}`;
-  const base = `# fake artifact (${plan.preset})\nnode: ${plan.node} attempt: ${plan.attempt}${inputs}${params}`;
+  const base = `# fake artifact (${plan.preset})\nnode: ${plan.node} attempt: ${plan.attempt}${inputs}${params}\nruntime: ${plan.runtime}`;
   // 思路制品（ADR-027 固定两节）：标题原样使用，读面按标题上浮
   if (name === 'approach') {
     return `${base}\n\n## 歧义解读\n- fake ambiguity: ${plan.node}#${plan.attempt}\n\n## 已知限制\n- fake limitation: ${plan.node}#${plan.attempt}\n`;

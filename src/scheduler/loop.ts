@@ -12,7 +12,7 @@ import { manifestDrift } from '../nodespec/manifest.ts';
 import type { OutputConvention } from '../nodespec/schema.ts';
 import type { FailureRouteDecl } from '../graph/schema.ts';
 import { fold, instParamsOf, type FoldState, type InstState } from '../events/fold.ts';
-import { describeParamDelta, drainParamRequests } from './params.ts';
+import { validateNodeParamDelta, checkRuntimeTarget, describeParamDelta, drainParamRequests } from './params.ts';
 import { EventLog } from '../events/log.ts';
 import { packageRoot } from '../pkgroot.ts';
 import { addWorktree, removeWorktree } from '../repo/worktree.ts';
@@ -40,7 +40,7 @@ import {
   verdictOutputOf,
   verdictRouteOf,
 } from './routing.ts';
-import { getRuntime, resolveRuntimeModel, type RuntimeId } from '../nodespec/runtime.ts';
+import { effectiveNodeRuntime, parseRuntimeId, getRuntime, resolveRuntimeModel, type RuntimeId } from '../nodespec/runtime.ts';
 import {
   currentRevision,
   instanceCompatible,
@@ -51,7 +51,6 @@ import {
   reusableSuccess,
   revisionRelevant,
 } from './revision.ts';
-import { splitComposite } from '../nodespec/dshmodels.ts';
 import { validateContract } from '../contract/validate.ts';
 import { composeJob, rosterEntries, type JobInput } from '../job/compose.ts';
 import type { FakePlan, FakePluginPlan } from '../fake/plan.ts';
@@ -59,7 +58,7 @@ import { parseBehavior } from '../fake/plan.ts';
 import { defaultHome } from '../repo/project.ts';
 import { loadRegistry } from '../nodespec/registry.ts';
 import { readTaskInput } from '../repo/task-input.ts';
-import { INPUT_DIR, MAX_ATTACHMENT_BYTES } from '../task-input/contract.ts';
+import { isNativeImage, INPUT_DIR, MAX_ATTACHMENT_BYTES } from '../task-input/contract.ts';
 import { catalogEntryOf } from '../nodespec/dshmodels.ts';
 
 /**
@@ -101,6 +100,8 @@ export interface RunGraphOptions {
   /** run 级预算 tokens（v5，ADR-010 决策 3）：仅作为 composer 的输入事实注入（不执法）；
    * 未声明 = 无预算约束 */
   runBudgetTokens?: number;
+  /** 初始运行时覆盖，仅显式选图时可用（ADR-041）。 */
+  nodeRuntimes?: Record<string, RuntimeId>;
   /** run 发起的节点级模型覆盖（ADR-016 修订二）：节点名 → <provider>/<型号> 复合 id；
    * spawn 期按全局缺省档拷贝改写生成实例 settings 文档 + patch；记入 run_started，
    * resume 时日志事件优先（opts 仅新 run 生效） */
@@ -112,7 +113,7 @@ export interface RunGraphOptions {
   nodeBudgets?: Record<string, number>;
   /** run 发起的节点级墙钟覆盖（ADR-016 修订三）：节点名 → 秒；覆盖值即 H，带软目标收尾段 */
   nodeTimes?: Record<string, number>;
-  /** 节点运行时（ADR-032）：dsh | codex；缺省 dsh。resume/confirm 从日志回放（prior 优先） */
+  /** run 默认运行时（ADR-041），缺省 dsh。resume/confirm 从日志回放（prior 优先） */
   runtime?: RuntimeId;
   /** 优雅关闭（implementation §4）：abort 后停派发、SIGTERM 全部在跑进程组后返回 interrupted；
    * 不落任何节点事件——被终止的 attempt 保持孤儿态（spawned 无 exited），
@@ -278,6 +279,70 @@ function producerComplete(state: FoldState, g: FrozenGraph, node: string, hashes
 function latestSuccessRegSeq(state: FoldState, node: string, hashes: Readonly<Record<string, string>>): number {
   return reusableSuccess(state, node, hashes)?.regSeq ?? 0;
 }
+// 实际就绪与续跑预检共用同一门槛。预检中 possible 的生产者仍可交付更新的登记与 verdict。
+function inputsReady(
+  state: FoldState, g: FrozenGraph, node: FrozenGraphNode, hashes: Record<string, string>,
+  lastReady: number, armed: boolean, possible?: ReadonlySet<string>,
+): boolean {
+  if (!node.inEdges.length) {
+    const conflictOnly = g.failureRoutes.some(r => r.on.kind === 'conflict' && r.goto === node.name);
+    return armed || (!conflictOnly && lastReady === 0);
+  }
+  return node.inEdges.every(e => {
+    if (!e.from.every(p => possible?.has(p) || producerComplete(state, g, p, hashes))) return false;
+    if (!armed && !e.from.some(p => possible?.has(p) || latestSuccessRegSeq(state, p, hashes) > lastReady)) return false;
+    if (!e.when || armed) return true;
+    return exitHolds(state, e.from, e.when, hashes, possible && (p =>
+      possible.has(p) && verdictCarrierOf(g, g.nodes.find(n => n.name === p)!) !== null
+    ));
+  });
+}
+
+/** 从实际待办和逐轨续命出发，沿数据边和仍有额度的路由求闭包。已物化 fanout 只按轨重臂。 */
+export function dispatchableNodes(state: FoldState, g: FrozenGraph, reopen: readonly { node: string }[]): FrozenGraphNode[] {
+  const hashes = graphNodeHashes(g);
+  const routes = relevantRoutes(state, hashes);
+  const possible = new Set(reopen.map(t => t.node));
+  const armed = new Set<string>();
+  const last = new Map<string, number>();
+  const materialized = new Set<string>();
+  for (const { name, fanout } of g.nodes) {
+    const latest = new Map<number, InstState>();
+    for (const s of state.insts.values()) {
+      if (s.node !== name || !revisionRelevant(state, s, hashes)) continue;
+      const slot = s.slot ?? 0;
+      if ((latest.get(slot)?.attempt ?? 0) < s.attempt) latest.set(slot, s);
+    }
+    if (fanout && latest.size) materialized.add(name);
+    if (!latest.size) last.set(name, 0);
+    for (const track of latest.values()) {
+      if (track.phase === 'ready') possible.add(name);
+      if (routes.some(r => r.to === name && r.seq > track.readySeq)) armed.add(name);
+      last.set(name, track.readySeq);
+    }
+  }
+  let size;
+  do {
+    size = possible.size;
+    for (const route of g.failureRoutes) {
+      const scope = route.scope;
+      if (!possible.has(scope.kind === 'node' ? scope.node : scope.to)) continue;
+      if (route.on.kind === 'conflict' && scope.kind === 'edge' && conflictOverride(state, g, scope.to, hashes)) continue;
+      const trigger = scope.kind === 'node' ? scope.node : route.on.kind === 'conflict' ? scope.from : scope.to;
+      const target = availableRoute(state, g, trigger, route);
+      if (target) armed.add(target.goto);
+    }
+    for (const node of g.nodes) {
+      const name = node.name;
+      if (possible.has(name)) continue;
+      if (materialized.has(name) ? armed.has(name) : inputsReady(state, g, node, hashes, last.get(name)!, armed.has(name), possible)) {
+        possible.add(name);
+      }
+    }
+  } while (possible.size > size);
+  return g.nodes.filter(n => possible.has(n.name));
+}
+
 /**
  * fanout N 解析（ADR-008 决策 1）：source 制品最新登记实例的 count 字段——
  * 正整数或非空数组取长度；不可解析返回 null（诚实终态失败）。一次解析、run 内固定。
@@ -446,6 +511,12 @@ export function retryBackoffMs(
   return anchor + Math.min(baseMs * 2 ** (n - 1), BACKOFF_CAP_MS);
 }
 
+function availableRoute(state: FoldState, graph: FrozenGraph, trigger: string, route: FailureRouteDecl): FailureRouteDecl | null {
+  if (route.max === undefined || routeFiredCount(state, route, trigger) < route.max) return route;
+  const esc = escalationRoute(graph, route.goto, null);
+  return esc && esc !== route && (esc.max === undefined || routeFiredCount(state, esc, route.goto) < esc.max) ? esc : null;
+}
+
 /**
  * 路由触发（ADR-007）：预算内即发 routed（谓词原文进事件）；
  * 超限 ⇒ goto 节点升级单跳（升级路由自身同样受预算约束）或诚实地板。
@@ -457,15 +528,9 @@ async function fireRoute(
   budgetWhy: string,
 ): Promise<RunResult | null> {
   const state = fold(ctx.log.readAll());
-  if (route.max !== undefined && routeFiredCount(state, route, trigger) >= route.max) {
-    const esc = escalationRoute(ctx.graph, route.goto, null);
-    if (esc && esc !== route && (esc.max === undefined || routeFiredCount(state, esc, route.goto) < esc.max)) {
-      ctx.log.append({ type: 'routed', from: route.goto, to: esc.goto, on: esc.on.raw, with: [...esc.with] });
-      return null;
-    }
-    return failRunNow(ctx, budgetWhy);
-  }
-  ctx.log.append({ type: 'routed', from: trigger, to: route.goto, on: route.on.raw, with: [...route.with] });
+  const target = availableRoute(state, ctx.graph, trigger, route);
+  if (!target) return failRunNow(ctx, budgetWhy);
+  ctx.log.append({ type: 'routed', from: target === route ? trigger : route.goto, to: target.goto, on: target.on.raw, with: [...target.with] });
   return null;
 }
 
@@ -542,7 +607,6 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
   // 离线测试不必等真退避——显式传值仍可覆盖（backoff.test 以 400ms 验证语义）
   const backoffBaseMs = opts.backoffBaseMs ?? (opts.fake ? 10 : 30_000);
   const eventsDir = join(opts.root, 'events');
-  mkdirSync(eventsDir, { recursive: true });
   const log = new EventLog(join(eventsDir, `${run}.jsonl`));
 
   // resume 幂等（T4.2）：日志非空 = 续跑既有 run——不重发 run_started，base 以日志为准
@@ -563,43 +627,18 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     throw new Error('runGraph: resume cannot replace the registered user input snapshot');
   }
   const inputSnapshot = inputCommit !== undefined ? await readTaskInput(opts.repoDir, inputCommit) : null;
-  const nodeModels = prior?.nodeModels ?? opts.nodeModels;
-  const nodeEfforts = prior?.nodeEfforts ?? opts.nodeEfforts;
-  const nodeBudgets = prior?.nodeBudgets ?? opts.nodeBudgets;
-  const nodeTimes = prior?.nodeTimes ?? opts.nodeTimes;
-  // ADR-032：运行时是 run 的既定事实——续跑回放日志值，不因 CLI 参数切换
-  const runtime: RuntimeId = prior?.runtime ?? opts.runtime ?? 'dsh';
+  const runtime = parseRuntimeId(prior ? prior.runtime : opts.runtime);
+  const context = {
+    fake: opts.fake != null, noPlugin: opts.noPlugin === true,
+    hasNativeImages: inputSnapshot?.manifest.files.some(file => isNativeImage(file.mediaType)) ?? false,
+  };
   if (!prior) {
-    // 启动期校验（仅新 run；resume 的覆盖键对采纳图可能惰性——不因 inert 键阻断续跑）
-    const hasOverrides =
-      nodeModels !== undefined || nodeEfforts !== undefined || nodeBudgets !== undefined || nodeTimes !== undefined;
-    if (hasOverrides) {
-      const names = new Set(g.nodes.map((n) => n.name));
-      for (const map of [nodeModels, nodeEfforts, nodeBudgets, nodeTimes] as const) {
-        if (map === undefined) continue;
-        for (const name of Object.keys(map)) {
-          if (!names.has(name)) throw new Error(`runGraph: 节点覆盖引用了图中不存在的节点 '${name}'（graph ${g.id}）`);
-        }
-      }
-      const adapter = getRuntime(runtime);
-      const known = adapter.modelCatalog().groups.flatMap((g) => g.models.map((m) => `${g.provider}/${m.id}`));
-      for (const m of new Set(Object.values(nodeModels ?? {}))) {
-        if (splitComposite(m) === null) {
-          throw new Error(`runGraph: 模型覆盖 '${m}' 须为 <provider>/<型号> 复合形态（已知：${known.join(', ')}）`);
-        }
-        if (!known.includes(m)) {
-          throw new Error(`runGraph: 未知模型 '${m}'（运行时 ${runtime}，已知：${known.join(', ')}）`);
-        }
-      }
-      const efforts = adapter.efforts();
-      for (const e of new Set(Object.values(nodeEfforts ?? {}))) {
-        if (!efforts.includes(e)) {
-          throw new Error(`runGraph: 未知思考深度 '${e}'（运行时 ${runtime}，已知：${efforts.join(', ')}）`);
-        }
-      }
-    }
-  }
-  if (!prior) {
+    const { nodeRuntimes, nodeModels, nodeEfforts, nodeBudgets, nodeTimes } = opts;
+    const { warnings } = validateNodeParamDelta(g, runtime, {
+      nodeRuntimes, nodeModels, nodeEfforts, nodeBudgets, nodeTimes,
+    }, {}, { ...context, launch: true });
+    for (const warning of warnings) process.stdout.write(`提示: ${warning}\n`);
+    mkdirSync(eventsDir, { recursive: true });
     // 含 composer 的起始图只是规划段；执行图 r1 在 graph_adopted 时归档，避免两份图争用同一路径。
     if (opts.graphText !== undefined && !g.nodes.some((n) => n.spec.produces.includes('graph'))) {
       await archiveGraphVersion(opts.repoDir, run, 1, opts.graphText);
@@ -612,6 +651,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       task,
       ...(inputCommit !== undefined ? { input: inputCommit } : {}),
       fake: opts.fake != null,
+      ...(nodeRuntimes && Object.keys(nodeRuntimes).length ? { node_runtimes: nodeRuntimes } : {}),
       ...(nodeModels !== undefined && Object.keys(nodeModels).length > 0 ? { node_models: nodeModels } : {}),
       ...(nodeEfforts !== undefined && Object.keys(nodeEfforts).length > 0 ? { node_efforts: nodeEfforts } : {}),
       ...(nodeBudgets !== undefined && Object.keys(nodeBudgets).length > 0 ? { node_budgets: nodeBudgets } : {}),
@@ -768,6 +808,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     const s = state.insts.get(instName)!;
     const node = g.nodes.find((n) => n.name === s.node)!;
     const hashes = graphNodeHashes(g);
+    const nodeRuntime = effectiveNodeRuntime(runtime, state.nodeParams, node.name);
+    const enhanced = !opts.fake && checkRuntimeTarget(nodeRuntime, node.name, context).enhanced;
     const wtPath = join(opts.root, 'worktrees', `${run}-${instName}`);
     const branch = instBranch(run, instName);
 
@@ -969,6 +1011,14 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
             (x) => instanceRevision(x) === currentRevision(state) || instanceCompatible(state, x, hashes),
           )
         : undefined;
+    const adapter = getRuntime(nodeRuntime);
+    const raw = state.nodeParams.nodeModels?.[node.name] ?? node.spec.model;
+    const resolveModel = () => {
+      if (raw !== undefined) return resolveRuntimeModel(nodeRuntime, raw);
+      const base = adapter.baseModel();
+      return base.model ? `${base.provider}/${base.model}` : undefined;
+    };
+    const model = !opts.fake || inputSnapshot?.manifest.files.length ? resolveModel() : undefined;
     const job = composeJob({
       graph: g,
       node: node.name,
@@ -979,14 +1029,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         ? {
             userInput: {
               manifest: inputSnapshot.manifest,
-              vision: (() => {
-                const adapter = getRuntime(runtime);
-                const raw = state.nodeParams.nodeModels?.[node.name] ?? node.spec.model;
-                const composite = raw === undefined
-                  ? `${adapter.baseModel().provider}/${adapter.baseModel().model}`
-                  : resolveRuntimeModel(runtime, raw);
-                return catalogEntryOf(adapter.modelCatalog(), composite)?.inputModalities.includes('image') ?? false;
-              })(),
+              vision: model !== undefined && (catalogEntryOf(adapter.modelCatalog(), model)?.inputModalities.includes('image') ?? false),
             },
           }
         : {}),
@@ -1031,6 +1074,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         node: node.name,
         attempt: s.attempt,
         outputs: node.spec.outputs as Record<string, { channel: 'git' | 'file'; path?: string; multiple?: boolean }>,
+        runtime: nodeRuntime,
         mode: behavior.mode,
         ...(behavior.redRounds !== undefined ? { redRounds: behavior.redRounds } : {}),
         ...(behavior.pkgCount !== undefined ? { pkgCount: behavior.pkgCount } : {}),
@@ -1054,11 +1098,8 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       // = 运行时缺省档，两运行时都由适配器显式钉住（dsh 恒生成 agent-default-model patch；
       // codex 取目录 isDefault 显式传 -m / thread/start.model，ADR-032 修订三）
       // 有效参数读 fold 推导态（ADR-038）：run_started 初始覆盖 ∘ 运行中修订，派发那一刻定下本次 attempt 的参数
-      const ovModel = state.nodeParams.nodeModels?.[node.name] ?? node.spec.model;
       const ovEffort = state.nodeParams.nodeEfforts?.[node.name];
       mkdirSync(agentDir, { recursive: true });
-      const adapter = getRuntime(runtime);
-      const model = ovModel === undefined ? undefined : resolveRuntimeModel(runtime, ovModel);
       // ADR-023（B 形态）：用户目录里的定制副本与安装清单对账，漂移 = 一句警告——检测、警告、
       // 不阻塞、零新事件（init 脏状态警告同型）。随包与无清单的手放副本 = 无基线，跳过。
       if (!driftWarned.has(node.spec.id)) {
@@ -1075,7 +1116,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         presetDir: registry.presetDir(node.spec.id),
         jobText: job.text,
         cwd: wtPath,
-        enhanced: !opts.noPlugin && adapter.probe().enhanced,
+        enhanced,
         ...(model !== undefined ? { model } : {}),
         ...(ovEffort !== undefined ? { effort: ovEffort } : {}),
         agentDir,
@@ -1163,7 +1204,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
         }
       }
     });
-    log.append({ type: 'spawned', inst: instName, pid: launched.pid, job_sha: job.sha });
+    log.append({ type: 'spawned', inst: instName, pid: launched.pid, job_sha: job.sha, ...(!opts.fake && model ? { model } : {}) });
     inflight.set(instName, {
       inst: instName,
       node: s.node,
@@ -1186,7 +1227,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
     let state = fold(eventsNow);
     // ADR-038：每轮派发前消费 run 级 mailbox——参数修订只在派发边界生效；终态与规划段在此拒绝并回写结果。
     // 单写者：本函数始终在持锁 supervisor 内运行，mailbox 不是状态，事件是唯一事实。
-    const revised = await drainParamRequests({ root: opts.root, run, graph: g, runtime, log, events: eventsNow, state });
+    const revised = await drainParamRequests({ root: opts.root, run, graph: g, runtime, context, log, events: eventsNow, state });
     if (revised.length > 0) {
       for (const r of revised) {
         process.stdout.write(
@@ -1342,7 +1383,6 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       // 路由重臂（ADR-007）：与当前语义兼容的 routed{to: N} 晚于 N 最近一次就绪（含兼容旧修订）⇒ 义务未消费，when 门控豁免。
       const lastReadyAll = relevant.reduce((m, s) => Math.max(m, s.readySeq), 0);
       const routeArmed = routesToNode.some((r) => r.seq > lastReadyAll);
-      const lastReady = routeArmed ? 0 : lastReadyAll;
 
       // fanout 已物化：轨级重臂——兼容路由触发晚于该轨上次就绪 ⇒ 新 attempt（红重臂 = 全轨，ADR-008 决策 8）
       if (node.fanout !== undefined) {
@@ -1387,22 +1427,7 @@ export async function runGraph(opts: RunGraphOptions): Promise<RunResult> {
       ) {
         continue;
       }
-      // conflict goto（goto-only，ADR-008 决策 5）：只在 conflict 路由触发后物化，其余根节点维持首轮派发
-      const isConflictTarget = g.failureRoutes.some((r) => r.on.kind === 'conflict' && r.goto === node.name);
-      // 每条入边：全体生产者都已有兼容产出（完备性——fanout 生产者 = 全轨最新实例登记）且
-      // 至少一个晚于本节点当前修订上次尝试（新鲜度——verdict 回路由后只需重跑的生产者重新登记）；
-      // when 出口谓词（v2）：全体 from 成员最新 verdict 满足才算边满足——红时不前进（ADR-007）
-      const eligible =
-        node.inEdges.length === 0
-          ? isConflictTarget
-            ? routeArmed && routesToNode.length > 0
-            : lastReady === 0
-          : node.inEdges.every((e) => {
-              const complete = e.from.every((p) => producerComplete(state, g, p, hashes));
-              const fresh = Math.max(...e.from.map((p) => latestSuccessRegSeq(state, p, hashes))) > lastReady;
-              if (!(complete && fresh)) return false;
-              return e.when === undefined || routeArmed || exitHolds(state, e.from, e.when, hashes);
-            });
+      const eligible = inputsReady(state, g, node, hashes, lastReadyAll, routeArmed);
       if (!eligible) continue;
       if (node.fanout !== undefined) {
         // 首次物化：解析 N（一次、run 内固定；不可解析 = 诚实终态失败，ADR-008 决策 1）

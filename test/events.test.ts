@@ -207,3 +207,22 @@ test('append rejects events missing the type discriminator', (t) => {
   const log = new EventLog(file);
   throws(() => log.append({} as Event));
 });
+
+test('ADR-041 fold: ready 可切换，spawn 冻结派发事实，旧日志无需目录', () => {
+  const events = BASE_EVENTS.map((e, seq) => ({ ...e, seq, t: '' }));
+  const old = fold(events).insts.get('code-1')!;
+  strictEqual(old.runtime, 'dsh');
+  strictEqual(old.model, undefined);
+  const pending = events.slice(0, 3);
+  pending.push({ type: 'node_params_revised', by: 'user', node_runtimes: { coder: 'agy' }, seq: 3, t: '' });
+  strictEqual(fold(pending).insts.get('code-1')!.runtime, undefined);
+  pending.push({ type: 'spawned', inst: 'code-1', pid: 1, job_sha: 'x', model: 'agy/example', seq: 4, t: '' });
+  pending.push({ type: 'node_params_revised', by: 'user', node_runtimes: { coder: null }, seq: 5, t: '' });
+  const replay = fold(pending);
+  deepStrictEqual(replay.nodeParams, {});
+  const frozen = replay.insts.get('code-1')!;
+  strictEqual(frozen.runtime, 'agy');
+  strictEqual(frozen.params?.runtime, 'agy');
+  strictEqual(frozen.model, 'agy/example');
+  deepStrictEqual(fold(pending), replay);
+});

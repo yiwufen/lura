@@ -12,8 +12,9 @@ import { archiveGraphVersion, listGraphVersions } from '../src/repo/graphs.ts';
 import { EventLog } from '../src/events/log.ts';
 import { fold } from '../src/events/fold.ts';
 import type { Envelope } from '../src/events/types.ts';
-import { runGraph } from '../src/scheduler/loop.ts';
+import { dispatchableNodes, runGraph } from '../src/scheduler/loop.ts';
 import { resumeRun } from '../src/scheduler/resume.ts';
+import { reopenTargets } from '../src/scheduler/reopen.ts';
 import { currentRevision } from '../src/scheduler/revision.ts';
 import { makeSrcRepo, stubDshOnPath, tmpRoot } from './helpers.ts';
 
@@ -138,6 +139,9 @@ test('parity: verdict 红回环待重臂时修订无关节点——修复与复�
   const anchor = (e: Envelope): boolean => e.type === 'node_ready' && e.inst === 'coding-2';
   const ctl = await phaseUpTo(t, { graph: dev, text: DEV_TEXT, behaviors, anchor });
   const exp = await phaseUpTo(t, { graph: dev, text: DEV_TEXT, behaviors, anchor });
+
+  const pending = fold(eventsOf(ctl.p, ctl.runId));
+  deepStrictEqual(dispatchableNodes(pending, dev, []).map(n => n.name).sort(), ['coding', 'testing']);
 
   const ctlDone = await resumeRun({
     root: ctl.p.root, repoDir: ctl.p.repoDir, runId: ctl.runId, graph: dev, graphText: DEV_TEXT, fake: { behaviors },
@@ -267,6 +271,17 @@ test('reopen 崩溃窗口：无失败轨时按路由回退补 run_reopened，以
     by: 'user', source: 'dev-flow-extra.yml', node_hashes: graphNodeHashes(candidate), prev_node_hashes: graphNodeHashes(dev),
     reopen: true,
   });
+  const before = eventsOf(p, runId);
+  const reject = () => resumeRun({
+    ...p, runId, graph: candidate, fake: { behaviors },
+    nodeParams: { nodeRuntimes: { coding: 'dsh' }, nodeEfforts: { coding: 'low' } },
+  });
+  await rejects(reject, /--node-effort coding=/);
+  const recovered = eventsOf(p, runId);
+  deepStrictEqual(recovered.slice(before.length).map(e => e.type), ['run_reopened']);
+  ok(dispatchableNodes(fold(recovered), candidate, []).some(n => n.name === 'coding'));
+  await rejects(reject, /--node-effort coding=/);
+  deepStrictEqual(eventsOf(p, runId), recovered);
   const result = await resumeRun({
     root: p.root, repoDir: p.repoDir, runId, graph: candidate, graphText: candidateText, fake: { behaviors },
   });
@@ -320,4 +335,24 @@ edges: []
   );
   strictEqual(readFileSync(explicitLog.file, 'utf8'), beforeExplicit, '拒绝不落事件');
   deepStrictEqual(await listGraphVersions(explicit.repoDir, explicitRun), [], '拒绝不存档');
+});
+test('ADR-041：fanout 部分失败按轨续命，复验仍可能重臂全部成功轨', async t => {
+  const graph = loadGraph(PARALLEL_YAML, registry, { ctx: 'parallel' });
+  const behaviors = { architecture: 'arch-plan@2', coding: 'fanout-clean', testing: 'red-first' };
+  const { p, runId } = await phaseUpTo(t, { graph, text: PARALLEL_YAML, behaviors, jobs: 1,
+    anchor: e => e.type === 'node_ready' && e.inst === 'testing-1' });
+  const log = logOf(p, runId);
+  const before = log.readAll();
+  const last = before.findIndex(e => e.type === 'registered' && e.inst === 'coding-i2a1');
+  ok(last > 0);
+  const failed = fold([...before.slice(0, last), {
+    type: 'attempt_failed', inst: 'coding-i2a1', kind: 'crash', retry: false, seq: last, t: '',
+  }]);
+  const targets = reopenTargets(failed, graph);
+  deepStrictEqual(targets.map(t => t.slot), [2]);
+  const scope = (s: ReturnType<typeof fold>, retry: typeof targets) => dispatchableNodes(s, graph, retry).map(n => n.name).sort();
+  deepStrictEqual(scope(failed, targets), ['coding', 'resolve', 'testing']);
+  deepStrictEqual(scope(fold(before), []), ['coding', 'resolve', 'testing']);
+  log.append({ type: 'routed', from: 'testing', to: 'coding', on: 'verdict:red', with: ['test-report'] });
+  deepStrictEqual(scope(fold(log.readAll()), []), ['coding', 'resolve', 'testing']);
 });

@@ -1,3 +1,4 @@
+import { effectiveNodeRuntime, parseRuntimeId, type RuntimeId } from '../nodespec/runtime-id.ts';
 import type { Envelope } from './types.ts';
 
 /** design §10.2 状态机的推导相位；cancelled 留给 M2+ 的 run 级取消事件 */
@@ -37,10 +38,13 @@ export interface InstState {
   /** 本实例派发时实际使用的节点参数覆盖（spawned 推导，ADR-038）：修订不打断在途实例，
    *  读面据此回答「这次尝试用的什么」；无覆盖 = undefined */
   params?: InstParams;
+  runtime?: RuntimeId;
+  model?: string;
 }
 
-/** 节点级参数覆盖集（ADR-016 四项；ADR-038 起运行中可修订）：键 = 节点名，fanout 节点对全部轨生效 */
+/** 节点级参数覆盖集（ADR-038 / ADR-041）：键 = 节点名，fanout 节点对全部轨生效 */
 export interface NodeParamSet {
+  nodeRuntimes?: Record<string, RuntimeId>;
   nodeModels?: Record<string, string>;
   nodeEfforts?: Record<string, string>;
   nodeBudgets?: Record<string, number>;
@@ -49,6 +53,7 @@ export interface NodeParamSet {
 
 /** 修订增量（事件 / 请求形态，ADR-038）：值可为 null = 清除该节点该项覆盖（回到节点默认 / 全局基线） */
 export interface NodeParamDelta {
+  nodeRuntimes?: Record<string, RuntimeId | null>;
   nodeModels?: Record<string, string | null>;
   nodeEfforts?: Record<string, string | null>;
   nodeBudgets?: Record<string, number | null>;
@@ -57,6 +62,7 @@ export interface NodeParamDelta {
 
 /** 实例当次派发的覆盖快照：只记有值的项 */
 export interface InstParams {
+  runtime?: RuntimeId;
   model?: string;
   effort?: string;
   budget?: number;
@@ -86,11 +92,13 @@ export function mergeNodeParams(base: NodeParamSet, delta: NodeParamDelta): Node
     }
     return Object.keys(out).length > 0 ? out : undefined;
   };
+  const nodeRuntimes = merge(base.nodeRuntimes, delta.nodeRuntimes);
   const nodeModels = merge(base.nodeModels, delta.nodeModels);
   const nodeEfforts = merge(base.nodeEfforts, delta.nodeEfforts);
   const nodeBudgets = merge(base.nodeBudgets, delta.nodeBudgets);
   const nodeTimes = merge(base.nodeTimes, delta.nodeTimes);
   return {
+    ...(nodeRuntimes !== undefined ? { nodeRuntimes } : {}),
     ...(nodeModels !== undefined ? { nodeModels } : {}),
     ...(nodeEfforts !== undefined ? { nodeEfforts } : {}),
     ...(nodeBudgets !== undefined ? { nodeBudgets } : {}),
@@ -101,6 +109,8 @@ export function mergeNodeParams(base: NodeParamSet, delta: NodeParamDelta): Node
 /** 某节点在给定有效参数下的覆盖快照；无覆盖返回 undefined */
 export function instParamsOf(params: NodeParamSet, node: string): InstParams | undefined {
   const out: InstParams = {};
+  const r = params.nodeRuntimes?.[node];
+  if (r !== undefined) out.runtime = r;
   const m = params.nodeModels?.[node];
   if (m !== undefined) out.model = m;
   const e = params.nodeEfforts?.[node];
@@ -158,6 +168,8 @@ export interface FoldState {
     /** run 以 --fake 启动（run_started 推导，v5 T18.5）：resume/confirm 缺省跟随的依据；
      * undefined = 旧版本日志未记录，按真跑处理 */
     fake?: boolean;
+    /** 初始运行时覆盖，仅显式选图时可用（ADR-041）。 */
+    nodeRuntimes?: Record<string, RuntimeId>;
     /** run 发起的节点级模型覆盖（ADR-016 修订）：节点名 → 具体型号 id；
      * resume/confirm 回放的依据，undefined = 无覆盖（含旧版本日志） */
     nodeModels?: Record<string, string>;
@@ -168,7 +180,7 @@ export interface FoldState {
     /** run 发起的节点级墙钟覆盖（ADR-016 修订三）：节点名 → wall_clock_s（秒） */
     nodeTimes?: Record<string, number>;
     /** 节点运行时（ADR-032 / ADR-040）：dsh | codex | agy；缺省（旧版本日志）= dsh */
-    runtime?: 'dsh' | 'codex' | 'agy';
+    runtime?: RuntimeId;
   } | null;
   insts: Map<string, InstState>;
   /** spawned 但无 exited：重放时按未完成 attempt 处理（design §10.6） */
@@ -242,13 +254,15 @@ export function fold(events: Envelope[]): FoldState {
           task: ev.task,
           ...(ev.input !== undefined ? { input: ev.input } : {}),
           fake: ev.fake,
+          ...(ev.node_runtimes !== undefined ? { nodeRuntimes: ev.node_runtimes } : {}),
           ...(ev.node_models !== undefined ? { nodeModels: ev.node_models } : {}),
           ...(ev.node_efforts !== undefined ? { nodeEfforts: ev.node_efforts } : {}),
           ...(ev.node_budgets !== undefined ? { nodeBudgets: ev.node_budgets } : {}),
           ...(ev.node_times !== undefined ? { nodeTimes: ev.node_times } : {}),
-          ...(ev.runtime !== undefined ? { runtime: ev.runtime } : {}),
+          ...(ev.runtime !== undefined ? { runtime: parseRuntimeId(ev.runtime) } : {}),
         };
         state.nodeParams = mergeNodeParams(state.nodeParams, {
+          ...(ev.node_runtimes !== undefined ? { nodeRuntimes: ev.node_runtimes } : {}),
           ...(ev.node_models !== undefined ? { nodeModels: ev.node_models } : {}),
           ...(ev.node_efforts !== undefined ? { nodeEfforts: ev.node_efforts } : {}),
           ...(ev.node_budgets !== undefined ? { nodeBudgets: ev.node_budgets } : {}),
@@ -276,6 +290,8 @@ export function fold(events: Envelope[]): FoldState {
           inst.spawnPid = ev.pid;
           // 派发事实（ADR-038）：此刻的有效覆盖即该 attempt 实际使用的参数；修订不回写在途实例
           inst.params = instParamsOf(state.nodeParams, inst.node);
+          inst.runtime = effectiveNodeRuntime(state.run?.runtime, state.nodeParams, inst.node);
+          inst.model = ev.model ?? inst.params?.model;
         }
         break;
       case 'exited':
@@ -361,6 +377,7 @@ export function fold(events: Envelope[]): FoldState {
       case 'node_params_revised': {
         // ADR-038：参数是派发事实——只叠加有效覆盖与修订历史，不碰图修订、终态与任何实例
         const delta: NodeParamDelta = {
+          ...(ev.node_runtimes !== undefined ? { nodeRuntimes: ev.node_runtimes } : {}),
           ...(ev.node_models !== undefined ? { nodeModels: ev.node_models } : {}),
           ...(ev.node_efforts !== undefined ? { nodeEfforts: ev.node_efforts } : {}),
           ...(ev.node_budgets !== undefined ? { nodeBudgets: ev.node_budgets } : {}),

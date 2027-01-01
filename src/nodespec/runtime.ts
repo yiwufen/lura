@@ -1,5 +1,5 @@
 /**
- * 节点运行时适配器（ADR-032）：preset 仍是唯一节点形态，运行时（harness）是 run 级执行基座。
+ * 节点运行时适配器（ADR-032）：preset 仍是唯一节点形态，运行时按节点选择，缺省沿用 run 默认值。
  * 适配器只做三件事——探测（安装/版本/增强可用）、模型目录与思考深度词表（读侧与执行同源）、
  * 把 job 文本与模型/深度/沙箱映射为 NodeExecutable。调度、预算执法、事件折叠、契约登记、
  * 制品搬运全部复用，零分叉；不新增节点类型、图机制或事件类型。
@@ -43,15 +43,8 @@ import { agyHeadlessArgs } from '../../packages/agy-node-runner/src/bridge.ts';
 import { INPUT_DIR } from '../task-input/contract.ts';
 import { nativeInputImagePaths } from '../task-input/node.ts';
 
-export const RUNTIME_IDS = ['dsh', 'codex', 'agy'] as const;
-export type RuntimeId = (typeof RUNTIME_IDS)[number];
-
-/** run 级运行时解析（缺省 dsh；未知值 fail-loud——不静默回落） */
-export function parseRuntimeId(value: string | undefined): RuntimeId {
-  if (value === undefined) return 'dsh';
-  if (value === 'dsh' || value === 'codex' || value === 'agy') return value;
-  throw new Error(`unknown runtime '${value}'（已知：${RUNTIME_IDS.join(', ')}）`);
-}
+import type { RuntimeId } from './runtime-id.ts';
+export { RUNTIME_IDS, parseRuntimeId, effectiveNodeRuntime, involvedRuntimes, type RuntimeId } from './runtime-id.ts';
 
 export interface RuntimeProbe {
   id: RuntimeId;

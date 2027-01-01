@@ -1,3 +1,4 @@
+import type { RuntimeId } from '../nodespec/runtime.ts';
 /**
  * 事件 schema（implementation §6.5 v1 草案）。
  * 字段保持文档原样；fold 需要的 node/attempt 通过 inst 关联推导，
@@ -18,6 +19,8 @@ export interface RunStartedEvent {
   /** run 以 --fake 启动（v5 T18.5）：resume/confirm 缺省跟随的依据；
    * 缺省（旧版本日志）= 身份未记录，CLI 按真跑处理并提示 */
   fake?: boolean;
+  /** 初始运行时覆盖，仅显式选图时可用（ADR-041）。 */
+  node_runtimes?: Record<string, RuntimeId>;
   /** run 发起的节点级模型覆盖（v6 ADR-016 修订二）：节点名 → <provider>/<型号> 复合 id；
    * 仅显式 --graph 的 run 可有值。只记发起时的覆盖——运行中的修订由 node_params_revised 叠加（ADR-038），
    * fold 推导有效参数，resume/confirm 从事件回放（CLI 不重传） */
@@ -28,8 +31,8 @@ export interface RunStartedEvent {
   node_budgets?: Record<string, number>;
   /** run 发起的节点级墙钟覆盖（v6 ADR-016 修订三）：节点名 → wall_clock_s（正整数秒） */
   node_times?: Record<string, number>;
-  /** 节点运行时（ADR-032 / ADR-040）：dsh | codex | agy；resume/confirm 回放，不切换。缺省（旧版本日志）= dsh */
-  runtime?: 'dsh' | 'codex' | 'agy';
+  /** run 默认运行时（ADR-041），resume/confirm 回放。缺省（旧版本日志）= dsh */
+  runtime?: RuntimeId;
 }
 export interface NodeReadyEvent {
   type: 'node_ready';
@@ -47,6 +50,7 @@ export interface WorktreeAddedEvent {
 }
 export interface SpawnedEvent {
   type: 'spawned';
+  model?: string;
   inst: string;
   pid: number;
   job_sha: string;
@@ -146,6 +150,7 @@ export interface GraphRevisedEvent {
  * source 记入口（web / revise / resume），by 是触发者词。 */
 export interface NodeParamsRevisedEvent {
   type: 'node_params_revised';
+  node_runtimes?: Record<string, RuntimeId | null>;
   node_models?: Record<string, string | null>;
   node_efforts?: Record<string, string | null>;
   node_budgets?: Record<string, number | null>;

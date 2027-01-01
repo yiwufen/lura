@@ -100,6 +100,8 @@ lura init . --name demo
 lura run --project demo --graph code-loop --task "登录邮箱为空时返回 400，跳过数据库查询并补测试。"
 ```
 
+显式选图时，CLI 可以给不同节点分配运行时。例如在上面的命令末尾加 `--node-runtime requirement=agy,dev=codex,verify=dsh`。运行中可用 `lura revise --project demo --run RUN_ID --node-runtime dev=dsh` 切换下次尝试。切换时如何处理已有型号和思考深度，见[运行中调整节点参数](docs/usage.md#运行中调整节点参数)。
+
 将 `RUN_ID` 替换为上一步输出的运行 ID。先看报告，确认已交付后再取回分支。
 
 ```bash

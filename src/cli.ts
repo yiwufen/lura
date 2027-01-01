@@ -17,7 +17,6 @@ import { loadRegistry, type Registry } from './nodespec/registry.ts';
 import { installPresets, missingNodePatch, agentBaseModel, renderAgentDefaultModelPatch, repoPresetsDir } from './nodespec/install.ts';
 import {
   catalogIds,
-  checkVisionRequirement,
   readModelCatalog,
   dshVersionInfo,
   dshEnvIssues,
@@ -27,7 +26,7 @@ import {
   findPiAiDataDir,
   syncProviderConfigFromProfiles,
 } from './nodespec/dshmodels.ts';
-import { getRuntime, parseRuntimeId, runtimeSupportsBlackboxImages, type RuntimeId } from './nodespec/runtime.ts';
+import { getRuntime, parseRuntimeId, involvedRuntimes, effectiveNodeRuntime, type RuntimeId } from './nodespec/runtime.ts';
 import { codexLoggedIn } from './nodespec/codexmodels.ts';
 import { agyLoggedIn } from './nodespec/agymodels.ts';
 import { setupOrchestraProfile, credentialFile, orchestraProfileDir } from './nodespec/profile.ts';
@@ -42,6 +41,7 @@ import { readGraphVersion, readGraphVersionText } from './repo/graphs.ts';
 import { runGraph, abortRun, genRunId, type RunResult } from './scheduler/loop.ts';
 import { resumeRun } from './scheduler/resume.ts';
 import {
+  checkRuntimeTarget,
   describeParamDelta,
   drainParamRequests,
   hasAnyParam,
@@ -50,7 +50,7 @@ import {
   writeParamRequest,
   type ParamRevisionResult,
 } from './scheduler/params.ts';
-import type { NodeParamDelta } from './events/fold.ts';
+import { mergeNodeParams, type NodeParamSet, type NodeParamDelta } from './events/fold.ts';
 import { reopenTargets } from './scheduler/reopen.ts';
 import { currentRevision, graphAdoptionPending } from './scheduler/revision.ts';
 import { acquireRunLock, readRunLock } from './scheduler/runlock.ts';
@@ -173,18 +173,31 @@ function parseInject(spec: string): Record<string, string> {
   return out;
 }
 
+function parseNodeRuntimes(spec: string): Record<string, RuntimeId> {
+  const out: Record<string, RuntimeId> = {};
+  for (const part of spec.split(',')) {
+    const m = /^([a-z0-9-]+)=(.+)$/.exec(part.trim());
+    if (!m) throw new Error(`bad --node-runtime spec '${part}' (expect node=runtime)`);
+    out[m[1]!] = parseRuntimeId(m[2]!);
+  }
+  return out;
+}
+
 /** --node-model coder=zai-coding-cn/glm-4.7 → { coder: 'zai-coding-cn/glm-4.7', ... }
  *  （ADR-016 修订二：值 = <provider>/<型号> 复合，值域 = dsh 环境聚合目录；仅显式 --graph 可用） */
-function parseNodeModels(spec: string, runtime: RuntimeId = 'dsh'): Record<string, string> {
+function parseNodeModels(spec: string, runtimeOf: (node: string) => RuntimeId): Record<string, string> {
   const out: Record<string, string> = {};
-  const known = catalogIds(getRuntime(runtime).modelCatalog());
+  const cache = new Map<RuntimeId, readonly string[]>();
   for (const part of spec.split(',')) {
     const m = /^([a-z0-9-]+)=(.+)$/.exec(part.trim());
     if (!m) throw new Error(`bad --node-model spec '${part}' (expect node=provider/model)`);
+    const runtime = runtimeOf(m[1]!);
+    const known = cache.get(runtime) ?? catalogIds(getRuntime(runtime).modelCatalog());
+    cache.set(runtime, known);
     const model = m[2]!;
     if (!known.includes(model)) {
       throw new Error(
-        `--node-model 未知模型 '${model}'（运行时 ${runtime}，值域 = <provider>/<型号>，已知：${known.join(', ')}）`,
+        `--node-model 未知模型 '${model}'（节点 ${m[1]}，运行时 ${runtime}，值域 = <provider>/<型号>，已知：${known.join(', ')}）`,
       );
     }
     out[m[1]!] = model;
@@ -193,15 +206,18 @@ function parseNodeModels(spec: string, runtime: RuntimeId = 'dsh'): Record<strin
 }
 
 /** --node-effort coder=off,testing=max → { coder: 'off', ... }（ADR-016 修订：思考深度，dsh reasoningEffort 词汇） */
-function parseNodeEfforts(spec: string, runtime: RuntimeId = 'dsh'): Record<string, string> {
+function parseNodeEfforts(spec: string, runtimeOf: (node: string) => RuntimeId): Record<string, string> {
   const out: Record<string, string> = {};
-  const efforts = getRuntime(runtime).efforts();
+  const cache = new Map<RuntimeId, readonly string[]>();
   for (const part of spec.split(',')) {
     const m = /^([a-z0-9-]+)=([a-z0-9-]+)$/.exec(part.trim());
     if (!m) throw new Error(`bad --node-effort spec '${part}' (expect node=effort)`);
+    const runtime = runtimeOf(m[1]!);
+    const efforts = cache.get(runtime) ?? getRuntime(runtime).efforts();
+    cache.set(runtime, efforts);
     const effort = m[2]!;
     if (!efforts.includes(effort)) {
-      throw new Error(`--node-effort 未知思考深度 '${effort}'（运行时 ${runtime}，已知：${efforts.join(', ')}）`);
+      throw new Error(`--node-effort 未知思考深度 '${effort}'（节点 ${m[1]}，运行时 ${runtime}，已知：${efforts.join(', ')}）`);
     }
     out[m[1]!] = effort;
   }
@@ -248,16 +264,21 @@ function parseWithClear<T extends string | number>(spec: string, parse: (s: stri
   return out;
 }
 
-/** `--node-model/--node-effort/--node-budget/--node-time` → 修订增量（ADR-038：revise 与 resume --node-* 共用；
+/** `--node-runtime/--node-model/--node-effort/--node-budget/--node-time` → 修订增量（ADR-038：revise 与 resume --node-* 共用；
  *  `node=` = 清除；值域按运行时目录校验，节点名由消费侧按当前图校验） */
-function parseNodeParams(args: Args, runtime: RuntimeId): NodeParamDelta {
+function parseNodeParams(args: Args, runtime: RuntimeId, current: NodeParamSet): NodeParamDelta {
+  const raw = args.flags.get('node-runtime');
+  const nodeRuntimes = raw === undefined ? undefined : parseWithClear(raw, parseNodeRuntimes);
+  const next = mergeNodeParams(current, { nodeRuntimes });
+  const runtimeOf = (node: string) => effectiveNodeRuntime(runtime, next, node);
   const modelArg = args.flags.get('node-model');
   const effortArg = args.flags.get('node-effort');
   const budgetArg = args.flags.get('node-budget');
   const timeArg = args.flags.get('node-time');
   return {
-    ...(modelArg !== undefined ? { nodeModels: parseWithClear(modelArg, (s) => parseNodeModels(s, runtime)) } : {}),
-    ...(effortArg !== undefined ? { nodeEfforts: parseWithClear(effortArg, (s) => parseNodeEfforts(s, runtime)) } : {}),
+    ...(nodeRuntimes && { nodeRuntimes }),
+    ...(modelArg !== undefined ? { nodeModels: parseWithClear(modelArg, (s) => parseNodeModels(s, runtimeOf)) } : {}),
+    ...(effortArg !== undefined ? { nodeEfforts: parseWithClear(effortArg, (s) => parseNodeEfforts(s, runtimeOf)) } : {}),
     ...(budgetArg !== undefined ? { nodeBudgets: parseWithClear(budgetArg, parseNodeBudgets) } : {}),
     ...(timeArg !== undefined ? { nodeTimes: parseWithClear(timeArg, parseNodeTimes) } : {}),
   };
@@ -277,17 +298,10 @@ function nodePermissionWarning(): string | undefined {
   if (mode) return `Windows 所有真实任务节点将请求 ${mode}，可用当前账户权限修改工作区外的文件。仅运行可信任务。`;
 }
 
-/** 真跑前置检查（ADR-025）：dsh 版本窗口拒载 + 矛盾提示 + 各节点组装叠加必须已安装
- *  （fail-fast，优于派发中途失败）。版本 <0.2 = 拒（Lura 仅支持 dsh ≥0.2）；
- *  配置在别处 = 警告不拒——覆盖值已有目录值域校验兜底（glm 不在目录即拒绝 --node-model），
- *  不会静默跑错档；拒跑会误伤「配了第三方但本次任务用 deepseek」的机器。 */
-function checkRealAssets(home: string, registry: Registry, graph: FrozenGraph, runtime: RuntimeId = 'dsh'): void {
+function describeRuntime(runtime: RuntimeId, names: string, noPlugin: boolean): void {
+  const { enhanced, version } = checkRuntimeTarget(runtime, names, { noPlugin });
   if (runtime === 'codex') {
-    const probe = getRuntime('codex').probe();
-    if (!probe.installed) {
-      throw new Error('codex 环境检查未过：未定位到 codex 命令，codex 运行时的真节点无法启动');
-    }
-    if (probe.version === null) process.stderr.write('警告: 已找到 codex 命令，但无法核实版本。\n');
+    if (version === null) process.stderr.write('警告: 已找到 codex 命令，但无法核实版本。\n');
     // 登录态只作发起处提示（不读密钥、不代登录）——与 web 预检同口径
     if (!codexLoggedIn()) process.stderr.write('警告: codex 未登录（codex login status 未通过）——发起前先 codex login\n');
     // 目录为空 = 无 isDefault 可钉（节点型号交 Codex 自身配置，能力校验亦无事实源）——发起处如实提示，与 models 同口径
@@ -295,41 +309,22 @@ function checkRealAssets(home: string, registry: Registry, graph: FrozenGraph, r
       process.stderr.write('警告: codex 模型目录为空（app-server 不可达或未安装）——节点型号无法由 Lura 钉住，将交 Codex 自身配置的缺省型号\n');
     }
   } else if (runtime === 'agy') {
-    const probe = getRuntime('agy').probe();
-    if (!probe.installed) {
-      throw new Error('agy 环境检查未过：未定位到 agy 命令，agy 运行时的真节点无法启动');
-    }
-    if (probe.version === null) process.stderr.write('警告: 已找到 agy 命令，但无法核实版本。\n');
+    if (version === null) process.stderr.write('警告: 已找到 agy 命令，但无法核实版本。\n');
     if (!agyLoggedIn()) process.stderr.write('警告: agy 未登录（agy login --status 未通过）——发起前先 agy login\n');
     if (getRuntime('agy').modelCatalog().groups.length === 0) {
       process.stderr.write('警告: agy 模型目录为空（agy acp / agy models 不可达或未安装）——节点型号无法由 Lura 钉住，将交 Antigravity 自身配置的缺省型号\n');
     }
   } else {
-    // 缺省运行时是 dsh：只装了 Codex 或 Antigravity 的用户最容易在这里撞墙——发车前拦住并指路，不等 run 创建后 spawn ENOENT
-    if (!resolveExecutable('dsh')) {
-      const alts = [getRuntime('codex').probe(), getRuntime('agy').probe()].filter((p) => p.installed);
-      if (alts.length > 0) {
-        const found = alts.map((p) => `${p.id}（${p.version ?? '版本未知'}）`).join('、');
-        const flags = alts.map((p) => `--runtime ${p.id}`).join(' 或 ');
-        throw new Error(
-          `dsh 环境检查未过：未定位到 dsh 命令，缺省运行时（dsh）不可用——已检测到 ${found}：加 ${flags} 发起，或安装 dsh（≥0.2）`,
-        );
-      }
-      throw new Error(
-        'dsh 环境检查未过：未定位到 dsh 命令，codex 与 agy 也不在 PATH——节点运行时至少装一个（dsh ≥0.2、Codex CLI 或 Antigravity CLI）',
-      );
-    }
     const issues = dshEnvIssues();
-    const unsupported = issues.filter((it) => it.kind === 'version-unsupported');
-    if (unsupported.length > 0) {
-      throw new Error(`dsh 环境检查未过：\n- ${describeDshEnvIssues(unsupported).split('\n').join('\n- ')}`);
-    }
-    for (const w of issues) {
-      if (w.kind !== 'version-unsupported') {
-        process.stderr.write(`警告: ${describeDshEnvIssues([w])}\n`);
-      }
-    }
+    for (const issue of issues) process.stderr.write(`警告: ${describeDshEnvIssues([issue])}\n`);
   }
+  const mode = enhanced
+    ? `增强模式：${runtime === 'dsh' ? 'orchestra-node profile' : runtime + ' 桥接'}（节点代理协议——hello/用量/终态归因）`
+    : `黑盒模式：${runtime === 'codex' ? 'codex exec' : runtime === 'agy' ? 'agy -p' : 'dsh'}（墙钟预算 + 退出码判定）`;
+  process.stdout.write(`${names} · ${mode}\n`);
+}
+
+function checkRealAssets(registry: Registry, graph: FrozenGraph): void {
   for (const n of graph.nodes) {
     const patch = missingNodePatch(registry.presetDir(n.preset.id));
     if (patch !== undefined) {
@@ -411,7 +406,7 @@ async function cmdRun(args: Args): Promise<number> {
   }
   if (requestedRun !== undefined) assertRefComponent(requestedRun);
   if (!slug || (inputCommit === undefined && task.trim().length === 0 && attachPaths.length === 0)) {
-    process.stdout?.write?.('usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex|agy>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n');
+    process.stdout.write(COMMAND_HELP.run!);
     return 2;
   }
   if (inputCommit === undefined) validateTaskText(task, attachPaths.length);
@@ -471,23 +466,26 @@ async function cmdRun(args: Args): Promise<number> {
   const runBudgetTokens = budgetArg !== undefined ? parseBudget(budgetArg) : undefined;
   // 节点级覆盖（ADR-016 修订三：型号/思考深度/预算/墙钟）：键 = 节名，仅显式 --graph 的 run 可用（现场构图节点未定）；
   // 记入 run_started，resume/confirm 从日志回放（续跑不重传）
+  const runtimeArg = args.flags.get('node-runtime');
   const nodeModelArg = args.flags.get('node-model');
   const nodeEffortArg = args.flags.get('node-effort');
   const nodeBudgetArg = args.flags.get('node-budget');
   const nodeTimeArg = args.flags.get('node-time');
   if (
-    (nodeModelArg !== undefined || nodeEffortArg !== undefined || nodeBudgetArg !== undefined || nodeTimeArg !== undefined) &&
+    (runtimeArg !== undefined || nodeModelArg !== undefined || nodeEffortArg !== undefined || nodeBudgetArg !== undefined || nodeTimeArg !== undefined) &&
     graphArg === undefined
   ) {
-    throw new Error('--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph（缺省路径由 composer 现场构图，节点在发起时未定）');
+    throw new Error('--node-runtime/--node-model/--node-effort/--node-budget/--node-time 需要显式 --graph（缺省路径由 composer 现场构图，节点在发起时未定）');
   }
-  const nodeModels = nodeModelArg !== undefined ? parseNodeModels(nodeModelArg, runtime) : undefined;
-  const nodeEfforts = nodeEffortArg !== undefined ? parseNodeEfforts(nodeEffortArg, runtime) : undefined;
+  const nodeRuntimes = runtimeArg !== undefined ? parseNodeRuntimes(runtimeArg) : undefined;
+  const runtimeOf = (node: string) => effectiveNodeRuntime(runtime, { nodeRuntimes }, node);
+  const nodeModels = nodeModelArg !== undefined ? parseNodeModels(nodeModelArg, runtimeOf) : undefined;
+  const nodeEfforts = nodeEffortArg !== undefined ? parseNodeEfforts(nodeEffortArg, runtimeOf) : undefined;
   const nodeBudgets = nodeBudgetArg !== undefined ? parseNodeBudgets(nodeBudgetArg) : undefined;
   const nodeTimes = nodeTimeArg !== undefined ? parseNodeTimes(nodeTimeArg) : undefined;
-  if (nodeModels !== undefined || nodeEfforts !== undefined || nodeBudgets !== undefined || nodeTimes !== undefined) {
+  if (nodeRuntimes || nodeModels !== undefined || nodeEfforts !== undefined || nodeBudgets !== undefined || nodeTimes !== undefined) {
     const names = new Set(graph.nodes.map((n) => n.name));
-    for (const map of [nodeModels, nodeEfforts, nodeBudgets, nodeTimes] as const) {
+    for (const map of [nodeRuntimes, nodeModels, nodeEfforts, nodeBudgets, nodeTimes] as const) {
       if (map === undefined) continue;
       for (const name of Object.keys(map)) {
         if (!names.has(name)) throw new Error(`节点覆盖引用了图中不存在的节点 '${name}'（graph ${graph.id}）`);
@@ -496,40 +494,14 @@ async function cmdRun(args: Args): Promise<number> {
   }
   const fake = parseFake(args);
   const noPlugin = args.flags.has('no-plugin');
-  // 发起期能力硬拦截（ADR-016 修订四）：needs-vision 节点的有效型号（覆盖 ?? spec.model ?? 全局缺省）
-  // 必须有 image 声明才放行；目录外无声明事实 = 放行 + 提示（fail-open）。纯参数校验，fake 同拦
-  // （与 parseNodeModels 的目录值域校验同口径），早于 runGraph/run_started。
-  const vision = checkVisionRequirement(
-    graph.nodes.map((n) => ({ name: n.name, spec: n.spec })),
-    nodeModels,
-    getRuntime(runtime).modelCatalog(),
-    getRuntime(runtime).baseModel(),
-  );
-  if (vision.errors.length > 0) {
-    throw new Error(`模型能力拦截（model_requires）：\n- ${vision.errors.join('\n- ')}`);
-  }
-  for (const w of vision.warnings) {
-    process.stdout?.write?.(`提示: ${w}\n`);
-  }
   if (!fake) {
-    checkRealAssets(home, registry, graph, runtime);
+    for (const id of involvedRuntimes(graph, runtime, { nodeRuntimes })) {
+      const names = graph.nodes.filter(n => runtimeOf(n.name) === id).map(n => n.name);
+      describeRuntime(id, names.join(', '), noPlugin);
+    }
+    checkRealAssets(registry, graph);
     const daemonErr = await checkDaemonsAlive(graph.nodes.map((n) => n.spec));
     if (daemonErr !== null) throw new Error(daemonErr);
-    const adapter = getRuntime(runtime);
-    const enhanced = !noPlugin && adapter.probe().enhanced;
-    process.stdout?.write?.(
-      enhanced
-        ? runtime === 'codex'
-          ? '增强模式：codex 桥接（节点代理协议——hello/用量/终态归因）\n'
-          : runtime === 'agy'
-            ? '增强模式：agy 桥接（节点代理协议——hello/用量/终态归因）\n'
-            : '增强模式：orchestra-node profile（节点代理协议——hello/用量/终态归因）\n'
-        : runtime === 'codex'
-          ? '黑盒模式：codex exec（墙钟预算 + 退出码判定）\n'
-          : runtime === 'agy'
-            ? '黑盒模式：agy -p（墙钟预算 + 退出码判定）\n'
-            : '黑盒模式：墙钟预算 + 退出码判定（v1 语义）\n',
-    );
   }
 
   // run 锁（§6.11）：runId 提前生成，锁在事件日志首写（run_started）之前持有
@@ -541,17 +513,6 @@ async function cmdRun(args: Args): Promise<number> {
       name: basename(filePath),
       mediaType: 'application/octet-stream',
     })));
-  }
-  if (!fake && !runtimeSupportsBlackboxImages(runtime) && snapshot !== null && snapshot.manifest.files.some((file) => isNativeImage(file.mediaType))) {
-    const enhanced = !noPlugin && getRuntime(runtime).probe().enhanced;
-    if (!enhanced) {
-      await git(['update-ref', '-d', inputRef(runId)], { gitDir: repoDir });
-      throw new Error(
-        runtime === 'agy'
-          ? 'agy 黑盒模式无法确认图片已送达模型；请确认 agy 桥接可用（不要带 --no-plugin），或移除图片附件'
-          : 'dsh 黑盒模式无法确认图片已送达模型；请安装 orchestra-node 增强件后发起，或移除图片附件',
-      );
-    }
   }
   const lock = await acquireRunLock(root, runId);
   const rig = attachSignal();
@@ -572,6 +533,7 @@ async function cmdRun(args: Args): Promise<number> {
       presetsDir: registry.dir,
       noPlugin,
       runtime,
+      nodeRuntimes,
       registry,
       ...(runBudgetTokens !== undefined ? { runBudgetTokens } : {}),
       ...(nodeModels !== undefined && Object.keys(nodeModels).length > 0 ? { nodeModels } : {}),
@@ -581,10 +543,15 @@ async function cmdRun(args: Args): Promise<number> {
       signal: rig.signal,
       stopSignalName: rig.fired,
     });
+  } catch (error) {
+    if (snapshot && !existsSync(join(root, 'events', `${runId}.jsonl`))) {
+      await git(['update-ref', '-d', inputRef(runId), snapshot.commit], { gitDir: repoDir });
+    }
+    throw error;
   } finally {
+    rig.detach();
     lock.release();
   }
-  rig.detach();
   return printResult(result, rig);
 }
 
@@ -660,25 +627,12 @@ async function resumeCore(args: Args, slug: string, runId: string): Promise<numb
     const noPlugin = args.flags.has('no-plugin');
     const runRuntime = state.run.runtime ?? 'dsh';
     // ADR-038：--node-* 与续跑同提交——resumeRun 在收敛后落 node_params_revised（effective 图 = 修订图 ?? 当前图）
-    const nodeParams = parseNodeParams(args, runRuntime);
+    const nodeParams = parseNodeParams(args, runRuntime, state.nodeParams);
     const wantsParams = hasAnyParam(nodeParams);
-    if (!fake) {
-      checkRealAssets(home, registry, graph, runRuntime);
+    if (!fake && (!state.terminal || (state.terminal.status === 'failed' && args.flags.has('retry')))) {
+      checkRealAssets(registry, graph);
       const daemonErr = await checkDaemonsAlive(graph.nodes.map((n) => n.spec));
       if (daemonErr !== null) throw new Error(daemonErr);
-      if (!runtimeSupportsBlackboxImages(runRuntime) && state.run.input !== undefined) {
-        const enhanced = !noPlugin && getRuntime(runRuntime).probe().enhanced;
-        if (!enhanced) {
-          const snapshot = await readTaskInput(repoDir, state.run.input);
-          if (snapshot.manifest.files.some((file) => isNativeImage(file.mediaType))) {
-            throw new Error(
-              runRuntime === 'agy'
-                ? 'agy 黑盒模式无法确认图片已送达模型；请确认 agy 桥接可用（不要带 --no-plugin），或移除图片附件'
-                : 'dsh 黑盒模式无法确认图片已送达模型；请安装 orchestra-node 增强件后发起，或移除图片附件',
-            );
-          }
-        }
-      }
     }
 
     const rig = attachSignal();
@@ -736,7 +690,7 @@ async function cmdConfirm(args: Args): Promise<number> {
   if (args.flags.has('graph')) {
     throw new Error('confirm 不支持 --graph；调整 run 图只能用 resume --graph <name|path>（ADR-037）');
   }
-  for (const flag of ['node-model', 'node-effort', 'node-budget', 'node-time']) {
+  for (const flag of ['node-runtime', 'node-model', 'node-effort', 'node-budget', 'node-time']) {
     if (args.flags.has(flag)) {
       throw new Error(`confirm 不支持 --${flag}；调整节点参数用 revise，或随 resume --retry 一并提交（ADR-038）`);
     }
@@ -829,9 +783,9 @@ async function cmdRevise(args: Args): Promise<number> {
   const state = fold(log.readAll());
   if (!state.run) throw new Error(`event log for run '${runId}' lacks run_started; cannot revise`);
   const runtime = state.run.runtime ?? 'dsh';
-  const params = parseNodeParams(args, runtime);
+  const params = parseNodeParams(args, runtime, state.nodeParams);
   if (!hasAnyParam(params)) {
-    throw new Error('revise 需要至少一个 --node-model / --node-effort / --node-budget / --node-time');
+    throw new Error('revise 需要至少一个 --node-runtime / --node-model / --node-effort / --node-budget / --node-time');
   }
   const waitRaw = args.flags.get('wait');
   const waitMs = waitRaw === undefined ? 10_000 : Number(waitRaw);
@@ -853,9 +807,16 @@ async function cmdRevise(args: Args): Promise<number> {
   }
   try {
     const registry = loadRegistry(args.flags.get('presets') ?? join(home, 'presets'));
-    const current = await resolveRunGraph(repoDir, runId, state, registry, home);
+    const writer = new EventLog(eventsFile);
+    const locked = fold(writer.readAll());
+    const current = await resolveRunGraph(repoDir, runId, locked, registry, home);
     const drain = (): ReturnType<typeof drainParamRequests> =>
-      drainParamRequests({ root, run: runId, graph: current.graph, runtime, log, events: log.readAll() });
+      drainParamRequests({
+        root, run: runId, graph: current.graph, runtime, log: writer, events: writer.readAll(),
+        context: { fake: locked.run?.fake === true, noPlugin: false },
+        readNativeImages: async () => locked.run?.input !== undefined &&
+          (await readTaskInput(repoDir, locked.run.input)).manifest.files.some(f => isNativeImage(f.mediaType)),
+      });
     // 先消费 mailbox 残留（Web 在 supervisor 退出前后写入的请求，结果照常回写），再落本次请求——事件序 = 提交序
     await drain();
     const req = writeParamRequest(root, runId, params, 'revise');
@@ -2096,22 +2057,22 @@ const COMMAND_HELP: Record<string, string> = {
     'usage: projects [--home <dir>]\n' +
     '只读，列全部已注册项目（slug、源、run 数、最近 run 状态），按最近活跃排序。\n',
   run:
-    'usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex|agy>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n' +
+    'usage: run --project <slug> (--task <text> | --task-file <path> | --run <id> --input <sha>) [--attach <path>]... [--source <path>] [--graph <name|path>] [--base <ref>] [--runtime <dsh|codex|agy>] [--budget <tokens>] [--fake] [--inject <node>=<mode>[,...]] [--node-runtime <node>=<dsh|codex|agy>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--jobs N] [--no-plugin] [--home <dir>] [--presets <dir>]\n' +
     '发起一次交付 run。缺省走 compose 两段式构图（composer 制订初始计划）；--graph 显式选图。\n' +
     '--fake = 桩跑（不调模型）；节点级覆盖（--node-*）仅显式 --graph 可用。\n',
   resume:
-    'usage: resume --project <slug> --run <id> [--graph <name|path>] [--retry] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n' +
+    'usage: resume --project <slug> --run <id> [--graph <name|path>] [--retry] [--node-runtime <node>=<dsh|codex|agy>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n' +
     '续跑未终态 run：重放事件日志 + 收敛孤儿实例后续跑。fake 身份缺省跟随 run_started 记录。\n' +
     '--graph 是调整 run 图的唯一入口：无在途实例时切换修订，复用语义未变的成功节点；failed run 必须同时带 --retry。\n' +
     '--retry = 继续执行失败的 run（ADR-034）：保留已完成节点，从失败处追加一次尝试；每次调用只加一次，规划拒绝等无可续节点时拒绝。\n' +
-    '--node-model/--node-effort/--node-budget/--node-time = 随续跑一并调整节点参数（ADR-038）：已完成的节点不重跑，新参数从下一次派发开始用；failed run 不带 --retry 时参数照常记下，之后 resume --retry 生效。\n' +
+    '--node-runtime/--node-model/--node-effort/--node-budget/--node-time = 随续跑一并调整节点参数（ADR-038）：已完成的节点不重跑，新参数从下一次派发开始用；failed run 不带 --retry 时参数照常记下，之后 resume --retry 生效。\n' +
     '值留空（如 --node-budget coder=）= 清除该项覆盖，回到节点默认 / 全局基线。\n',
   confirm:
     'usage: confirm --project <slug> --run <id> [--abort] [--fake] [--jobs N] [--home <dir>] [--presets <dir>]\n' +
     '人工门禁放行并续跑（与 resume 同一条续跑路径）；--abort = 显式放弃（run 终态 aborted）。\n' +
     '不接受 --graph；调整 run 图只能用 resume --graph。不接受 --node-*；调整节点参数用 revise。\n',
   revise:
-    'usage: revise --project <slug> --run <id> --node-model <node>=<model>[,...] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--wait <ms>] [--home <dir>] [--presets <dir>]\n' +
+    'usage: revise --project <slug> --run <id> [--node-runtime <node>=<dsh|codex|agy>[,...]] [--node-model <node>=<model>[,...]] [--node-effort <node>=<effort>[,...]] [--node-budget <node>=<tokens>[,...]] [--node-time <node>=<seconds>[,...]] [--wait <ms>] [--home <dir>] [--presets <dir>]\n' +
     '运行中调整节点参数（ADR-038）：只改参数，不启动也不续跑 run；不改图结构，已完成的节点不重跑，\n' +
     '在途尝试按原参数跑完，新参数从下一次派发开始用。supervisor 在跑时请求经 run 级 mailbox 交给它，\n' +
     '缺省最多等 10 秒看结果（--wait 0 不等）；supervisor 不在时直接写入。退出码 0 = 已生效，1 = 被拒绝。\n' +

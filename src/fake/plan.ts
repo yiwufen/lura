@@ -1,3 +1,4 @@
+import type { RuntimeId } from '../nodespec/runtime.ts';
 /**
  * FAKE_NODE 桩的类型声明（implementation §6.7）。
  * 独立成文件：运行时（loop）只引类型，不触发桩脚本入口的副作用。
@@ -87,7 +88,8 @@ export interface FakePlan {
   /** timeout 模式挂死秒数（默认远超墙钟，等运行时杀） */
   hangS?: number;
   /** ADR-038：本次派发实际使用的节点参数覆盖快照（supervisor 注入；桩原样写进产物，回归据此断言哪次 attempt 用了什么） */
-  params?: { model?: string; effort?: string; budget?: number; time?: number };
+  runtime?: RuntimeId;
+  params?: { runtime?: RuntimeId; model?: string; effort?: string; budget?: number; time?: number };
   /** v1.5 协议上行行为（省略 = 黑盒节点，v1 语义） */
   plugin?: FakePluginPlan;
 }

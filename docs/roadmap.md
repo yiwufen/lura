@@ -120,11 +120,11 @@
 | 关卡 | 已有证据 | 剩余工作与限制 |
 |---|---|---|
 | 文档先行（ADR / 规格定调） | ADR-041 九项决策（事件边界、旧日志兼容、合并后一致性冲突规则、目标底座可用性与送图闸门、多底座预检无误报、分底座/分模型用量分账、按实例会话分流与认证指引、Web 三级联动）；设计 §3.1/§6.4–6.5/§10.6/§13.1/§18 与实现 §1/§2.4/§5/§6.5/§6.9.3 同步 | CLI / Web 落地时同步 `docs/usage.md`、`README.md` 并执行 `npm run skill:refs`（含 `packages/delegate` 与 `plugins/dsh-delegate` 零漂移） |
-| 核心事件、调度与校验 | — | `src/nodespec/runtime.ts`（`effectiveNodeRuntime` / `involvedRuntimes`）、`src/events/types.ts`、`src/events/fold.ts`、`src/scheduler/params.ts`（合并后一致性与目标底座检查）、`src/scheduler/loop.ts`、`src/scheduler/resume.ts`、`src/cli.ts`（`run` / `resume` / `revise` `--node-runtime`、`confirm` 拒收、按发起、续跑与实际派发范围做底座检查与图片送达拦截）、`FakePlan.runtime` |
+| 核心事件、调度与校验 | Phase A 已实现 CLI 的节点运行时覆盖、原子修订、按派发冻结实例事实及发起、续跑和派发时的分范围检查。构建后的 CLI 以 FAKE_NODE 跑 `code-loop`，requirement 用 agy，dev 在 codex 上失败两次，切到 dsh 后 `resume --retry` 交付，复用 requirement，五次派发重放一致。结构守护 5/5，事件仍为 21 类，运行时依赖为零 | 仅离线验证。Web 与报告暂未按实例呈现运行时，剩余工作见下行 |
 | 读面、预检与 Web 交互 | — | `src/report/reconcile.ts`（`RunView.runtime` 收正与 `runtimes`、`InstView.runtime/model`）、`src/report/` 共享四桶分底座/分模型用量分账 + `report` / `status` 展示、`src/web/launch-check.ts`、`src/web/input-vision.ts`、`src/web/server.ts`（`POST /runs`、`POST /revise`、`GET /launch-check`、按实例 `runtime` 分流节点会话）、`src/web/ui/launchForm.ts`、`launchCheck.ts`、`api.ts`、`graphConfig.ts` 与 `src/web/ui/view-run.ts`（三级联动、混编标注、分账展示、按失败实例实际底座展示认证修复指引） |
-| 离线与浏览器验证 | — | 离线 FAKE E2E（`code-loop` `requirement=agy, dev=codex, verify=dsh` 端到端与 `resume` / `confirm` 回放）、热切与 `failed` → `revise` → `resume --retry` 回归、合并后冲突拒收 / 清除 / 旧日志兼容 / 三底座预检矩阵（无误报）、真实浏览器验证三级联动与分账、`npm test` 全绿且零模型调用 |
+| 离线与浏览器验证 | 核心与 CLI 回归见 `test/node-params-revision.test.ts`、`test/revision-parity.test.ts`、`test/events.test.ts` 与 `test/gate.test.ts`，覆盖三底座混编、切换与清除、拒收事件差量、旧日志、送图、失败续命、换图与回环重臂 | Phase B 补 Web 请求、读面与真实浏览器验证，最终执行完整离线 CI |
 
-**实现后拟测矩阵（尚未验收，见 ADR-041 决策 4–7、9）**
+**验收矩阵（含 Phase B 待验项，见 ADR-041 决策 4–7、9）**
 
 | 场景 | 验收断言 |
 |---|---|
